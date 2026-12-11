@@ -72,7 +72,7 @@ bool dec_seh(DecFn f, void *dst, int64_t rawLen, const void *src, int64_t srcLen
         ok = f(dst, rawLen, src, srcLen);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -85,7 +85,7 @@ bool bound_seh(BoundFn f, int64_t len, int64_t &out)
         out = f(kKraken, len);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -99,7 +99,7 @@ bool enc_seh(InitFn init, EncFn f, void *dst, int64_t cap, const void *src, int6
         n = f(dst, cap, src, len, kCompressor, kLevel, false, 0);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

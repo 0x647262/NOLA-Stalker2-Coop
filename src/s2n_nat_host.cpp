@@ -6,6 +6,7 @@
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
+#include "nola_seh.h"
 #include "s2n_nat_internal.h"
 
 namespace s2nat_impl
@@ -57,7 +58,7 @@ auto mm_rd_seh(const uint8_t *node, MmRd &r) -> void
             r.t = *reinterpret_cast<const float *>(p + 0x44);
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         r.n = -1;
     }
@@ -85,7 +86,7 @@ auto st_flags(UObject *a, uint64_t &f250, uint64_t &f258) -> int
         }
         return rel;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -1093,7 +1094,7 @@ auto props_raw(UObject *a, UObject **out, int cap) -> int
                 out[n++] = x;
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -2100,7 +2101,7 @@ auto selftest_seh(std::string *msg) -> int
     {
         return selftest_body(*msg) ? 1 : -1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return -2;

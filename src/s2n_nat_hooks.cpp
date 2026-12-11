@@ -7,6 +7,7 @@
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
+#include "nola_seh.h"
 #include "s2n_nat_internal.h"
 
 extern "C" void s2n_nat_wshot_bullet_none(uint64_t, double, double, double, double, double, double)
@@ -69,7 +70,7 @@ auto pe_seh(UObject *o, UFunction *f, void *p) -> bool
         o->ProcessEvent(f, p);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return false;
@@ -276,7 +277,7 @@ auto prop_set_bool(UObject *o, const wchar_t *n, bool v) -> bool
             *d = v ? 1 : 0;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -500,7 +501,7 @@ auto obj_index_seh(const void *p, int32_t &out) -> bool
         out = reinterpret_cast<const UObject *>(p)->GetInternalIndex();
         return out >= 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -650,7 +651,7 @@ auto rd_u8_seh(const uint8_t *p) -> int
     {
         return *p;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -661,7 +662,7 @@ auto rd_f_seh(const uint8_t *p) -> float
     {
         return *reinterpret_cast<const float *>(p);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0.f;
     }
@@ -672,7 +673,7 @@ auto rd_d_seh(const uint8_t *p) -> double
     {
         return *reinterpret_cast<const double *>(p);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0.0;
     }
@@ -684,7 +685,7 @@ auto wr_f_seh(uint8_t *p, float v) -> bool
         *reinterpret_cast<float *>(p) = v;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -696,7 +697,7 @@ auto wr_u8_seh(uint8_t *p, int v) -> bool
         *p = (uint8_t)v;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -707,7 +708,7 @@ auto rd_p_seh(const uint8_t *p) -> UObject *
     {
         return *reinterpret_cast<UObject *const *>(p);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }
@@ -744,7 +745,7 @@ auto cov_raw_seh(uint8_t *S, uint8_t raw[0xa0], int16_t &pp, int16_t &pv) -> boo
             return true;
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
     return false;
@@ -789,7 +790,7 @@ auto ai_s_of(UObject *a) -> uint8_t *
         (void)t;
         return p;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }
@@ -922,7 +923,7 @@ auto mont_inst(UObject *ai, UObject *m) -> uint8_t *
         }
         return nullptr;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }
@@ -949,7 +950,7 @@ auto mont_active(UObject *ai, UObject **out, int cap) -> int
         }
         return k;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -967,7 +968,7 @@ auto mont_nx_raw(uint8_t *in, float &rate, int32_t *nx, int cap) -> int
             nx[i] = d[i];
         return n;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -983,7 +984,7 @@ auto msec_rd(uint8_t *arr, int i, int es, int so, uint64_t &out) -> bool
         out = *reinterpret_cast<uint64_t *>(d + (size_t)i * es + so);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1028,7 +1029,7 @@ auto msec_starts_raw(uint8_t *arr, int es, float *st, int cap) -> int
         }
         return n;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -1425,7 +1426,7 @@ auto ag_eq(const uint8_t *p, const uint8_t *b, size_t n) -> bool
     {
         return std::memcmp(p, b, n) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1544,7 +1545,7 @@ auto ag_tid_of(UObject *tgt) -> uint32_t
             return 0xFFFFFFFFu;
         return *reinterpret_cast<uint32_t *>(ag + 0x10);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0xFFFFFFFFu;
     }
@@ -1613,7 +1614,7 @@ auto mem_eq_seh(const uint8_t *p, const uint8_t *b, size_t n) -> bool
     {
         return std::memcmp(p, b, n) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1764,7 +1765,7 @@ auto bsd_read_seh(const uint8_t *b, double *st, int *n, double *d, int cap) -> b
         *n = k;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1836,7 +1837,7 @@ auto e87_call_seh(uint8_t *comp, float f, uint8_t *bsd) -> int
         }
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return -1;
@@ -1862,7 +1863,7 @@ auto bul_ok_seh(uint8_t *a, uint8_t *&comp, uint8_t *&ent, double &ts) -> int
         ts = *reinterpret_cast<double *>(tm + 0x90);
         return 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 1;
     }
@@ -1963,7 +1964,7 @@ auto proj_owner_seh(const uint8_t *p) -> uintptr_t
     {
         return *reinterpret_cast<const uintptr_t *>(p + 0x310);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -2148,7 +2149,7 @@ auto dd_read_seh(const uint8_t *d, DRaw *r) -> bool
         r->b7b = d[0x7b];
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -2166,7 +2167,7 @@ auto dd_ent_seh(UObject *a, uint32_t *id) -> uintptr_t
             *id = *reinterpret_cast<uint32_t *>(e + 0x10);
         return e;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -2177,7 +2178,7 @@ auto dd_id_seh(uintptr_t e) -> uint32_t
     {
         return *reinterpret_cast<uint32_t *>(e + 0x10);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0xFFFFFFFEu;
     }
@@ -2309,7 +2310,7 @@ auto gs_rec_seh(const uint8_t *m) -> uintptr_t
     {
         return *reinterpret_cast<const uintptr_t *>(m + 8);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -2328,7 +2329,7 @@ auto gs_why_seh(const uint8_t *m) -> int
             return 4;
         return 5;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -2339,7 +2340,7 @@ auto gs_mv_seh(const uint8_t *m) -> int
     {
         return *reinterpret_cast<const int32_t *>(m + 0x108) >= 2 ? 1 : 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -2567,7 +2568,7 @@ auto lu_fl_seh(uint8_t *m, uintptr_t rec, uint8_t *a, int g, float sp, int hc) -
         InterlockedIncrement(any ? &g_luWr : &g_luKeep);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -2669,7 +2670,7 @@ auto lu_apply_seh(uint8_t *m, uintptr_t rec, uint8_t *a, int g, float sp, int hc
         InterlockedIncrement(&g_luWr);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -2750,7 +2751,7 @@ auto tb_idle_seh(uint8_t *x) -> int
         d[0x79] = 0;
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -2839,7 +2840,7 @@ auto tb_fill_seh(uint8_t *x, double vx, double vy, double vz, bool mv, int mut) 
         *reinterpret_cast<int32_t *>(d + 8) = need;
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -2889,7 +2890,7 @@ auto tb_vel_seh(uint8_t *x, double vx, double vy, double vz) -> int
         }
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -2908,7 +2909,7 @@ auto tb_cv_seh(uint8_t *x, uintptr_t cmc, double vx, double vy, double vz) -> in
         v[2] = vz;
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -3388,7 +3389,7 @@ auto sp2_read_seh(void *swarm, Sp2Read &out) -> bool
         out.owner = reinterpret_cast<uintptr_t>(own);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -3404,7 +3405,7 @@ auto sp2_counts_seh(void *swarm, int32_t &curAlive, int32_t &total) -> bool
         total = *reinterpret_cast<const int32_t *>(s + 0x2A8);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -3415,7 +3416,7 @@ auto sp2_zero_killed_seh(void *swarm) -> void
     {
         *reinterpret_cast<int32_t *>(reinterpret_cast<uint8_t *>(swarm) + 0x298) = 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -3444,7 +3445,7 @@ auto swarm_set_alpha(void *swarm, int targetAlive) -> bool
         *reinterpret_cast<int32_t *>(s + 0x298) = 0;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -3640,7 +3641,7 @@ auto lh_note_seh(uintptr_t e, const uint8_t *d) -> void
         if (d)
             lh_note(e, *reinterpret_cast<const float *>(d), d[0x78], d[0x79]);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -3732,7 +3733,7 @@ auto cp_shrink_seh(uint8_t *d, float &keep, float &keepArmor, float &keepBleed, 
         note = (keepArmor > 0.f || keepBleed > 0.f || keepChance > 0.f) && InterlockedExchange(&logged, 1) == 0;
         ok = true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -3750,7 +3751,7 @@ auto cp_restore_seh(uint8_t *d, float keep, float keepArmor, float keepBleed, fl
         f[3] = keepBleed;
         f[4] = keepChance;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -3872,7 +3873,7 @@ auto dd_apply_seh(uint8_t *actor, const DRaw *a, uint32_t atk) -> int
         reinterpret_cast<DdDtorFn>(g_ddDtor)(nd);
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return -1;
@@ -4001,7 +4002,7 @@ auto look_stop_raw(uint8_t *a, uint8_t *ai, uint8_t *lad) -> int
         g_lkFn(lk, req);
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -3;
     }
@@ -4087,7 +4088,7 @@ auto cloak_apply_seh(uint8_t *ic, float v) -> int
         g_iaFn(ic);
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -4100,7 +4101,7 @@ auto cloak_rd_seh(const uint8_t *ic, float &cur, float &tgt) -> bool
         tgt = *reinterpret_cast<const float *>(ic + 0xac);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -4164,7 +4165,7 @@ auto im_comp_seh(const uint8_t *mgr) -> uintptr_t
     {
         return *reinterpret_cast<const uintptr_t *>(mgr + 0x28);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -4183,7 +4184,7 @@ auto im_apply_seh(const uint8_t *mgr, uint8_t *comp, int st) -> int
         *p = t;
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -4230,7 +4231,7 @@ auto inv_unsafe(void *a) -> bool
         (void)*reinterpret_cast<volatile uintptr_t *>(p + 0x678);
         return false;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return true;
     }
@@ -4349,7 +4350,7 @@ void th_detour(uint8_t *S)
                 kept = true;
             }
         }
-        __except (EXCEPTION_EXECUTE_HANDLER)
+        __except (NOLA_SEH_FILTER(__func__))
         {
             kept = false;
         }
@@ -4378,7 +4379,7 @@ auto weak_get_seh(const uint8_t *w) -> UObject *
             return nullptr;
         return *reinterpret_cast<UObject **>(it);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }
@@ -4543,7 +4544,7 @@ auto cover_probe(UObject *a, uint8_t *S) -> CoverCb
         return CoverCb{cb, vtRva,
                        reinterpret_cast<uintptr_t>(ent) >= 0x10000 && weak_get_seh(ent + kCoverBackOff) == a};
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return CoverCb{};
     }

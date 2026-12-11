@@ -337,7 +337,7 @@ uint64_t wk_seh(uint64_t o)
     {
         return reinterpret_cast<WkFn>(exe() + 0x2602220)(o);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -362,7 +362,7 @@ int kd_call(uint64_t h, bool on)
         reinterpret_cast<KdFn>(exe() + 0x3307254)(h, on ? 1u : 0u);
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -2;
     }

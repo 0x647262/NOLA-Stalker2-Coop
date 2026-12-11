@@ -184,7 +184,7 @@ bool close_dlg_seh(uint64_t m)
         reinterpret_cast<CloseDlgFn>(exe() + kCloseDlg)(m);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -201,7 +201,7 @@ int skip_phrase_seh(uint64_t m)
         reinterpret_cast<SkipPhraseFn>(exe() + kSkipPhrase)(m);
         return 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -608,7 +608,7 @@ bool trig_unit_listed_seh(const uint32_t *guid, uint64_t trig, uint64_t unit, ui
         gOut[3] = guid[3];
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -721,7 +721,7 @@ void te_release(const TeRaw &r)
         if (*ref > 0)
             --*ref;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         decOk = false;
     }
@@ -890,7 +890,7 @@ int te_raw(TeRaw &r)
             return kTrigNotEntered;
         return kTrigOk;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return kTrigSehExc;
     }

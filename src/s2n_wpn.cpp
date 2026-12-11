@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include "s2n_nat_internal.h"
 #include "s2n_wpn_logic.h"
 
@@ -32,7 +33,7 @@ auto ws_mem(const uint8_t *p, const uint8_t *b, size_t n) -> bool
     {
         return std::memcmp(p, b, n) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -97,7 +98,7 @@ auto ws_equip_raw0(uint8_t *core, uint32_t type, const wchar_t *s) -> int
         uint8_t r = g_wsEquip(core, type, &id);
         return r ? 1 : 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return -1;
@@ -191,7 +192,7 @@ auto ws_arm_raw(const uint8_t *a, const uint8_t *ai, int wd, int os, WsArmRaw *r
             r->osd = ai[os];
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

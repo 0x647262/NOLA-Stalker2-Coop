@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_seh.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -80,7 +81,7 @@ template <size_t K> inline bool fp_ok(const uint8_t *p, const FP (&f)[K])
                     return false;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -197,7 +198,7 @@ inline int get(uint32_t a, uint32_t b, int32_t &value, int &level)
         level = static_cast<int>(N.level(&v) & 0xff);
         return 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 9;
     }
@@ -222,7 +223,7 @@ inline int set(uint32_t a, uint32_t b, int32_t value)
         N.set(ha, hb, value, t, 0, 1, 0, 0);
         return 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 9;
     }

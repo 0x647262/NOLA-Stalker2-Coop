@@ -6,6 +6,7 @@
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
+#include "nola_seh.h"
 #include "s2n_nat_internal.h"
 #include "s2n_hand_logic.h"
 
@@ -40,7 +41,7 @@ auto sec_read_seh(const void *c, uint32_t *m, int cap) -> int
         }
         return n;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -60,7 +61,7 @@ auto cpd_read_seh(const void *c, float *v, int cap) -> int
             v[i] = d[i];
         return n;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -113,7 +114,7 @@ auto sc_read_seh(const void *m, ScRaw *out, int cap) -> int
         }
         return n;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -933,7 +934,7 @@ auto gen_of(void *a) -> uintptr_t
         uintptr_t ob = *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(a) + 0x650);
         return ob ? *reinterpret_cast<uintptr_t *>(ob + 0x690) : 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -951,7 +952,7 @@ auto gen_read(uintptr_t gen, uint32_t *s118, uint32_t *ids, int cap) -> int
             ids[i] = d[i];
         return n;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -1043,7 +1044,7 @@ auto npc_model_ptr_seh(UObject *o) -> void *
         void *nm = *reinterpret_cast<void **>(ent + 0x688);
         return reinterpret_cast<uintptr_t>(nm) >= s2n::off::kMinValidPtr ? nm : nullptr;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }
@@ -1056,7 +1057,7 @@ auto npc_disp_call_seh(NpcDispNameFn fn, void *npcModel, FString *out, const FSt
         fn(npcModel, out, key);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return false;
@@ -1109,7 +1110,7 @@ auto gen_write_ids_seh(uintptr_t gen, const uint32_t *ids, int n) -> bool
         *reinterpret_cast<int *>(gen + 0x20) = n;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1240,7 +1241,7 @@ auto gen_redress_seh(void *a, uint32_t *sid) -> bool
         g_genRedress(a, sid);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return false;

@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include <windows.h>
 
 #include "s2x_extern.h"
@@ -163,7 +164,7 @@ bool checkSeh(int &ok)
                  : 0;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -263,7 +264,7 @@ bool capRaw(uint32_t id, bool state, RS &o)
         }
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -287,7 +288,7 @@ bool listRaw(uintptr_t ctr, uint32_t *uids, int cap, int &n)
         }
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -320,7 +321,7 @@ int internRaw(const wchar_t *w, int len)
         RmStr s{w, len, len};
         return fn<FnIntern>(s2n::off::kFnSidIntern)(base() + s2n::off::kGlobStrTab, &s, true);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -334,7 +335,7 @@ void releaseRaw(const int *h, int n)
             if (h[i] > 0)
                 fn<FnRef>(s2n::off::kFnSidRelease)(base() + s2n::off::kGlobStrTab, h[i]);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -451,7 +452,7 @@ bool applyRaw(uint32_t uid, const RS &w, bool setDur, int &errs)
         }
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -475,7 +476,7 @@ bool createRaw(uintptr_t ctr, int sid, int n, float dur, uint32_t &uid)
         uid = out;
         return out < 0xfffffff0u;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -490,7 +491,7 @@ bool dirtyRaw(uintptr_t ctr)
             fn<FnVoid>(0xa6cd26)(ctr);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -524,7 +525,7 @@ bool removeRaw(uintptr_t ctr, uint32_t uid, int n, int &done)
         done = k;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -544,7 +545,7 @@ bool groundRaw(double x, double y, double z, uintptr_t &ctr)
         ctr = fn<FnGround>(0x2edf150)(mgr, pos, b + kRot, &sid);
         return ctr != 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -565,7 +566,7 @@ bool ctrInfo(uint32_t uid, uintptr_t &ctr, int &type, uint8_t &fl, int &count)
         count = rd<int>(rec + s2n::off::kRecCount);
         return inCtr(ctr, uid);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -578,7 +579,7 @@ bool isQuestRaw(uint32_t uid)
         uintptr_t rec = recRaw(uid);
         return rec != 0 && (rd<uint8_t>(rec + s2n::off::kRecFlags41) & s2n::off::kQuestItemBit) != 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -599,7 +600,7 @@ bool uidSidRaw(uint32_t uid, int &sid, bool &quest, int &count)
         count = rd<int>(rec + s2n::off::kRecCount);
         return sid != 0 && count > 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -612,7 +613,7 @@ bool groundOf(uintptr_t actor, uintptr_t &ctr)
         ctr = rd<uintptr_t>(actor + 0x2b8);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

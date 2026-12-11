@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include "s2n_nat_internal.h"
 
 namespace s2nat_impl
@@ -19,7 +20,7 @@ auto obj_from_addr(uint64_t a) -> UObject *
             return nullptr;
         return reinterpret_cast<UObject *>(p);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }

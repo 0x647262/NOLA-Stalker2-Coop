@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include "s2r_x0.h"
 
 #include "s2r_net.h"
@@ -169,7 +170,7 @@ bool mem_eq_seh(const uint8_t *p, const uint8_t *b, size_t n)
     {
         return std::memcmp(p, b, n) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

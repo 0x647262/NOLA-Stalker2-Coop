@@ -84,7 +84,7 @@ bool corpse_seh(int64_t u, cgcmc::P &p)
         p.z = *reinterpret_cast<volatile float *>(u + 0x30);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -97,7 +97,7 @@ float rad_seh()
         return cgcmc::radius(*reinterpret_cast<volatile float *>(exe() + 0xb10e258),
                              *reinterpret_cast<volatile float *>(exe() + 0x9ede734));
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return cgcmc::radius(0.f, 0.f);
     }
@@ -113,7 +113,7 @@ bool count_seh(int &out)
         out = *reinterpret_cast<volatile int *>(m + 0x334);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -125,7 +125,7 @@ bool ring_seh(int64_t u, float *ref, int cnt)
     {
         return (reinterpret_cast<RingFn>(exe() + 0xd2352)(u, ref, cnt) & 0xff) != 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -181,7 +181,7 @@ bool pos_seh(int64_t u, cgcmc::P &p)
         p.z = *reinterpret_cast<volatile float *>(u + 0x30);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -193,7 +193,7 @@ float r_seh()
     {
         return *reinterpret_cast<volatile float *>(exe() + 0xb10e258);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0.f;
     }
@@ -206,7 +206,7 @@ bool int_seh(const uint8_t *p, int &out)
         out = *reinterpret_cast<const volatile int *>(p);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -229,7 +229,7 @@ bool unit_uid_seh(int64_t u, uint32_t &uid)
         uid = *reinterpret_cast<const volatile uint32_t *>(u + 0x10) & 0x7ffffffu;
         return uid != 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -282,7 +282,7 @@ bool grid_block_seh(int64_t out)
         *reinterpret_cast<int *>(out + 8) = w;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -337,7 +337,7 @@ bool grid_seh(int64_t out, const cgcmc::P &p, float r, int64_t ctx, int &added)
         added = w - n0;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -555,7 +555,7 @@ bool raw_seh(float &r, float &k)
         k = *reinterpret_cast<volatile float *>(exe() + 0x9ede734);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

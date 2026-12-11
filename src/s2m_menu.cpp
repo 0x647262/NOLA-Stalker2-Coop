@@ -303,7 +303,7 @@ int64_t weak_get(int64_t p)
     {
         return reinterpret_cast<WeakGetFn>(exe() + kWeakGet)(p);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -316,7 +316,7 @@ bool set_name_seh(int64_t w, const FStr *s)
         reinterpret_cast<SetNameFn>(exe() + kSetName)(w, s);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -329,7 +329,7 @@ bool exec_seh(ExecFn f, int64_t o)
         f(o);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -344,7 +344,7 @@ bool refresh_seh(int64_t sv, SelFn sel)
         sel(sv, def);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -2449,7 +2449,7 @@ bool call_flow_seh(int64_t gf, uint8_t req)
         fn(gf, req);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

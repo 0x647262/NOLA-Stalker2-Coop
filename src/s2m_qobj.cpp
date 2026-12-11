@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include <cstdint>
 #include <cstring>
 #include <excpt.h>
@@ -60,7 +61,7 @@ bool read_guid_seh(uint64_t addr, int64_t off, int32_t out[4])
         out[3] = v[3];
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

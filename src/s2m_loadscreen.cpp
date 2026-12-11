@@ -1,5 +1,6 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#include "nola_seh.h"
 #include <windows.h>
 
 #include <cmath>
@@ -29,31 +30,6 @@ namespace
 uint8_t *exe()
 {
     return reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
-}
-
-bool eq_seh(const uint8_t *p, const uint8_t *b, size_t n)
-{
-    __try
-    {
-        return std::memcmp(p, b, n) == 0;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        return false;
-    }
-}
-
-bool rd_seh(const void *p, void *out, size_t n)
-{
-    __try
-    {
-        std::memcpy(out, p, n);
-        return true;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        return false;
-    }
 }
 
 const uintptr_t kVf154 = 0x3679f5c;
@@ -110,7 +86,7 @@ int64_t flow_seh()
     {
         return reinterpret_cast<FlowFn>(exe() + kFlow)();
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -123,7 +99,7 @@ bool press_seh(int64_t w)
         reinterpret_cast<WidgetFn>(g_pressTramp ? (void *)g_pressTramp : (void *)(exe() + kPress))(w);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

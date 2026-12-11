@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include "s2m_bodies_internal.h"
 
 namespace s2m_bodies
@@ -332,7 +333,7 @@ bool fin_sig_ok(const uint8_t *p)
     {
         return std::memcmp(p, kFinBoneSig, sizeof kFinBoneSig) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -410,7 +411,7 @@ bool ro_cap_seh(uint8_t *m, RoHook &h)
     {
         return ro_cap_do(m, h);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -425,7 +426,7 @@ bool ro_apply_seh(uint8_t *m, RoHook &h)
         ro::apply(b, h.n, h.par, h.tg);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1155,7 +1156,7 @@ bool ln_apply_seh(uint8_t *m, const std::vector<lg::LnStage> &st, const double *
         lg::ln_apply(a->p, a->n, st, ax, deg);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1328,7 +1329,7 @@ bool ab_cap_seh(uint8_t *m, ab::Tf *dst, int n)
         std::memcpy(dst, a->p, sizeof(ab::Tf) * (size_t)n);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1347,7 +1348,7 @@ bool ab_apply_seh(uint8_t *m, int n, const std::vector<int> &par, const ab::Sel 
         ab::apply(a->p, n, par, sel, p, w, yaw);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1398,7 +1399,7 @@ uint64_t ab_leader_seh(uint64_t m)
     {
         return *reinterpret_cast<uint64_t *>(m + 0x530);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }

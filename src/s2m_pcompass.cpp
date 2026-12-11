@@ -179,7 +179,7 @@ bool fade_site_ok(const FadeSite &s, uint8_t &cur, uint8_t mark)
         cur = p[kFadeOff];
         return pcomp::fade_byte_known(cur, mark) || cur == g.fadeByte;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -287,7 +287,7 @@ int32_t rec_uid_seh(uint64_t rec)
     {
         u = *reinterpret_cast<int32_t *>(rec + 0x38);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -333,7 +333,7 @@ int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kV
             }
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -395,7 +395,7 @@ int find_map_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp
             ++counts[v];
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -473,7 +473,7 @@ int find_dead_recs_seh(uint64_t m, uint64_t synRecs[pcomp::kMaxDead], NativeDead
             }
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -488,7 +488,7 @@ bool add_type_seh(uint64_t m, int32_t uid, uint8_t markerType)
         reinterpret_cast<AddFn>(exe() + kMarkAdd)(m, uid, markerType, &name);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -510,7 +510,7 @@ bool state_seh(uint64_t rec, int &st0, int &st1)
         st1 = p[0x80];
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -523,7 +523,7 @@ bool del_seh(uint64_t m, int32_t uid)
         reinterpret_cast<DelFn>(exe() + kMarkDel)(m, static_cast<uint32_t>(uid));
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -555,7 +555,7 @@ bool place_seh(uint64_t rec, const double *pos, bool &rebucket)
         rebucket = *reinterpret_cast<uint32_t *>(rec + 0x2c) != have;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -574,7 +574,7 @@ bool rec_mark_seh(uint64_t rec, uint8_t &mt)
         mt = *reinterpret_cast<uint8_t *>(rec + 0x81);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -607,7 +607,7 @@ int collect_orphan_synthetic_seh(uint64_t m, bool allSynthetic, int32_t *out, in
         }
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         outN = 0;
         return -1;
@@ -668,7 +668,7 @@ int collect_hub_leader_recs_seh(uint64_t m, HubRecLog *out, int cap, int &outN)
         }
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         outN = 0;
         return -1;
@@ -786,7 +786,7 @@ int find_wp_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp:
             ++counts[v];
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -861,7 +861,7 @@ int find_local_landmark_seh(uint64_t m, pcomp::WpState &out)
             }
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         out = {};
         return -1;
@@ -1311,7 +1311,7 @@ int collect_syn_cands_seh(uint64_t m, SynTipCand *out, int cap)
                 out[n++] = {uid, rec};
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -1342,7 +1342,7 @@ int32_t match_hover_marker_seh(const uint8_t *marker, const SynTipCand *cands, i
                     return v;
         }
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }

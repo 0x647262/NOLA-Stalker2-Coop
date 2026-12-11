@@ -69,7 +69,7 @@ bool ai_beh_null_disarm_seh(uint8_t *unit, uint32_t &uid)
         *reinterpret_cast<void *volatile *>(unit + 0x660) = nullptr;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -90,7 +90,7 @@ bool unit_bad98_seh(uint8_t *unit, uint32_t &uid, uint8_t &state)
         state = *reinterpret_cast<uint8_t volatile *>(unit + 0x1d0);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -116,7 +116,7 @@ bool unit_bad_tick_seh(uint8_t *unit, uint32_t &uid, uint8_t &state, uintptr_t &
         state = *reinterpret_cast<uint8_t volatile *>(unit + 0x1d0);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -219,7 +219,7 @@ bool bones_bad_seh(const void *srcArr, const void *dstArr, int32_t &srcNum, int3
         dstNum = *reinterpret_cast<const volatile int32_t *>(d + 8);
         return srcData < 0x10000 || dstData < 0x10000 || dstNum < srcNum;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return true;
     }

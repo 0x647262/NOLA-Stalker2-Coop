@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include "s2m_bodies_internal.h"
 
 extern "C" uint64_t s2m_bodies_spawn_actor_none(const wchar_t *, double, double, double, double, double, double)
@@ -630,7 +631,7 @@ bool lock_npc_flashlight(uint64_t pawnAddr)
         objData[s2n::off::kObjForceFlashOff] |= s2n::off::kObjForceFlashBit;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -644,7 +645,7 @@ bool read_fl_lights_on(uint64_t fcAddr, bool &outOn)
         outOn = (*reinterpret_cast<const uint8_t *>(fcAddr + s2n::off::kFlLightsOn)) != 0;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -826,7 +827,7 @@ bool read_whc_hold_seh(const uint8_t *p, float &out)
         out = v;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -842,7 +843,7 @@ bool write_whc_hold_seh(uint8_t *p, float val)
         *reinterpret_cast<float *>(p + 0x250) = val;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1153,7 +1154,7 @@ int quests_pending_seh(const uint8_t *p)
             return 0;
         return *reinterpret_cast<const int32_t *>(p + 0x588) - *reinterpret_cast<const int32_t *>(p + 0x5b4);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -2639,7 +2640,7 @@ int mesh_kids_gate(uint64_t m, bool clear)
             *g = (uint8_t)(*g & 0xFE);
         return 1;
     }
-    __except (1)
+    __except (NOLA_SEH_FILTER("mesh_kids_gate"))
     {
         return -1;
     }
@@ -4884,7 +4885,7 @@ bool raw_i64_seh(const uint8_t *p, size_t off, int64_t &out)
         out = *reinterpret_cast<const int64_t *>(p + off);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -5895,7 +5896,7 @@ bool sm_tick_off(const uint8_t *p)
     {
         return p[0x83] == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

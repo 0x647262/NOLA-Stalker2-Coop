@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -79,7 +80,7 @@ auto fp_match(const uint8_t *p) -> bool
                     return false;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -126,7 +127,7 @@ auto feat_match(uint8_t *p, uint8_t **&global) -> bool
         global = reinterpret_cast<uint8_t **>(g1);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -163,7 +164,7 @@ auto same_dtor(void *a, void *b) -> bool
     {
         return std::memcmp(a, kHead, sizeof kHead) == 0 && std::memcmp(b, kHead, sizeof kHead) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -291,7 +292,7 @@ auto snap_seh(uint32_t uid, GoalSnap &s) -> int
         s.type = G[kGType];
         return s.e = 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return s.e = 9;
     }
@@ -377,7 +378,7 @@ auto push_moveto_seh(const Order &o, void *vec) -> int
         reinterpret_cast<FnV1>(N.dtorTable[V[0x160]])(V);
         return 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return 9;

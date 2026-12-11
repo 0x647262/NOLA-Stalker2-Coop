@@ -4,6 +4,7 @@
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
+#include "nola_seh.h"
 #include <Windows.h>
 #include "s2x_int.h"
 #include "s2x_tut_logic.h"
@@ -193,7 +194,7 @@ bool rd(const void *p, void *out, size_t n)
         std::memcpy(out, p, n);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -206,7 +207,7 @@ bool wr(void *p, const void *in, size_t n)
         std::memcpy(p, in, n);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -218,7 +219,7 @@ void *c_get(void *mgr, uint32_t n)
     {
         return N.get(mgr, n);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }
@@ -230,7 +231,7 @@ bool c_vis(void *mgr, uint32_t n)
     {
         return N.vis(mgr, n);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return true;
     }
@@ -244,7 +245,7 @@ bool c_req(void *mgr, uint32_t n)
         N.req(mgr, n, zero);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -257,7 +258,7 @@ bool c_hide(void *mgr, uint32_t n)
         N.hide(mgr, n, 0);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -288,7 +289,7 @@ bool c_photo(void *mgr, bool &photo)
         photo = reinterpret_cast<FnPhoto>(fn)(mgr, kWidget);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -304,7 +305,7 @@ bool c_show(void *mgr, void *&w)
         w = reinterpret_cast<FnShow>(fn)(mgr, kWidget);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

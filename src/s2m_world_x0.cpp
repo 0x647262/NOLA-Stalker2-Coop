@@ -997,7 +997,7 @@ bool read_clicker_loc_seh(void *p, double &x, double &y, double &z)
         z = loc[2];
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

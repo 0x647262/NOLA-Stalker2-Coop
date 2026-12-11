@@ -4,6 +4,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include "nola_seh.h"
 #include <windows.h>
 
 #include "s2m_audio.h"
@@ -421,7 +422,7 @@ bool db_sig_ok(const uint8_t *p)
     {
         return std::memcmp(p, kAkPostEventSig, sizeof kAkPostEventSig) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

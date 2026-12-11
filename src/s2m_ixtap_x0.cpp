@@ -1,5 +1,6 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#include "nola_seh.h"
 #include <windows.h>
 
 #include <atomic>
@@ -22,18 +23,6 @@ uint8_t *exe()
     return reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
 }
 
-bool eq_seh(const uint8_t *p, const uint8_t *b, size_t n)
-{
-    __try
-    {
-        return std::memcmp(p, b, n) == 0;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        return false;
-    }
-}
-
 bool rd_u8_seh(uintptr_t p, uint8_t &out)
 {
     __try
@@ -41,7 +30,7 @@ bool rd_u8_seh(uintptr_t p, uint8_t &out)
         out = *reinterpret_cast<const uint8_t *>(p);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -54,7 +43,7 @@ bool rd_i32_seh(uintptr_t p, int32_t &out)
         std::memcpy(&out, reinterpret_cast<const void *>(p), 4);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -112,7 +101,7 @@ int find_vtable_slot_seh(uintptr_t cdo, uintptr_t target)
                 return i;
         return -1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -129,7 +118,7 @@ uintptr_t read_vtable_slot_seh(uintptr_t cdo, int slot)
             return 0;
         return vt[slot];
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -148,7 +137,7 @@ bool tap_seh(int64_t ipu)
         float p = *reinterpret_cast<volatile float *>(ipu + 0x40);
         return (float)t - p <= 0.3f;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

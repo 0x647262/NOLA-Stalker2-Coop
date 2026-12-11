@@ -5,6 +5,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include "nola_seh.h"
 #include <windows.h>
 
 #include <cstddef>
@@ -148,7 +149,7 @@ __declspec(noinline) inline uintptr_t pawn_core_with_equip_seh(uintptr_t pawn)
         uintptr_t eq = *reinterpret_cast<const volatile uintptr_t *>(core + s2n::off::kObjEquip);
         return eq < s2n::off::kMinValidPtr ? 0 : core;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -160,7 +161,7 @@ __declspec(noinline) inline uintptr_t pawn_equip_seh(uintptr_t pawn)
     {
         return pawn_equip_unchecked(pawn);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -172,7 +173,7 @@ __declspec(noinline) inline uintptr_t pawn_pack_ctr_seh(uintptr_t pawn)
     {
         return pawn_pack_ctr_unchecked(pawn);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -189,7 +190,7 @@ __declspec(noinline) inline bool equip_slots_seh(uintptr_t eqObj, uint32_t ids[1
                                                                   static_cast<uintptr_t>(s) * s2n::off::kEqSlotStride);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -209,7 +210,7 @@ __declspec(noinline) inline bool pawn_equip_slots_seh(uintptr_t pawn, uint32_t i
                                                                   static_cast<uintptr_t>(s) * s2n::off::kEqSlotStride);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -234,7 +235,7 @@ __declspec(noinline) inline int equip_pack_uids_seh(uintptr_t eqObj, uint32_t *i
                                                                               s2n::off::kCtrElemStride);
         return k;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return -1;
     }
@@ -249,7 +250,7 @@ __declspec(noinline) inline int sid_read_wide_seh(uintptr_t strTabBase, int32_t 
     {
         return sid_read_wide_unchecked(strTabBase, idx, out, cap, filterSidChars);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         if (out && cap > 0)
             out[0] = 0;
@@ -272,7 +273,7 @@ __declspec(noinline) inline int uid_sid_ascii_seh(uintptr_t strTabBase, ItemRecF
         const int32_t idx = *reinterpret_cast<const volatile int32_t *>(rec + s2n::off::kRecSid);
         return sid_read_ascii_unchecked(strTabBase, idx, out, cap, filterSidChars);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         if (out && cap > 0)
             out[0] = 0;
@@ -301,7 +302,7 @@ __declspec(noinline) inline int pawn_hand_sid_ascii_seh(uintptr_t strTabBase, It
         const int32_t idx = *reinterpret_cast<const volatile int32_t *>(rec + s2n::off::kRecSid);
         return sid_read_ascii_unchecked(strTabBase, idx, out, cap, filterSidChars);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         if (out && cap > 0)
             out[0] = 0;

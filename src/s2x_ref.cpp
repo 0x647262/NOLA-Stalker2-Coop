@@ -4,6 +4,7 @@
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
+#include "nola_seh.h"
 #include <Windows.h>
 #include "s2x_int.h"
 #include "s2x_hot_reg.h"
@@ -56,7 +57,7 @@ static int seh_obj_meta(const UObject *o, int32_t *idxOut, bool *destroyingOut, 
                              !mo->HasAnyFlags(static_cast<EObjectFlags>(0x200000)));
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -111,7 +112,7 @@ static int seh_pe(UObject *o, UFunction *f, void *p)
         o->ProcessEvent(f, p);
         return 1;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return 0;

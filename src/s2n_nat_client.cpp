@@ -6,6 +6,7 @@
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
+#include "nola_seh.h"
 #include "s2n_nat_internal.h"
 #include "s2n_wpn_logic.h"
 
@@ -37,7 +38,7 @@ auto kill_ent_seh(UObject *a) -> uintptr_t
     {
         return *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(a) + 0x650);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -53,7 +54,7 @@ auto is_zombie_seh(UObject *a) -> bool
             return false;
         return (ent[0x81] & 0x80u) != 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -74,7 +75,7 @@ auto set_zombie_seh(UObject *a, bool on) -> bool
         ent[0x81] = next;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1852,7 +1853,7 @@ auto stsrc_set(Ent &e, UObject *a, uint8_t *S, int st) -> void
         }
         e.stSrc = true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -1877,7 +1878,7 @@ auto cover_set(Ent &e, UObject *a, uint8_t *S) -> void
         e.covKey = reinterpret_cast<uintptr_t>(cb);
         cvt_mark(e.covKey, cov_scp(e.h.covP, e.h.covV));
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -1936,7 +1937,7 @@ auto cover_clear(Ent &e, UObject *a, uint8_t *S) -> void
         cb[0x910] = 0;
         ++g_covClr;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -1979,7 +1980,7 @@ auto stsrc_clear(Ent &e, UObject *a, uint8_t *S) -> void
         cb[0x9c2] = 0;
         ++g_ssClr;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -2412,7 +2413,7 @@ auto wr_v3_seh(uint8_t *p, double x, double y, double z) -> bool
         q[2] = z;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -5545,7 +5546,7 @@ auto loco_dbg_seh(uint8_t *a, LocoDbg &d) -> void
         d.xsp = *reinterpret_cast<float *>(x + 0xc8);
         d.xhs = x[0xcc];
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
     }
 }
@@ -5572,7 +5573,7 @@ auto obj_chk_seh(uintptr_t p) -> UObject *
             return nullptr;
         return reinterpret_cast<UObject *>(p);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }

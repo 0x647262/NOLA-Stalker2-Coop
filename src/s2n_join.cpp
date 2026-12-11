@@ -1,6 +1,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "nola_seh.h"
 #include <Windows.h>
 #include "s2n_peframe.h"
 #include "s2n_equip_raw.h"
@@ -1196,7 +1197,7 @@ static auto pe_seh(UObject *o, UFunction *f, void *p) -> bool
         o->ProcessEvent(f, p);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return false;
@@ -1316,7 +1317,7 @@ static auto live_pawn_ptr(uintptr_t p) -> UObject *
             return nullptr;
         return o;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return nullptr;
     }
@@ -1336,7 +1337,7 @@ static auto eq_mem(const uint8_t *p, const uint8_t *b, size_t n) -> bool
     {
         return std::memcmp(p, b, n) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1387,7 +1388,7 @@ static auto eq_off_raw(uint8_t *obj, uint32_t slot, uint32_t *out) -> bool
         reinterpret_cast<EqOffFn>(g_eqBase + 0x84a8d8)(obj, out, slot);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return false;
@@ -1404,7 +1405,7 @@ static auto eq_on_raw(uint32_t id, uint32_t slot) -> bool
         reinterpret_cast<EqOnFn>(g_eqBase + 0x340692a)(mgr, id, slot, 0);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return false;

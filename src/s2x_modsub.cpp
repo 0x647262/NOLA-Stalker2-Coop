@@ -4,6 +4,7 @@
 #ifndef RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
+#include "nola_seh.h"
 #include <Windows.h>
 #include "s2x_modsub.h"
 #include "s2x.h"
@@ -107,18 +108,6 @@ bool buildchk_ident_ok(const uint8_t *base)
     return ts == bchk::table().ts;
 }
 
-bool eq_seh(const uint8_t *p, const uint8_t *want, size_t n)
-{
-    __try
-    {
-        return std::memcmp(p, want, n) == 0;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        return false;
-    }
-}
-
 bool seh_read_bool_prop(UObject *sub, FBoolProperty *prop, bool *outVal)
 {
     __try
@@ -126,7 +115,7 @@ bool seh_read_bool_prop(UObject *sub, FBoolProperty *prop, bool *outVal)
         *outVal = prop->GetPropertyValueInContainer(sub);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -140,7 +129,7 @@ __declspec(noinline) bool seh_zero_arr_num(UeTArrayU8 *arr)
             arr->Num = 0;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -156,7 +145,7 @@ bool seh_reset_and_pe(UObject *sub, UFunction *fn, UeTArrayU8 *arr)
         sub->ProcessEvent(fn, nullptr);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return false;
@@ -172,7 +161,7 @@ bool seh_read_arr_hdr(const UeTArrayU8 *arr, const uint8_t **outPtr, int32_t *ou
         *outMax = arr->Max;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -185,7 +174,7 @@ bool seh_memcpy(void *dst, const void *src, size_t n)
         std::memcpy(dst, src, n);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -199,7 +188,7 @@ bool seh_call_load_bytes(LoadSaveDataFromBytesFn fn, UObject *sub, const UeTArra
         fn(sub, view);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
         return false;

@@ -53,7 +53,7 @@ uintptr_t actor_seh(int64_t body)
             return 0;
         return *reinterpret_cast<volatile uintptr_t *>(it);
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }

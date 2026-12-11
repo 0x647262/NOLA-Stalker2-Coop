@@ -123,7 +123,7 @@ bool call_assign(void *dst, const FStr *src)
         reinterpret_cast<AssignFn>(exe() + kAssign)(dst, src);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -137,7 +137,7 @@ bool call_reread(uint64_t cm)
         reinterpret_cast<RereadFn>(exe() + kReread)(cm, &d);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -150,7 +150,7 @@ bool call_newest(uint64_t cm, uint64_t &save)
         save = reinterpret_cast<NewestFn>(exe() + kNewest)(cm, nullptr);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

@@ -1,5 +1,6 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
+#include "nola_seh.h"
 #include <windows.h>
 
 #include "s2x.h"
@@ -90,7 +91,7 @@ bool invReadableSeh(uintptr_t a)
         (void)c;
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -107,7 +108,7 @@ bool bytesEq(const uint8_t *p, const uint8_t *b, size_t n)
     {
         return std::memcmp(p, b, n) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -170,7 +171,7 @@ bool rmSeh(uintptr_t pawn, const wchar_t *w, int n, int cnt, int &out)
             reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRelease)(tab, cp);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -233,7 +234,7 @@ uintptr_t ctOf(uintptr_t a, int where)
         uintptr_t ctr = *reinterpret_cast<volatile uintptr_t *>(a + s2n::off::kWidgetCtr);
         return ctr < s2n::off::kMinValidPtr ? 0 : ctr;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return 0;
     }
@@ -281,7 +282,7 @@ bool ctListSeh(uintptr_t ctr, NatRaw *out, int cap, int &n)
         }
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -328,7 +329,7 @@ bool ctPutSeh(uintptr_t w, const wchar_t *s, int len, int d, int &done)
             reinterpret_cast<RmRefFn>(b + s2n::off::kFnSidRelease)(tab, cp);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -349,7 +350,7 @@ bool ctRefreshSeh(uintptr_t w)
         f(reinterpret_cast<void *>(w));
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }

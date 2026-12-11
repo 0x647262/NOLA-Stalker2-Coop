@@ -1,3 +1,4 @@
+#include "nola_seh.h"
 #include "s2m_save.h"
 #include "s2m_vault.h"
 #include "s2x.h"
@@ -243,7 +244,7 @@ bool invUnsafe(uint64_t a)
         (void)*reinterpret_cast<volatile uintptr_t *>(p + 0x678);
         return false;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return true;
     }
@@ -265,7 +266,7 @@ bool amEq(const uint8_t *p, const uint8_t *b, size_t n)
     {
         return std::memcmp(p, b, n) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -321,7 +322,7 @@ bool amLoadedSeh(uintptr_t pawn, const wchar_t *w, int n, int &out)
         out = reinterpret_cast<AmSumFn>(b + 0x68eb5ae)(ctr, &cp);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1312,7 +1313,7 @@ bool qh_eq(const uint8_t *p, const uint8_t *b, size_t n)
     {
         return std::memcmp(p, b, n) == 0;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
@@ -1440,7 +1441,7 @@ bool slm_read_guid_seh(const uint8_t *saveDesc, char guid33[33])
         std::snprintf(guid33, 33, "%08X%08X%08X%08X", g[0], g[1], g[2], g[3]);
         return true;
     }
-    __except (EXCEPTION_EXECUTE_HANDLER)
+    __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
     }
