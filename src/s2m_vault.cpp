@@ -3868,9 +3868,9 @@ void init()
         std::vector<uint8_t> shadowBlob;
         if (x0::hot::handoff::take_shadow_blob(x0::hot::handoff::take(), shadowBlob) && !shadowBlob.empty())
         {
-            meta::EnvEnvelope env;
-            if (meta::decode_envelope(shadowBlob, env))
+            if (auto dec = meta::decode_envelope_expected(shadowBlob); dec)
             {
+                meta::EnvEnvelope env = std::move(*dec);
                 std::string worldKv;
                 std::string hostPkv;
                 {
@@ -4250,12 +4250,14 @@ void host_on_load(const std::string &hguid)
             {
                 const std::wstring metaPath = hostRoot + L"NolaMeta\\nola_" + wide(hguid) + L".sav";
                 std::vector<uint8_t> rawMeta;
-                meta::EnvEnvelope env;
-                std::string decErr;
+                std::expected<meta::EnvEnvelope, meta::MetaErr> dec = std::unexpected(meta::MetaErr{});
+                if (read_binary_all(metaPath, rawMeta))
+                    dec = meta::decode_envelope_expected(rawMeta);
                 auto [curPak, curMan] = extract_mod_sig_and_manifest();
                 const std::string hkey = client_key();
-                if (read_binary_all(metaPath, rawMeta) && meta::decode_envelope(rawMeta, env, &decErr))
+                if (dec)
                 {
+                    meta::EnvEnvelope env = std::move(*dec);
                     metaLoaded = true;
                     metaStashPayload = env.world.shared_stash;
                     if (!env.header.pak_sig.empty() && !curPak.empty() && env.header.pak_sig != curPak)
@@ -4872,9 +4874,9 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
     bool envImported = false;
     if (!envSpan.empty())
     {
-        meta::EnvEnvelope env;
-        if (meta::decode_envelope(envSpan, env))
+        if (auto dec = meta::decode_envelope_expected(envSpan); dec)
         {
+            meta::EnvEnvelope env = std::move(*dec);
             questLog = env.world.quest_log;
             (void)s2x_modbus::import_world_kv(env.world.world_mod_kv);
             auto pit = env.players.find(client_key());

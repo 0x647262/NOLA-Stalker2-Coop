@@ -377,7 +377,10 @@ enum class MetaErrCode : uint8_t
     CorruptHeader,
     CorruptWorld,
     CorruptPlayer,
-    BadMagic
+    BadMagic,
+    TruncatedFrame,
+    UnsupportedVersion,
+    ChecksumMismatch,
 };
 struct MetaErr
 {
@@ -385,13 +388,27 @@ struct MetaErr
     std::string detail;
 };
 
+// Maps nola::tlv::unpack_frame error strings onto MetaErrCode.
+inline MetaErrCode frame_err_code(std::string_view err)
+{
+    if (err == "bad_magic")
+        return MetaErrCode::BadMagic;
+    if (err == "bad_version")
+        return MetaErrCode::UnsupportedVersion;
+    if (err == "bad_xxh64")
+        return MetaErrCode::ChecksumMismatch;
+    if (err == "truncated_header" || err == "bad_length")
+        return MetaErrCode::TruncatedFrame;
+    return MetaErrCode::CorruptFrame;
+}
+
 inline auto decode_envelope_expected(std::span<const uint8_t> frame) -> std::expected<EnvEnvelope, MetaErr>
 {
     EnvEnvelope out{};
     std::span<const uint8_t> body;
     std::string err;
     if (!::nola::tlv::unpack_frame(frame, body, nullptr, &err))
-        return std::unexpected(MetaErr{err == "bad_magic" ? MetaErrCode::BadMagic : MetaErrCode::CorruptFrame, err});
+        return std::unexpected(MetaErr{frame_err_code(err), err});
 
     ::nola::tlv::Reader r(body);
     uint16_t sec = 0;

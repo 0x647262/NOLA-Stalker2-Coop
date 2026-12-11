@@ -986,6 +986,10 @@ auto parse_expected(const std::string &raw, bool recordTape) -> std::expected<Pa
     {
         return std::unexpected(ParseErr{x.code, x.what()});
     }
+    catch (const std::exception &e)
+    {
+        return std::unexpected(ParseErr{ParseErrCode::CorruptSection, e.what()});
+    }
 }
 
 auto ItemView::key() const -> std::string

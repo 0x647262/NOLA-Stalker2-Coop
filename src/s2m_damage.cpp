@@ -6,6 +6,7 @@
 #include "s2m_lock.h"
 #include "s2m_session.h"
 #include "s2m_text.h"
+#include "s2x_archetype.h"
 #include "s2x_ui.h"
 #include "s2n_rel_core.h"
 #include "nola_diag.h"
@@ -1100,27 +1101,18 @@ bool is_wounded(const Ref &o)
     return x0::call_b(o, L"IsWounded", false) || x0::call_b(o, L"IsFallingWounded", false);
 }
 
-// Human NPC archetypes (data/nat_classes.tsv kind=human). Every other BP_AI_*
-// class — BP_AI_E_Poltergeist_C, BP_AI_Snork_C, BP_AI_Bloodsucker_C, ... — is a
-// mutant. A bare "BP_AI_ and not BP_AI_Human" test also mislabels quest humans
-// (Faust/Scar/Strelok/Korshunov/Supersoldier) as mutants, so the human set is
-// explicit and everything else named like a mutant wins.
+// Human/mutant name predicates live in nola::archetype (s2x_archetype.h). RatSwarm, Poltergeist and Mutant
+// names stay mutants even without a BP_AI_ prefix.
 bool human_archetype(const std::string &full)
 {
-    static const char *const kHuman[] = {"BP_AI_Human_C",       "BP_AI_Human_PSYNPC_C", "BP_AI_Faust_C",
-                                         "BP_AI_Faust_Clone_C", "BP_AI_Korshunov_C",    "BP_AI_PsyPhantomHuman_C",
-                                         "BP_AI_Scar_C",        "BP_AI_Strelok_C",      "BP_AI_Supersoldier_C"};
-    for (const char *h : kHuman)
-        if (contains(full, h))
-            return true;
-    return false;
+    return nola::archetype::is_human_class(full);
 }
 
 bool mutant_archetype(const std::string &full)
 {
-    if (human_archetype(full))
+    if (nola::archetype::is_human_class(full))
         return false;
-    return contains(full, "BP_AI_") || contains(full, "RatSwarm") || contains(full, "Poltergeist") ||
+    return nola::archetype::is_mutant_class(full) || contains(full, "RatSwarm") || contains(full, "Poltergeist") ||
            contains(full, "Mutant");
 }
 

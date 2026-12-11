@@ -377,8 +377,27 @@ int main()
     {
         std::vector<uint8_t> frame(10, 0);
         auto r = s2m_vault::meta::decode_envelope_expected(frame);
-        check(!r && r.error().code == s2m_vault::meta::MetaErrCode::CorruptFrame,
-              "typed envelope: short frame is CorruptFrame");
+        check(!r && r.error().code == s2m_vault::meta::MetaErrCode::TruncatedFrame,
+              "typed envelope: short frame is TruncatedFrame");
+    }
+    {
+        const std::vector<uint8_t> body{1, 2, 3, 4};
+        const auto good = nola::tlv::pack_frame(body);
+        auto badVer = good;
+        badVer[4] = 0xFF;
+        auto rVer = s2m_vault::meta::decode_envelope_expected(badVer);
+        check(!rVer && rVer.error().code == s2m_vault::meta::MetaErrCode::UnsupportedVersion,
+              "typed envelope: bad version is UnsupportedVersion");
+        auto flipped = good;
+        flipped.back() ^= 0xFF;
+        auto rSum = s2m_vault::meta::decode_envelope_expected(flipped);
+        check(!rSum && rSum.error().code == s2m_vault::meta::MetaErrCode::ChecksumMismatch,
+              "typed envelope: flipped body byte is ChecksumMismatch");
+        auto cut = good;
+        cut.pop_back();
+        auto rCut = s2m_vault::meta::decode_envelope_expected(cut);
+        check(!rCut && rCut.error().code == s2m_vault::meta::MetaErrCode::TruncatedFrame,
+              "typed envelope: one byte short is TruncatedFrame");
     }
     {
         auto r = x0::overlay::parse_nola_pak_meta_expected("");

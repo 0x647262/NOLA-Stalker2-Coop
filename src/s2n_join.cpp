@@ -1072,9 +1072,13 @@ static auto install(const std::wstring &br, const std::string &id, std::string &
         err = "sx_in.pkg missing";
         return false;
     }
-    Pkg k;
-    if (!s2m_wpkg::parse(blob, k, err))
+    auto pr = s2m_wpkg::parse_expected(blob);
+    if (!pr)
+    {
+        err = pr.error().detail;
         return false;
+    }
+    Pkg k = std::move(*pr);
     if (k.id != id)
     {
         err = "package of another request (" + k.id + ")";
@@ -2085,12 +2089,13 @@ void work(uint64_t myGen, std::wstring br, std::wstring dir, std::string guid, s
             set(myGen, "fail", "world package " + file + " unreadable");
             return;
         }
-        s2m_wpkg::Pkg k;
-        if (!s2m_wpkg::parse(blob, k, e))
+        auto pk = s2m_wpkg::parse_expected(blob);
+        if (!pk)
         {
-            set(myGen, "fail", "world package: " + e);
+            set(myGen, "fail", "world package: " + pk.error().detail);
             return;
         }
+        s2m_wpkg::Pkg k = std::move(*pk);
         if (cancelled(myGen))
             return;
         s2m_savefile::Opt o;

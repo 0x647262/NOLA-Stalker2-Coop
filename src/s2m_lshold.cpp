@@ -547,11 +547,11 @@ void work_raw_ram(uint64_t myGen, std::string rw, bool strip, lsh::SpawnPosInput
         bool patchedPos = false;
         try
         {
-            s2m_savefile::Parsed wP = s2m_savefile::parse(rw, false);
-            if (sp.hasPos && wP.unit.atPos > 0)
+            auto wPr = s2m_savefile::parse_expected(rw, false);
+            if (wPr && sp.hasPos && wPr->unit.atPos > 0)
             {
                 float pos[3] = {sp.pos[0], sp.pos[1], sp.pos[2]};
-                s2m_savefile::patch_pos(rw, wP.unit.atPos, pos);
+                s2m_savefile::patch_pos(rw, wPr->unit.atPos, pos);
                 patchedPos = true;
             }
         }
@@ -715,12 +715,14 @@ void take_pkg_from_blob(std::string blob, bool fromRam)
         return;
     }
 
-    s2m_wpkg::Pkg k;
-    if (!s2m_wpkg::parse(blob, k, e) || k.id != g_h.id)
+    auto pk = s2m_wpkg::parse_expected(blob);
+    if (!pk || pk->id != g_h.id)
     {
-        release_stock("host world package unreadable (" + (e.empty() ? std::string("sx_in.pkg") : e) + ")");
+        const std::string why = pk ? std::string() : pk.error().detail;
+        release_stock("host world package unreadable (" + (why.empty() ? std::string("sx_in.pkg") : why) + ")");
         return;
     }
+    s2m_wpkg::Pkg k = std::move(*pk);
     const bool wasHit = k.hit;
     if (wasHit && !s2m_wpkg::fulfill_cached(br, k, e))
     {

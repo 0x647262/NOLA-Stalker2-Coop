@@ -1,6 +1,7 @@
 #include "s2m_pop.h"
 #include "s2m_hubs.h"
 #include "s2x_extern.h"
+#include "s2x_archetype.h"
 
 #include <algorithm>
 #include <cmath>
@@ -555,7 +556,7 @@ bool isHumanCached(Id o)
     auto it = A.clsHuman.find(o);
     if (it != A.clsHuman.end())
         return it->second;
-    bool h = g_env->className(o).find("BP_AI_Human") != std::string::npos;
+    bool h = nola::archetype::is_human_class(g_env->className(o));
     A.clsHuman[o] = h;
     return h;
 }
@@ -659,7 +660,7 @@ void hnSafe(Id o, const V3 &lpAt)
         }
         return;
     }
-    if (g_env->className(o).find("BP_AI_Human") != std::string::npos && g_env->natPark(o, uid))
+    if (nola::archetype::is_human_class(g_env->className(o)) && g_env->natPark(o, uid))
         return;
     double now = g_env->now();
     auto it = H.u.find(uid);

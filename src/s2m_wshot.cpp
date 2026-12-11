@@ -13,6 +13,7 @@
 #include "s2m_bodies.h"
 #include "s2n_join_api.h"
 #include "s2n_nat_api.h"
+#include "s2x_archetype.h"
 #include "s2x_extern.h"
 #include "nola_diag.h"
 #include "nola_math.h"
@@ -955,12 +956,7 @@ std::string wv_fix(Ws &W, const std::string &p, const std::string &sid, double n
 
 bool wv_human_pawn(const Ref &o)
 {
-    static constexpr const wchar_t *kHumanClasses[] = {
-        L"BP_AI_Human_C",        L"BP_AI_Faust_C",     L"BP_AI_Faust_Clone_C",
-        L"BP_AI_Human_PSYNPC_C", L"BP_AI_Korshunov_C", L"BP_AI_PsyPhantomHuman_C",
-        L"BP_AI_Scar_C",         L"BP_AI_Strelok_C",   L"BP_AI_Supersoldier_C",
-    };
-    for (const wchar_t *cls : kHumanClasses)
+    for (const wchar_t *cls : nola::archetype::kHumanRootClassesW)
         if (x0::is_a(o, cls))
             return true;
     return false;

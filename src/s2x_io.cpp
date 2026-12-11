@@ -1355,7 +1355,11 @@ void check_nola_pak(const std::vector<ScannedPak> &scanned, OverlaySnap &snap)
             std::string meta;
             extract_pak_nola_files(sp.full_path, ignored, &meta);
             if (!meta.empty())
-                snap.nola_meta = overlay::parse_nola_pak_meta(meta);
+            {
+                // The tolerant parse keeps partial fields (schema) on error, which the stale-schema diagnostic reads.
+                auto parsed = overlay::parse_nola_pak_meta_expected(meta);
+                snap.nola_meta = parsed ? std::move(*parsed) : overlay::parse_nola_pak_meta(meta);
+            }
             continue;
         }
         if (leaf == "zzzzzz_nola_zmod_p.pak")
@@ -1364,7 +1368,8 @@ void check_nola_pak(const std::vector<ScannedPak> &scanned, OverlaySnap &snap)
             std::vector<PakNolaOverlay> ignored;
             std::string mod_meta;
             extract_pak_nola_files(sp.full_path, ignored, nullptr, nullptr, &mod_meta);
-            snap.mod_meta = overlay::parse_nola_mod_pak_meta(mod_meta);
+            auto parsed = overlay::parse_nola_mod_pak_meta_expected(mod_meta);
+            snap.mod_meta = parsed ? std::move(*parsed) : overlay::parse_nola_mod_pak_meta(mod_meta);
             continue;
         }
         if (leaf == "zzzzzzz_nolanpccopy_p.pak")

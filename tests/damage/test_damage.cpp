@@ -1,6 +1,7 @@
 #include "s2x.h"
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
+#include "s2x_archetype.h"
 #include "s2m_lock.h"
 #include <cmath>
 #include <cstdarg>
@@ -1206,6 +1207,15 @@ int main(int argc, char **argv)
             if (!ok)
                 ++sf;
         };
+        // Archetype predicates (s2x_archetype.h): quest and boss humans are human, mutants are never human.
+        ck(nola::archetype::is_human_class("BP_AI_Human_C") && nola::archetype::is_human_class("BP_AI_Human_Boss_C") &&
+               nola::archetype::is_human_class("BP_AI_Faust_C"),
+           "archetype: human roots and bosses are human");
+        ck(!nola::archetype::is_human_class("BP_AI_Bloodsucker_C") && !nola::archetype::is_human_class("BP_Door_C"),
+           "archetype: mutants and non-AI classes are not human");
+        ck(nola::archetype::is_mutant_class("BP_AI_Bloodsucker_C") &&
+               !nola::archetype::is_mutant_class("BP_AI_Strelok_C") && !nola::archetype::is_mutant_class("BP_Door_C"),
+           "archetype: BP_AI_ non-human is mutant, quest humans and non-AI are not");
         // Decision 2: downsecs defaults to 300 in flags_s2core.tsv.
         ck(FL.count("downsecs") && FL["downsecs"].num() == 300.0, "downsecs default is 300");
         // Decision 1 + CRIT-4: host receives client MD without local puppet (farbody / avatar=0), world_epoch works in
