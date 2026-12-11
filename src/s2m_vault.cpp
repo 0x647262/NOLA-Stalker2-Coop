@@ -4903,10 +4903,10 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
         (void)x0::write_text(bdir + L"wp_raw_cache.hguid", hguidOut + "\n", true);
         (void)write_binary_atomic(bdir + L"wp_raw_cache.bin", outVec);
     }
-    x0::logf("vault.cdc_recv ok=1 base_sz=%zu base_cid=%s want_cid=%s delta_sz=%zu out_sz=%zu act=apply", baseSz,
-             lf_q(baseCid.empty() ? std::string("-") : baseCid).c_str(),
-             lf_q(wantCid.empty() ? std::string("-") : wantCid).c_str(), deltaSpan.size(), outVec.size());
-    x0::logf("vault.cdc_recv ok=1 save=%s wire_b=%zu raw_b=%zu has_env=%d", sub8(hguidOut).c_str(), pkg.size(),
+    x0::logf("vault.cdc_recv ok=1 save=%s base_sz=%zu base_cid=%s want_cid=%s delta_sz=%zu out_sz=%zu wire_b=%zu "
+             "raw_b=%zu has_env=%d act=apply",
+             sub8(hguidOut).c_str(), baseSz, lf_q(baseCid.empty() ? std::string("-") : baseCid).c_str(),
+             lf_q(wantCid.empty() ? std::string("-") : wantCid).c_str(), deltaSpan.size(), outVec.size(), pkg.size(),
              outRaw.size(), C.prefetchedEnv.has_value() ? 1 : 0);
     return true;
 }

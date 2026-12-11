@@ -25,6 +25,7 @@ struct TkState
     double at = -100;
     int n = 0;
     int armed = 0;
+    bool armDumped = false;
     std::unordered_map<UObject *, TkEnt> cache;
 };
 TkState g_tkHost, g_tkClient;
@@ -2313,7 +2314,7 @@ auto tk_probe_step(const char *role, UObject *mut, int mutUid, const std::string
         return;
     const std::string mutName = tk_name(mut);
     auto emit = [&](UObject *a, const TkEnt &e, double x, double y, double z, double spd, UObject *mesh, int pc,
-                    int sim) {
+                    int sim, const char *tail) {
         if (st.n >= 25)
             return;
         ++st.n;
@@ -2322,9 +2323,9 @@ auto tk_probe_step(const char *role, UObject *mut, int mutUid, const std::string
         char b[1024];
         snprintf(b, sizeof b,
                  "nat.tk_probe role=%s mut=%s mut_uid=%d cls=%s name=%s sm=%s phys_comp=%d sim=%d orig=%.0f,%.0f,%.0f "
-                 "cur=%.0f,%.0f,%.0f dz_cm=%.0f spd=%.0f",
+                 "cur=%.0f,%.0f,%.0f dz_cm=%.0f spd=%.0f%s",
                  lf_q(role).c_str(), lf_q(mcls).c_str(), mutUid, lf_q(tk_class(a)).c_str(), lf_q(tk_name(a)).c_str(),
-                 lf_q(sm).c_str(), pc, sim, e.ox, e.oy, e.oz, x, y, z, z - e.oz, spd);
+                 lf_q(sm).c_str(), pc, sim, e.ox, e.oy, e.oz, x, y, z, z - e.oz, spd, tail);
         logl(x0::LogLevel::Debug, std::string(b));
         nola::diag::note("NAT|tk_probe|" + std::string(role) + "|" + mutName, "probe", now,
                          [&] { return std::string(b); });
@@ -2375,8 +2376,65 @@ auto tk_probe_step(const char *role, UObject *mut, int mutUid, const std::string
             sim = sp.run() && sp.rb();
         }
         e.logged = true;
-        emit(a, e, x, y, z, spd, mesh, pc, sim ? 1 : 0);
+        emit(a, e, x, y, z, spd, mesh, pc, sim ? 1 : 0, "");
     };
+
+    if (std::strcmp(role, "client") == 0 && !st.armDumped)
+    {
+        // Client props are puppet copies with local AI suppressed, so the moving-prop rows above never fire here.
+        // One resting snapshot per arm gives the nearest props a client-side coordinate to match against the host.
+        st.armDumped = true;
+        struct Rest
+        {
+            double d;
+            UObject *a;
+            double x, y, z;
+        };
+        std::vector<Rest> rest;
+        std::unordered_set<UObject *> dup;
+        auto addRest = [&](UObject *a) {
+            if (!a || !tk_within(a, mx, my, mz, 3500.0) || !dup.insert(a).second)
+                return;
+            double x = 0, y = 0, z = 0;
+            if (loc_of(a, x, y, z))
+                rest.push_back({std::hypot(x - mx, y - my), a, x, y, z});
+        };
+        for (const wchar_t *cls : {L"DestructibleObject", L"ItemContainer", L"BP_StaticItemContainer_C"})
+            for (const x0::Ref &r : x0::all_of(cls, 0.5))
+                addRest(r.get());
+        for (const x0::Ref &r : x0::all_of(L"PhysicsInteractionComponent", 0.5))
+            addRest(c_obj(r.get(), STR("GetOwner")));
+        const size_t k = std::min<size_t>(8, rest.size());
+        std::partial_sort(rest.begin(), rest.begin() + k, rest.end(),
+                          [](const Rest &l, const Rest &r) { return l.d < r.d; });
+        for (size_t i = 0; i < k && st.n < 25; ++i)
+        {
+            const Rest &p = rest[i];
+            UObject *mesh = prop_obj(p.a, STR("Mesh"));
+            if (!mesh)
+                mesh = obj_at(p.a, STR("Mesh"));
+            std::vector<UObject *> ps;
+            props_of(p.a, ps);
+            int pc = 0;
+            for (UObject *q : ps)
+                if (tk_ci_has(tk_class(q), "PhysicsInteractionComponent"))
+                    ++pc;
+            bool sim = false;
+            if (mesh)
+            {
+                Call sp(mesh, STR("IsSimulatingPhysics"));
+                sp.nm(STR("BoneName"), FName());
+                sim = sp.run() && sp.rb();
+            }
+            TkEnt e;
+            e.hasOrig = true;
+            e.ox = p.x;
+            e.oy = p.y;
+            e.oz = p.z;
+            emit(p.a, e, p.x, p.y, p.z, 0.0, mesh, pc, sim ? 1 : 0, " act=rest");
+        }
+    }
+
     for (const wchar_t *cls : {L"DestructibleObject", L"ItemContainer", L"BP_StaticItemContainer_C"})
         for (const x0::Ref &r : x0::all_of(cls, 0.5))
             if (st.n < 25)
@@ -2399,7 +2457,7 @@ auto tk_probe_step(const char *role, UObject *mut, int mutUid, const std::string
             continue;
         seen(e, x, y, z);
         e.logged = true;
-        emit(sh, e, x, y, z, 0.0, sh, 0, 0);
+        emit(sh, e, x, y, z, 0.0, sh, 0, 0, "");
     }
     if (st.cache.size() > 192)
     {
@@ -2417,6 +2475,7 @@ auto tk_probe_disarm(const char *role) -> void
     if (!st.armed)
         return;
     st.armed = 0;
+    st.armDumped = false;
     st.n = 0;
     st.cache.clear();
     logl(x0::LogLevel::Debug, "nat.tk_probe role=" + lf_q(role) + " act=disarm");
