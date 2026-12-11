@@ -1,4 +1,4 @@
-# Round 5 Component 2b: suppress Host qdHost divergence/host_win while Host is mid-load
+# Suppress Host qdHost divergence/host_win while Host is mid-load
 role host
 flag lead 1
 flag qsync 1

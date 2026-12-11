@@ -126,7 +126,7 @@ int main(int argc, char **argv)
         check(r, "parse refuses a changed save byte");
     }
 
-    // Round 5: optional camp (CampaignsSave.sav) + newestGuid round-trip, hash check, and legacy compatibility
+    // Optional camp (CampaignsSave.sav) + newestGuid round-trip, hash check, and legacy compatibility
     {
         Pkg c = a;
         c.newestGuid = "FEDCBA9876543210FEDCBA9876543210";
@@ -325,7 +325,7 @@ int main(int argc, char **argv)
         check(r, "a changed wp_host.sav is refused (" + e + ")");
     }
 
-    // Round 5: freeze() from <store>\Data\<guid>.sav bundles parent CampaignsSave.sav + newestGuid
+    // freeze() from <store>\Data\<guid>.sav bundles parent CampaignsSave.sav + newestGuid
     {
         fs::path br2 = root / "br_camp";
         fs::path store = root / "store";
@@ -400,7 +400,7 @@ int main(int argc, char **argv)
                   !fs::exists(br2 / "wp_host_camp.sav"),
               "freeze without CampaignsSave.sav removes stale wp_host_camp.sav");
 
-        // Round 6 #3a: SHA-256, local cache (wp_cache.sav / wp_cache.txt), cache-hit pack (0 B .sav payload), &
+        // SHA-256, local cache (wp_cache.sav / wp_cache.txt), cache-hit pack (0 B .sav payload), &
         // fulfill_cached
         check(sha256_hex("", 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
               "R6-#3a: sha256_hex empty vector matches FIPS 180-4");

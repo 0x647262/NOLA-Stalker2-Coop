@@ -2588,7 +2588,7 @@ static int run4Fixes()
     return fails - before;
 }
 
-static int round31Fixes()
+static int lootAndArtifactRegressions()
 {
     int before = fails;
 
@@ -3084,7 +3084,7 @@ static int round31Fixes()
               "R7.4b clStep destroys unloaded alive proxy model instead of leaking C.own/hidden");
     }
 
-    std::printf("round3.1 fixes: %s\n", fails > before ? "FAIL" : "ok");
+    std::printf("loot/artifact regressions: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
 
@@ -4533,7 +4533,7 @@ static int track9AFixes()
               "11E-items: frameTick smoothly interpolates remote idroppos toward target");
     }
 
-    // Round 11.1: dropped-item roll TX 25 Hz from frameTick (no 5 Hz T100 aliasing) + constant-velocity RX interp.
+    // Dropped-item roll TX 25 Hz from frameTick (no 5 Hz T100 aliasing) + constant-velocity RX interp.
     {
         Track9AWorld c;
         c.isHost = false;
@@ -4619,7 +4619,7 @@ static int track9AFixes()
               "11.1-#2b: remote roll rendered at constant velocity (no sawtooth stall between 25 Hz packets)");
     }
 
-    // Round 11.1: far artifact must not flip false->true on steady-state tick (EArtifactSoul revealed from 60 m).
+    // Far artifact must not flip false->true on steady-state tick (EArtifactSoul revealed from 60 m).
     {
         Track9AWorld h;
         h.isHost = true;
@@ -5171,7 +5171,7 @@ static int r12Fixes()
     return fails - before;
 }
 
-static int round13Fixes()
+static int artifactFleeAndRetireFixes()
 {
     int before = fails;
 
@@ -6840,11 +6840,11 @@ int main(int argc, char **argv)
     int g = groundIdentity();
     int a = a4Logic();
     int r4 = run4Fixes();
-    int r31 = round31Fixes();
+    int r31 = lootAndArtifactRegressions();
     int t8a = track8AFixes();
     int t9a = track9AFixes();
     int r12 = r12Fixes();
-    int r13 = round13Fixes();
+    int r13 = artifactFleeAndRetireFixes();
     int dc = detectorChaseFixes();
     int ld = lootDropArtifactFixes();
     int ci = corpseInteractionFixes();

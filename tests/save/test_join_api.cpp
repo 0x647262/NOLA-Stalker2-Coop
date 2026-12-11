@@ -472,7 +472,7 @@ int main(int argc, char **argv)
     }
 
     // -------------------------------------------------------------------------
-    // Round 5: wp_freeze_do bundles CampaignsSave.sav + newestGuid into wp_host
+    // wp_freeze_do bundles CampaignsSave.sav + newestGuid into wp_host
     // -------------------------------------------------------------------------
     {
         fs::path r5H = root / "r5_host";
@@ -537,7 +537,7 @@ int main(int argc, char **argv)
         check(s2n_join_api_wpfreeze_guid(&r5b, 6, 2, &gOld, &gotGuid, &ferr) && !fs::exists(r5H / "B/wp_host_camp.sav"),
               "R5-audit10: wp_freeze_do deletes stale wp_host_camp.sav when CampaignsSave.sav not written");
 
-        // Round 6 #3a: sx_req.txt with matching hash/size triggers 0-byte-sav cache-hit package
+        // sx_req.txt with matching hash/size triggers 0-byte-sav cache-hit package
         s2m_wpkg::Frozen fHit;
         std::string fErr;
         check(s2m_wpkg::frozen(r5b, fHit, nullptr, fErr) && !fHit.sha256.empty(),

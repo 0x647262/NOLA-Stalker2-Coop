@@ -1989,7 +1989,7 @@ int run_throttle_selftest(const std::string &datadir)
                   han.find("BP_FireBallAnomaly_C;4000,300,0;M") != std::string::npos && hr.env.flushes == 0 &&
                   hr.env.p0_flushes == 0,
               "host anom_tick emits distinct multi-orb ;M entries without urgent flush");
-        // Round 11.2: a wandering orb moving through the player never emits anom_enter (it was re-sent every 3 s as
+        // A wandering orb moving through the player never emits anom_enter (it was re-sent every 3 s as
         // its key changed, so the Host force-activated it again and again); #AN ;M pose sync stays.
         hr.env.objs[(size_t)hr.env.find("FB")].pos = Vec3{0, 0, 0};
         hr.exec("time 1.3");

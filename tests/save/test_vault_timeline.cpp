@@ -1170,7 +1170,7 @@ int main()
         }
         check(gotMed15 && gotBand4 && !s2m_vault::client_hydration_busy(),
               "11E-restore: restores quickslot stack_count=15, skips missing SID, preserves valid pack items");
-        // Round 11.1 task 2: after the legacy G|->R| restore the Client must push inventory so Host.shadow is filled
+        // After the legacy G|->R| restore the Client must push inventory so Host.shadow is filled
         G.nowS += 0.2;
         G.vaultTick();
         std::string vsAfterR = G.vsProducer ? G.vsProducer() : std::string();
@@ -1199,7 +1199,7 @@ int main()
         std::vector<uint8_t> dummyRaw(4096, 0x42);
         s2m_vault::host_on_enqueue_save(hGuid, dummyRaw.data(), dummyRaw.size());
 
-        // Round 11.1 E2E: host_build_sx_pkg -> client_take_raw_world. ap must carry every quest_log event (cli_n == kh)
+        // E2E: host_build_sx_pkg -> client_take_raw_world. ap must carry every quest_log event (cli_n == kh)
         // even when the live kh is stale, and the Host must refuse while a load is settling.
         {
             G.oodleReady = true;
@@ -1267,7 +1267,7 @@ int main()
         }
     }
 
-    // Round 11.1: modsub capture is cached (30 s) not per host_tick; binary blob keeps a 155 KB entry; cap log once
+    // modsub capture is cached (30 s) not per host_tick; binary blob keeps a 155 KB entry; cap log once
     {
         G.mockPawnReady = true;
         G.mockEqIds.assign(17, 0);

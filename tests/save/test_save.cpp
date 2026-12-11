@@ -1249,7 +1249,7 @@ static int runUnitTests()
         chk(pares.find(G2) != std::string::npos, "A2-#11f: svPollPendingRec finished recording G2 into n7sv_pares.txt");
     }
 
-    // 7. Round 6 Item #13: n7Early() under hostinvsave=1 triggers hostinvFollow("host_load_early") immediately,
+    // 7. n7Early() under hostinvsave=1 triggers hostinvFollow("host_load_early") immediately,
     // prevents premature n7Follow qdiv, and avoids duplicate reload when hl > N.hl arrives
     {
         std::ostringstream sink;
@@ -1303,7 +1303,7 @@ static int runUnitTests()
             "R6-13.1d: hl > N.hl after early HLD load matches without triggering a second reload");
     }
 
-    // 8. Round 5 Component 2b: n7Follow() with no HLD pending under hostinvsave=1 runs lsholdRearm + loadLastSave (not
+    // 8. n7Follow() with no HLD pending under hostinvsave=1 runs lsholdRearm + loadLastSave (not
     // legacy svPair)
     {
         std::ostringstream sink;
@@ -1324,7 +1324,7 @@ static int runUnitTests()
             "R5-2b.3: n7Follow without HLD pending uses hostinvFollow (lsholdRearm + loadLastSave), not legacy svPair");
     }
 
-    // 9. Round 5 Component 2b: empty Client\Data\ guard triggers pre_autosave, then reloads once save appears
+    // 9. Empty Client\Data\ guard triggers pre_autosave, then reloads once save appears
     {
         std::ostringstream sink;
         World w = makeWorld("t9_hostinv_empty_dir", sink);
@@ -1352,7 +1352,7 @@ static int runUnitTests()
             "R5-2b.empty_b: once local save appears on disk, pending hostinvFollow fires lsholdRearm + loadLastSave");
     }
 
-    // 10. Round 5 R1: Host reload under hostinvsave=1 with async wpFreezeStart does NOT bump hl until wpFreezePoll
+    // 10. Host reload under hostinvsave=1 with async wpFreezeStart does NOT bump hl until wpFreezePoll
     // completes
     {
         std::ostringstream sink;
@@ -1414,7 +1414,7 @@ static int runUnitTests()
             "R5-R1d: a pre-load .sav stamp is baselined away, so no stale host_save is detected");
     }
 
-    // 11. Round 5 Component 5: leaveAsk returns 0 ("pawn dead: no save") when pawnAlive(pw) is false
+    // 11. leaveAsk returns 0 ("pawn dead: no save") when pawnAlive(pw) is false
     {
         std::ostringstream sink;
         World w = makeWorld("t11_c5_pawn_dead", sink);
@@ -1432,7 +1432,7 @@ static int runUnitTests()
             "R5-C5: leaveAsk returns 0 ('pawn dead: no save') when pawnAlive is false");
     }
 
-    // 12. Round 5 Component 2b: n7Boot under hostinvsave=1 bootstraps when R.n==0 && !R.wc && kh>0
+    // 12. n7Boot under hostinvsave=1 bootstraps when R.n==0 && !R.wc && kh>0
     {
         std::ostringstream sink;
         World w = makeWorld("t12_hostinv_boot_bootstrap", sink);
@@ -1473,7 +1473,7 @@ static int runUnitTests()
             "R5-audit9: hostinvFollow skips pre_autosave when pawn is dead and executes load immediately");
     }
 
-    // 14. Round 5.1 (1a): Recycled-pointer Host reload (pw -> 0 -> same Id) triggers save.host_load & bumps N.hl
+    // 14. Recycled-pointer Host reload (pw -> 0 -> same Id) triggers save.host_load & bumps N.hl
     // (does NOT fire save.host_save)
     {
         std::ostringstream sink;
@@ -1515,7 +1515,7 @@ static int runUnitTests()
             "R5.1-1a: recycled-pointer Host reload triggers save.host_load, bumps hl=1, no false host_save");
     }
 
-    // 15. Round 5.1 (1b): loadBegins() increment while pw stays identical triggers save.host_load & bumps N.hl
+    // 15. loadBegins() increment while pw stays identical triggers save.host_load & bumps N.hl
     {
         std::ostringstream sink;
         World w = makeWorld("t15_r51_host_loadbegins_seq", sink);
@@ -1557,7 +1557,7 @@ static int runUnitTests()
             "R5.1-1b: loadBegins() + brief unload at identical pw triggers save.host_load & bumps hl=1");
     }
 
-    // 16. Round 5.1 (2): hostinvFollow cooldown + load_in_flight guards prevent concurrent XLoadLastSave spam
+    // 16. hostinvFollow cooldown + load_in_flight guards prevent concurrent XLoadLastSave spam
     {
         std::ostringstream sink;
         World w = makeWorld("t16_r51_hostinv_guards", sink);
@@ -1622,7 +1622,7 @@ static int runUnitTests()
             "R5.1-2d: pawn unload+return clears hostinvLoadAt cooldown so subsequent load proceeds");
     }
 
-    // 17. Round 6 Item #12/#13: n7Host() keeps s2m_vault::host_set_timeline updated and refuses sxHost on curLb tick
+    // 17. n7Host() keeps s2m_vault::host_set_timeline updated and refuses sxHost on curLb tick
     {
         std::ostringstream sink;
         World w = makeWorld("t17_r6_host_timeline_and_epoch", sink);
@@ -2021,7 +2021,7 @@ static int runUnitTests()
         vaultArchiveSave();
         chk(qs().n7Pair.kind == Pair::table, "11E-archgap: vaultArchiveSave fires once >= clientarchgap(90s)");
 
-        // 6. Round 11 #86 Bug 6: completed host_load_early on rollback (kh < e.kh) must NOT retry when hl advances
+        // 6. Completed host_load_early on rollback (kh < e.kh) must NOT retry when hl advances
         {
             std::ostringstream sink;
             World w = makeWorld("t_11e_early_rollback", sink);

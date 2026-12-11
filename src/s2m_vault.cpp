@@ -3611,7 +3611,7 @@ void client_tick()
                     client_finish_restore(s2x_modsub::should_schedule_archive(ok));
                     return;
                 }
-                // No envelope entry for this ckey (e.g. first Round 11 join before nola_<hguid>.sav existed): the Host
+                // No envelope entry for this ckey (e.g. first join before nola_<hguid>.sav existed): the Host
                 // may still hold this Client's legacy vault (exact -> latest). Ask via G|; only its E| reply seeds.
                 C.prefetchedEnv.reset();
             }

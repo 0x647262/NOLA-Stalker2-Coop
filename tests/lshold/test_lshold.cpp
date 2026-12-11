@@ -179,7 +179,7 @@ int main()
     check(lsh::step(121, 0, 120, 120, 20) == lsh::Step::timeout, "past lsholdwait: timeout");
     check(lsh::step(30, 0, 120, 5, 20) == lsh::Step::silent, "host silent 25 s: release");
 
-    // Round 6 #13: host_wait_base pauses lsholdwait while Host is loading/held (slow SSD) up to hostMax
+    // host_wait_base pauses lsholdwait while Host is loading/held (slow SSD) up to hostMax
     {
         double wb = 100.0;
         wb = lsh::host_wait_base(250.0, 100.0, wb, true, 600.0);
@@ -223,7 +223,7 @@ int main()
     check(lsh::is_other(e, "abc123", 1) && !lsh::is_other(e, "abc123", 0),
           "no W line: other only with cswc (as n7boot)");
     {
-        // Round 11.1: NOLA_CDC1 client_applied.txt is s2m_wpkg::build_ap(env quest_log, kh, cid), so Host quest
+        // NOLA_CDC1 client_applied.txt is s2m_wpkg::build_ap(env quest_log, kh, cid), so Host quest
         // catchup sees every historical event as applied (cli_n == kh) instead of replaying them.
         std::string qlog;
         for (int i = 0; i < 3302; ++i)

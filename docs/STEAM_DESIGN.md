@@ -1,6 +1,6 @@
-# Steam multiplayer route (worker S1, 2026-10-17)
+# Steam multiplayer route
 
-Goal: two players connect through Steam. Nobody types an IP, needs a VPN or forwards a port. The host invites a Steam friend, or the friend uses Join Game in the Steam friends list. The IP/UDP route (R1, `netpeer`) stays as the other option and as the fallback.
+Goal: two players connect through Steam. Nobody types an IP, needs a VPN or forwards a port. The host invites a Steam friend, or the friend uses Join Game in the Steam friends list. The IP/UDP route (`netpeer`) stays as the other option and as the fallback.
 
 ## 1. Recon (evidence)
 
@@ -10,12 +10,12 @@ Goal: two players connect through Steam. Nobody types an IP, needs a VPN or forw
 | How the exe uses it | Stalker2-Win64-Shipping.exe (md5 a4fc3575…, PE 5.5.4.0) DELAY-imports steam_api64.dll. Imports: GetHSteamUser, Init, RestartAppIfNecessary, RunCallbacks, Register/UnregisterCallback, Register/UnregisterCallResult, Shutdown, SteamGameServer_*, SteamInternal_*. No ManualDispatch import. The exe uses no SteamNetworkingMessages or Sockets, only the old "SteamNetworking006" string. |
 | Who initialises and pumps | SteamAPI_Init is called in FUN_146d43708 (SteamShared FSteamClientInstanceHandler, which logs "SteamAPI initialized"). The only RunCallbacks call is in FUN_146d467bc (FOnlineAsyncTaskManagerSteam::OnlineTick): `call qword ptr [0x149f0d170]` (delay IAT slot in .data, RW), guarded by bSteamworksClientInitialized. |
 | Steam is up in practice | The crash contexts in `%LOCALAPPDATA%\Stalker2\Saved\Crashes` list steam_api64.dll loaded and a thread "OnlineAsyncTaskThreadSteam DefaultInstance". So OSS Steam is initialised and pumps the legacy callbacks on its own thread. |
-| Callbacks the game registers | 333 GameLobbyJoinRequested (size 16), 337 (264), 504 LobbyEnter (24), 505, 506 (32), 331, 304 and others (b_006d7.c; sizes from vtable slot 2 at 0x148eed3a0..). |
+| Callbacks the game registers | 333 GameLobbyJoinRequested (size 16), 337 (264), 504 LobbyEnter (24), 505, 506 (32), 331, 304 and others (sizes from vtable slot 2 at 0x148eed3a0..). |
 | steam_api64 dispatch internals (disassembly) | RegisterCallback inserts into a std::multimap without a lock. Object layout: vptr@0, flags@8 (bit 0 registered, bit 1 game server), id@0xc. Callbacks are dispatched through vtable[1] = Run(void*). Call results: size from vtable[2], then vtable[0] = Run(p, io, hCall). The dll reads the id at +0xc for call results too, so the id must be set. |
 | Unexpected LobbyEnter in UE OSS | UE OSS Steam only logs "Entered lobby %s, but not found in sessions list". It does not LeaveLobby. It also parses `+connect_lobby` itself (CheckPendingSessionInvite). |
 | Needed flat exports | All present in the 1.57 dll. SteamUser is v021 (no v023 flat export), Friends v017, Matchmaking v009, Utils v010, NetworkingMessages v002, NetworkingUtils v004. |
 | Other stores | No GOG or Game Pass copy on this PC. The route is Steam-only: a copy without the dll falls back to ip after `netsteamwait`. |
-| Bandwidth to carry | C:\s2coop_inst relay.log: host sends median 62 KB/s, p95 72.5 KB/s, largest datagram 3921 B; client about 3 KB/s. |
+| Bandwidth to carry | Captured relay logs: host sends median 62 KB/s, p95 72.5 KB/s, largest datagram 3921 B; client about 3 KB/s. |
 | Unknown (live only) | What the game does with the OSS invite-accepted delegate or with `+connect_lobby`. Whether the Steam launcher passes `+connect_lobby` to the shipping exe. Whether SDR carries 62-72 KB/s without loss. Exact LobbyCreated_t size (16 is from the SDK; not seen in the binary). Thread safety of Matchmaking calls made from the OSS thread (that is the thread the game itself uses for them). |
 
 ## 2. Design

@@ -909,7 +909,7 @@ int main()
         check("inert callbacks dispatched safely", true);
     }
     {
-        // Round 9: WireVersion check, hot_restore (preserve lobby), FriendSnap + InviteUserToLobby
+        // WireVersion check, hot_restore (preserve lobby), FriendSnap + InviteUserToLobby
         w.lobbies.clear();
         w.friends[A_ID] = {B_ID};
         w.friends[B_ID] = {A_ID};
@@ -946,8 +946,8 @@ int main()
         r9b.pump_slot = &bslot;
         r9b.net_port = free_port();
         r9b.cmdline.clear();
-        check("HA starts for Round 9 wire & hot-reload tests", HA.start(r9a, lf.fn("R9H"), {}, {}));
-        check("CB starts for Round 9 wire & hot-reload tests", CB.start(r9b, lf.fn("R9C"), {}, push_ev));
+        check("HA starts for wire & hot-reload tests", HA.start(r9a, lf.fn("R9H"), {}, {}));
+        check("CB starts for wire & hot-reload tests", CB.start(r9b, lf.fn("R9C"), {}, push_ev));
         wait_for([&] { return HA.ready() && CB.ready(); }, 4);
 
         st::HostOpts ho;

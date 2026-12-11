@@ -1082,7 +1082,7 @@ int main()
     }
     {
         g_fl.clear();
-        // Round 10 Track 10C: pup_step velocity clamp to nsvmax=1500
+        // pup_step velocity clamp to nsvmax=1500
         lg::PupPos pos;
         std::optional<double> yaw, lastT;
         lg::PupStepIn pin;

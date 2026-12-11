@@ -1209,7 +1209,7 @@ static void t_bye_and_reset()
     check(gB.rneed.empty() && gB.need.empty() && gB.lapps.empty() && gB.rapps.empty() && gB.put_text.empty() &&
               gB.put_h.empty() && gB.my_x1.empty() && gB.vx1.empty() && gB.proto_err.empty(),
           "coop_session_reset clears Bridge caches");
-    // Round 11.2: leave -> rejoin must not leave a stale left=true that aborts the join as host_left.
+    // Leave -> rejoin must not leave a stale left=true that aborts the join as host_left.
     gB.vw[0].peer.p.state = Peer::up;
     gB.vw[0].peer.p.left = false;
     coop_session_reset();
@@ -1483,7 +1483,7 @@ static void t_overlay(const std::wstring &dir)
 {
     using namespace x0::overlay;
 
-    // 1. pak_sig unit tests + content-hash canonical test vector + Round 11B schemas
+    // 1. pak_sig unit tests + content-hash canonical test vector + overlay schemas
     check(compute_pak_sig({}) == "vanilla", "overlay pak_sig empty -> vanilla");
     check(compute_pak_sig({{"zzzzzz_Nola_P.pak", 1234}, {"sub/zzzzzz_nola_patch.pak", 55}, {"readme.txt", 10}}) ==
               "vanilla",

@@ -1445,7 +1445,7 @@ int main()
         r7cli.stop();
         r7hub.stop();
 
-        // T11 (Round 9E): WireVersion T_HELLO, T_PING last_rx_age, T_DISCR wire, and kLaneP1 non-QL T_APP
+        // T11: WireVersion T_HELLO, T_PING last_rx_age, T_DISCR wire, and kLaneP1 non-QL T_APP
         {
             disc::Info di;
             di.name = "H";

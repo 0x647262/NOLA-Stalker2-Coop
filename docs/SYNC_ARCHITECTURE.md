@@ -96,12 +96,12 @@ Detector beeps and player campfire guitar audio are synchronized via a single na
 - Destructibles whose `data/s2u_destruct.tsv` entry has `phases > 1` are flagged as `loot_crate`.
 - On remote break replay (`dg_apply`), `loot_crate` bypasses `StartDestructActions` (which would locally spawn a duplicate crate loot drop) and directly runs `dg_replay()` — playing the crate's Niagara VFX and Wwise SFX (rate-limited by `dobjfxmax=4/s`) and hiding/disabling collision via `dobj_hide()`. The authoritative items arrive exclusively through the ground-loot channel.
 
-### 5.4 Post-Death & Hidden NPC Audio Silence (`S1.1–S1.4`)
+### 5.4 Post-Death & Hidden NPC Audio Silence
 Implemented across `src/s2n_nat_client.cpp`, `src/s2m_pop_x0.cpp:197-250`, and `src/s2m_bodies_pup.cpp`:
-- **S1.1 (`mute_ak` / `quietAudio`)**: Enumerates existing `UAkComponent`s via `K2_GetComponentsByClass` (never `StopActor`), setting `SetOutputBusVolume(0.0f)` + `Stop` on mute and restoring tick/active/volume `1.0f` on unmute **only if `IsAlive()` (`alive_of`) is true**.
-- **S1.2 (`Mesh->bPauseAnims`)**: Stops AnimNotify footsteps/foley on hidden A-Life NPCs via `bPauseAnims = true` (never `StopLogic`) and explicitly resets `bPauseAnims = false` on unhide, AI handoff, and puppet adoption.
-- **S1.3 (`silentCorpse`)**: Suppresses loud death-FX playback when killing newly-adopted or still-hidden copies (`now - e.takeAt < 0.5 || !e.shown`).
-- **S1.4 (`IsAlive` unmute guards)**: Prevents corpses or dead A-Life actors from ever being unmuted during visibility transitions.
+- **`mute_ak` / `quietAudio`**: Enumerates existing `UAkComponent`s via `K2_GetComponentsByClass` (never `StopActor`), setting `SetOutputBusVolume(0.0f)` + `Stop` on mute and restoring tick/active/volume `1.0f` on unmute **only if `IsAlive()` (`alive_of`) is true**.
+- **`Mesh->bPauseAnims`**: Stops AnimNotify footsteps/foley on hidden A-Life NPCs via `bPauseAnims = true` (never `StopLogic`) and explicitly resets `bPauseAnims = false` on unhide, AI handoff, and puppet adoption.
+- **`silentCorpse`**: Suppresses loud death-FX playback when killing newly-adopted or still-hidden copies (`now - e.takeAt < 0.5 || !e.shown`).
+- **`IsAlive` unmute guards**: Prevents corpses or dead A-Life actors from ever being unmuted during visibility transitions.
 
 ### 5.5 Doors & Hub Auto-Doors (`src/s2m_world.cpp`, `src/s2m_quest_host.cpp`, `tools/gen_triggers.py`, `tools/gen_lockbehind.py`)
 - **`doorrot=1`**: Host rotates batches of `kDoorRotBatch = 4` changed/open doors every 2 s into `#O:` so doors that were opened before a peer streamed into a World Partition cell converge automatically.
