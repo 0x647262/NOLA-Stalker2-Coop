@@ -182,6 +182,15 @@ static void test_cutscene_helpers()
     CHECK(!solo::scene_helper_node(L"c_e06_mq02_thecaribbeanexperiment_cutscene", kQuest, true));
 }
 
+static void test_video_widget_probe()
+{
+    // A widget left in the viewport but collapsed (or hidden in the viewport) is not a playing video.
+    CHECK(!solo::video_widget_on(true, false));
+    CHECK(!solo::video_widget_on(false, true));
+    CHECK(!solo::video_widget_on(false, false));
+    CHECK(solo::video_widget_on(true, true));
+}
+
 static void test_spawner_signals()
 {
     CHECK(solo::is_npc_spawner_signal("E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver"));
@@ -200,6 +209,7 @@ int main()
     test_chained_dialog();
     test_video_lifecycle();
     test_video_widget_lifecycle();
+    test_video_widget_probe();
     test_client_video();
     test_cutscene_helpers();
     test_spawner_signals();

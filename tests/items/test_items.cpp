@@ -5705,6 +5705,32 @@ static int corpseInteractionFixes()
         check(off.size() == 1 && off[0].slot == 0 && !off[0].on, "corpse: disabling turns talk off and keeps search");
     }
 
+    {
+        // The forced order only applies when asked for; an ordered pair is left alone otherwise.
+        check(interPlan({InterRole::Drag, InterRole::Search}, {true, true}, true, false).empty(),
+              "corpse: forceOrder=false leaves an ordered pair alone");
+        const auto forced = interPlan({InterRole::Drag, InterRole::Search}, {true, true}, true, true);
+        check(forced.size() == 4 && forced[0].slot == 0 && !forced[0].on && forced[1].slot == 1 && !forced[1].on &&
+                  forced[2].slot == 1 && forced[2].on && forced[3].slot == 0 && forced[3].on,
+              "corpse: forceOrder cycles search off and on ahead of the active hold");
+        const auto missing = interPlan({InterRole::Drag, InterRole::Search}, {true, false}, true, false);
+        check(missing.size() == 3 && missing[0].slot == 0 && !missing[0].on && missing[1].slot == 1 && missing[1].on &&
+                  missing[2].slot == 0 && missing[2].on,
+              "corpse: missing search cycles the active hold below it");
+        const auto holdOnly = interPlan({InterRole::Drag, InterRole::Search}, {false, true}, true, true);
+        check(holdOnly.size() == 1 && holdOnly[0].slot == 0 && holdOnly[0].on,
+              "corpse: forceOrder without an active hold only enables the hold");
+        for (bool force : {false, true})
+        {
+            const auto ops =
+                interPlan({InterRole::Drag, InterRole::Search, InterRole::LiveNpc}, {true, true, false}, true, force);
+            bool live = false;
+            for (const auto &op : ops)
+                live = live || (op.slot == 2 && op.on);
+            check(!live, "corpse: live npc never enabled under either forceOrder value");
+        }
+    }
+
     // ObjPrototype MaxHP of the spawned proxy has to sit inside clTick's adoption window.
     {
         auto fileText = [](const char *rel) {
@@ -6263,6 +6289,7 @@ static int lootDropArtifactFixes()
         std::map<std::string, uint64_t> natBodies;
         std::map<Obj, bool> inter;
         std::map<Obj, int> deadCalls;
+        std::map<Obj, std::vector<bool>> deadForce;
         std::vector<std::string> logs;
         bool natOn() override
         {
@@ -6311,11 +6338,14 @@ static int lootDropArtifactFixes()
             inter[o] = on;
             return GroundWorld::setInteraction(o, on);
         }
-        int setInteractionDeadBody(Obj o, bool on) override
+        int setInteractionDeadBody(Obj o, bool on, bool forceOrder = false) override
         {
             inter[o] = on;
             if (on)
+            {
                 ++deadCalls[o];
+                deadForce[o].push_back(forceOrder);
+            }
             return GroundWorld::setInteraction(o, on);
         }
     };
@@ -6353,6 +6383,9 @@ static int lootDropArtifactFixes()
               "loot native: entering live arms dead-body interaction");
         w.step(4.0);
         check(w.inter[ob], "loot native: the staging pass never turns a live corpse back off");
+        const auto &forces = w.deadForce[ob];
+        check(forces.size() >= 2 && forces.front() && !forces[1],
+              "loot native: first live arm forces search order, later live ticks do not");
     }
 
     const std::string artDrop = "sid\tmesh\tmax_stack\tkind\tbp\n"

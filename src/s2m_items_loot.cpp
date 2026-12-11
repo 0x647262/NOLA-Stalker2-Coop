@@ -2577,7 +2577,11 @@ void clNatStep(Cl &C, const std::string &hid, ClB &B, double now)
     // the client could only loot by picking the body up and dropping it again. Arm it here for a
     // corpse that still holds loot; an emptied corpse keeps its stale prompt off.
     if (!B.gv.empty())
-        E().setInteractionDeadBody(o, true);
+    {
+        const bool fo = !B.interOrdered;
+        E().setInteractionDeadBody(o, true, fo);
+        B.interOrdered = true;
+    }
     if (FON("cllog"))
         LOG(sf("loot.cl_ready mode=native hid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(), B.nm.c_str(),
                B.hstr != B.wstr ? 1 : 0, lf_q(B.hstr).c_str(), lf_q(B.wstr).c_str()));
@@ -3711,7 +3715,11 @@ void clBodies(Cl &C, Obj lp, double now)
             {
                 bool on = W && !W->block && W->str != "-" && (W->str == B.wstr || W->str == B.hstr);
                 if (B.nat && on && B.st == "live")
-                    E().setInteractionDeadBody(o, true);
+                {
+                    const bool fo = !B.interOrdered;
+                    E().setInteractionDeadBody(o, true, fo);
+                    B.interOrdered = true;
+                }
                 else
                     E().setInteraction(o, on);
                 if (!HOST() && on && B.nat && !B.hstr.empty() && (!C.open || *C.open != hid) &&

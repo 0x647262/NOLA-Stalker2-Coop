@@ -274,6 +274,13 @@ inline bool scene_video_dead(bool aliveSeen, int alive, double now, double at, d
     return now - at >= armed;
 }
 
+// A pooled viewport widget can stay in the viewport with Visibility=Collapsed after playback
+// ends; only a widget that is both in the viewport and visible counts as a playing video.
+inline bool video_widget_on(bool inViewport, bool visible)
+{
+    return inViewport && visible;
+}
+
 // NPC spawner arming signals. Under natnpc the host owns NPC spawning and replicates the
 // copies; letting a client also arm its own spawner duplicates every wave locally for
 // pop.alife to chase and hide. Despawn receivers and non-spawner story signals keep

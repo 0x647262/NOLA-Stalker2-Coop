@@ -894,9 +894,9 @@ bool video_widget_live()
     static const wchar_t *const kCls[] = {L"W_PlayVideo_C", L"PlayVideoWidget", L"VideoWidget"};
     for (const x0::Ref &w : x0::all_of_any(kCls, 3, 0.2))
     {
-        if (x0::call_b(w, L"IsInViewport", false))
-            return true;
-        if (x0::call_b(w, L"IsVisible", false))
+        const bool vp = x0::call_b(w, L"IsInViewport", false);
+        const bool vis = x0::call_b(w, L"IsVisible", false);
+        if (solo::video_widget_on(vp, vis))
             return true;
     }
     return false;

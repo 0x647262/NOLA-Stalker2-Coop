@@ -126,50 +126,55 @@ struct InterOp
 
 // Ordered activation plan for a corpse's interaction components. Search components are enabled
 // first; an already-active hold/drag component is cycled off and back on only when a search
-// component still had to be enabled, so it settles below the search; live NPC talk/trade
-// components are never enabled on a dead body.
-inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const std::vector<bool> &active, bool on)
+// component still had to be enabled, so it settles below the search. With `forceOrder`, the same
+// cycle also runs when both were engine-activated already, so the search re-registers into the
+// first slot. Live NPC talk/trade components are never enabled on a dead body.
+inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const std::vector<bool> &active, bool on,
+                                      bool forceOrder = false)
 {
     std::vector<InterOp> ops;
     const size_t n = roles.size();
+    auto isActive = [&](size_t i) { return i < active.size() && active[i]; };
     if (!on)
     {
         for (size_t i = 0; i < n; ++i)
-        {
-            const bool act = i < active.size() && active[i];
-            if (roles[i] != InterRole::Search && act)
+            if (roles[i] != InterRole::Search && isActive(i))
                 ops.push_back({(int)i, false});
-        }
         return ops;
     }
-    bool needSearch = false;
+    bool hasSearch = false, hasActiveDrag = false, needSearch = false;
     for (size_t i = 0; i < n; ++i)
-        if (roles[i] == InterRole::Search && !(i < active.size() && active[i]))
-            needSearch = true;
+    {
+        if (roles[i] == InterRole::Search)
+        {
+            hasSearch = true;
+            needSearch = needSearch || !isActive(i);
+        }
+        else if (roles[i] == InterRole::Drag && isActive(i))
+            hasActiveDrag = true;
+    }
+    const bool reorder = needSearch || (forceOrder && hasSearch && hasActiveDrag);
     // An active pickup hold already owns the first prompt slot: switch it off before the search
     // is enabled so the search registers ahead of it, then bring the hold back below the search.
-    if (needSearch)
+    // With every search already active, the search is cycled too so it re-registers first.
+    const bool cycleSearch = reorder && !needSearch;
+    if (reorder)
         for (size_t i = 0; i < n; ++i)
-            if (roles[i] == InterRole::Drag && i < active.size() && active[i])
+            if (roles[i] == InterRole::Drag && isActive(i))
+                ops.push_back({(int)i, false});
+    if (cycleSearch)
+        for (size_t i = 0; i < n; ++i)
+            if (roles[i] == InterRole::Search && isActive(i))
                 ops.push_back({(int)i, false});
     for (size_t i = 0; i < n; ++i)
-    {
-        const bool act = i < active.size() && active[i];
-        if (roles[i] == InterRole::Search && !act)
+        if (roles[i] == InterRole::Search && (!isActive(i) || cycleSearch))
             ops.push_back({(int)i, true});
-    }
     for (size_t i = 0; i < n; ++i)
-    {
-        const bool act = i < active.size() && active[i];
-        if (roles[i] == InterRole::Drag && (!act || needSearch))
+        if (roles[i] == InterRole::Drag && (!isActive(i) || reorder))
             ops.push_back({(int)i, true});
-    }
     for (size_t i = 0; i < n; ++i)
-    {
-        const bool act = i < active.size() && active[i];
-        if (roles[i] == InterRole::Other && !act)
+        if (roles[i] == InterRole::Other && !isActive(i))
             ops.push_back({(int)i, true});
-    }
     return ops;
 }
 } // namespace pure
@@ -670,6 +675,7 @@ struct ClB
     bool hasGv = false;
     Counts gv, held;
     bool nat = false;
+    bool interOrdered = false; // corpse search/hold order already forced for this bind
     double at = 0, rcAt = 0, natAt = -1e9;
 };
 struct ClM

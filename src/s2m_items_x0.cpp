@@ -974,7 +974,7 @@ class XEnv : public Env
         return m.valid() &&
                x0::Call(m, L"SetVisibility").b(L"bNewVisibility", on).b(L"bPropagateToChildren", true).run();
     }
-    int setInteractionImpl(Obj o, bool on, bool allowDeadBody)
+    int setInteractionImpl(Obj o, bool on, bool allowDeadBody, bool forceOrder = false)
     {
         x0::Ref a = to_x(o);
         if (!a.valid())
@@ -1041,7 +1041,7 @@ class XEnv : public Env
         }
         int ok = 0;
         std::string order;
-        for (const pure::InterOp &op : pure::interPlan(roles, active, on))
+        for (const pure::InterOp &op : pure::interPlan(roles, active, on, forceOrder))
         {
             if (op.slot < 0 || op.slot >= (int)comps.size())
                 continue;
@@ -1074,9 +1074,9 @@ class XEnv : public Env
     {
         return setInteractionImpl(o, on, false);
     }
-    int setInteractionDeadBody(Obj o, bool on) override
+    int setInteractionDeadBody(Obj o, bool on, bool forceOrder = false) override
     {
-        return setInteractionImpl(o, on, true);
+        return setInteractionImpl(o, on, true, forceOrder);
     }
     bool destroyActor(Obj o) override
     {
