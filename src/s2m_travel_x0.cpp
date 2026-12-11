@@ -572,8 +572,8 @@ X0_MODULE(travel)
         r.recv = s.recv;
         s2m_travel_leash_check(r, p);
     });
-    m01::ext().remote_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_remote_cine(); };
-    m01::ext().local_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_local_cine(); };
+    m01::ext().remote_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_remote_cine_cam(); };
+    m01::ext().local_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_local_cine_cam(); };
     s2m::damage::links().host_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_cine_on(); };
     s2m::damage::links().cine_frozen = [] {
         return x0::fi("godown", 1) == 1 && x0::port(x0::Mod::travel) && s2m_travel_frozen();

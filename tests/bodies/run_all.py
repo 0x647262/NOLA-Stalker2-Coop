@@ -39,6 +39,10 @@ JOBS = [
         ["cmd.exe", "/c", "build_pcmark.bat"],
         [os.path.join(HERE, "out", "test_pcmark.exe")],
     ),
+    (
+        ["cmd.exe", "/c", "build_t5vis.bat"],
+        [os.path.join(HERE, "out", "test_t5vis.exe")],
+    ),
 ]
 
 

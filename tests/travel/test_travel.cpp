@@ -228,6 +228,86 @@ static void test_cine_client()
     dump("cine_client", e);
 }
 
+static void test_cine_camera_kind()
+{
+    // #V kind "d" marks an in-world NPC conversation: the talking peer's body must stay visible and
+    // posed, so only a camera-takeover cutscene ("c") may park or hide it.
+    CHECK(!s2t::cine_kind_camera("d"));
+    CHECK(s2t::cine_kind_camera("c"));
+    CHECK(s2t::cine_kind_camera(""));
+
+    FakeEnv e;
+    e.flags["cine"] = 1;
+    e.pos = {0, 0, 0};
+    Travel T(&e);
+    e.x1["V"] = "1,1,d,0";
+    T.tickA();
+    CHECK(T.remoteCine() == false);
+    CHECK(T.remoteCineCamera() == false);
+    e.x1["V"] = "1,2,d,0";
+    T.tickA();
+    CHECK(T.remoteCineCamera() == false);
+    e.x1["V"] = "1,3,c,0";
+    T.tickA();
+    CHECK(T.remoteCineCamera());
+
+    // The last parsed kind survives the tag gap, so a conversation right after a cutscene never
+    // re-hides the body through the one-second hideUntil window.
+    e.x1["V"] = "1,4,d,0";
+    T.tickA();
+    CHECK(T.remoteCineCamera() == false);
+    e.x1.erase("V");
+    e.advance(0.1);
+    T.tickA();
+    CHECK(T.remoteCineCamera() == false);
+    e.x1["V"] = "1,5,c,0";
+    T.tickA();
+    CHECK(T.remoteCineCamera());
+    e.x1.erase("V");
+    e.advance(0.1);
+    T.tickA();
+    CHECK(T.remoteCineCamera());
+
+    // Host-side dialog: the local camera lock path must not treat it as a camera takeover.
+    FakeEnv h;
+    h.host = true;
+    h.flags["cine"] = 1;
+    h.flags["cinedlg"] = 1;
+    h.dlgFound = true;
+    h.dlgVis = true;
+    h.pos = {0, 0, 0};
+    Travel H(&h);
+    H.tickA();
+    CHECK(H.cineOn());
+    CHECK(H.localCineCamera() == false);
+    CHECK(h.hasLog("travel.cine_host on=1 kind=dialog"));
+
+    // A real camera-takeover cutscene still parks the body.
+    FakeEnv c;
+    c.host = true;
+    c.flags["cine"] = 1;
+    c.cinLocked = true;
+    c.pos = {0, 0, 0};
+    Travel C(&c);
+    C.tickA();
+    CHECK(C.cineOn());
+    CHECK(C.localCineCamera());
+
+    // A host conversation can lock the client's camera without taking the host's body off screen.
+    FakeEnv ck;
+    ck.flags["cine"] = 1;
+    ck.cinLocked = true;
+    ck.pos = {0, 0, 0};
+    Travel CK(&ck);
+    ck.x1["V"] = "1,1,d,0";
+    CK.tickA();
+    CHECK(CK.localCine());
+    CHECK(CK.localCineCamera() == false);
+    ck.x1["V"] = "1,2,c,0";
+    CK.tickA();
+    CHECK(CK.localCineCamera());
+}
+
 static void test_cine_mqpull()
 {
     FakeEnv e;
@@ -1278,6 +1358,7 @@ int main()
     test_leash_check();
     test_cine_host();
     test_cine_client();
+    test_cine_camera_kind();
     test_cine_god_handoff();
     test_cine_mqpull();
     test_cine_follow();

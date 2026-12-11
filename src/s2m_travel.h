@@ -4,6 +4,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -329,6 +330,8 @@ class Travel
     std::string outFt();
     bool remoteCine();
     bool localCine();
+    bool remoteCineCamera();
+    bool localCineCamera();
     bool cineOn() const
     {
         return cv_.on;
@@ -470,6 +473,14 @@ class Travel
 std::string luaNum(double v);
 std::string luaFloat(double v);
 
+// The #V kind carries "d" for an in-world NPC conversation and "c" for a camera-takeover cutscene.
+// Only the latter may park or hide the talking peer's body, so this is the one predicate the travel
+// camera state and the puppet hide paths share.
+inline bool cine_kind_camera(std::string_view kind)
+{
+    return kind != "d";
+}
+
 } // namespace s2t
 
 void s2m_travel_init(s2t::Env *env, const std::string &cineTsvText);
@@ -481,6 +492,10 @@ std::string s2m_travel_out_ft();
 bool s2m_travel_remote_cine();
 bool s2m_travel_local_cine();
 bool s2m_travel_cine_on();
+// The peer's body must stay visible through an in-world NPC conversation: only a camera-takeover
+// cutscene parks or hides it, so the puppet hide paths consume the camera-only predicate.
+bool s2m_travel_remote_cine_cam();
+bool s2m_travel_local_cine_cam();
 bool s2m_travel_frozen();
 bool s2m_travel_god_held();
 bool s2m_travel_tpf_busy();

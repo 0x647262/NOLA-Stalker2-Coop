@@ -239,6 +239,22 @@ inline std::string pa_famc(const Ctx &C, const std::string &w)
     return pa_fam(w, C.f("pabolt", 1) == 1);
 }
 
+// KObjHolsterFlags: bit 0x20 marks a hub/safe-zone equipment lock and the low two bits latch the
+// holstered state. In either case the peer's hands are empty, so the previously cached weapon mesh
+// must not be replayed into them.
+inline bool hr_safe_flags(int flags)
+{
+    return flags >= 0 && (((flags & 0x20) != 0) || ((flags & 0x03) == 0x03));
+}
+
+// The peer's own hand read is the authority: an empty main-hand equip type means the gun is holstered
+// or locked away and nothing should be drawn. Replaying the cached weapon string would leave a gun in
+// hands the peer is not holding it with.
+inline bool peer_relax(bool eqEmpty, bool blocked, bool safe, bool hadWeapon)
+{
+    return hadWeapon && eqEmpty && !blocked && !safe;
+}
+
 inline bool pa_throwable(int64_t mainHandEquipType)
 {
     return mainHandEquipType == 5 || mainHandEquipType == 6;
@@ -2516,6 +2532,30 @@ inline WdWpn wd_wpn_step(bool down, bool waking, double now, double healUntil, b
     o.equip = wasHidden && !o.hide;
     o.until = o.equip ? now + equipSecs : 0.0;
     return o;
+}
+
+// The downed/wake hide pass remembers which weapon components it already turned invisible. A weapon
+// rebuild can install a fresh set with the same count, so a count-only cache skips those meshes and
+// leaves the gun floating beside the body. Compare the cached addresses with the live list instead.
+inline bool wpn_addrs_changed(const std::vector<uint64_t> &prev, const std::vector<uint64_t> &cur)
+{
+    if (prev.size() != cur.size())
+        return true;
+    return !std::equal(prev.begin(), prev.end(), cur.begin());
+}
+
+// Compact address signature for the per-tick hide cache; 0 is reserved for "nothing hidden yet".
+inline uint64_t wpn_addr_sig(const std::vector<uint64_t> &addrs)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (uint64_t a : addrs)
+    {
+        h ^= a;
+        h *= 1099511628211ull;
+    }
+    h ^= static_cast<uint64_t>(addrs.size());
+    h *= 1099511628211ull;
+    return h ? h : 1;
 }
 
 // Only weapon families that ship a third-person equip clip get one; bare hands have nothing to equip.

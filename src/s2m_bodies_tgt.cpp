@@ -832,7 +832,8 @@ void tgt_tick()
             Ref mesh = pref(T.pawn, "Mesh");
             // Actor collision has to be restored before the read-back: while the actor flag is off the
             // engine reports NoCollision for the mesh regardless of the mode it actually carries.
-            tgt_actor_coll_force(T.pawn);
+            if (FL("tgthb", 1) == 1)
+                tgt_actor_coll_force(T.pawn);
             meshColl = tgt_ce(mesh);
             // A pose change must never leave the proxy without physics state: re-force the mode and
             // report what it settled on, which is the number that explains missing limb hitboxes.
@@ -950,11 +951,20 @@ void tgt_tick()
         {
             // Actor collision gates every component's reported mode, so the overlap rule that keeps the
             // invisible twin from shoving the local player turns off the capsule only. Disabling the
-            // actor here was what made point-blank FF shots miss the entire bone hitbox.
-            tgt_actor_coll_force(T.pawn);
+            // actor here was what made point-blank FF shots miss the entire bone hitbox. The kill-switch
+            // leaves the actor flag untouched; only the capsule is ours to park.
+            const bool actorWas = tgt_actor_coll_on(T.pawn);
+            Ref cap = pref(T.pawn, "CapsuleComponent");
+            const int capCeWas = valid(cap) ? tgt_ce(cap) : -1;
+            if (FL("tgthb", 1) == 1)
+                tgt_actor_coll_force(T.pawn);
             tgt_capsule_off(T.pawn);
             T.tgtNoColl = wantNoColl;
-            LOG(fmt("body.target_coll on=1 cap=0 why=%s", wantNoColl ? "overlap" : "clear"));
+            // Both threshold branches apply the same capsule/actor state, so a crossing alone is not a
+            // change worth a log line: report it only when the proxy's collision actually moved.
+            const int capCeNow = valid(cap) ? tgt_ce(cap) : -1;
+            if (fresh || actorWas != tgt_actor_coll_on(T.pawn) || capCeWas != capCeNow)
+                LOG(fmt("body.target_coll on=1 cap=%d why=%s", capCeNow, wantNoColl ? "overlap" : "clear"));
         }
         if (fresh)
             LOG(fmt("body.target_hide ok=%s overlap_off=%d vis_ok=%d pa_off=%d sm_tick=%d actor_tick=%d mesh_coll=%d "

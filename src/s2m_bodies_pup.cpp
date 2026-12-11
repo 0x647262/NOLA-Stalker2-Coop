@@ -963,11 +963,23 @@ void destroy_wcomps(Body &B)
 void pup_wpn_vis(Body &P, double now)
 {
     lg::WdWpn st = lg::wd_wpn_step(P.wd, P.wdOut, now, P.wdHealUntil, P.wHid, FL("paeqt", 0.8));
+    // Both SetHiddenInGame and SetVisibility have to be cleared on restore: the ladder path hides
+    // through SetHiddenInGame, while the builder hides loaded ammo statics through SetVisibility.
+    auto hide_comp = [&](const Ref &c) {
+        if (!valid(c))
+            return false;
+        bool vis = true;
+        if (!bcall(c, L"IsVisible", vis) || !vis)
+            return false;
+        Call(c, L"SetHiddenInGame").b(L"NewHidden", true).b(L"bPropagateToChildren", true).run();
+        if (!Call(c, L"SetVisibility").b(L"bNewVisibility", false).b(L"bPropagateToChildren", true).run())
+            return false;
+        P.wHidList.push_back(c);
+        return true;
+    };
     if (st.hide)
     {
         const bool enter = !P.wHid;
-        if (!enter && P.wHidSeen == P.wcomps.size())
-            return;
         if (P.hidden)
         {
             // The whole puppet is hidden (away, cutscene, overlap), so its props are not on screen
@@ -976,21 +988,35 @@ void pup_wpn_vis(Body &P, double now)
             P.wHidSeen = 0;
             return;
         }
+        std::vector<uint64_t> addrs;
+        addrs.reserve(P.wcomps.size() + 1);
+        for (const Ref &c : P.wcomps)
+            if (valid(c))
+                addrs.push_back(c.address());
+        if (P.wsComp != 0 && std::find(addrs.begin(), addrs.end(), P.wsComp) == addrs.end())
+        {
+            Ref root = Ref::addr(P.wsComp);
+            if (valid(root))
+                addrs.push_back(P.wsComp);
+        }
+        const uint64_t sig = lg::wpn_addr_sig(addrs);
+        // A rebuild installs fresh meshes; the component count alone is not proof that the ones in
+        // hand are the components already hidden, so re-scan whenever the address signature moves.
+        if (!enter && P.wHidSeen == sig)
+            return;
         int n = 0;
         for (const Ref &c : P.wcomps)
+            if (hide_comp(c))
+                ++n;
+        if (P.wsComp != 0)
         {
-            if (!valid(c))
-                continue;
-            bool vis = true;
-            if (!bcall(c, L"IsVisible", vis) || !vis)
-                continue;
-            if (Call(c, L"SetVisibility").b(L"bNewVisibility", false).b(L"bPropagateToChildren", true).run())
-            {
-                P.wHidList.push_back(c);
-                n++;
-            }
+            bool inList = false;
+            for (const Ref &c : P.wcomps)
+                inList = inList || (valid(c) && c.address() == P.wsComp);
+            if (!inList && hide_comp(Ref::addr(P.wsComp)))
+                ++n;
         }
-        P.wHidSeen = P.wcomps.size();
+        P.wHidSeen = sig;
         P.wHid = true;
         if (enter || n)
         {
@@ -1004,7 +1030,10 @@ void pup_wpn_vis(Body &P, double now)
         return;
     for (const Ref &c : P.wHidList)
         if (valid(c))
+        {
+            Call(c, L"SetHiddenInGame").b(L"NewHidden", false).b(L"bPropagateToChildren", true).run();
             Call(c, L"SetVisibility").b(L"bNewVisibility", true).b(L"bPropagateToChildren", true).run();
+        }
     const int n = (int)P.wHidList.size();
     P.wHidList.clear();
     P.wHidSeen = 0;
@@ -2018,7 +2047,7 @@ void lad_hide(Body &P, bool on)
         for (const Ref &c : P.wcomps)
             if (valid(c))
                 now.push_back(c.address());
-    if (now == P.ladHid)
+    if (!lg::wpn_addrs_changed(now, P.ladHid))
         return;
     for (const Ref &c : P.wcomps)
     {
@@ -5430,7 +5459,7 @@ bool hr_safe(uint64_t pawn)
     bool ok = pawn && hr_rd(reinterpret_cast<void *>(pawn + s2n::off::kObjData), &rec, 8) && rec &&
               hr_rd(reinterpret_cast<void *>(rec + s2n::off::kObjHolsterFlags), &f, 2);
     g_hrF = ok ? f : -1;
-    return ok && (f & 0x20);
+    return ok && lg::hr_safe_flags(f);
 }
 bool g_hRelax = false;
 std::string weapon_str()
@@ -5501,8 +5530,10 @@ std::string weapon_str()
         {
             Call et(pawn, L"GetMainHandEquipType");
             bool blk = false;
-            rx = et.run() && et.ri() == 0 && !(bcall(pawn, L"ShouldBlockEquipMainHandActions", blk) && blk) &&
-                 !(FL("pahrsafe", 1) == 1 && hr_safe(pawn.address()));
+            const bool eqEmpty = et.run() && et.ri() == 0;
+            const bool blocked = bcall(pawn, L"ShouldBlockEquipMainHandActions", blk) && blk;
+            const bool safe = FL("pahrsafe", 1) == 1 && hr_safe(pawn.address());
+            rx = lg::peer_relax(eqEmpty, blocked, safe, s.self.has);
         }
         if (rx != g_hRelax)
             LOG(std::string("body.local_holster relax=") + tf(rx) + " flags=" + lg::inum(g_hrF));

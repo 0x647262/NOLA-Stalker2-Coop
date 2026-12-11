@@ -255,7 +255,7 @@ struct Body
     bool wdPromptReady = false, wdHealed = false, wdBarkMuted = false;
     double wdBaseHoldSecs = 0.0, wdHealUntil = 0.0;
     bool wHid = false;   // weapon props hidden for the downed/wake pose
-    size_t wHidSeen = 0; // wcomps count already scanned for hiding
+    size_t wHidSeen = 0; // address signature of the wcomps already scanned for hiding
     int wHidN = 0;
     std::vector<Ref> wHidList; // only the components this hide pass turned invisible
     Ref whc;

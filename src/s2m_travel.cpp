@@ -550,6 +550,28 @@ bool Travel::localCine()
     return fl("cine", 0) == 1 && (env_->pcCinematicLocked() || (cv_.on && cv_.kind == "c"));
 }
 
+bool Travel::remoteCineCamera()
+{
+    if (fl("cine", 0) != 1 || !cine_kind_camera(cv_.rk))
+        return false;
+    // The last parsed kind survives the one-second tag gap, so a conversation that just ended never
+    // re-hides the body for the hideUntil window.
+    return cv_.rc || env_->now() < cv_.hideUntil;
+}
+
+bool Travel::localCineCamera()
+{
+    if (fl("cine", 0) != 1)
+        return false;
+    // A visible dialogue marks an in-world conversation even when the player controller reports a
+    // cinematic camera lock; the talking peer's body stays on screen and posed through it. On a
+    // client the host's tag is the only kind available, and a host conversation can lock the local
+    // camera without taking the peer's body off screen.
+    if (!cine_kind_camera(cv_.on ? cv_.kind : cv_.rk))
+        return false;
+    return env_->pcCinematicLocked() || (cv_.on && cv_.kind == "c");
+}
+
 std::string Travel::outV()
 {
     if (fl("cine", 0) != 1 || !(env_->isHost() || fl("cinetest", 0) == 1))
@@ -2122,6 +2144,14 @@ bool s2m_travel_local_cine()
 bool s2m_travel_cine_on()
 {
     return g_travel && g_travel->cineOn();
+}
+bool s2m_travel_remote_cine_cam()
+{
+    return g_travel && g_travel->remoteCineCamera();
+}
+bool s2m_travel_local_cine_cam()
+{
+    return g_travel && g_travel->localCineCamera();
 }
 bool s2m_travel_frozen()
 {
