@@ -3813,7 +3813,11 @@ void csTick()
             }
             else
             {
-                QuestResult r = apply(parseEv(rest), false);
+                // These events were only held while the client autosave ran,
+                // so they are live events and must replay like any other
+                // in-flight event: live=false drops live-only nodes such as
+                // SequenceStart and TeleportCharacter.
+                QuestResult r = apply(parseEv(rest), true);
                 if (r.ok && (r.r == 1 || r.r == -1))
                     ap[rest] += 1;
                 if (r.ok && r.r == 1)
@@ -3823,6 +3827,9 @@ void csTick()
                 }
                 else
                     Q.skipped += 1;
+                std::string tail = r.ok ? (r.hasWhy ? " why=" + lf_q(r.why) : std::string()) : (" err=" + lf_q(r.why));
+                Ld(F("save.quest act=drain ok=%d res=%s ev=%s%s", r.ok ? 1 : 0, r.ok ? trv(r).c_str() : "err",
+                     lf_q(rest).c_str(), tail.c_str()));
             }
         }
         L(F("save.csave act=drain queued=%zu applied=%d", Q.csQueue->size(), okN));

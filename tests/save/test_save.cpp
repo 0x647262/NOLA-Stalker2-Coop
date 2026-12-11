@@ -2056,6 +2056,90 @@ static int runUnitTests()
         }
     }
 
+    // cs_wait autosave drain must replay held events as live events: a save in
+    // flight only delays live quest events briefly, so draining them with the
+    // historical (live=false) path would silently drop SequenceStart /
+    // TeleportCharacter nodes and leave the client without the cutscene.
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t_cs_drain_complete", sink);
+        w.flags["n7sv"] = 0; // keep record() to its applied-count bookkeeping only
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100(); // establish the autosave address
+        qs().csWait.emplace();
+        qs().csWait->at = w.t;
+        qs().csWait->sig = w.stamp;
+        w.parts["J"] =
+            "900,X,TeleportCharacter_KorshToZov_New|901,X,E06_MQ02_SequenceStart_Skif_WakesUp|902,S,q1,true,go";
+        w.t += 1.0;
+        tick100(); // questIn holds all three while the save runs
+        chk(qs().csQueue && qs().csQueue->size() == 3,
+            "cs_wait drain: events are held in csQueue while csave is in flight");
+        chk(qs().csQueue && sink.str().find("save.quest act=hold why=cs_wait") != std::string::npos,
+            "cs_wait drain: hold during csave is logged");
+        chk(sink.str().find("quest X") == std::string::npos,
+            "cs_wait drain: held events are not replayed before the drain");
+        w.parts.erase("J");
+        w.stamp = "STEAM=2:2;NULL=-"; // the save file changed: csave completes
+        w.t += 1.0;
+        tick100();
+        w.t += 6.0; // past csconfirm (5 s)
+        tick100();  // csTick records and clears cs_wait
+        chk(!qs().csWait.has_value(), "cs_wait drain: completed csave clears cs_wait");
+        w.t += 1.0;
+        tick100(); // csTick drains csQueue
+        const std::string &out = sink.str();
+        chk(out.find("quest X nil nil nil TeleportCharacter_KorshToZov_New true") != std::string::npos,
+            "cs_wait drain: TeleportCharacter replays with live=true after csave completes");
+        chk(out.find("quest X nil nil nil E06_MQ02_SequenceStart_Skif_WakesUp true") != std::string::npos,
+            "cs_wait drain: SequenceStart replays with live=true after csave completes");
+        chk(out.find("E06_MQ02_SequenceStart_Skif_WakesUp nil") == std::string::npos,
+            "cs_wait drain: completed csave never drains SequenceStart with live=false");
+        chk(out.find("save.quest act=drain ok=1") != std::string::npos,
+            "cs_wait drain: drain outcome is traced per event");
+        chk(out.find("save.csave act=drain queued=3 applied=3") != std::string::npos,
+            "cs_wait drain: all three held events applied on drain");
+        chk(!qs().csQueue.has_value(), "cs_wait drain: drain clears csQueue");
+    }
+    {
+        std::ostringstream sink;
+        World w = makeWorld("t_cs_drain_refused", sink);
+        w.flags["n7sv"] = 0;
+        rawWrite(w.root / "B" / "client_applied.txt", "#S2CA 1 " + CID + "\nW\t" + CID + "\n3\tJ,q1,n1,go,s1\n");
+        w.parts["B"] = "5,3," + CID + ",0,0,3,abc";
+        reset();
+        bind(&w);
+        setLootSids({});
+        tick100();
+        qs().csWait.emplace();
+        qs().csWait->at = w.t;
+        qs().csWait->sig = w.stamp;
+        w.parts["J"] = "910,X,TeleportCharacter_DalinToZotov_New|911,X,E06_MQ02_SequenceStart_Skif_WakesUp";
+        w.t += 1.0;
+        tick100();
+        chk(qs().csQueue && qs().csQueue->size() == 2,
+            "cs_wait drain: events are held while the save runs (refusal case)");
+        w.parts.erase("J");
+        w.t += 11.0; // past cswait (10 s) with an unchanged save stamp: refused
+        tick100();
+        chk(!qs().csWait.has_value(), "cs_wait drain: refused csave clears cs_wait");
+        w.t += 1.0;
+        tick100(); // drain after refusal
+        const std::string &out = sink.str();
+        chk(out.find("quest X nil nil nil TeleportCharacter_DalinToZotov_New true") != std::string::npos,
+            "cs_wait drain: TeleportCharacter replays with live=true after csave is refused");
+        chk(out.find("quest X nil nil nil E06_MQ02_SequenceStart_Skif_WakesUp true") != std::string::npos,
+            "cs_wait drain: SequenceStart replays with live=true after csave is refused");
+        chk(out.find("E06_MQ02_SequenceStart_Skif_WakesUp nil") == std::string::npos,
+            "cs_wait drain: refused csave never drains SequenceStart with live=false");
+        chk(out.find("save.csave act=drain queued=2 applied=2") != std::string::npos,
+            "cs_wait drain: both held events applied on drain after refusal");
+    }
+
     fs::remove_all(base, ec);
     std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;
