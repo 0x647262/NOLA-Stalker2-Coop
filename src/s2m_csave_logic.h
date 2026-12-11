@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_fs.h"
 #include <cstdint>
 #include <cwctype>
 #include <filesystem>
@@ -254,50 +255,22 @@ inline bool copy_file_non_destructive(const std::filesystem::path &src, const st
     std::error_code ec;
     if (std::filesystem::exists(dst, ec))
         return true;
-    std::filesystem::create_directories(dst.parent_path(), ec);
-    if (ec)
+    std::ifstream in(src, std::ios::binary);
+    if (!in)
         return false;
-    std::filesystem::path tmp = dst;
-    tmp += L".tmp";
+    std::string bytes;
+    char buf[65536];
+    while (in)
     {
-        std::ifstream in(src, std::ios::binary);
-        if (!in)
-            return false;
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out)
-            return false;
-        char buf[65536];
-        while (in)
-        {
-            in.read(buf, sizeof buf);
-            std::streamsize got = in.gcount();
-            if (got > 0)
-            {
-                out.write(buf, got);
-                if (!out)
-                {
-                    out.close();
-                    std::filesystem::remove(tmp, ec);
-                    return false;
-                }
-            }
-        }
-        if (in.bad() || !out.good())
-        {
-            out.close();
-            std::filesystem::remove(tmp, ec);
-            return false;
-        }
+        in.read(buf, sizeof buf);
+        bytes.append(buf, static_cast<size_t>(in.gcount()));
     }
+    if (in.bad())
+        return false;
     auto mt = std::filesystem::last_write_time(src, ec);
-    bool haveMt = !ec;
-    ec.clear();
-    std::filesystem::rename(tmp, dst, ec);
-    if (ec)
-    {
-        std::filesystem::remove(tmp, ec);
+    const bool haveMt = !ec;
+    if (!nola::fs::write_atomic(dst, std::string_view(bytes), {.durable = true, .replace = false, .createDirs = true}))
         return false;
-    }
     if (haveMt)
     {
         std::error_code mtEc;

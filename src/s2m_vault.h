@@ -1,4 +1,5 @@
 #pragma once
+#include "nola_fs.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -151,35 +152,7 @@ inline bool read_all_bytes(const std::filesystem::path &src, std::string &out)
 
 inline bool atomic_write_bytes(const std::filesystem::path &dst, const std::string &bytes)
 {
-    std::error_code ec;
-    if (!dst.parent_path().empty())
-    {
-        std::filesystem::create_directories(dst.parent_path(), ec);
-        if (ec)
-            return false;
-    }
-    std::filesystem::path tmp = dst;
-    tmp += L".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out)
-            return false;
-        if (!bytes.empty())
-            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        if (!out.good())
-        {
-            out.close();
-            std::filesystem::remove(tmp, ec);
-            return false;
-        }
-    }
-    std::filesystem::rename(tmp, dst, ec);
-    if (ec)
-    {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-    return true;
+    return nola::fs::write_atomic(dst, std::string_view(bytes), {.durable = true, .replace = true, .createDirs = true});
 }
 
 inline bool mirror_bytes(const std::filesystem::path &mirrorDir, std::wstring_view localRel, const std::string &bytes,
@@ -383,9 +356,14 @@ inline RestoreReport restore_from_mirror(const std::filesystem::path &bridgeDir,
         bool dstExists = fs::is_regular_file(dst, dstEc);
         if (dstExists)
         {
-            std::error_code dstMtEc;
+            std::error_code dstMtEc, dstSzEc, srcSzEc;
             auto dstMt = fs::last_write_time(dst, dstMtEc);
-            if (!haveSrcMt || dstMtEc || !(srcMt > dstMt))
+            const auto dstSize = fs::file_size(dst, dstSzEc);
+            const auto srcSize = fs::file_size(src, srcSzEc);
+            // A 0-byte destination under a non-empty source is a broken earlier restore: rewrite it even if its mtime
+            // is newer.
+            const bool dstBroken = dstSzEc || (dstSize == 0 && !srcSzEc && srcSize > 0);
+            if (!dstBroken && (!haveSrcMt || dstMtEc || !(srcMt > dstMt)))
             {
                 ++rep.skipped;
                 continue;

@@ -6,6 +6,7 @@
 #include "s2m_wpkg.h"
 #include "s2m_savefile.h"
 #include "nola_utf.h"
+#include "nola_fs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -501,34 +502,9 @@ auto read_file(const std::wstring &p, std::string &out) -> bool
 }
 auto write_atomic(const std::wstring &p, const std::string &data) -> bool
 {
-    std::wstring t = p + L".wptmp";
-    HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return false;
-    size_t put = 0;
-    bool ok = true;
-    while (put < data.size())
-    {
-        DWORD w = 0;
-        DWORD want = (DWORD)std::min<size_t>(data.size() - put, 1 << 24);
-        if (!WriteFile(h, data.data() + put, want, &w, nullptr) || w == 0)
-        {
-            ok = false;
-            break;
-        }
-        put += w;
-    }
-    if (ok)
-        FlushFileBuffers(h);
-    CloseHandle(h);
-    if (!ok || !MoveFileExW(t.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    {
-        DeleteFileW(t.c_str());
-        return false;
-    }
-    std::string back;
-    return read_file(p, back) && back.size() == data.size() &&
-           fnv64(back.data(), back.size()) == fnv64(data.data(), data.size());
+    return nola::fs::write_atomic(
+        p, std::string_view(data),
+        {.durable = true, .replace = true, .createDirs = false, .postCheck = &nola::fs::verify_fnv64_readback});
 }
 
 auto freeze(const std::wstring &br0, const std::wstring &savFile, const std::string &guid, int hs, int kh,

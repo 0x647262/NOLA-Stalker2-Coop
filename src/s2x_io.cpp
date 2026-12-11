@@ -7,6 +7,7 @@
 #include "nola_hash.h"
 #include "nola_utf.h"
 #include "nola_zlib.h"
+#include "nola_fs.h"
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -329,32 +330,11 @@ static bool write_raw(const std::wstring &path, std::string_view bytes, DWORD di
 
 bool write_atomic(const std::wstring &path, std::string_view bytes)
 {
-    static std::atomic<uint64_t> seq{0};
-    const uint64_t s = seq.fetch_add(1, std::memory_order_relaxed);
-    std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." +
-                       std::to_wstring(GetCurrentThreadId()) + L"." + std::to_wstring(s) + L".tmp";
-    if (!write_raw(tmp, bytes, CREATE_ALWAYS, false, false))
-    {
-        int err = tl_io_error;
-        DeleteFileW(tmp.c_str());
-        tl_io_error = err;
-        return false;
-    }
-    if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
-    {
-        tl_io_error = 0;
-        return true;
-    }
-    DWORD mvErr = GetLastError();
-    if (ReplaceFileW(path.c_str(), tmp.c_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr))
-    {
-        tl_io_error = 0;
-        return true;
-    }
-    DWORD rpErr = GetLastError();
-    DeleteFileW(tmp.c_str());
-    tl_io_error = (int)(rpErr == ERROR_FILE_NOT_FOUND ? mvErr : rpErr);
-    return false;
+    unsigned long ec = 0;
+    const bool ok =
+        nola::fs::write_atomic(path, bytes, {.durable = false, .replace = true, .createDirs = false, .lastErr = &ec});
+    tl_io_error = static_cast<int>(ec);
+    return ok;
 }
 
 static std::string to_crlf(std::string_view t)

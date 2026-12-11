@@ -12,6 +12,7 @@
 #include "nola_diag.h"
 #include "nola_loglevel.h"
 #include "nola_utf.h"
+#include "nola_fs.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -212,93 +213,17 @@ static auto read_file(const std::wstring &p, std::string &out, size_t maxBytes =
 }
 using s2m_wpkg::fnv64;
 using s2m_wpkg::hex16;
-static std::atomic<uint64_t> g_tmpSeq{0};
-static auto make_tmp_path(const std::wstring &p) -> std::wstring
-{
-    wchar_t suf[80];
-    std::swprintf(suf, 80, L".tmp.%lu.%lu.%llu", (unsigned long)GetCurrentProcessId(),
-                  (unsigned long)GetCurrentThreadId(),
-                  (unsigned long long)g_tmpSeq.fetch_add(1, std::memory_order_relaxed));
-    return p + suf;
-}
-static auto replace_file_retry(const std::wstring &tmp, const std::wstring &dst, DWORD moveFlags) -> bool
-{
-    for (int attempt = 0; attempt < 8; ++attempt)
-    {
-        if (MoveFileExW(tmp.c_str(), dst.c_str(), moveFlags))
-            return true;
-        DWORD err = GetLastError();
-        if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION)
-        {
-            if (ReplaceFileW(dst.c_str(), tmp.c_str(), nullptr,
-                             REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, nullptr, nullptr))
-                return true;
-            Sleep(attempt < 3 ? 2 : 5);
-            continue;
-        }
-        return false;
-    }
-    return false;
-}
 // Fast atomic replace for replaceable bridge cache files (no FlushFileBuffers, no WRITE_THROUGH, no readback).
 static auto write_cache_atomic(const std::wstring &p, const std::string &data) -> bool
 {
-    std::wstring t = make_tmp_path(p);
-    HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return false;
-    size_t put = 0;
-    bool ok = true;
-    while (put < data.size())
-    {
-        DWORD w = 0;
-        DWORD want = (DWORD)std::min<size_t>(data.size() - put, 1 << 24);
-        if (!WriteFile(h, data.data() + put, want, &w, nullptr) || w == 0)
-        {
-            ok = false;
-            break;
-        }
-        put += w;
-    }
-    CloseHandle(h);
-    if (!ok || !replace_file_retry(t, p, MOVEFILE_REPLACE_EXISTING))
-    {
-        DeleteFileW(t.c_str());
-        return false;
-    }
-    return true;
+    return nola::fs::write_atomic(p, std::string_view(data), {.durable = false, .replace = true, .createDirs = false});
 }
 // Durable atomic replace with flush + readback verification for real save files and backups.
 static auto write_atomic(const std::wstring &p, const std::string &data) -> bool
 {
-    std::wstring t = make_tmp_path(p);
-    HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        return false;
-    size_t put = 0;
-    bool ok = true;
-    while (put < data.size())
-    {
-        DWORD w = 0;
-        DWORD want = (DWORD)std::min<size_t>(data.size() - put, 1 << 24);
-        if (!WriteFile(h, data.data() + put, want, &w, nullptr) || w == 0)
-        {
-            ok = false;
-            break;
-        }
-        put += w;
-    }
-    if (ok)
-        FlushFileBuffers(h);
-    CloseHandle(h);
-    if (!ok || !replace_file_retry(t, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    {
-        DeleteFileW(t.c_str());
-        return false;
-    }
-    std::string back;
-    return read_file(p, back) && back.size() == data.size() &&
-           fnv64(back.data(), back.size()) == fnv64(data.data(), data.size());
+    return nola::fs::write_atomic(
+        p, std::string_view(data),
+        {.durable = true, .replace = true, .createDirs = false, .postCheck = &nola::fs::verify_fnv64_readback});
 }
 // Zero-copy save CRC32 verification (avoids .substr() copy of a 6+ MB save buffer).
 static auto file_verify_crc(const std::string &file, std::string &err) -> bool

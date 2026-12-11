@@ -4,6 +4,8 @@
 #include "s2x_hot.h"
 #include "s2m_oodle.h"
 #include "s2m_csave_logic.h"
+#include "nola_fs.h"
+#include "s2m_vault.h"
 #include "tables_check.h"
 #include "nola_diag.h"
 #include "nola_hash.h"
@@ -13,6 +15,7 @@
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
@@ -1338,6 +1341,74 @@ static void t_io_atomic(const std::wstring &dir)
         FindClose(fh);
     DeleteFileW((p + L".tmp").c_str());
     DeleteFileW(p.c_str());
+}
+
+static void t_nola_fs_atomic(const std::wstring &dir)
+{
+    namespace fs = std::filesystem;
+    const std::wstring sub = dir + L"nola_fs\\";
+    CreateDirectoryW(sub.c_str(), nullptr);
+    const std::wstring p = sub + L"out.bin";
+    const std::string first = "first-payload";
+    const std::string second = "second-longer-payload";
+    std::string back;
+    check(nola::fs::write_atomic(p, std::string_view(first), {.durable = true, .replace = true, .createDirs = true}) &&
+              read_bin(p, back) && back == first,
+          "nola fs durable write creates the file with exact bytes");
+    check(nola::fs::write_atomic(p, std::string_view(second)) && read_bin(p, back) && back == second,
+          "nola fs replace overwrites an existing file");
+    WIN32_FIND_DATAW fd{};
+    HANDLE fh = FindFirstFileW((sub + L"*.tmp").c_str(), &fd);
+    check(fh == INVALID_HANDLE_VALUE, "nola fs write leaves no temp file behind");
+    if (fh != INVALID_HANDLE_VALUE)
+        FindClose(fh);
+    unsigned long ec = 0;
+    check(!nola::fs::write_atomic(p, std::string_view("refused"), {.replace = false, .lastErr = &ec}) &&
+              ec == ERROR_ALREADY_EXISTS && read_bin(p, back) && back == second,
+          "nola fs replace=false refuses an existing file and keeps it");
+    check(!nola::fs::write_atomic(std::wstring(), std::string_view("x"), {.lastErr = &ec}) &&
+              ec == ERROR_INVALID_PARAMETER,
+          "nola fs rejects an empty destination path");
+    auto rejectAll = [](const std::wstring &, std::span<const uint8_t>) { return false; };
+    check(!nola::fs::write_atomic(p, std::string_view(first), {.postCheck = rejectAll, .lastErr = &ec}) &&
+              ec == ERROR_INVALID_DATA,
+          "nola fs reports a failed post-move check as ERROR_INVALID_DATA");
+    check(nola::fs::write_atomic(p, std::string_view(first), {.postCheck = &nola::fs::verify_fnv64_readback}) &&
+              read_bin(p, back) && back == first,
+          "nola fs fnv readback verify accepts the written bytes");
+
+    const std::wstring bridge = sub + L"bridge\\";
+    const std::wstring mirror = sub + L"mirror\\";
+    CreateDirectoryW(bridge.c_str(), nullptr);
+    CreateDirectoryW(mirror.c_str(), nullptr);
+    const std::wstring savFile = mirror + L"taken.sav";
+    const std::wstring localFile = bridge + L"taken.txt";
+    const std::string mirrorBytes = "mirror-payload";
+    const auto now = fs::file_time_type::clock::now();
+    check(nola::fs::write_atomic(savFile, std::string_view(mirrorBytes)), "restore test writes the mirror save");
+    fs::last_write_time(savFile, now - std::chrono::hours(1));
+    HANDLE hz =
+        CreateFileW(localFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(hz != INVALID_HANDLE_VALUE, "restore test creates a 0-byte local file");
+    if (hz != INVALID_HANDLE_VALUE)
+        CloseHandle(hz);
+    fs::last_write_time(localFile, now);
+    s2m_vault::cloud::RestoreReport rep = s2m_vault::cloud::restore_from_mirror(fs::path(bridge), fs::path(mirror));
+    check(rep.restored == 1 && rep.skipped == 0 && read_bin(localFile, back) && back == mirrorBytes,
+          "restore rewrites a 0-byte local file even when its mtime is newer");
+    const std::string localBytes = "local-newer";
+    check(nola::fs::write_atomic(localFile, std::string_view(localBytes)),
+          "restore test writes a non-empty local file");
+    fs::last_write_time(localFile, now);
+    rep = s2m_vault::cloud::restore_from_mirror(fs::path(bridge), fs::path(mirror));
+    check(rep.skipped == 1 && rep.restored == 0 && read_bin(localFile, back) && back == localBytes,
+          "restore keeps a non-empty local file that is newer than the mirror");
+
+    for (const std::wstring &f : {p, localFile, savFile})
+        DeleteFileW(f.c_str());
+    RemoveDirectoryW(bridge.c_str());
+    RemoveDirectoryW(mirror.c_str());
+    RemoveDirectoryW(sub.c_str());
 }
 
 static void t_csave()
@@ -3680,6 +3751,7 @@ int main(int argc, char **argv)
     t_gt_assert();
     t_bridge_nonrecursive_mu();
     t_io_atomic(dir);
+    t_nola_fs_atomic(dir);
     t_overlay(dir);
     t_modsub();
     tc_tables(check, L"dev");

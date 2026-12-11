@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <Windows.h>
+#include "nola_fs.h"
 #include <bcrypt.h>
 
 #pragma comment(lib, "bcrypt.lib")
@@ -167,36 +168,12 @@ auto read_file(const std::wstring &path, std::string &out, std::string &err) -> 
 
 auto write_atomic(const std::wstring &path, const std::string &bytes, bool replace, std::string &err) -> bool
 {
-    std::wstring tmp = path + L".tmp";
-    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-    {
-        err = win_err("cannot create temp file", GetLastError());
-        return false;
-    }
-    size_t off = 0;
-    while (off < bytes.size())
-    {
-        DWORD put = 0;
-        if (!WriteFile(h, bytes.data() + off, static_cast<DWORD>(bytes.size() - off), &put, nullptr) || put == 0)
-        {
-            err = win_err("cannot write temp file", GetLastError());
-            CloseHandle(h);
-            DeleteFileW(tmp.c_str());
-            return false;
-        }
-        off += put;
-    }
-    FlushFileBuffers(h);
-    CloseHandle(h);
-    DWORD fl = MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0);
-    if (!MoveFileExW(tmp.c_str(), path.c_str(), fl))
-    {
-        err = win_err("cannot move temp file into place", GetLastError());
-        DeleteFileW(tmp.c_str());
-        return false;
-    }
-    return true;
+    unsigned long ec = 0;
+    if (nola::fs::write_atomic(path, std::string_view(bytes),
+                               {.durable = true, .replace = replace, .createDirs = false, .lastErr = &ec}))
+        return true;
+    err = win_err("cannot write file", ec);
+    return false;
 }
 
 auto find_by_iid(Campaign &c, const std::string &iid) -> Member *
