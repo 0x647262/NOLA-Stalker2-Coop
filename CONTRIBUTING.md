@@ -45,6 +45,15 @@ Pre-PR local checklist:
 
 Live tests in the real game are run by the maintainer before a release. If your change affects what players see or do, describe how you tested it in game (two PCs, or two game copies on one PC) and add screenshots if you can.
 
+## Design Durability Check
+
+Before requesting review, confirm:
+
+- Did I hardcode a specific bone/widget/quest/actor name where reflection or full-set enumeration works?
+- Is pure logic isolated in a standalone header with offline tests (no duplicated test/diag logic)?
+- Does it survive world reload, hot-reload, 3+ peers, and third-party mods?
+- Are new logs structured, bounded, and `log_audit.py --lint` clean?
+
 ## Style
 
 - C++ in `src/` targets **C++23** (`cxx_std_23` / `/utf-8 /std:c++latest` across both `NolaNative.dll` and all offline test `.bat` scripts), with short names and one module per `s2*_` prefix. Prefer `nola::StrMap`/`nola::StrSet` (`src/nola_strmap.h`) and non-throwing `src/nola_parse.h` helpers, and see [AGENTS.md](AGENTS.md#runtime-toolchain--testing-rules) / [docs/UE_REFLECTION.md](docs/UE_REFLECTION.md#25-common-msvc-build-pitfalls-in-nola) for the C++23 Do-Not-Adopt ban list. C/C++ formatting follows `.clang-format` (`BasedOnStyle: Microsoft`, `SortIncludes: Never`) + `.clang-format-ignore` (only the 9 generated table `.inc` files are excluded); run `uv run --no-project --with clang-format==23.1.5 clang-format -i --style=file` on touched files and keep bulk formatting commits listed in `.git-blame-ignore-revs`.

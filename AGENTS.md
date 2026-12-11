@@ -37,6 +37,14 @@ This file holds durable architectural boundaries, invariants, and verification g
 4. **Offline test isolation**: Keep UE code under `#ifndef S2*_TEST` guards, `#pragma comment(linker, "/alternatename:...")` in `.cpp` files only, and offline stubs in sync when `x0` interfaces change. Never let two `group=par` suites in `tests/suites.tsv` compile into the same output directory (isolate PolyHook2 glue builds in `out_glue/`).
 5. **PowerShell 5.1**: No `&&`/`||` chaining (use `;` + `$LASTEXITCODE`). For ad-hoc syntax checks, chain `tests\_vsenv.cmd` inside one `cmd /c` call and write `/Fo`/`/Fe` under `tests/<suite>/out/` or `%TEMP%` (never repo root).
 
+## Engineering & Design Standards
+
+1. **Fix root causes, not symptoms**: Never hardcode per-item, per-bone, per-quest, per-widget, or per-NPC allowlists/patches when a generic structural property (reflection, component/class traits, full-set enumeration, or engine state) solves the whole class of failures.
+2. **Single source of truth**: Pure decision/matching logic lives once in `*_logic.h` / `nola_*.h` and is shared by runtime code, diagnostics, and offline unit tests — never duplicate scan or predicate logic in diagnostic or test wrappers.
+3. **Design for modded & future game states**: Assume third-party `.pak`/IoStore mods, arbitrary item/quest/widget SIDs, and multi-player scale (`<= 5` peers). Validate contracts by behavior/schema rather than hardcoded vanilla names.
+4. **Structured, low-noise observability**: Diagnostic probes must measure the full invariant (e.g., all bones/candidates/pipeline stages), fire on state change or failure rather than hot loops, and carry enough identity context to correlate Host and Client logs directly.
+5. **Counterfactual self-review before done**: Before concluding any change, challenge edge cases (world-epoch reload, hot-reload teardown, missing/empty remote state, parallel CI builds, non-vanilla mod overlays) and add a targeted offline unit test for every non-trivial invariant.
+
 ## Git, Formatting & Verification
 
 - **Git hygiene**: Logical Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`); keep bulk formatting (`.git-blame-ignore-revs`) separate from functional changes. Leave release-facing root docs (`CHANGELOG.md`, `FEATURES.md`, `KNOWN_ISSUES.md`, `ROADMAP.md`) untouched during internal or mechanical changes unless explicitly requested.
