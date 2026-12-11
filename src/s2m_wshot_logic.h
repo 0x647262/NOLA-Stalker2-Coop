@@ -150,6 +150,27 @@ struct MissCache
     {
         m.erase(std::string(path));
     }
+    // Drop every miss older than `ttl` and hand each expired path to the
+    // caller, which owns the matching retry suppression (the preload queue's
+    // dedupe set). The key is copied out before the erase so the callback may
+    // touch this table. Returns the number of expired entries.
+    template <typename Fn> std::size_t sweep_expired(double now, Fn &&onExpire, double ttl = kEvMissTtl)
+    {
+        std::size_t n = 0;
+        for (auto it = m.begin(); it != m.end();)
+        {
+            if (now - it->second.at < ttl)
+            {
+                ++it;
+                continue;
+            }
+            const std::string path = it->first;
+            it = m.erase(it);
+            ++n;
+            onExpire(path);
+        }
+        return n;
+    }
     void erase_sk(std::string_view sk)
     {
         if (sk.empty())

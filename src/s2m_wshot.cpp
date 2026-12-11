@@ -1441,6 +1441,15 @@ void preload_poll(Ws &W, double now)
     if (now - W.preSkAt < 1)
         return;
     W.preSkAt = now;
+    // A failed preload queues its path and keeps the dedupe mark for the miss
+    // cooldown, but nothing else ever clears that mark once the cooldown ends.
+    // Sweep expired misses before the retries below so a path that outlived its
+    // cooldown is forgotten and queued again on this very poll; a path that
+    // resolved in the meantime is still served by the cache and stays deduped.
+    W.evMiss.sweep_expired(now, [&](const std::string &path) {
+        if (W.ev.find(path) == W.ev.end())
+            W.preloadQ.forget(path);
+    });
     W.preloadQ.add(wlogic::kSilSwitch, false);
     W.preloadQ.add(wlogic::kSilTail, false);
     W.preloadQ.add(wlogic::kSilRtpc, false);

@@ -202,6 +202,67 @@ void test_miss_cache()
     check(cap.size() == before && cap.is_cooling("/Game/new3", 209.0), "a repeated miss refreshes its timestamp");
 }
 
+void test_miss_sweep()
+{
+    MissCache m;
+    PreloadQueue q;
+    // Stands in for the resolved-asset map: a path present here is already
+    // served by the cache and must not be re-queued after its miss expires.
+    std::set<std::string> cached;
+    const std::string miss = "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_Missed.NS_Missed";
+    const std::string hit = "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_Cached.NS_Cached";
+    const double missAt = 5.0;
+
+    m.record(miss, missAt, "SK_AK74");
+    m.record(hit, missAt, "SK_AK74");
+    check(q.add(miss, true, "SK_AK74"), "the missing preload path queues once");
+    check(q.add(hit, true, "SK_AK74"), "the cached preload path queues once");
+    check(!q.add(miss, true, "SK_AK74"), "the dedupe mark blocks a second queue attempt");
+
+    auto sweep = [&](double now) {
+        return m.sweep_expired(now, [&](const std::string &path) {
+            if (cached.find(path) == cached.end())
+                q.forget(path);
+        });
+    };
+
+    check(sweep(missAt + kEvMissTtl - 0.001) == 0, "a miss inside its window is not swept");
+    check(m.is_cooling(miss, missAt + kEvMissTtl - 0.001), "the miss stays suppressed for the full window");
+    check(q.known(miss), "the missing path keeps its dedupe mark during the cooldown");
+    check(!q.add(miss, true, "SK_AK74"), "the cooldown still blocks a duplicate queue attempt");
+
+    // The other path loaded while cooling, so only the miss must be retried.
+    cached.insert(hit);
+    check(sweep(missAt + kEvMissTtl) == 2, "every expired miss is swept at the TTL boundary");
+    check(!m.is_cooling(miss, missAt + kEvMissTtl), "the swept miss is no longer cooling");
+    check(!q.known(miss), "the swept miss leaves the dedupe set");
+    check(q.add(miss, true, "SK_AK74"), "the swept miss queues again on the next poll");
+    check(q.known(hit), "an already cached path keeps its dedupe mark");
+    check(!q.add(hit, true, "SK_AK74"), "an already cached path is not queued twice");
+
+    // The re-queued item is served with the weapon it was offered for, so a
+    // successful retry reports the right skeleton.
+    PreloadItem it;
+    bool found = false;
+    while (q.pop(it))
+        if (it.path == miss)
+            found = it.sk == "SK_AK74";
+    check(found, "the retried path pops with the weapon skeleton it was queued for");
+    check(sweep(missAt + kEvMissTtl + 1.0) == 0, "an emptied cache sweeps nothing");
+
+    // A miss swept for a path that never resolved is retried even after a much
+    // longer idle gap, and erasing it does not disturb newer entries.
+    MissCache gap;
+    gap.record("/Game/old.O", 1.0);
+    gap.record("/Game/new.N", 1.0 + kEvMissTtl);
+    std::vector<std::string> expired;
+    check(gap.sweep_expired(1.0 + kEvMissTtl, [&](const std::string &p) { expired.push_back(p); }) == 1,
+          "only the entry past its window is swept");
+    check(expired.size() == 1 && expired.front() == "/Game/old.O", "the callback sees the expired path");
+    check(gap.size() == 1 && gap.is_cooling("/Game/new.N", 1.0 + kEvMissTtl + 0.001),
+          "a fresh entry survives the sweep");
+}
+
 void test_preload_limits()
 {
     check(preload_headroom(0, 512), "an empty root set has headroom");
@@ -274,6 +335,7 @@ int main()
     test_ply_names();
     test_preload_queue();
     test_miss_cache();
+    test_miss_sweep();
     test_preload_limits();
     test_idle_skip();
     test_preload_paths();
