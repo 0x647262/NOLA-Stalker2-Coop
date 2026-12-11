@@ -93,10 +93,6 @@ extern "C"
     {
         return false;
     }
-    bool s2m_save_no_true()
-    {
-        return true;
-    }
     bool s2m_save_no_wpfreeze(const std::wstring *, int, int, std::string *, std::string *err)
     {
         *err = "s2n_join without api";
@@ -193,7 +189,6 @@ extern "C"
 }
 #pragma comment(linker, "/alternatename:s2m_lshold_busy=s2m_save_no_flag")
 #pragma comment(linker, "/alternatename:s2m_lshold_rearm=s2m_save_no_void")
-#pragma comment(linker, "/alternatename:s2m_ls_host_up=s2m_save_no_true")
 #pragma comment(linker, "/alternatename:s2m_life_load_bypass=s2m_save_no_void_bool")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_guid=s2m_save_no_wpfreeze_guid")
 #pragma comment(linker, "/alternatename:s2n_join_api_wpfreeze_start=s2m_save_no_wpfreeze_start")

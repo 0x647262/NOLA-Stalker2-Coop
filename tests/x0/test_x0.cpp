@@ -3604,6 +3604,42 @@ static void t_bridge_nonrecursive_mu()
     check(consRan, "Bridge dispatch_view runs the consumer, which re-enters mu");
 }
 
+static size_t count_substr(const std::vector<std::string> &logs, const std::string &sub)
+{
+    size_t n = 0;
+    for (auto &l : logs)
+        if (l.find(sub) != std::string::npos)
+            ++n;
+    return n;
+}
+
+static void t_flags_unknown_key()
+{
+    // Before the default tables load, unknown keys are neither reported nor marked seen.
+    flags_reset();
+    std::vector<std::string> logs;
+    flags().apply_text("natnpx=1\n", &logs, false);
+    check(count_substr(logs, "flags.unknown") == 0, "unknown key not reported before tables load");
+
+    flags_poll(0, true);
+    logs.clear();
+    flags().apply_text("natnpx=1\n", nullptr, false);
+    flags().apply_text("natnpx=1\n", &logs, false);
+    check(count_substr(logs, "flags.unknown key=natnpx near=natnpc") == 1,
+          "near-miss key suggests natnpc; a logs-less call does not consume the warning");
+    logs.clear();
+    flags().apply_text("natnpx=1\n", &logs, false);
+    check(count_substr(logs, "flags.unknown") == 0, "repeat unknown key is reported once");
+    flags().apply_text("zzfarkey=1\n", &logs, false);
+    check(count_substr(logs, "flags.unknown key=zzfarkey near=-") == 1, "distant unknown key reports near=-");
+
+    flags_reset();
+    flags_poll(0, true);
+    logs.clear();
+    flags().apply_text("natnpx=1\n", &logs, false);
+    check(count_substr(logs, "flags.unknown key=natnpx") == 1, "unknown key re-arms after flags_reset()");
+}
+
 int main(int argc, char **argv)
 {
     std::wstring dir = tmpdir();
@@ -3618,6 +3654,7 @@ int main(int argc, char **argv)
         return mode_netrel(argv[2]);
     log_sink().out = [](const std::string &l) { g_log.push_back(l); };
     t_flags_poll(dir);
+    t_flags_unknown_key();
     t_role(dir);
     t_log();
     t_diag();

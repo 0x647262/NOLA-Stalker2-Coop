@@ -450,14 +450,6 @@ struct Bridge
         bool off = false;
     };
     std::deque<SnapCb> snapcbs;
-    struct SnapCbV
-    {
-        Mod m;
-        std::function<void(const Snap &, int)> c;
-        int errs = 0;
-        bool off = false;
-    };
-    std::deque<SnapCbV> snapcbsv;
     struct SessCb
     {
         Mod m;

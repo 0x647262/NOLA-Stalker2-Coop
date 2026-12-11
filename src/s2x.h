@@ -351,7 +351,6 @@ enum class SaveStore : uint8_t
     normal = 0,
     coop = 1
 };
-void save_store_want(SaveStore s);
 SaveStore save_store();
 bool save_store_ready();
 bool save_store_switching();
@@ -409,7 +408,6 @@ bool own_tag_view(Mod m, std::string_view tag, ProducerV p);
 bool own_tag_hub(Mod m, std::string_view tag, ProducerV p);
 using ConsumerV = std::function<void(std::string_view value, const Snap &s, int view)>;
 void on_tag_view(Mod m, std::string_view tag, ConsumerV c);
-void on_snap_view(Mod m, std::function<void(const Snap &s, int view)> c);
 void on_view_session(Mod m, std::function<void(int view, const Peer &p)> c);
 struct BodiesV
 {
@@ -468,7 +466,6 @@ struct TsvRow
     std::string v;
 };
 bool tsv_d1(const std::wstring &path, std::vector<TsvRow> &rows, std::string *err = nullptr);
-bool tsv_plain(const std::wstring &path, std::vector<std::vector<std::string>> &rows, bool skip_header = true);
 std::wstring data_file(std::wstring_view name);
 bool data(std::string_view name, std::string &out);
 bool data_tsv(std::string_view name, std::vector<TsvRow> &rows, std::string *err = nullptr);

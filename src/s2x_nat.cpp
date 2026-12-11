@@ -503,7 +503,7 @@ void init()
     load_classes();
     own_tag(Mod::x0, "NN", [] { return host_out(); });
     own_tag_view(Mod::x0, "NNV", [](int v) { return host_view_out(v); });
-    own_tag(Mod::x0, "ND", [] { return host_nd_out(); });
+    own_tag_view(Mod::x0, "ND", [](int v) { return v == 0 ? host_nd_out() : std::string(); });
     on_tag(Mod::x0, "ND", [](std::string_view v, const Snap &) {
         if (!is_host() && f_natnpc().i() == 1 && !s2nat::poll_fresh() && !v.empty())
             s2nat::client_nd(v);

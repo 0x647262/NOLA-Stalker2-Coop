@@ -2223,5 +2223,49 @@ class TestBuildRegistry(unittest.TestCase):
         self.assertEqual(base, obj("/MP16"))
 
 
+class TestCheckCiDataPragmasAndTags(unittest.TestCase):
+    """check_ci_data rejects linker alternate-name pragmas in headers and view0 broadcast tags."""
+
+    PRAGMA = '#pragma comment(linker, "/alternatename:s2x_foo=s2x_foo_none")\n'
+
+    def _src_dir(self, files):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        for name, text in files.items():
+            with open(os.path.join(td.name, name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        return td.name
+
+    def test_alternatename_in_header_rejected_even_once(self):
+        src = self._src_dir({"s2x_thing.h": self.PRAGMA})
+        errs = cci.check_alternatename_pragmas(src)
+        self.assertTrue(any("s2x_thing.h" in e for e in errs), errs)
+
+    def test_duplicate_alternatename_rejected(self):
+        src = self._src_dir({"a.cpp": self.PRAGMA, "b.cpp": self.PRAGMA})
+        errs = cci.check_alternatename_pragmas(src)
+        self.assertTrue(any("s2x_foo" in e and "2 times" in e for e in errs), errs)
+
+    def test_view0_target_only_broadcast_own_tag_rejected(self):
+        src = self._src_dir(
+            {"x.cpp": 'own_tag(Mod::x0, "T1", [] { return std::string(); });\n'}
+        )
+        rows = [
+            "k1\tk2\tt\tv",
+            "sT1\tsmodule\ts\tsession",
+            "sT1\tsfrom\ts\thost",
+            "sT1\tsscope\ts\thost",
+            "sT1\tsrelay\ti\t0",
+            "sT1\tsrule\ts\tview0_target_only",
+            "sT1\tslane\ti\t0",
+        ]
+        tsv = os.path.join(src, "mc_tags.tsv")
+        with open(tsv, "w", encoding="utf-8", newline="") as fh:
+            fh.write("\n".join(rows) + "\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            errs = cci.check_mc_tags_tsv(tsv, src)
+        self.assertTrue(any("T1" in e and "broadcast own_tag" in e for e in errs), errs)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -2910,20 +2910,6 @@ void Bridge::dispatch_view(int v)
             top_con_name = std::string("tagv/") + cn.tag;
         }
     }
-    for (size_t i = 0, n = cb_size(snapcbsv); i < n; ++i)
-    {
-        auto &sc = cb_at(snapcbsv, i);
-        if (!port(sc.m))
-            continue;
-        auto c0 = std::chrono::steady_clock::now();
-        sched().guard("on_snap_view", sc.m, sc.errs, sc.off, [&] { sc.c(s, v); });
-        double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
-        if (cms > top_con_ms)
-        {
-            top_con_ms = cms;
-            top_con_name = std::string(mod_name(sc.m)) + "/snapv";
-        }
-    }
 }
 } // namespace x0::in
 
@@ -3155,12 +3141,6 @@ void on_tag_view(Mod m, std::string_view tag, ConsumerV c)
     auto &B = in::bridge();
     std::lock_guard<std::mutex> g(B.mu);
     B.consv.push_back({m, std::string(tag), std::move(c)});
-}
-void on_snap_view(Mod m, std::function<void(const Snap &s, int view)> c)
-{
-    auto &B = in::bridge();
-    std::lock_guard<std::mutex> g(B.mu);
-    B.snapcbsv.push_back({m, std::move(c)});
 }
 void on_view_session(Mod m, std::function<void(int view, const Peer &p)> c)
 {

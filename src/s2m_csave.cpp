@@ -641,14 +641,6 @@ bool active_store_dir(std::wstring &out)
 
 namespace x0
 {
-void save_store_want(SaveStore st)
-{
-    csx::Store target = csx::Store::normal;
-    if (st == SaveStore::coop)
-        target = is_client() ? csx::Store::coop_client : csx::Store::coop_host;
-    s2m_csave::want_store(target);
-}
-
 SaveStore save_store()
 {
     return S().active == csx::Store::normal ? SaveStore::normal : SaveStore::coop;

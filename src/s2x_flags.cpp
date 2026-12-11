@@ -403,6 +403,22 @@ static bool is_deprecated_flag(std::string_view k)
     return k == "net" || k == "hostcoopsave";
 }
 
+static std::set<std::string> g_unk_seen;
+static size_t flag_edit_distance(std::string_view a, std::string_view b)
+{
+    std::vector<size_t> prev(b.size() + 1), cur(b.size() + 1);
+    for (size_t j = 0; j <= b.size(); ++j)
+        prev[j] = j;
+    for (size_t i = 1; i <= a.size(); ++i)
+    {
+        cur[0] = i;
+        for (size_t j = 1; j <= b.size(); ++j)
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0u : 1u)});
+        std::swap(prev, cur);
+    }
+    return prev[b.size()];
+}
+
 int Flags::apply_text(std::string_view text, std::vector<std::string> *logs, bool all)
 {
     int changed = 0;
@@ -453,6 +469,24 @@ int Flags::apply_text(std::string_view text, std::vector<std::string> *logs, boo
                 continue;
             }
             auto it = m.find(l.k);
+            if (logs && g_tablesLoaded && !is_deprecated_flag(l.k) && !dev_locked(l.k) &&
+                (it == m.end() || !it->second.has_def) && g_unk_seen.insert(l.k).second)
+            {
+                std::string best = "-";
+                size_t bestD = 3;
+                for (const auto &[k, e] : m)
+                {
+                    if (!e.has_def)
+                        continue;
+                    size_t d = flag_edit_distance(l.k, k);
+                    if (d <= 2 && (d < bestD || (d == bestD && k < best)))
+                    {
+                        bestD = d;
+                        best = k;
+                    }
+                }
+                logs->push_back("flags.unknown key=" + lf_q(l.k) + " near=" + lf_q(best));
+            }
             if (it == m.end() || !it->second.has_def || dev_locked(l.k))
                 continue;
             FlagEnt &en = it->second;
@@ -1231,6 +1265,7 @@ void flags_reset()
     f.ad.clear();
     f.last_dup_sig.clear();
     f.dup_defaults.clear();
+    g_unk_seen.clear();
     g_tablesLoaded = false;
     g_loaded = false;
     g_applied = false;

@@ -225,6 +225,11 @@ def find_lld_link(vs_info: dict[str, str | None], env: dict[str, str]) -> str | 
     override = env.get("NOLA_LINKER", "").strip()
     if override:
         return override if Path(override).is_file() else None
+    llvm = env.get("NOLA_LLVM", "").strip()
+    if llvm:
+        for cand in (Path(llvm) / "bin" / "lld-link.exe", Path(llvm) / "lld-link.exe"):
+            if cand.is_file():
+                return str(cand)
     found = shutil.which("lld-link", path=env.get("PATH"))
     if found:
         return found

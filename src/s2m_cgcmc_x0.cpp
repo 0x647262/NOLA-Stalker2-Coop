@@ -59,7 +59,7 @@ volatile LONG64 g_held = 0, g_passes = 0, g_brought = 0;
 volatile LONG64 g_ring = 0;
 long long g_logHeld = -1;
 bool g_capLogged = false;
-thread_local alignas(16) uint8_t g_scratch[0x400];
+alignas(16) thread_local uint8_t g_scratch[0x400];
 
 SRWLOCK g_keepLk = SRWLOCK_INIT;
 uint32_t g_keep[kMaxKeep] = {};

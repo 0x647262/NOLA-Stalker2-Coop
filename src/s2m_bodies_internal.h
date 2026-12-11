@@ -45,12 +45,6 @@
 #undef far
 #undef near
 
-#pragma comment(linker, "/alternatename:s2x_load_asset=s2m_bodies_load_asset_none")
-#pragma comment(linker, "/alternatename:s2x_spawn_actor=s2m_bodies_spawn_actor_none")
-#pragma comment(linker, "/alternatename:s2n_join_api_worn=s2m_bodies_worn_none")
-#pragma comment(linker, "/alternatename:s2n_nat_redress=s2m_bodies_redress_none")
-#pragma comment(linker, "/alternatename:s2n_nat_redress_ex=s2m_bodies_redress_ex_none")
-
 bool s2m_travel_tpf_busy();
 
 namespace s2m_bodies

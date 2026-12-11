@@ -250,7 +250,7 @@ def check_detector_tsv(path):
     return errs
 
 
-def check_mc_tags_tsv(d1_path):
+def check_mc_tags_tsv(d1_path, src_dir=None):
     if not os.path.isfile(d1_path):
         return [f"missing {d1_path}"]
     errs = []
@@ -346,8 +346,9 @@ def check_mc_tags_tsv(d1_path):
         if tag not in d1_tags or d1_tags[tag].get("slane") != "1":
             errs.append(f"mc_tags.tsv nr_tag/netrel {tag} must have slane=1")
 
-    src_dir = os.path.join(ROOT, "src")
+    src_dir = src_dir or os.path.join(ROOT, "src")
     src_tags = set()
+    broadcast_tags = set()
     for fn in sorted(os.listdir(src_dir)):
         if not (fn.endswith((".cpp", ".inc"))):
             continue
@@ -355,6 +356,8 @@ def check_mc_tags_tsv(d1_path):
             src = f.read()
         for m in re.finditer(r'own_tag(?:_view|_hub)?\s*\([^,]+,\s*"([^"]+)"', src):
             src_tags.add(m.group(1))
+        for m in re.finditer(r'\bown_tag\s*\([^,]+,\s*"([^"]+)"', src):
+            broadcast_tags.add(m.group(1))
         for m in re.finditer(
             r"for\s*\(\s*(?:const\s+)?char\s*\*\s*\w+\s*:\s*\{([^}]+)\}\s*\)[^\n]*\n[^\n]*own_tag",
             src,
@@ -364,6 +367,15 @@ def check_mc_tags_tsv(d1_path):
     missing_src = sorted(src_tags - set(d1_tags.keys()))
     if missing_src:
         errs.append(f"mc_tags.tsv missing own_tag* tags from src/: {missing_src}")
+
+    for tag, ent in sorted(d1_tags.items()):
+        if (
+            ent.get("srule") in ("view0_target_only", "per_client_target_view")
+            and tag in broadcast_tags
+        ):
+            errs.append(
+                f"mc_tags.tsv {tag} srule={ent['srule']} must not be registered via broadcast own_tag"
+            )
 
     if not errs:
         print(
@@ -479,10 +491,34 @@ def check_mod_meta_tsv(path):
     return errs
 
 
+def check_alternatename_pragmas(src_dir=None):
+    src_dir = src_dir or os.path.join(ROOT, "src")
+    decl = {}
+    errs = []
+    for fn in sorted(os.listdir(src_dir)):
+        if not fn.endswith((".cpp", ".inc", ".h")):
+            continue
+        with open(os.path.join(src_dir, fn), encoding="utf-8", errors="replace") as f:
+            src = f.read()
+        if fn.endswith((".h", ".inc")) and "/alternatename:" in src:
+            errs.append(f"/alternatename pragma in header {fn}; move it to a .cpp")
+        for m in re.finditer(
+            r'#pragma\s+comment\(linker,\s*"/alternatename:([^=\s"]+)=', src
+        ):
+            decl.setdefault(m.group(1), []).append(fn)
+    errs.extend(
+        f"/alternatename {sym} declared {len(files)} times: {files}"
+        for sym, files in sorted(decl.items())
+        if len(files) > 1
+    )
+    return errs
+
+
 def main():
     errs = []
     errs.extend(check_flags_tsv(os.path.join(DATA, "flags.tsv")))
     errs.extend(check_mc_tags_tsv(os.path.join(DATA, "mc_tags.tsv")))
+    errs.extend(check_alternatename_pragmas())
     errs.extend(check_mod_meta_tsv(os.path.join(DATA, "mod_meta.tsv")))
     errs.extend(check_artspawn_tsv(os.path.join(DATA, "s2u_artspawn.tsv")))
     errs.extend(check_detector_tsv(os.path.join(DATA, "s2u_detector.tsv")))

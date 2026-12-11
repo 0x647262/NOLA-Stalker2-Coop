@@ -1904,25 +1904,6 @@ bool tsv_d1(const std::wstring &path, std::vector<TsvRow> &rows, std::string *er
     }
     return in::tsv_parse(t, rows, err);
 }
-bool tsv_plain(const std::wstring &path, std::vector<std::vector<std::string>> &rows, bool skip_header)
-{
-    std::string t;
-    if (!read_text(path, t))
-        return false;
-    rows.clear();
-    bool first = true;
-    for (auto &l : split(t, '\n', false))
-    {
-        if (first && skip_header)
-        {
-            first = false;
-            continue;
-        }
-        first = false;
-        rows.push_back(split(l, '\t', true));
-    }
-    return true;
-}
 
 std::wstring data_file(std::wstring_view name)
 {

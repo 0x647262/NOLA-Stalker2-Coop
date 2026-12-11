@@ -1,16 +1,8 @@
 #include "s2m_bodies_internal.h"
 
-extern "C" uint64_t s2m_bodies_load_asset_none(const wchar_t *)
-{
-    return 0;
-}
 extern "C" uint64_t s2m_bodies_spawn_actor_none(const wchar_t *, double, double, double, double, double, double)
 {
     return 0;
-}
-extern "C" bool s2m_bodies_worn_none(uint64_t, std::string *)
-{
-    return false;
 }
 extern "C" bool s2m_bodies_redress_none(uint64_t, const char *)
 {
@@ -20,6 +12,10 @@ extern "C" bool s2m_bodies_redress_ex_none(uint64_t, const char *, const char *,
 {
     return false;
 }
+#pragma comment(linker, "/alternatename:s2x_spawn_actor=s2m_bodies_spawn_actor_none")
+#pragma comment(linker, "/alternatename:s2n_nat_redress=s2m_bodies_redress_none")
+#pragma comment(linker, "/alternatename:s2n_nat_redress_ex=s2m_bodies_redress_ex_none")
+
 namespace s2m_bodies
 {
 namespace detail

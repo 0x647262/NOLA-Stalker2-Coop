@@ -957,33 +957,37 @@ bool data_tsv(std::string_view name, std::vector<TsvRow> &rows, std::string *err
         int kcols = 0;
         while (std::getline(f, line))
         {
-                if (!line.empty() && line.back() == '') line.pop_back();
-                std::vector<std::string> c;
-                size_t b = 0;
-                while (true)
-                {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            std::vector<std::string> c;
+            size_t b = 0;
+            while (true)
+            {
                 size_t t = line.find('	', b);
                 c.push_back(line.substr(b, t == std::string::npos ? std::string::npos : t - b));
                 if (t == std::string::npos)
                     break;
                 b = t + 1;
-                }
-                if (head) {
+            }
+            if (head)
+            {
                 head = false;
                 kcols = (int)c.size() - 2;
-                continue; }
-                if ((int)c.size() != kcols + 2) continue;
-                TsvRow r;
-                for (int k = 0; k < kcols; ++k)
-                {
+                continue;
+            }
+            if ((int)c.size() != kcols + 2)
+                continue;
+            TsvRow r;
+            for (int k = 0; k < kcols; ++k)
+            {
                 if (c[k].empty())
                     break;
                 r.ktype += c[k][0];
                 r.key.push_back(c[k].substr(1));
-                }
-                r.t = c[kcols].empty() ? 's' : c[kcols][0];
-                r.v = c[kcols + 1];
-                rows.push_back(r);
+            }
+            r.t = c[kcols].empty() ? 's' : c[kcols][0];
+            r.v = c[kcols + 1];
+            rows.push_back(r);
         }
         if (!rows.empty())
             return true;
