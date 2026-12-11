@@ -29,7 +29,8 @@ HEX32_RE = re.compile(r"^[0-9A-F]{32}$")
 def check_flags_tsv(path):
     if not os.path.isfile(path):
         return [f"missing {path}"]
-    raw = open(path, encoding="utf-8", newline="").read()
+    with open(path, encoding="utf-8", newline="") as f:
+        raw = f.read()
     lines = [l.rstrip("\r") for l in raw.split("\n") if l.strip()]
     if not lines:
         return [f"{path} is empty"]
@@ -100,7 +101,8 @@ def check_flags_tsv(path):
 def check_artspawn_tsv(path):
     if not os.path.isfile(path):
         return [f"missing {path}"]
-    raw = open(path, encoding="utf-8", newline="").read()
+    with open(path, encoding="utf-8", newline="") as f:
+        raw = f.read()
     lines = [l.rstrip("\r") for l in raw.split("\n") if l.strip()]
     if not lines:
         return [f"{path} is empty"]
@@ -141,7 +143,8 @@ def check_artspawn_tsv(path):
 def check_detector_tsv(path):
     if not os.path.isfile(path):
         return [f"missing {path}"]
-    raw = open(path, encoding="utf-8", newline="").read()
+    with open(path, encoding="utf-8", newline="") as f:
+        raw = f.read()
     lines = [l.rstrip("\r") for l in raw.split("\n") if l.strip()]
     if not lines:
         return [f"{path} is empty"]
@@ -194,7 +197,8 @@ def check_mc_tags_tsv(d1_path):
         return [f"missing {d1_path}"]
     errs = []
 
-    d1_raw = open(d1_path, encoding="utf-8", newline="").read()
+    with open(d1_path, encoding="utf-8", newline="") as f:
+        d1_raw = f.read()
     d1_lines = [ln.rstrip("\r") for ln in d1_raw.split("\n") if ln.strip()]
     if not d1_lines:
         return [f"{d1_path} is empty"]
@@ -270,7 +274,8 @@ def check_mc_tags_tsv(d1_path):
     nr_tags = {"AS", "AK", "RS"}
     bridge_path = os.path.join(ROOT, "src", "s2x_bridge.cpp")
     if os.path.isfile(bridge_path):
-        bridge_src = open(bridge_path, encoding="utf-8", errors="replace").read()
+        with open(bridge_path, encoding="utf-8", errors="replace") as f:
+            bridge_src = f.read()
         m_nr = re.search(
             r"bool\s+nr_tag\s*\([^)]*\)\s*\{(.*?)\n\}", bridge_src, re.DOTALL
         )
@@ -288,7 +293,8 @@ def check_mc_tags_tsv(d1_path):
     for fn in sorted(os.listdir(src_dir)):
         if not (fn.endswith((".cpp", ".inc"))):
             continue
-        src = open(os.path.join(src_dir, fn), encoding="utf-8", errors="replace").read()
+        with open(os.path.join(src_dir, fn), encoding="utf-8", errors="replace") as f:
+            src = f.read()
         for m in re.finditer(r'own_tag(?:_view|_hub)?\s*\([^,]+,\s*"([^"]+)"', src):
             src_tags.add(m.group(1))
         for m in re.finditer(
@@ -311,7 +317,10 @@ def check_mc_tags_tsv(d1_path):
 def check_gen_x0_data():
     script = os.path.join(TOOLS, "gen_x0_data.py")
     r = subprocess.run(
-        [sys.executable, "-I", script, "--check"], capture_output=True, text=True
+        [sys.executable, "-I", script, "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if r.stdout.strip():
         print(r.stdout.strip())
@@ -324,7 +333,10 @@ def check_gen_x0_data():
 def check_gen_texts():
     script = os.path.join(TOOLS, "gen_texts.py")
     r = subprocess.run(
-        [sys.executable, "-I", script, "--check"], capture_output=True, text=True
+        [sys.executable, "-I", script, "--check"],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if r.stdout.strip():
         print(r.stdout.strip())
@@ -373,7 +385,8 @@ def check_logfmt_lint():
 def check_mod_meta_tsv(path):
     if not os.path.isfile(path):
         return [f"missing {path}"]
-    raw = open(path, encoding="utf-8", newline="").read()
+    with open(path, encoding="utf-8", newline="") as f:
+        raw = f.read()
     errs = []
     seen = set()
     rows = 0

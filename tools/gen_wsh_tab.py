@@ -42,20 +42,23 @@ def reload_weapon(ia):
 def parse_cfg(path):
     ents = {}
     cur = None
-    for line in open(path, encoding="utf-8-sig", errors="replace"):
-        m = re.match(r"^([A-Za-z0-9_\[\]]+)\s*:\s*struct\.begin\s*(\{[^}]*\})?", line)
-        if m:
-            rk = re.search(r"refkey=([A-Za-z0-9_\[\]]+)", m.group(2) or "")
-            cur = {"ref": rk.group(1) if rk else None, "kv": {}}
-            ents[m.group(1)] = cur
-            continue
-        if line.startswith("struct.end"):
-            cur = None
-            continue
-        if cur is not None:
-            k = re.match(r"^ {3}([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$", line)
-            if k and k.group(1) not in cur["kv"]:
-                cur["kv"][k.group(1)] = k.group(2)
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        for line in f:
+            m = re.match(
+                r"^([A-Za-z0-9_\[\]]+)\s*:\s*struct\.begin\s*(\{[^}]*\})?", line
+            )
+            if m:
+                rk = re.search(r"refkey=([A-Za-z0-9_\[\]]+)", m.group(2) or "")
+                cur = {"ref": rk.group(1) if rk else None, "kv": {}}
+                ents[m.group(1)] = cur
+                continue
+            if line.startswith("struct.end"):
+                cur = None
+                continue
+            if cur is not None:
+                k = re.match(r"^ {3}([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$", line)
+                if k and k.group(1) not in cur["kv"]:
+                    cur["kv"][k.group(1)] = k.group(2)
     return ents
 
 

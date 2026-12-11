@@ -201,7 +201,10 @@ def scan(roots):
 def unpack(pak, work):
     out = os.path.join(work, "u")
     r = subprocess.run(
-        [REPAK, "unpack", "-q", "-f", "-o", out, pak], capture_output=True, text=True
+        [REPAK, "unpack", "-q", "-f", "-o", out, pak],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if r.returncode != 0:
         sys.exit("repak unpack failed: " + (r.stderr or r.stdout)[-300:])

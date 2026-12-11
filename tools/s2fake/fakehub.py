@@ -5,6 +5,7 @@ import os
 import random
 import sys
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2proto as P
@@ -70,7 +71,7 @@ class Hub:
         out = []
         try:
             typ, obj = P.unpack(data)
-        except Exception as e:
+        except (ValueError, zlib.error) as e:
             self.log(f"bad datagram from {addr[0]}:{addr[1]}: {e}")
             return out
         s = self.by_addr.get(addr)
@@ -499,7 +500,8 @@ def main(argv=None):
     sm = hub.summary()
     log("SUMMARY " + json.dumps(sm, sort_keys=True))
     if a.summary:
-        open(a.summary, "w", encoding="utf-8").write(json.dumps(sm, sort_keys=True))
+        with open(a.summary, "w", encoding="utf-8") as f:
+            f.write(json.dumps(sm, sort_keys=True))
     return 0
 
 

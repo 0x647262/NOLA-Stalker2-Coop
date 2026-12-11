@@ -95,7 +95,7 @@ class Recording:
         for r in hdrs:
             try:
                 _, o = P.unpack(r.data)
-            except Exception:
+            except (ValueError, zlib.error):
                 continue
             x1 = o.get("x1", "")
             if self.sid is None:
@@ -117,7 +117,7 @@ class Recording:
             if typ == T_SXI:
                 try:
                     _, o = P.unpack(r.data)
-                except Exception:
+                except (ValueError, zlib.error):
                     continue
                 if o.get("st") == "ok":
                     wid = str(o.get("id"))
@@ -151,7 +151,7 @@ class Recording:
                 try:
                     _, o = P.unpack(r.data)
                     npc = str(o.get("n", {}).get("id"))
-                except Exception:
+                except (ValueError, zlib.error, AttributeError, TypeError):
                     npc = None
             ph = 1 if (self.a1 is not None and r.t < self.a1) else 2
             self.stream.append(Item(r.t, typ, r.data, ph, npc))
@@ -282,7 +282,7 @@ class Ghost:
         if typ == P.T_HDR:
             try:
                 _, o = P.unpack(data)
-            except Exception:
+            except (ValueError, zlib.error):
                 return data
             x1 = o.get("x1", "")
             if "#AK:" not in x1 and not self.live_as:
@@ -292,7 +292,7 @@ class Ghost:
         if typ == T_ROSTER and self.sid and self.rec.sid and self.sid != self.rec.sid:
             try:
                 _, o = P.unpack(data)
-            except Exception:
+            except (ValueError, zlib.error):
                 return data
             ch = False
             for p in o.get("peers", []):
@@ -305,7 +305,7 @@ class Ghost:
     def hold_hdr(self, now):
         try:
             _, o = P.unpack(self.last_hdr)
-        except Exception:
+        except (ValueError, zlib.error):
             return self.rewrite(P.T_HDR, self.last_hdr)
         x1 = o.get("x1", "")
         nn = x1_tags(x1).get("NN")
@@ -482,7 +482,7 @@ class Ghost:
         if typ == T_SXW:
             try:
                 _, o = P.unpack(data)
-            except Exception:
+            except (ValueError, zlib.error):
                 return []
             out = self.serve_want(o)
             for d in out:
@@ -496,7 +496,7 @@ class Ghost:
         if typ == P.T_HDR:
             try:
                 _, o = P.unpack(data)
-            except Exception:
+            except (ValueError, zlib.error):
                 return []
             self.on_live_hdr(o, now)
         return []
@@ -541,7 +541,7 @@ class Ghost:
             try:
                 _, o = P.unpack(self.last_hdr)
                 ids = {str(i) for i in o.get("ids", [])}
-            except Exception:
+            except (ValueError, zlib.error, AttributeError, TypeError):
                 ids = set(self.last_npc)
             if now >= self.hold_slow_at:
                 self.hold_slow_at = now + 1.0

@@ -171,7 +171,7 @@ class Log:
     def __init__(self, path=None, prefix=""):
         self.t0 = time.time()
         self.prefix = prefix
-        self.f = open(path, "a", encoding="utf-8") if path else None
+        self.f = open(path, "a", encoding="utf-8") if path else None  # noqa: SIM115 - object-lifetime log handle
 
     def __call__(self, msg):
         line = f"{time.time() - self.t0:8.2f} {self.prefix}{msg}"

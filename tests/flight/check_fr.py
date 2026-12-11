@@ -269,11 +269,13 @@ def main():
             "dump format: header fields round-trip",
             h,
         )
-        data = bytearray(open(wrap, "rb").read())
+        with open(wrap, "rb") as f:
+            data = bytearray(f.read())
         struct.pack_into("<Q", data, fm.HDR_SIZE + 5 * fm.REC_SIZE, 0)
         bad = os.path.join(OUT, "torn.frd")
-        open(bad, "wb").write(data)
-        h2, recs2, torn2 = fm.read_dump(bad)
+        with open(bad, "wb") as f:
+            f.write(data)
+        _h2, recs2, torn2 = fm.read_dump(bad)
         check(
             torn2 == 1 and len(recs2) == 1023,
             "dump format: a record caught mid-write (n=0) is dropped as torn",
@@ -300,7 +302,7 @@ def main():
     for off in (-7.5, 0.0, 0.9):
         sub = os.path.join(OUT, f"align_{off}")
         scenario(sub, False, offset=off, seed=11)
-        s2, i2, _ = fm.prepare([sub], 10.0)
+        s2, _i2, _ = fm.prepare([sub], 10.0)
         c2 = next(s for s in s2 if s.hdr["role"] == "client")
         check(
             abs(c2.offset - off) < 0.01,
@@ -340,7 +342,8 @@ def main():
     mo = os.path.join(OUT, "merged")
     shutil.rmtree(mo, ignore_errors=True)
     rc, out = run_cli(["merge", bug, "--out", mo])
-    tj = json.load(open(os.path.join(mo, "timeline.json"), encoding="utf-8"))
+    with open(os.path.join(mo, "timeline.json"), encoding="utf-8") as f:
+        tj = json.load(f)
     ev = tj["traceEvents"]
     procs = sorted(
         e["args"]["name"] for e in ev if e["ph"] == "M" and e["name"] == "process_name"
@@ -374,7 +377,8 @@ def main():
         "Perfetto JSON: query findings marked on the receiver",
         len(qmarks),
     )
-    txt = open(os.path.join(mo, "timeline.txt"), encoding="utf-8").read().splitlines()
+    with open(os.path.join(mo, "timeline.txt"), encoding="utf-8") as f:
+        txt = f.read().splitlines()
     body = [l for l in txt if not l.startswith("#")]
     check(len(body) == total, "text view: one line per record", (len(body), total))
     ts = [float(l.split()[0]) for l in body]
@@ -395,7 +399,8 @@ def main():
         "text view: after alignment the receive follows the send by the link latency",
         d,
     )
-    qtxt = open(os.path.join(mo, "queries.txt"), encoding="utf-8").read()
+    with open(os.path.join(mo, "queries.txt"), encoding="utf-8") as f:
+        qtxt = f.read()
     check(qtxt.count("sent, never handled") == 2, "queries.txt lists the findings")
     rc, out = run_cli(["events", bug, "--tag", "QB", "--kind", "rx", "--json"])
     check(

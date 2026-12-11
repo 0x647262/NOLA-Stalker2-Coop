@@ -103,11 +103,10 @@ def render(rows):
 def main():
     text = render(load())
     if "--check" in sys.argv:
-        cur = (
-            open(OUT, encoding="ascii", newline="").read()
-            if os.path.exists(OUT)
-            else ""
-        )
+        cur = ""
+        if os.path.exists(OUT):
+            with open(OUT, encoding="ascii", newline="") as f:
+                cur = f.read()
         if cur != text:
             print(
                 "FAIL s2m_text_tab.inc is not generated from nola_texts.tsv: run tools/gen_texts.py"

@@ -47,7 +47,8 @@ def main(argv=None):
         m = P.snapshot(
             sid, f, now, 100.0, 200.0, 300.0, 0.0, 0.0, 0.0, 43200.0, 43200.0, 0, x1
         )
-        open(tmp, "w", encoding="utf-8").write(P.dumps(m))
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(P.dumps(m))
         for _ in range(50):
             try:
                 os.replace(tmp, out_p)
@@ -57,7 +58,8 @@ def main(argv=None):
         for v in range(MAXV):
             st = vw[v]
             try:
-                txt = open(view_path(a.dir, v), encoding="utf-8").read()
+                with open(view_path(a.dir, v), encoding="utf-8") as f:
+                    txt = f.read()
             except OSError:
                 txt = None
             if not txt or txt == st["text"]:
@@ -93,7 +95,8 @@ def main(argv=None):
                 st["sid"] = rs
                 st["pid"] = pid
         try:
-            rt = open(ros_p, encoding="utf-8").read()
+            with open(ros_p, encoding="utf-8") as f:
+                rt = f.read()
         except OSError:
             rt = None
         if rt and rt != ros_text:
@@ -140,7 +143,8 @@ def main(argv=None):
     }
     log("SUMMARY " + json.dumps(sm, sort_keys=True))
     if a.summary:
-        open(a.summary, "w", encoding="utf-8").write(json.dumps(sm, sort_keys=True))
+        with open(a.summary, "w", encoding="utf-8") as f:
+            f.write(json.dumps(sm, sort_keys=True))
     return 0
 
 

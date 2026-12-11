@@ -418,7 +418,7 @@ def h2c_hdr_times(c, first):
 
 
 def t_replay(d):
-    cap, pkg, a1 = synth(d)
+    cap, pkg, _a1 = synth(d)
     rec = G.Recording(cap)
     inf = rec.info()
     check(
@@ -442,18 +442,17 @@ def t_replay(d):
             }
         ),
     )
-    sm, lg, c, first, sxd = session(
+    sm, _lg, c, first, sxd = session(
         cap,
         d,
         "s1",
         ["--no-hold", "--bye"],
         events={(4.9, 7.0): "#K:BP_Box_C@1,2,3", (7.9, 10.0): "#QN:Node_A c"},
     )
-    got = (
-        open(os.path.join(sxd, "sx_in.pkg"), "rb").read()
-        if os.path.exists(os.path.join(sxd, "sx_in.pkg"))
-        else b""
-    )
+    got = b""
+    if os.path.exists(os.path.join(sxd, "sx_in.pkg")):
+        with open(os.path.join(sxd, "sx_in.pkg"), "rb") as f:
+            got = f.read()
     check(
         "SX: live request id served from the recorded package (relay_v2 SaveXfer client)",
         got == pkg and sm["sx"]["ids"] == ["91792616075780"],
@@ -503,7 +502,7 @@ def t_replay(d):
     byes = sum(1 for t, data in c.rx if data[3] == G.T_BYE)
     check("recorded host BYE replayed only with --bye", byes == 1, f"BYE x{byes}")
 
-    sm2, lg2, c2, first2, _ = session(
+    _sm2, _lg2, c2, first2, _ = session(
         cap, d, "s2", ["--no-hold", "--scale", "2"], secs=32.0
     )
     hs2 = [(t, f) for t, f, x in h2c_hdr_times(c2, first2) if f >= 2]
@@ -541,7 +540,7 @@ def t_replay(d):
         "",
     )
 
-    sm4, lg4, c4, first4, _ = session(
+    sm4, _lg4, c4, first4, _ = session(
         cap, d, "s4", ["--stop-at-mark", "M70", "--no-hold"], secs=12.0
     )
     hs4 = [(t, f) for t, f, x in h2c_hdr_times(c4, first4) if f >= 2]
@@ -551,7 +550,7 @@ def t_replay(d):
         "stopped={} last host f={}".format(sm4["stopped"], hs4[-1][1] if hs4 else None),
     )
 
-    sm5, lg5, c5, first5, _ = session(
+    sm5, _lg5, _c5, _first5, _ = session(
         cap,
         d,
         "s5",
@@ -568,7 +567,7 @@ def t_replay(d):
 
 
 def t_simclock(d):
-    cap, pkg, a1 = synth(d)
+    cap, _pkg, _a1 = synth(d)
     rec = G.Recording(cap)
     out = {}
     for scale in (1.0, 2.0, 0.5):
@@ -616,7 +615,7 @@ def t_simclock(d):
 
 
 def t_hold_stamp(d):
-    cap, pkg, a1 = synth(d)
+    cap, _pkg, _a1 = synth(d)
     rec = G.Recording(cap)
     g = G.Ghost(rec, G.args([cap]), lambda m: None)
     g.last_hdr = hdr("HOST1", 7, "#AK:ln1.3#NN:t1000;b5,1,2;632,0,1;m632,b,1#S:x")

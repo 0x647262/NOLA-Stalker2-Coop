@@ -26,6 +26,7 @@ to instead mirror the directory tree under a separate output root.
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import struct
@@ -204,7 +205,7 @@ def pad(text: str) -> str:
 
 def js_number_to_string(value: float) -> str:
     """Mimic JS's `${number}` template interpolation for floats."""
-    if value != value:  # NaN
+    if math.isnan(value):  # NaN
         return "NaN"
     if value == float("inf"):
         return "Infinity"
@@ -632,7 +633,7 @@ def convert_directory(input_dir: Path, output_dir: Path | None) -> int:
         try:
             convert(bin_path, out_path, verbose=False)
             ok += 1
-        except Exception as exc:  # keep going on a per-file parse error
+        except Exception as exc:  # noqa: BLE001 - batch CLI: keep going on a per-file parse error
             failed += 1
             if is_tty:
                 sys.stdout.write("\r" + " " * term_width + "\r")

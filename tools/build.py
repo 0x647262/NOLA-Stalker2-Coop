@@ -403,7 +403,7 @@ def run_step(cmd: list[str], *, cwd: Path, env: dict[str, str], dry_run: bool) -
     print(f"[build.py] ({cwd}) $ {format_cmd(cmd)}", flush=True)
     if dry_run:
         return 0
-    proc = subprocess.run(cmd, cwd=str(cwd), env=env)
+    proc = subprocess.run(cmd, cwd=str(cwd), env=env, check=False)
     return proc.returncode
 
 

@@ -18,6 +18,7 @@ for sp in sorted((here / "scen_cpp").glob("*.txt")):
         [str(exe), str(sp), str(root) + "\\", str(loot), str(qtsv)],
         capture_output=True,
         text=True,
+        check=False,
     )
     out = (root / "run.log").read_text(encoding="utf-8").replace("\r\n", "\n")
     ep = sp.with_suffix(".expect")

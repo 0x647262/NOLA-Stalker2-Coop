@@ -55,7 +55,8 @@ def roster(d):
 def case(name, world, port):
     h = fresh(os.path.join(WORK, name, "host"))
     c = fresh(os.path.join(WORK, name, "client"))
-    frame = json.load(open(BASE, encoding="utf-8"))
+    with open(BASE, encoding="utf-8") as f:
+        frame = json.load(f)
     with open(os.path.join(c, "out.json"), "w", encoding="utf-8") as f:
         json.dump(frame, f)
     extra = ["--max", "4"] + (["--world", world] if world else [])

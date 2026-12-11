@@ -18,7 +18,8 @@ def one(kind):
     d = os.path.join(WORK, kind)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
-    m = json.load(open(BASE_B, encoding="utf-8"))
+    with open(BASE_B, encoding="utf-8") as f:
+        m = json.load(f)
     args = [
         "--listen",
         "27941",
@@ -32,51 +33,55 @@ def one(kind):
     cmd = (
         [TOOL, "run"] + args if kind == "cpp" else [sys.executable, "-I", RELAY] + args
     )
-    r = subprocess.Popen(
-        cmd, stdout=open(os.path.join(d, "relay.log"), "w"), stderr=subprocess.STDOUT
-    )
-    fh = subprocess.Popen(
-        [
-            sys.executable,
-            "-I",
-            os.path.join(TOOLS, "fakehost.py"),
-            "--net",
-            "--peer",
-            "127.0.0.1:27941",
-            "--listen",
-            "27942",
-            "--scenario",
-            SCEN,
-            "--seconds",
-            "7",
-            "--log",
-            os.path.join(d, "fakehost.log"),
-        ],
-        stdout=open(os.path.join(d, "fakehost.out"), "w"),
-        stderr=subprocess.STDOUT,
-        cwd=TOOLS,
-    )
-    seen = set()
-    t0 = time.time()
-    f = 0
-    while time.time() - t0 < 7.5:
-        m["f"] = 5000 + f
-        m["t"] = round(f * 0.1, 3)
-        f += 1
-        tmp = os.path.join(d, "out.json.tmp")
-        open(tmp, "w", encoding="utf-8").write(json.dumps(m, separators=(",", ":")))
-        os.replace(tmp, os.path.join(d, "out.json"))
-        try:
-            seen.add(
-                json.load(open(os.path.join(d, "in.json"), encoding="utf-8")).get("f")
-            )
-        except (OSError, ValueError):
-            pass
-        time.sleep(0.1)
-    fh.wait(timeout=20)
-    r.wait(timeout=20)
-    log = open(os.path.join(d, "relay.log")).read()
-    fo = open(os.path.join(d, "fakehost.out")).read()
+    with (
+        open(os.path.join(d, "relay.log"), "w") as rlog,
+        open(os.path.join(d, "fakehost.out"), "w") as fout,
+    ):
+        r = subprocess.Popen(cmd, stdout=rlog, stderr=subprocess.STDOUT)
+        fh = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                os.path.join(TOOLS, "fakehost.py"),
+                "--net",
+                "--peer",
+                "127.0.0.1:27941",
+                "--listen",
+                "27942",
+                "--scenario",
+                SCEN,
+                "--seconds",
+                "7",
+                "--log",
+                os.path.join(d, "fakehost.log"),
+            ],
+            stdout=fout,
+            stderr=subprocess.STDOUT,
+            cwd=TOOLS,
+        )
+        seen = set()
+        t0 = time.time()
+        f = 0
+        while time.time() - t0 < 7.5:
+            m["f"] = 5000 + f
+            m["t"] = round(f * 0.1, 3)
+            f += 1
+            tmp = os.path.join(d, "out.json.tmp")
+            with open(tmp, "w", encoding="utf-8") as fo:
+                fo.write(json.dumps(m, separators=(",", ":")))
+            os.replace(tmp, os.path.join(d, "out.json"))
+            try:
+                with open(os.path.join(d, "in.json"), encoding="utf-8") as fi:
+                    seen.add(json.load(fi).get("f"))
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.1)
+        fh.wait(timeout=20)
+        r.wait(timeout=20)
+    with open(os.path.join(d, "relay.log")) as fh:
+        log = fh.read()
+    with open(os.path.join(d, "fakehost.out")) as fh:
+        fo = fh.read()
     return len(seen), log, fo
 
 

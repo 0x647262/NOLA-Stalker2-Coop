@@ -201,7 +201,7 @@ class SaveXfer:
         if not any(got):
             with open(self.p("sx_in.part"), "wb") as f:
                 f.truncate(size)
-        self.part = open(self.p("sx_in.part"), "r+b")
+        self.part = open(self.p("sx_in.part"), "r+b")  # noqa: SIM115 - session-lifetime, closed in reset()/close()
         self.info, self.got, self.head, self.n = (
             {"size": size, "crc": crc, "ch": ch},
             got,
@@ -227,7 +227,7 @@ class SaveXfer:
             print(f"net.sx act=crc_bad req={self.want_id}", flush=True)
             self.got = bytearray(self.n)
             self.asked = {}
-            self.part = open(self.p("sx_in.part"), "r+b")
+            self.part = open(self.p("sx_in.part"), "r+b")  # noqa: SIM115 - session-lifetime, closed in reset()/close()
             return
         os.replace(self.p("sx_in.part"), self.p("sx_in.pkg"))
         for x in ("sx_in.map",):

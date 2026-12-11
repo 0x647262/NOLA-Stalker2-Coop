@@ -18,40 +18,37 @@ top = re.compile(r"^(\S+)\s*:\s*struct\.begin")
 kv = re.compile(r"^\s*(\w+)\s*=\s*(.*?)\s*$")
 
 
+def flush(out, cur, p, ntype, ncond, dist):
+    if cur and ntype == "Condition" and ncond == 1 and dist == 1:
+        try:
+            if (
+                p.get("TargetCharacter") == PLAYER
+                and p.get("ConditionComparance") in ("Less", "LessOrEqual")
+                and p.get("ConditionCheckType", "And") == "And"
+            ):
+                if float(p["X"]) == 0 and float(p["Y"]) == 0 and float(p["Z"]) == 0:
+                    raise ValueError
+                out[cur] = (
+                    p["QuestSID"],
+                    float(p["X"]),
+                    float(p["Y"]),
+                    float(p["Z"]),
+                    float(p["NumericValue"]),
+                )
+        except (KeyError, ValueError):
+            pass
+
+
 def scan(paths):
     out = {}
     for path in paths:
         cur, p, ntype, ncond, dist = None, {}, "", 0, 0
 
-        def flush():
-            if cur and ntype == "Condition" and ncond == 1 and dist == 1:
-                try:
-                    if (
-                        p.get("TargetCharacter") == PLAYER
-                        and p.get("ConditionComparance") in ("Less", "LessOrEqual")
-                        and p.get("ConditionCheckType", "And") == "And"
-                    ):
-                        if (
-                            float(p["X"]) == 0
-                            and float(p["Y"]) == 0
-                            and float(p["Z"]) == 0
-                        ):
-                            raise ValueError
-                        out[cur] = (
-                            p["QuestSID"],
-                            float(p["X"]),
-                            float(p["Y"]),
-                            float(p["Z"]),
-                            float(p["NumericValue"]),
-                        )
-                except (KeyError, ValueError):
-                    pass
-
         with open(path, encoding="utf-8-sig", errors="replace") as h:
             for ln in h:
                 m = top.match(ln)
                 if m:
-                    flush()
+                    flush(out, cur, p, ntype, ncond, dist)
                     cur, p, ntype, ncond, dist = m.group(1), {}, "", 0, 0
                     continue
                 m = kv.match(ln)
@@ -77,7 +74,7 @@ def scan(paths):
                     "Z",
                 ):
                     p.setdefault(k, v)
-        flush()
+        flush(out, cur, p, ntype, ncond, dist)
     return out
 
 

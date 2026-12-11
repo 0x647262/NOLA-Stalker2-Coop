@@ -14,11 +14,8 @@ def rc_name(fn):
 
 
 def runtime_rows(data_dir):
-    lines = (
-        open(os.path.join(data_dir, RUNTIME), encoding="utf-8", newline="")
-        .read()
-        .split("\n")
-    )
+    with open(os.path.join(data_dir, RUNTIME), encoding="utf-8", newline="") as f:
+        lines = f.read().split("\n")
     head = lines[0].rstrip("\r").split("\t")
     rows = [
         dict(zip(head, l.rstrip("\r").split("\t") + [""] * len(head)))
@@ -70,9 +67,8 @@ def write_rc(data_dir=DATA, rc_out=None, check=False):
     if check:
         if not os.path.isfile(rc_out):
             raise SystemExit(f"missing rc file: {rc_out}")
-        actual_rc = (
-            open(rc_out, encoding="ascii", newline="").read().replace("\r\n", "\n")
-        )
+        with open(rc_out, encoding="ascii", newline="") as f:
+            actual_rc = f.read().replace("\r\n", "\n")
         if actual_rc != expected_rc:
             raise SystemExit(
                 f"{rc_out} is out of date with {RUNTIME} (rerun tools/gen_x0_data.py)"

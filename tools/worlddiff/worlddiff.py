@@ -631,14 +631,14 @@ def cmd_check(a):
     try:
         rules = load_rules(a.rules)
         print(f"ok   {a.rules}: {len(rules)} rules")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI check command reports a failed rules load instead of aborting
         print(f"FAIL {a.rules}: {e}")
         ok = False
     p = find_inv(a.inv)
     if p:
         try:
             print(f"ok   {p}: {len(load_inv(p))} invariants")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - CLI check command reports a failed invariants load instead of aborting
             print(f"FAIL {p}: {e}")
             ok = False
     return 0 if ok else 1

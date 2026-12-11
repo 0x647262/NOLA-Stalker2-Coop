@@ -244,7 +244,7 @@ def write_overlay_diff(
 
 
 def run(cmd, cwd=None, check=True):
-    r = subprocess.run(cmd, cwd=cwd)
+    r = subprocess.run(cmd, cwd=cwd, check=False)
     if check and r.returncode != 0:
         sys.exit("ERROR: command failed ({}): {}".format(r.returncode, " ".join(cmd)))
     return r.returncode
@@ -258,6 +258,7 @@ def _run_generator_captured(cmd):
         text=True,
         encoding="utf-8",
         errors="replace",
+        check=False,
     )
 
 

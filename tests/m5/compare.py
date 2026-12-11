@@ -47,7 +47,11 @@ def write_flags():
 
 def run_cpp(scn):
     r = subprocess.run(
-        [EXE, "run", scn, FLAGS, DATA], capture_output=True, text=True, encoding="utf-8"
+        [EXE, "run", scn, FLAGS, DATA],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     )
     return r.stdout.replace("\r\n", "\n"), r.returncode
 

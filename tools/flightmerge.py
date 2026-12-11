@@ -78,7 +78,8 @@ class Source:
 
 
 def read_dump(path):
-    data = open(path, "rb").read()
+    with open(path, "rb") as fh:
+        data = fh.read()
     if len(data) < HDR_SIZE or data[:8] != MAGIC:
         raise ValueError(f"{path}: not a NOLA flight recorder file")
     f = HDR.unpack_from(data, 0)
@@ -696,7 +697,7 @@ def cmd_query(a):
 
 
 def cmd_events(a):
-    srcs, info, idx = prepare(a.inputs, a.window)
+    srcs, _info, _idx = prepare(a.inputs, a.window)
     ev = all_events(srcs)
     t0 = ev[0]["_t"] if ev else 0.0
     rx = re.compile(a.grep) if a.grep else None

@@ -46,7 +46,11 @@ def main():
     rows = lua.execute(DUMP)
     want = [rows[i] for i in range(1, len(rows) + 1)]
     r = subprocess.run(
-        [EXE, "dump", DATA], capture_output=True, text=True, encoding="utf-8"
+        [EXE, "dump", DATA],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
     )
     got = sorted(x for x in r.stdout.split("\n") if x)
     want = sorted(want)

@@ -38,10 +38,9 @@ def check(ok, what):
 def files():
     for f in sorted(os.listdir(SRC)):
         if f.endswith((".cpp", ".h", ".inc")):
-            yield (
-                f,
-                open(os.path.join(SRC, f), encoding="utf-8", errors="replace").read(),
-            )
+            with open(os.path.join(SRC, f), encoding="utf-8", errors="replace") as h:
+                src = h.read()
+            yield (f, src)
 
 
 def line(t, i):
@@ -173,7 +172,8 @@ check(
 )
 for f in sorted(thr):
     print("  thread site {} x{}: {}".format(f, thr[f], THREADS.get(f, "UNKNOWN")))
-hot = open(os.path.join(SRC, "s2x_hot.cpp"), encoding="utf-8").read()
+with open(os.path.join(SRC, "s2x_hot.cpp"), encoding="utf-8") as f:
+    hot = f.read()
 for need in (
     "s2m_items_hot_flush()",
     "s2m_quest_hot_flush()",
@@ -185,7 +185,8 @@ for need in (
     "unhook_safe()",
 ):
     check(need in hot, f"hot::shutdown_all calls {need}")
-hl = open(os.path.join(SRC, "s2x_hot_logic.h"), encoding="utf-8").read()
+with open(os.path.join(SRC, "s2x_hot_logic.h"), encoding="utf-8") as f:
+    hl = f.read()
 check("bool on = false;" in hl, "hotreload defaults off (opt-in via flags.txt)")
 print("{} hot reload coverage: {} failures".format("FAIL" if fails else "PASS", fails))
 sys.exit(1 if fails else 0)

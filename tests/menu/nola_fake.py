@@ -22,7 +22,7 @@ def unpack(d):
         return None, None
     try:
         return d[3], json.loads(zlib.decompress(d[4:]))
-    except Exception:
+    except (ValueError, TypeError, zlib.error):
         return None, None
 
 

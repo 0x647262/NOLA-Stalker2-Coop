@@ -71,7 +71,8 @@ class Feeder(threading.Thread):
         super().__init__(daemon=True)
         self.d, self.n = d, n
         self.rnd = random.Random(seed)
-        self.base = json.load(open(base, encoding="utf-8"))
+        with open(base, encoding="utf-8") as f:
+            self.base = json.load(f)
         self.base["need"] = need
         self.npcs_on, self.apps_on = npcs, apps
         self.sent = {}
@@ -315,8 +316,10 @@ def test_loss_reorder():
 
 
 def test_stats_format():
-    a = open(os.path.join(WORK, "loss_py", "B", "..", "b.log")).read()
-    b = open(os.path.join(WORK, "loss_cpp", "B", "..", "b.log")).read()
+    with open(os.path.join(WORK, "loss_py", "B", "..", "b.log")) as f:
+        a = f.read()
+    with open(os.path.join(WORK, "loss_cpp", "B", "..", "b.log")) as f:
+        b = f.read()
     rx = re.compile(
         r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ iat_max_ms=[\d.]+ jit_ms=[\d.]+ (?:loop_max_ms=[\d.]+ z_ms=[\d.]+ z_pct=[\d.]+ )?stale=\d+ in_writes=\d+ apps=\d+ npcs=\d+(?: .+)?$",
         re.MULTILINE,
@@ -353,21 +356,25 @@ def sx_run(kh, kc, tag, loss, size, late_pkg):
     body = bytes(rnd.getrandbits(8) for _ in range(size))
     pkg = b"S2SX v=1 id=4242 save=test\n" + body
     if not late_pkg:
-        open(os.path.join(dh, "sx_out.pkg"), "wb").write(pkg)
+        with open(os.path.join(dh, "sx_out.pkg"), "wb") as f:
+            f.write(pkg)
     ex = ("--loss", str(loss)) if loss else ()
     rh = relay(kh, ph, pc, dh, os.path.join(base, "h.log"), 25, ex)
     rc = relay(kc, pc, ph, dc, os.path.join(base, "c.log"), 25, ex)
     time.sleep(0.3)
-    open(os.path.join(dc, "sx_want.txt"), "w").write("4242\n")
+    with open(os.path.join(dc, "sx_want.txt"), "w") as f:
+        f.write("4242\n")
     t0 = time.perf_counter()
     req = None
     done_t = None
     while time.perf_counter() - t0 < 23:
         if late_pkg and req is None and os.path.exists(os.path.join(dh, "sx_req.txt")):
-            req = open(os.path.join(dh, "sx_req.txt"), "rb").read()
+            with open(os.path.join(dh, "sx_req.txt"), "rb") as f:
+                req = f.read()
             time.sleep(0.5)
             tmp = os.path.join(dh, "sx_out.pkg.tmp")
-            open(tmp, "wb").write(pkg)
+            with open(tmp, "wb") as f:
+                f.write(pkg)
             os.replace(tmp, os.path.join(dh, "sx_out.pkg"))
         p = os.path.join(dc, "sx_in.pkg")
         if os.path.exists(p) and done_t is None:
@@ -379,23 +386,25 @@ def sx_run(kh, kc, tag, loss, size, late_pkg):
     rc.kill()
     rh.wait()
     rc.wait()
-    got = (
-        open(os.path.join(dc, "sx_in.pkg"), "rb").read()
-        if os.path.exists(os.path.join(dc, "sx_in.pkg"))
-        else b""
-    )
-    prog = (
-        open(os.path.join(dc, "sx_in.prog"), "rb").read()
-        if os.path.exists(os.path.join(dc, "sx_in.prog"))
-        else b""
-    )
+    got = b""
+    if os.path.exists(os.path.join(dc, "sx_in.pkg")):
+        with open(os.path.join(dc, "sx_in.pkg"), "rb") as f:
+            got = f.read()
+    prog = b""
+    if os.path.exists(os.path.join(dc, "sx_in.prog")):
+        with open(os.path.join(dc, "sx_in.prog"), "rb") as f:
+            prog = f.read()
+    with open(os.path.join(base, "c.log")) as f:
+        clog = f.read()
+    with open(os.path.join(base, "h.log")) as f:
+        hlog = f.read()
     return {
         "ok": got == pkg,
         "t": done_t,
         "req": req,
         "prog": prog,
-        "clog": open(os.path.join(base, "c.log")).read(),
-        "hlog": open(os.path.join(base, "h.log")).read(),
+        "clog": clog,
+        "hlog": hlog,
     }
 
 
@@ -431,25 +440,26 @@ def test_glue():
     rb = relay("py", PORT0 + 22, PORT0 + 21, db, os.path.join(base, "b.log"), 9)
     time.sleep(0.3)
     outp = os.path.join(base, "glue_out.txt")
-    g = subprocess.Popen(
-        [GLUE, str(PORT0 + 21), str(PORT0 + 22), fh, outp, da],
-        stdout=open(os.path.join(base, "glue.log"), "w"),
-        stderr=subprocess.STDOUT,
-    )
-    fb = Feeder(
-        db,
-        BASE_B,
-        2,
-        50,
-        npcs=False,
-        apps=False,
-        need=f"{0:08x},{7919:08x},{99:08x}",
-    )
-    rd = Reader(db)
-    rd.start()
-    fb.start()
-    fb.join()
-    g.wait(timeout=30)
+    with open(os.path.join(base, "glue.log"), "w") as glog_f:
+        g = subprocess.Popen(
+            [GLUE, str(PORT0 + 21), str(PORT0 + 22), fh, outp, da],
+            stdout=glog_f,
+            stderr=subprocess.STDOUT,
+        )
+        fb = Feeder(
+            db,
+            BASE_B,
+            2,
+            50,
+            npcs=False,
+            apps=False,
+            need=f"{0:08x},{7919:08x},{99:08x}",
+        )
+        rd = Reader(db)
+        rd.start()
+        fb.start()
+        fb.join()
+        g.wait(timeout=30)
     time.sleep(0.3)
     rd.stop = True
     rd.join()
@@ -472,13 +482,15 @@ def test_glue():
         x, y = nopid(by_f[f]), nopid(ref[f])
         dkb |= {k for k in set(x) | set(y) if x.get(k) != y.get(k)}
     sent, got = {}, []
-    for ln in open(outp).read().split(chr(10)):
+    with open(outp) as f:
+        outlines = f.read().split(chr(10))
+    for ln in outlines:
         p = ln.split(chr(9))
         if p[0] == "O":
             sent[1000 + int(p[1])] = float(p[2])
         elif p[0] == "I":
             got.append((float(p[1]), bytes.fromhex(p[2])))
-    by_fa, first = settled(got)
+    by_fa, _first = settled(got)
     refa = REF["a"]
     ca = [f for f in by_fa if f in refa]
     sa = [f for f in ca if nopid(by_fa[f]) == nopid(refa[f])]
@@ -487,7 +499,8 @@ def test_glue():
         if nopid(by_fa[f]) != nopid(refa[f]):
             x, y = nopid(by_fa[f]), nopid(refa[f])
             dk |= {k for k in set(x) | set(y) if x.get(k) != y.get(k)}
-    glog = open(os.path.join(base, "glue.log")).read()
+    with open(os.path.join(base, "glue.log")) as f:
+        glog = f.read()
     check(
         "X0 glue mailbox mode (DLL side) against a real relay_v2.py: in.json on the Python side byte-equal",
         len(common) >= 20 and len(same) == len(common),

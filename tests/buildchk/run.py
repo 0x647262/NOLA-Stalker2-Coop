@@ -31,6 +31,7 @@ def run_cpp(path, want, first="-", sub=""):
         capture_output=True,
         text=True,
         errors="replace",
+        check=False,
     )
     out = r.stdout + r.stderr
     for line in out.splitlines():
@@ -58,6 +59,7 @@ def run_pe_re():
         capture_output=True,
         text=True,
         errors="replace",
+        check=False,
     )
     for line in (r.stdout + r.stderr).splitlines():
         if line.startswith(("PASS ", "FAIL ")):
@@ -70,14 +72,17 @@ def main():
     if not os.path.isfile(EXE):
         check(False, "test_buildchk.exe not built")
         return
-    data = open(RETAIL, "rb").read()
+    with open(RETAIL, "rb") as f:
+        data = f.read()
     g = G.generate(data)
-    tsv = open(
+    with open(
         os.path.join(REPO, "data", "buildchk.tsv"), encoding="utf-8", newline=""
-    ).read()
-    inc = open(
+    ) as f:
+        tsv = f.read()
+    with open(
         os.path.join(REPO, "src", "s2x_buildchk_tab.inc"), encoding="ascii", newline=""
-    ).read()
+    ) as f:
+        inc = f.read()
     check(
         g["tsv"] == tsv,
         "data/buildchk.tsv is up to date with the retail exe, data/hooks.tsv and src (rerun tools/gen_buildchk.py)",
@@ -108,12 +113,14 @@ def main():
             ],
             capture_output=True,
             text=True,
+            check=False,
         )
-        same = (
-            r.returncode == 0
-            and open(t1, "rb").read() == tsv.encode("utf-8")
-            and open(t2, "rb").read() == inc.encode("ascii")
-        )
+        with open(t1, "rb") as f1, open(t2, "rb") as f2:
+            same = (
+                r.returncode == 0
+                and f1.read() == tsv.encode("utf-8")
+                and f2.read() == inc.encode("ascii")
+            )
         check(
             same,
             "generator CLI rerun to a temp dir gives the committed files byte for byte",
@@ -144,7 +151,8 @@ def main():
         off = pe.section(tgt["at"])
         fo = off[3] + tgt["at"] - off[1] + k
         buf[fo] ^= 0x01
-        open(SYNTH, "wb").write(buf)
+        with open(SYNTH, "wb") as f:
+            f.write(buf)
         exp = py_mismatch(G.Pe(bytes(buf)), rows)
         check(
             exp == [tgt["name"]],
@@ -164,7 +172,8 @@ def main():
 
         ts = struct.unpack_from("<I", buf, e + 8)[0]
         struct.pack_into("<I", buf, e + 8, ts ^ 0x00010000)
-        open(SYNTH, "wb").write(buf)
+        with open(SYNTH, "wb") as f:
+            f.write(buf)
         run_cpp(
             SYNTH,
             "fail",
@@ -182,7 +191,8 @@ def main():
         saved = bytes(buf[lo : lo + n + 1])
         buf[lo + 1 : lo + n + 1] = saved[:n]
         buf[lo] = 0xCC
-        open(SYNTH, "wb").write(buf)
+        with open(SYNTH, "wb") as f:
+            f.write(buf)
         exp = py_mismatch(G.Pe(bytes(buf)), rows)
         check(
             src["name"] in exp,
@@ -204,7 +214,8 @@ def main():
         for i in range(len(pe.sections)):
             if buf[so2 + 40 * i : so2 + 40 * i + 5] == b".text":
                 struct.pack_into("<I", buf, so2 + 40 * i + 8, tv[2] + 0x10)
-        open(SYNTH, "wb").write(buf)
+        with open(SYNTH, "wb") as f:
+            f.write(buf)
         run_cpp(SYNTH, "fail", "-", "found_text=%x " % (tv[2] + 0x10))
     finally:
         if os.path.exists(SYNTH):

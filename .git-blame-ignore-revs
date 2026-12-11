@@ -6,3 +6,6 @@
 
 # style(python): format all Python tools and tests with ruff format
 ce2df0349cc84a25972882abec3ab1d9646f5987
+
+# Mechanical stock-Ruff cleanups across tools/ and tests/
+7e6e189292ab1c4eb174cd64f57051ceb8b4c856

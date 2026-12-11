@@ -36,9 +36,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Ruff format
-        run: uv run --no-project --with ruff ruff format --check tools tests
-      - name: Ruff pyflakes (E9,F)
-        run: uv run --no-project --with ruff ruff check --select E9,F tools tests
+        run: uv run --no-project --with ruff==0.17.7 ruff format --isolated --check tools tests
+      - name: Ruff check
+        run: uv run --no-project --with ruff==0.17.7 ruff check --isolated tools tests
 
   offline-tests:
     runs-on: windows-2022

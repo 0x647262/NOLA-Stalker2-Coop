@@ -71,6 +71,7 @@ def git(*a):
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
+        check=False,
     )
     return r.stdout.strip() if r.returncode == 0 else ""
 
@@ -101,6 +102,7 @@ def parent_base():
             subprocess.run(
                 ["git", "-C", REPO, "merge-base", "--is-ancestor", "HEAD", b],
                 capture_output=True,
+                check=False,
             ).returncode
             == 0
         ):
@@ -365,6 +367,7 @@ def run_suite(s, timeout, base_env=None):
                 stdin=subprocess.DEVNULL,
                 timeout=timeout,
                 env=base_env,
+                check=False,
             )
             text = (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
             rc = r.returncode

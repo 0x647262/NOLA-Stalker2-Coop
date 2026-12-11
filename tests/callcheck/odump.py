@@ -110,7 +110,8 @@ def load():
         "byaddr": byaddr,
         "enums": enums,
     }
-    pickle.dump(d, open(CACHE, "wb"))
+    with open(CACHE, "wb") as f:
+        pickle.dump(d, f)
     return d
 
 

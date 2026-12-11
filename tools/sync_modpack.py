@@ -50,7 +50,10 @@ def resolve_game_dirs(game_dir_arg: str = "") -> tuple[str, str]:
 def _default_list_pak(repak_exe: str):
     def _list(pak_path: str) -> list[str]:
         r = subprocess.run(
-            [repak_exe, "list", pak_path], capture_output=True, text=True
+            [repak_exe, "list", pak_path],
+            capture_output=True,
+            text=True,
+            check=False,
         )
         if r.returncode != 0:
             raise RuntimeError(
@@ -201,7 +204,12 @@ def write_pack_manifest(
 
 def _default_runner(cmd: list[str], cwd: str) -> tuple[int, str]:
     r = subprocess.run(
-        cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
     )
     if r.stdout:
         sys.stdout.write(r.stdout)

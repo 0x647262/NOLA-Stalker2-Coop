@@ -7,9 +7,10 @@ OUT = os.path.join(HERE, "out")
 
 
 def main():
-    text = open(
+    with open(
         os.path.join(OUT, "imports.txt"), encoding="utf-8", errors="replace"
-    ).read()
+    ) as f:
+        text = f.read()
     block = re.search(
         r"^\s+UE4SS\.dll\s*$(.*?)^\s+\S+\.dll\s*$", text, re.DOTALL | re.MULTILINE
     )

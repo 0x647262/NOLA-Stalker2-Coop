@@ -96,7 +96,8 @@ def verify_embedded_tables(dll_bytes, data_dir):
     rt_path = os.path.join(data_dir, "nola_runtime.tsv")
     if not os.path.isfile(rt_path):
         die("missing " + rt_path)
-    lines = open(rt_path, encoding="utf-8").read().splitlines()
+    with open(rt_path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
     head = lines[0].split("\t")
     rows = [
         dict(zip(head, ln.split("\t") + [""] * len(head)))
@@ -111,7 +112,9 @@ def verify_embedded_tables(dll_bytes, data_dir):
             if not os.path.isfile(p):
                 missing.append(r["name"] + " (missing from data/)")
                 continue
-            if open(p, "rb").read() not in dll_bytes:
+            with open(p, "rb") as f:
+                in_dll = f.read() in dll_bytes
+            if not in_dll:
                 missing.append(r["name"] + " (not embedded in DLL)")
                 continue
             count += 1
@@ -254,11 +257,13 @@ def main():
     )
     if not os.path.isfile(TITLE_SRC):
         die("missing title art: " + TITLE_SRC)
-    title_bytes = open(TITLE_SRC, "rb").read()
+    with open(TITLE_SRC, "rb") as f:
+        title_bytes = f.read()
     if title_bytes[:8] != PNG_SIG:
         die("invalid PNG title art: " + TITLE_SRC)
 
-    dll_bytes = open(a.dll, "rb").read()
+    with open(a.dll, "rb") as f:
+        dll_bytes = f.read()
     emb_count = verify_embedded_tables(dll_bytes, a.data)
     if not a.keep_pdb_path:
         dll_bytes, _ = pe_pdb_patch(dll_bytes)
@@ -293,9 +298,11 @@ def main():
     )
     if not ini_src:
         die("UE4SS-settings.ini not found")
+    with open(ini_src, "rb") as f:
+        ini_bytes = f.read()
     write_file(
         os.path.join(ue4ss_out, "UE4SS-settings.ini"),
-        patch_ue4ss_ini(open(ini_src, "rb").read()),
+        patch_ue4ss_ini(ini_bytes),
     )
 
     for sig in SIGNATURES:

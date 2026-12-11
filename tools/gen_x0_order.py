@@ -55,7 +55,8 @@ def body_end(lines, start):
 
 
 def main():
-    lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().split("\n")
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+        lines = f.read().split("\n")
     rows = []
     for fn, pre in (
         ("function M.tick100(ST)", "t100_"),

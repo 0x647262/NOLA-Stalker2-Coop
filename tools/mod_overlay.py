@@ -507,7 +507,9 @@ def iter_non_nola_paks(mods_dir):
 
 
 def _repak_mount_point(repak, pak_path):
-    r = subprocess.run([repak, "info", pak_path], capture_output=True, text=True)
+    r = subprocess.run(
+        [repak, "info", pak_path], capture_output=True, text=True, check=False
+    )
     if r.returncode != 0:
         return ""
     for line in r.stdout.splitlines():
@@ -539,7 +541,10 @@ def discover_inpak_mod_meta(
             if os.path.getsize(pak_path) <= 500:
                 return []
             r = subprocess.run(
-                [ensure_repak(), "list", pak_path], capture_output=True, text=True
+                [ensure_repak(), "list", pak_path],
+                capture_output=True,
+                text=True,
+                check=False,
             )
             return r.stdout.splitlines() if r.returncode == 0 else []
 
@@ -552,6 +557,7 @@ def discover_inpak_mod_meta(
                 text=True,
                 encoding="utf-8-sig",
                 errors="replace",
+                check=False,
             )
             return r.stdout if r.returncode == 0 else ""
 
@@ -597,6 +603,7 @@ def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
             [repak, "unpack", "-q", "-f", "-o", u_dir, pak],
             capture_output=True,
             text=True,
+            check=False,
         )
         if r.returncode != 0:
             sys.exit(
@@ -611,6 +618,7 @@ def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
                 [sys.executable, "-I", os.path.join(TOOLS, "bin2cfg.py"), u_dir],
                 capture_output=True,
                 text=True,
+                check=False,
             )
             if br.returncode != 0:
                 msg = f"bin2cfg failed on {pname}: {(br.stderr or br.stdout).strip()[-200:]}"

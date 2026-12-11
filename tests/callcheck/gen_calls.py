@@ -195,7 +195,7 @@ def struct_size(sp):
 
 
 def pdesc(pr):
-    n, k, o, x = pr
+    _n, k, _o, x = pr
     t = k[:-8]
     if x and x in BYADDR:
         t += "<" + sname(BYADDR[x]) + ">"
@@ -203,7 +203,7 @@ def pdesc(pr):
 
 
 def psize(fnrec, idx):
-    n, k, o, x = fnrec["params"][idx]
+    _n, k, o, x = fnrec["params"][idx]
     if k == "StructProperty" and x in BYADDR:
         return struct_size(BYADDR[x])
     if k == "EnumProperty":
@@ -314,7 +314,7 @@ def check_param(fnrec, name, how):
 
 
 def cls_of_prop(pr):
-    n, k, o, x = pr
+    _n, _k, _o, x = pr
     if x and x in BYADDR:
         return sname(BYADDR[x])
     return None
@@ -406,7 +406,7 @@ def resolve_var(lines, idx, var, depth=0):
 def ret_class(oc, fn):
     if not oc:
         return None
-    q, f = find_fn(oc, fn)
+    _q, f = find_fn(oc, fn)
     if not f:
         return None
     for n, k, o, x in f["params"]:
@@ -420,7 +420,7 @@ def prop_class(oc, path):
         return None
     cps = [p for p in short.get(oc, []) if p in CLASSES]
     seg = path.split(".")[0]
-    q, pr = find_prop(cps, seg)
+    _q, pr = find_prop(cps, seg)
     if not pr:
         return None
     return cls_of_prop(pr)
@@ -617,7 +617,8 @@ def check_fn(
 
 
 def scan_file(mod, path):
-    lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().split("\n")
     base = os.path.basename(path)
     CUR[0] = base
     n = len(lines)
@@ -860,7 +861,7 @@ def check_prop(mod, base, ln, ocls, kind, T, pth, extra_note="", extra_src=""):
                 return
             cur = f
         elif cur[1] in ("ObjectProperty", "ClassProperty") and cur[3] in BYADDR:
-            q2, f = find_prop([BYADDR[cur[3]]], seg)
+            _q2, f = find_prop([BYADDR[cur[3]]], seg)
             if not f:
                 add(
                     mod,

@@ -73,13 +73,14 @@ def load_triggers(path):
     t = {}
     if not os.path.exists(path):
         return t
-    for ln in open(path, encoding="utf-8"):
-        f = ln.rstrip("\n").split("\t")
-        if len(f) >= 5:
-            try:
-                t[f[0]] = (float(f[2]), float(f[3]), float(f[4]))
-            except ValueError:
-                pass
+    with open(path, encoding="utf-8") as f:
+        for ln in f:
+            fld = ln.rstrip("\n").split("\t")
+            if len(fld) >= 5:
+                try:
+                    t[fld[0]] = (float(fld[2]), float(fld[3]), float(fld[4]))
+                except ValueError:
+                    pass
     return t
 
 
@@ -104,9 +105,8 @@ def build(qdir, trig):
     for fn in sorted(os.listdir(qdir)):
         if not fn.endswith(".cfg"):
             continue
-        nodes = parse_nodes(
-            open(os.path.join(qdir, fn), encoding="utf-8", errors="replace").read()
-        )
+        with open(os.path.join(qdir, fn), encoding="utf-8", errors="replace") as f:
+            nodes = parse_nodes(f.read())
         rows += stage_rows(nodes, trig)
     return rows
 

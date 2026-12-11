@@ -18,7 +18,8 @@ def main():
     if not os.path.exists(PROJ):
         print(f"missing {PROJ}: build the worktree first (tools/wt.ps1 build)")
         return 2
-    text = open(PROJ, encoding="utf-8").read()
+    with open(PROJ, encoding="utf-8") as f:
+        text = f.read()
     group = None
     for m in re.finditer(
         rf'<ItemDefinitionGroup Condition="[^"]*{CONFIG}\|x64\'?"[^>]*>(.*?)</ItemDefinitionGroup>',
@@ -82,9 +83,8 @@ def main():
         "/wd4267",
         "/wd4996",
     ]
-    open(os.path.join(OUT, "cl.rsp"), "w", encoding="utf-8", newline="\n").write(
-        "\n".join(rsp) + "\n"
-    )
+    with open(os.path.join(OUT, "cl.rsp"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(rsp) + "\n")
     libdir = os.path.join(REPO, "cppbuild", "Output", CONFIG, "lib")
     libs = []
     for dep in tag(ln, "AdditionalDependencies").split(";"):
@@ -100,9 +100,8 @@ def main():
     for l in libs:
         if l not in seen:
             seen.append(l)
-    open(os.path.join(OUT, "link.rsp"), "w", encoding="utf-8", newline="\n").write(
-        "\n".join(f'"{l}"' if os.sep in l else l for l in seen) + "\n"
-    )
+    with open(os.path.join(OUT, "link.rsp"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(f'"{l}"' if os.sep in l else l for l in seen) + "\n")
     print(f"rsp ok: {len(defs)} defines, {len(incs)} includes, {len(seen)} libs")
     return 0
 

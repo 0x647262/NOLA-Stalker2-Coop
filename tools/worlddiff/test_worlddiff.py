@@ -13,7 +13,10 @@ bad = []
 
 def run(*args):
     r = subprocess.run(
-        [sys.executable, "-I", TOOL] + list(args), capture_output=True, text=True
+        [sys.executable, "-I", TOOL] + list(args),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     return r.returncode, r.stdout + r.stderr
 

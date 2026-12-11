@@ -5,6 +5,7 @@ import os
 import random
 import sys
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2proto as P
@@ -124,7 +125,7 @@ class FakePeer:
     def feed(self, data, now):
         try:
             typ, obj = P.unpack(data)
-        except Exception as e:
+        except (ValueError, zlib.error) as e:
             self.bad += 1
             if self.bad <= 5:
                 self.log(f"bad datagram: {e}")
@@ -655,7 +656,8 @@ def main(argv=None):
         )
     log("SUMMARY " + json.dumps(sm, sort_keys=True))
     if a.summary:
-        open(a.summary, "w", encoding="utf-8").write(json.dumps(sm, sort_keys=True))
+        with open(a.summary, "w", encoding="utf-8") as f:
+            f.write(json.dumps(sm, sort_keys=True))
     return 0
 
 

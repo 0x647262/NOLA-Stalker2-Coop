@@ -1217,6 +1217,7 @@ def main():
             ],
             capture_output=True,
             text=True,
+            check=False,
         )
         if r.returncode != 0:
             sys.exit("ERROR: repak pack failed:\n" + r.stderr + r.stdout)

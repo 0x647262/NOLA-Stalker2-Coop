@@ -63,6 +63,7 @@ for sp in sorted((HERE / "scen_mc").glob("*.txt")):
         [str(EXE), str(fp), str(root), str(DATA), str(loot_path)],
         capture_output=True,
         text=True,
+        check=False,
     )
     if r.returncode != 0:
         print("FAIL", sp.stem, "cpp error", r.stderr)

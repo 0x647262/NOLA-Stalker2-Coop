@@ -11,9 +11,9 @@ def srcline(g, base, rx, nth=0):
     if not os.path.exists(path):
         return 0
     k = 0
-    for i, ln in enumerate(
-        open(path, encoding="utf-8", errors="replace").read().split("\n")
-    ):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().split("\n")
+    for i, ln in enumerate(lines):
         if re.search(rx, ln):
             if k == nth:
                 return i + 1
@@ -538,9 +538,9 @@ def add_extra(g):
             if not os.path.exists(path):
                 continue
             seen = set()
-            for i, ln in enumerate(
-                open(path, encoding="utf-8", errors="replace").read().split("\n")
-            ):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().split("\n")
+            for i, ln in enumerate(lines):
                 for rx in CLASS_RX:
                     for m in re.finditer(rx, ln):
                         c = m.group(1)
@@ -587,9 +587,9 @@ def add_extra(g):
         if not os.path.exists(path):
             continue
         mod = next(m for m, fl in g.MODFILES.items() if base in fl)
-        for i, ln in enumerate(
-            open(path, encoding="utf-8", errors="replace").read().split("\n")
-        ):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.read().split("\n")
+        for i, ln in enumerate(lines):
             for m in re.finditer(r'find_path\(L"(/Script/[^"]+)"\)', ln):
                 pth = m.group(1)
                 tail = pth.rsplit(".", 1)[-1]
@@ -612,7 +612,8 @@ def add_extra(g):
                     "OK" if found else "NOT-FOUND",
                 )
     d = os.path.join(g.DATA, "s2u_actions.tsv")
-    rows = list(csv.reader(open(d, encoding="utf-8"), delimiter="\t"))[1:]
+    with open(d, encoding="utf-8") as f:
+        rows = list(csv.reader(f, delimiter="\t"))[1:]
     cnt = collections.Counter()
     bad = []
     for r in rows:
@@ -631,14 +632,14 @@ def add_extra(g):
                 cnt[t + "_class_absent"] += 1
                 continue
             if t == "fn":
-                q, f = g.find_fn(k, v)
+                _q, f = g.find_fn(k, v)
                 if f:
                     cnt["fn_found"] += 1
                 else:
                     cnt["fn_missing"] += 1
                     bad.append(("fn", k, v))
             else:
-                q, pr = g.find_prop(kn, v)
+                _q, pr = g.find_prop(kn, v)
                 if pr:
                     cnt["comp_found"] += 1
                 else:
@@ -679,14 +680,16 @@ def add_extra(g):
         )
     kt = os.path.join(g.DATA, "s2u_destruct.tsv")
     ass = set()
-    for r in list(csv.reader(open(kt, encoding="utf-8"), delimiter="\t"))[1:]:
+    with open(kt, encoding="utf-8") as f:
+        krows = list(csv.reader(f, delimiter="\t"))[1:]
+    for r in krows:
         if r[1] in ("sfx", "sau", "snm") and r[3]:
             ass.add(r[3])
-    dump = (
-        open(g.DUMP_PATH, encoding="utf-8", errors="replace").read()
-        if hasattr(g, "DUMP_PATH")
-        else ""
-    )
+    if hasattr(g, "DUMP_PATH"):
+        with open(g.DUMP_PATH, encoding="utf-8", errors="replace") as f:
+            dump = f.read()
+    else:
+        dump = ""
     found = sum(1 for a in ass if dump and a in dump)
     ln = srcline(g, "s2m_world.cpp", r"env_\.asset\(e\.fx")
     add(

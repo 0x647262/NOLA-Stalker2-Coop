@@ -27,6 +27,7 @@ def git_bytes(*args: str) -> tuple[int, bytes, bytes]:
         ["git", "-C", str(REPO), *args],
         capture_output=True,
         stdin=subprocess.DEVNULL,
+        check=False,
     )
     return r.returncode, r.stdout, r.stderr
 

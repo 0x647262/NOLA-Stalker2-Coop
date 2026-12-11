@@ -55,6 +55,7 @@ if GD.is_dir():
         [sys.executable, "-I", str(GEN), str(GD), str(t2), str(c2)],
         capture_output=True,
         text=True,
+        check=False,
     )
     check(r.returncode == 0, "gen_qbranch.py runs over GameData")
     if r.returncode == 0:

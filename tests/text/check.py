@@ -20,6 +20,7 @@ r = subprocess.run(
     [sys.executable, "-I", os.path.join(REPO, "tools", "gen_texts.py"), "--check"],
     capture_output=True,
     text=True,
+    check=False,
 )
 check(
     r.returncode == 0,
@@ -75,7 +76,8 @@ sinkfiles = [
 ]
 for fn in sinkfiles:
     p = os.path.join(SRC, fn)
-    txt = open(p, encoding="utf-8", errors="replace").read()
+    with open(p, encoding="utf-8", errors="replace") as f:
+        txt = f.read()
     hits = []
     sinks = SINKS + FILE_SINKS.get(fn, [])
     for n, line in enumerate(txt.splitlines(), 1):
@@ -91,7 +93,8 @@ legacy = []
 for fn in os.listdir(SRC):
     if not fn.endswith((".cpp", ".h", ".inc")) or fn in SKIP:
         continue
-    txt = open(os.path.join(SRC, fn), encoding="utf-8", errors="replace").read()
+    with open(os.path.join(SRC, fn), encoding="utf-8", errors="replace") as f:
+        txt = f.read()
     for pat in (
         "nola::Texts",
         "nola::texts(",

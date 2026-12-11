@@ -131,10 +131,11 @@ def snapshot(sid, f, t, x, y, z, yaw, gt, wt, wx, x1, apps):
 
 def read_quest_log(path, n=None):
     ev = []
-    for ln in open(path, encoding="utf-8", errors="replace"):
-        m = re.match(r"^[\d.]+\t(.+?)\r?\n?$", ln)
-        if m:
-            ev.append(m.group(1))
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for ln in f:
+            m = re.match(r"^[\d.]+\t(.+?)\r?\n?$", ln)
+            if m:
+                ev.append(m.group(1))
     return ev[:n] if n else ev
 
 
@@ -316,7 +317,7 @@ class FakeHost:
         """one snapshot for in.json, or None (no client snapshot yet, or the host is silent)"""
         try:
             c = parse_client(client_text or "")
-        except Exception:
+        except (TypeError, ValueError):
             c = None
         if not c or c["x"] is None:
             return None
@@ -393,21 +394,22 @@ class FakeHost:
 
 def read_scenario(path):
     steps, base = [], os.path.dirname(os.path.abspath(path))
-    for i, ln in enumerate(open(path, encoding="utf-8"), 1):
-        ln = "" if ln.lstrip().startswith("#") else ln.strip()
-        if not ln:
-            continue
-        p = ln.split(None, 2)
-        try:
-            delay = float(p[0])
-        except ValueError:
-            raise ValueError(
-                f"{path} line {i}: the line must start with the seconds to wait"
-            )
-        cmd, args = p[1], (p[2] if len(p) > 2 else "")
-        if cmd == "log":
-            args = os.path.join(base, args)
-        steps.append((delay, cmd, args))
+    with open(path, encoding="utf-8") as f:
+        for i, ln in enumerate(f, 1):
+            ln = "" if ln.lstrip().startswith("#") else ln.strip()
+            if not ln:
+                continue
+            p = ln.split(None, 2)
+            try:
+                delay = float(p[0])
+            except ValueError:
+                raise ValueError(
+                    f"{path} line {i}: the line must start with the seconds to wait"
+                )
+            cmd, args = p[1], (p[2] if len(p) > 2 else "")
+            if cmd == "log":
+                args = os.path.join(base, args)
+            steps.append((delay, cmd, args))
     return steps
 
 
@@ -524,7 +526,7 @@ class Transport:
             for data in self.rx.pop(now):
                 try:
                     typ, obj = dg_unpack(data)
-                except Exception:
+                except (ValueError, zlib.error):
                     continue
                 if typ == T_HDR and not (
                     self.hdr
@@ -534,9 +536,12 @@ class Transport:
                     self.hdr = obj
             return json.dumps(self.hdr, separators=(",", ":")) if self.hdr else None
         try:
-            txt = open(
-                os.path.join(self.a.dir, "out.json"), encoding="utf-8", errors="replace"
-            ).read()
+            with open(
+                os.path.join(self.a.dir, "out.json"),
+                encoding="utf-8",
+                errors="replace",
+            ) as f:
+                txt = f.read()
         except OSError:
             txt = None
         if txt and txt != self.seen:
@@ -561,7 +566,8 @@ class Transport:
             else:
                 tmp = os.path.join(self.a.dir, "in.tmp")
                 try:
-                    open(tmp, "w", encoding="utf-8").write(t)
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        f.write(t)
                     os.replace(tmp, os.path.join(self.a.dir, "in.json"))
                     n += 1
                 except OSError:
@@ -644,7 +650,7 @@ def main():
     ap.add_argument("--log")
     a = ap.parse_args()
     check_transport_args(ap, a)
-    lf = open(
+    lf = open(  # noqa: SIM115 - process-lifetime log handle, written by out() until exit
         a.log or os.path.join(a.dir or ".", "fakehost_log.txt"), "a", encoding="utf-8"
     )
     t0 = time.time()
@@ -701,7 +707,8 @@ def main():
 
                     ev = threading.Event()
                     threading.Thread(
-                        target=lambda: (sys.stdin.readline(), ev.set()), daemon=True
+                        target=lambda e=ev: (sys.stdin.readline(), e.set()),
+                        daemon=True,
                     ).start()
                     while not ev.is_set():
                         pump(time.time())
