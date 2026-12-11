@@ -1,7 +1,10 @@
 """Unit tests for tools/mod_overlay.py AST merger, subtable layout, and UE5 pak precedence."""
 
 import collections
+import contextlib
+import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1215,6 +1218,75 @@ class TestRound11ModSdkPhase1(unittest.TestCase):
         self.assertEqual(cci.check_artspawn_prefix(old, appended, "t"), [])
         self.assertTrue(cci.check_artspawn_prefix(old, removed, "t"))
         self.assertTrue(cci.check_artspawn_prefix(old, reordered, "t"))
+
+    def test_artspawn_base_revs_pr_needs_resolvable_merge_base(self):
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_BASE_REF": "dev"}),
+            mock.patch.object(cci, "_git_out", return_value="abc123\n"),
+        ):
+            self.assertEqual(
+                cci._artspawn_base_revs("unused"), (["HEAD", "abc123"], [])
+            )
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_BASE_REF": "dev"}),
+            mock.patch.object(cci, "_git_out", return_value=None),
+        ):
+            revs, errs = cci._artspawn_base_revs("unused")
+        self.assertEqual(revs, ["HEAD"])
+        self.assertTrue(any("merge-base" in e for e in errs))
+
+    def test_artspawn_base_revs_push_compares_previous_commit(self):
+        with (
+            mock.patch.dict(os.environ),
+            mock.patch.object(cci, "_git_out", return_value="abc123\n"),
+        ):
+            os.environ.pop("GITHUB_BASE_REF", None)
+            self.assertEqual(
+                cci._artspawn_base_revs("unused"), (["HEAD", "HEAD~1"], [])
+            )
+        with (
+            mock.patch.dict(os.environ),
+            mock.patch.object(cci, "_git_out", return_value=None),
+        ):
+            os.environ.pop("GITHUB_BASE_REF", None)
+            self.assertEqual(cci._artspawn_base_revs("unused"), (["HEAD"], []))
+
+    def test_artspawn_guard_rejects_row_removed_in_last_commit(self):
+        # Regression: the guard compared only HEAD with the working tree, which is always equal in CI.
+        header = "sid\tproto\tx\ty\tz\tonstart\n"
+        row_a = "AAAA0000AAAA0000AAAA0000AAAA0000\tP\t1\t2\t3\ttrue\n"
+        row_b = "BBBB1111BBBB1111BBBB1111BBBB1111\tP\t4\t5\t6\ttrue\n"
+        row_c = "CCCC2222CCCC2222CCCC2222CCCC2222\tP\t7\t8\t9\ttrue\n"
+        states = [
+            header + row_a + row_b,
+            header + row_a + row_b + row_c,
+            header + row_b + row_c,
+        ]
+        if shutil.which("git") is None:
+            self.skipTest("git not available")
+        git = [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ]
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ):
+            os.environ.pop("GITHUB_BASE_REF", None)
+            path = os.path.join(td, "s2u_artspawn.tsv")
+            subprocess.run(["git", "init", "-q"], cwd=td, check=True)
+            for n, text in enumerate(states):
+                with open(path, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(text)
+                subprocess.run(git + ["add", "s2u_artspawn.tsv"], cwd=td, check=True)
+                subprocess.run(
+                    git + ["commit", "-q", "-m", f"state {n}"], cwd=td, check=True
+                )
+            with contextlib.redirect_stdout(io.StringIO()):
+                errs = cci.check_artspawn_tsv(path)
+        self.assertTrue(any("HEAD~1" in e and "expected" in e for e in errs), errs)
 
     def test_inpak_mod_meta_discovery_and_layer_precedence(self):
         # 1. Path extraction parity with src/s2x_overlay_logic.h extract_pak_nola_target

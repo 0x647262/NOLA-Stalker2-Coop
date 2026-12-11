@@ -137,7 +137,9 @@ def check_artspawn_tsv(path):
             errs.append(f"{path}:{lineno} invalid onstart {onstart!r} for {sid}")
     cwd = os.path.dirname(os.path.abspath(path))
     name = os.path.basename(path)
-    for rev in _artspawn_base_revs(cwd):
+    revs, rev_errs = _artspawn_base_revs(cwd)
+    errs.extend(rev_errs)
+    for rev in revs:
         old_raw = _git_out(["show", f"{rev}:./{name}"], cwd)
         if old_raw is not None:
             errs.extend(check_artspawn_prefix(old_raw, raw, f"{name} vs {rev[:12]}"))
@@ -157,13 +159,21 @@ def _git_out(args, cwd):
 
 
 def _artspawn_base_revs(cwd):
+    """Revisions the artspawn seed must stay an append-only prefix of, plus errors for unresolved bases."""
     revs = ["HEAD"]
+    errs = []
     base = os.environ.get("GITHUB_BASE_REF", "").strip()
     if base:
         mb = _git_out(["merge-base", f"origin/{base}", "HEAD"], cwd)
-        if mb:
+        if mb and mb.strip():
             revs.append(mb.strip())
-    return revs
+        else:
+            errs.append(
+                f"cannot resolve merge-base origin/{base} HEAD; checkout needs fetch-depth: 0"
+            )
+    elif _git_out(["rev-parse", "--verify", "--quiet", "HEAD~1"], cwd) is not None:
+        revs.append("HEAD~1")
+    return revs, errs
 
 
 def _artspawn_sids(raw):

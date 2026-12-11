@@ -20,8 +20,11 @@ $SiblingUE4SS = [IO.Path]::Combine($ParentDir, 'RE-UE4SS')
 $UE4SS = if ($env:WT_UE4SS) { $env:WT_UE4SS }
          elseif ($env:NOLA_RE_UE4SS_DIR) { $env:NOLA_RE_UE4SS_DIR }
          elseif (Test-Path "$SiblingUE4SS\CMakeLists.txt") { $SiblingUE4SS }
-         else { 'D:\modding\cpp\RE-UE4SS' }
+         else { $null }
 $Cache = if ($env:WT_CACHE) { $env:WT_CACHE } else { [IO.Path]::Combine($ParentDir, 'ue4ss_cache') }
+if ($Cmd -in 'new', 'build' -and -not ($UE4SS -and (Test-Path "$UE4SS\CMakeLists.txt"))) {
+    throw 'RE-UE4SS checkout not found: set WT_UE4SS or NOLA_RE_UE4SS_DIR, or clone it beside the repo'
+}
 
 function Find-VsInfo {
     $vsw = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -90,16 +93,13 @@ $ToolsDir = $PSScriptRoot
 $SccacheCmd = Get-Command sccache.exe -ErrorAction SilentlyContinue
 $Sccache = if ($env:WT_SCCACHE) { $env:WT_SCCACHE }
            elseif ($SccacheCmd) { $SccacheCmd.Source }
-           elseif (Test-Path 'D:\modding\tools\sccache\sccache.exe') { 'D:\modding\tools\sccache\sccache.exe' }
            else { $null }
 $SccacheDir = if ($env:WT_SCCACHE_DIR) { $env:WT_SCCACHE_DIR } else { [IO.Path]::Combine($ParentDir, 'sccache') }
 $LldCmd = Get-Command lld-link.exe -ErrorAction SilentlyContinue
 $VsLld = if ($VsRoot) { "$VsRoot\VC\Tools\Llvm\x64\bin\lld-link.exe" } else { $null }
-$LegacyLld = 'D:\modding\tools\llvm\clang+llvm-23.1.3-x86_64-pc-windows-msvc\bin\lld-link.exe'
 $FastLinker = if ($env:WT_FAST_LINKER) { $env:WT_FAST_LINKER }
               elseif ($LldCmd) { $LldCmd.Source }
               elseif ($VsLld -and (Test-Path $VsLld)) { $VsLld }
-              elseif (Test-Path $LegacyLld) { $LegacyLld }
               else { $null }
 $FastLink = if ($env:WT_FAST_LINK) { $env:WT_FAST_LINK } else { '/DEBUG:GHASH;/OPT:NOREF;/OPT:NOICF;/INCREMENTAL:NO' }
 

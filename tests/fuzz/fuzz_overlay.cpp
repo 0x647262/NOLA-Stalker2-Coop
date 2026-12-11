@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -124,29 +123,23 @@ int fuzz_one(const uint8_t *data, size_t size)
         return 0;
     const uint8_t mode = data[0];
     const std::string_view in(reinterpret_cast<const char *>(data + 1), size - 1);
-    try
+    switch (mode % 5)
     {
-        switch (mode % 5)
-        {
-        case 0:
-            op_pak_meta(in);
-            break;
-        case 1:
-            op_paths(in);
-            break;
-        case 2:
-            op_apply(in, static_cast<uint8_t>(mode >> 3));
-            break;
-        case 3:
-            op_merge(in, static_cast<uint8_t>(mode >> 3));
-            break;
-        default:
-            op_det_cfg(in);
-            break;
-        }
-    }
-    catch (const std::exception &)
-    {
+    case 0:
+        op_pak_meta(in);
+        break;
+    case 1:
+        op_paths(in);
+        break;
+    case 2:
+        op_apply(in, static_cast<uint8_t>(mode >> 3));
+        break;
+    case 3:
+        op_merge(in, static_cast<uint8_t>(mode >> 3));
+        break;
+    default:
+        op_det_cfg(in);
+        break;
     }
     return 0;
 }

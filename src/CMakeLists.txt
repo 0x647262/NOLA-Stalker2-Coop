@@ -8,6 +8,7 @@ project(${TARGET})
 
 option(NOLA_LTO "enable /GL + /LTCG whole-program optimization (enable for release/dist builds)" OFF)
 option(NOLA_PCH "enable precompiled header for NolaNative" ON)
+option(NOLA_WERROR "treat compiler warnings as errors on NolaNative (MSVC /WX)" ON)
 
 get_filename_component(NOLA_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(NOLA_GAME_DIR "C:/Program Files (x86)/Steam/steamapps/common/S.T.A.L.K.E.R. 2 Heart of Chornobyl" CACHE PATH "S.T.A.L.K.E.R. 2 install root")
@@ -44,6 +45,12 @@ if(NOLA_MODS_DIR)
             string(APPEND NOLA_PAKS_SIG "${mp}|${mp_sz}|${mp_ts}\n")
         endif()
     endforeach()
+    # s2u_artspawn.tsv is append-only and feeds the generated overlay, so a seed change must re-run the generators.
+    set(_nola_as "${NOLA_REPO_ROOT}/data/s2u_artspawn.tsv")
+    if(EXISTS "${_nola_as}")
+        file(SHA256 "${_nola_as}" _nola_as_sha)
+        string(APPEND NOLA_PAKS_SIG "artspawn_seed:${_nola_as_sha}\n")
+    endif()
     string(SHA256 NOLA_PAKS_STAMP "${NOLA_PAKS_SIG}")
 
     # Hash other repo data/ tables separately so edits to flags.tsv/nola_runtime.tsv don't re-run mod_overlay + .cfg generators.
@@ -158,6 +165,7 @@ if(MSVC)
     target_compile_options(${TARGET} PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:/utf-8;/Zc:__cplusplus;/W4;/w14477;/external:anglebrackets;/external:W0>
         $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<OR:$<CONFIG:Game__Shipping__Win64>,$<CONFIG:Release>>>:/arch:AVX2;/Ob3;/Gw>
+        $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:${NOLA_WERROR}>>:/WX>
     )
     set(_nola_lld FALSE)
     if(CMAKE_LINKER)
@@ -193,9 +201,16 @@ if(MSVC)
             set(${_nola_var} "${_nola_v}")
         endif()
     endforeach()
-    # UE4SS's propagated options are applied after this target's /W4 and /Ob3, and its /W3 and
-    # /Ob2 would override them (MSVC D9025). /O2 implies /Ob2, so dropping it is a no-op wherever
-    # /O2 is set. Applies with or without LTO.
+    # CMake's Release and Shipping configs carry /Ob2 ahead of this target's /Ob3; strip it so /Ob3 is the only /Ob.
+    foreach(_nola_var IN ITEMS CMAKE_CXX_FLAGS_RELEASE CMAKE_CXX_FLAGS_GAME__SHIPPING__WIN64)
+        if(DEFINED ${_nola_var})
+            string(REGEX REPLACE "(^|[ \t])/Ob2([ \t]|$)" "\\1" _nola_v "${${_nola_var}}")
+            string(STRIP "${_nola_v}" _nola_v)
+            set(${_nola_var} "${_nola_v}")
+        endif()
+    endforeach()
+    # UE4SS's propagated /W3 and /Ob2 are applied after this target's /W4 and /Ob3, and the last explicit
+    # /Ob wins (MSVC D9025 for /W3), so they are removed from its interface options. Applies with or without LTO.
     if(TARGET UE4SS)
         get_target_property(_nola_ue4ss_wopts UE4SS INTERFACE_COMPILE_OPTIONS)
         if(_nola_ue4ss_wopts)

@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -147,6 +146,48 @@ void op_envelope(std::string_view in)
         invariant("encoded envelope rejected");
 }
 
+// Structured envelope: every field is sliced from the input, so the frame is valid by construction.
+// Corrupting one checksummed body byte must make decode fail.
+void op_envelope_build(std::string_view in)
+{
+    const size_t third = in.size() / 3;
+    meta::EnvEnvelope env;
+    env.header.hguid = "0123456789abcdef0123456789abcdef";
+    env.header.cid = "cid:" + std::string(in.substr(0, third));
+    env.header.kh = static_cast<int32_t>(third);
+    env.header.unix_ms = in.size();
+    env.header.pak_sig = "pak:" + std::string(in.substr(third, third));
+    env.world.loot_taken = std::string(in.substr(2 * third));
+    env.world.dobj_broken.emplace_back(in.substr(0, third));
+    meta::EnvPlayer p;
+    p.ckey = "plr";
+    p.first_kh = 0;
+    p.latest_kh = static_cast<int32_t>(third);
+    p.money = static_cast<int64_t>(in.size());
+    p.seq = in.size();
+    p.taken_mine = std::string(in.substr(third));
+    env.players.emplace("plr", p);
+
+    const auto frame = meta::encode_envelope(env);
+    meta::EnvEnvelope back;
+    if (!meta::decode_envelope(std::span<const uint8_t>(frame), back, nullptr))
+        invariant("structured envelope rejected");
+    const auto it = back.players.find("plr");
+    if (back.header.cid != env.header.cid || back.header.kh != env.header.kh ||
+        back.world.loot_taken != env.world.loot_taken || it == back.players.end() ||
+        it->second.taken_mine != p.taken_mine)
+        invariant("envelope round-trip mismatch");
+
+    std::span<const uint8_t> body;
+    if (!nola::tlv::unpack_frame(std::span<const uint8_t>(frame), body, nullptr, nullptr))
+        invariant("encoded envelope frame rejected by unpack_frame");
+    auto bad = frame;
+    bad[static_cast<size_t>(body.data() - frame.data()) + in.size() % body.size()] ^= 0x5A;
+    meta::EnvEnvelope mangled;
+    if (meta::decode_envelope(std::span<const uint8_t>(bad), mangled, nullptr))
+        invariant("corrupted envelope body accepted");
+}
+
 nola::cdc::Codec identity_cdc()
 {
     nola::cdc::Codec c;
@@ -198,7 +239,7 @@ int fuzz_one(const uint8_t *data, size_t size)
         return 0;
     const uint8_t mode = data[0];
     const std::string_view in(reinterpret_cast<const char *>(data + 1), size - 1);
-    switch (mode % 7)
+    switch (mode % 8)
     {
     case 0:
         walk(as_bytes(in), 0);
@@ -217,6 +258,9 @@ int fuzz_one(const uint8_t *data, size_t size)
         break;
     case 5:
         op_cdc(in);
+        break;
+    case 6:
+        op_envelope_build(in);
         break;
     default:
         op_wpkg(in);

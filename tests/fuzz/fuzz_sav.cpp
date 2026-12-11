@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -25,7 +24,7 @@ template <class F> void guard(F &&f)
     {
         f();
     }
-    catch (const std::exception &)
+    catch (const s2m_savefile::Unk &)
     {
     }
 }
@@ -54,17 +53,54 @@ s2m_wsplice::Codec identity_codec(size_t *decodes = nullptr)
     return c;
 }
 
+// Little-endian field writer for the synthetic save layouts below.
+void put_le(std::string &s, uint32_t v, size_t bytes)
+{
+    for (size_t i = 0; i < bytes; ++i)
+        s += static_cast<char>((v >> (8 * i)) & 0xffu);
+}
+
+void put_name(std::string &s, std::string_view n)
+{
+    put_le(s, static_cast<uint32_t>(n.size()), 2);
+    s += n;
+}
+
+// Synthetic save raw that passes the header check: version, name-table offset (9 bytes in), one item section
+// whose single item body is `body`, then a name table of two groups. Fuzz bytes land in the item parser.
+std::string framed_save(std::string_view body)
+{
+    constexpr std::string_view kItemKey = "struct FModelItem";
+    std::string item;
+    put_le(item, static_cast<uint32_t>(kItemKey.size()), 2);
+    item += kItemKey;
+    put_le(item, 1, 4); // item count
+    item += '\x01';     // item 0 is present
+    item += body;
+
+    std::string raw;
+    put_le(raw, s2m_savefile::kVersion, 4);
+    raw += '\0';
+    put_le(raw, static_cast<uint32_t>(9 + item.size()), 4); // name table starts right after the item section
+    raw += item;
+    put_le(raw, 1, 2); // group 0: one table
+    put_le(raw, 2, 2); //   with two names
+    put_name(raw, "item_a");
+    put_name(raw, "item_b");
+    put_le(raw, 1, 2); // group 1: one table
+    put_le(raw, 1, 2); //   with one name
+    put_name(raw, "Player");
+    return raw;
+}
+
 void op_names(std::string_view in)
 {
     s2m_savefile::Names n;
     n.parse(std::string(in));
 }
 
-void op_parse_splice(std::string_view in)
+void splice_pair(const std::string &host, const std::string &donor)
 {
-    std::string_view a, b;
-    split2(in, a, b);
-    const std::string host(a), donor(b);
     const auto hP = s2m_savefile::parse(host, true);
     const auto dP = s2m_savefile::parse(donor, false);
     (void)s2m_savefile::character(host, hP);
@@ -73,12 +109,32 @@ void op_parse_splice(std::string_view in)
     (void)s2m_savefile::splice(host, hP, donor, dP, opt, rep);
 }
 
+void op_parse_splice(std::string_view in)
+{
+    std::string_view a, b;
+    split2(in, a, b);
+    splice_pair(std::string(a), std::string(b));
+}
+
+// Both saves get the synthetic header, so the splice runs on framed item bodies.
+void op_framed_splice(std::string_view in)
+{
+    std::string_view a, b;
+    split2(in, a, b);
+    splice_pair(framed_save(a), framed_save(b));
+}
+
 void op_strip(std::string_view in, bool copyClean)
 {
     s2m_strip::Report rep;
     std::string err;
     (void)s2m_strip::strip(std::string(in), rep, err, copyClean);
     (void)rep.summary();
+}
+
+void op_framed_strip(std::string_view in, bool copyClean)
+{
+    op_strip(framed_save(in), copyClean);
 }
 
 void op_decode_file(std::string_view in)
@@ -111,7 +167,7 @@ int fuzz_one(const uint8_t *data, size_t size)
         return 0;
     const uint8_t mode = data[0];
     const std::string_view in(reinterpret_cast<const char *>(data + 1), size - 1);
-    switch (mode % 6)
+    switch (mode % 8)
     {
     case 0:
         guard([&] { op_names(in); });
@@ -127,6 +183,12 @@ int fuzz_one(const uint8_t *data, size_t size)
         break;
     case 4:
         guard([&] { op_wrap_run(in, (mode & 0x40) != 0); });
+        break;
+    case 6:
+        guard([&] { op_framed_splice(in); });
+        break;
+    case 7:
+        guard([&] { op_framed_strip(in, (mode & 0x40) != 0); });
         break;
     default:
         guard([&] { op_parse_splice(in); });
@@ -200,6 +262,19 @@ static int selftest()
         threw = true;
     }
     check(threw, "short raw throws Unk");
+
+    // The framed header passes the name-table check, so framed inputs reach the item section.
+    bool framedOk = true;
+    try
+    {
+        s2m_savefile::Names framedNames;
+        framedNames.parse(framed_save(""));
+    }
+    catch (const s2m_savefile::Unk &)
+    {
+        framedOk = false;
+    }
+    check(framedOk, "framed header passes name table");
 
     std::mt19937 rng(0x5a17u);
     std::uniform_int_distribution<int> byte(0, 255);

@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -53,6 +52,111 @@ struct Cursor
 
 constexpr const char *kSid[] = {"Bandit_Novice_01", "Zombie_Bloodsucker", "Stalker_Duty_02", "Mutant_Dog_Pack"};
 
+// Extra sections (montage, weapon, bullet, cover, look, nu, lost) follow the keyframes; one gate bit per section.
+void add_extras(Cursor &c, NpcSnapshot &snap)
+{
+    constexpr const char *kPath[] = {"bw/fire_a", "bw/fire_b", "wd/reload"};
+    const uint8_t gate = c.u8();
+    const auto uid = [&](uint8_t r) { return static_cast<int32_t>(100 + r % 9); };
+    if (gate & 0x01)
+    {
+        const size_t cnt = c.u8() % 4;
+        for (size_t k = 0; k < cnt; ++k)
+        {
+            MontageRec m;
+            m.uid = uid(c.u8());
+            m.kind = static_cast<uint8_t>(c.u8() & 3u);
+            m.seq = static_cast<int32_t>(c.u32());
+            m.pos_ms = static_cast<int32_t>(c.u32());
+            m.rate_milli = static_cast<int16_t>(c.u16());
+            m.has_rate = (c.u8() & 1) != 0;
+            m.is_retransmit = (c.u8() & 1) != 0;
+            const size_t nx = c.u8() % 40; // encoder caps the list at 32
+            for (size_t q = 0; q < nx; ++q)
+                m.nx.push_back(static_cast<int8_t>(c.u8()));
+            m.path = kPath[c.u8() % 3];
+            snap.montages.push_back(std::move(m));
+        }
+    }
+    if (gate & 0x02)
+    {
+        const size_t cnt = c.u8() % 4;
+        for (size_t k = 0; k < cnt; ++k)
+        {
+            WeaponRec w;
+            w.uid = uid(c.u8());
+            const size_t si = c.u8() % 5; // index 4 is the empty ("-") sid
+            w.sid = si < 4 ? kSid[si] : "";
+            snap.weapons.push_back(std::move(w));
+        }
+    }
+    if (gate & 0x04)
+    {
+        const size_t cnt = c.u8() % 4;
+        for (size_t k = 0; k < cnt; ++k)
+        {
+            BulletRec b;
+            b.uid = uid(c.u8());
+            b.seq = static_cast<int32_t>(c.u32());
+            b.age_ms = c.u16();
+            b.sx = static_cast<int32_t>(c.u32());
+            b.sy = static_cast<int32_t>(c.u32());
+            b.sz = static_cast<int32_t>(c.u32());
+            b.f = static_cast<int16_t>(c.u16());
+            b.n = static_cast<uint8_t>(1 + c.u8() % 12); // decoder accepts 1..12; d holds 12 triplets
+            for (auto &v : b.d)
+                v = static_cast<int32_t>(c.u32());
+            snap.bullets.push_back(std::move(b));
+        }
+    }
+    if (gate & 0x08)
+    {
+        const size_t cnt = c.u8() % 3;
+        for (size_t k = 0; k < cnt; ++k)
+        {
+            CoverRec cv;
+            cv.uid = uid(c.u8());
+            cv.pp = static_cast<int16_t>(c.u16());
+            cv.pv = static_cast<int16_t>(c.u16());
+            for (auto &b : cv.raw)
+                b = c.u8();
+            snap.covers.push_back(cv);
+        }
+    }
+    if (gate & 0x10)
+    {
+        const size_t cnt = c.u8() % 3;
+        for (size_t k = 0; k < cnt; ++k)
+        {
+            LookRec lr;
+            lr.uid = uid(c.u8());
+            lr.look = kSid[c.u8() % 4];
+            lr.look_id = c.u16();
+            snap.looks.push_back(std::move(lr));
+        }
+    }
+    if (gate & 0x20)
+    {
+        const size_t cnt = c.u8() % 3;
+        for (size_t k = 0; k < cnt; ++k)
+        {
+            NuRec nu;
+            nu.uid = uid(c.u8());
+            nu.has_qg = (c.u8() & 1) != 0;
+            nu.view_mask = c.u8();
+            for (auto &b : nu.qg)
+                b = c.u8();
+            snap.nu.push_back(nu);
+        }
+    }
+    if (gate & 0x40)
+    {
+        const size_t cnt = c.u16() % 300; // encoder caps the lost list at 256
+        for (size_t k = 0; k < cnt; ++k)
+            snap.lost_uids.push_back(uid(c.u8()));
+    }
+}
+
 NpcSnapshot build_snapshot(Cursor &c, int frame)
 {
     NpcSnapshot snap;
@@ -85,6 +189,7 @@ NpcSnapshot build_snapshot(Cursor &c, int frame)
             b = c.u8();
         snap.npcs.push_back(std::move(s));
     }
+    add_extras(c, snap);
     return snap;
 }
 

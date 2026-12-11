@@ -429,7 +429,7 @@ inline bool decode_delta(std::span<const uint8_t> frame, std::span<const uint8_t
             *err = "reconstruction_length_mismatch";
         return false;
     }
-    const uint64_t gotHash = ::nola::hash::xxh64(outRaw.data(), outRaw.size(), 0);
+    const uint64_t gotHash = outRaw.empty() ? 0ULL : ::nola::hash::xxh64(outRaw.data(), outRaw.size(), 0);
     if (gotHash != wantHash)
     {
         if (err)
