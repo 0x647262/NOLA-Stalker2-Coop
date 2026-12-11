@@ -31,7 +31,11 @@ FUNCS, CLASSES, STRUCTS, BYADDR, ENUMS = (
 SRCNAME = "UE4SS_ObjectDump.txt (Stalker2 5.5.4, ingame, 2026-10-09)"
 
 MODFILES = {
-    "M1 bodies": ["s2m_bodies.cpp"],
+    "M1 bodies": [
+        "s2m_bodies_pup.cpp",
+        "s2m_bodies_anim.cpp",
+        "s2m_bodies_tgt.cpp",
+    ],
     "M2 damage": ["s2m_damage.cpp"],
     "M3b wshot": ["s2m_wshot.cpp", "s2m_aiwatch.cpp", "s2m_console.cpp"],
     "M4 items": [

@@ -576,7 +576,9 @@ def add_extra(g):
         "s2m_session_x0.cpp",
         "s2m_pop_x0.cpp",
         "s2m_lock.cpp",
-        "s2m_bodies.cpp",
+        "s2m_bodies_pup.cpp",
+        "s2m_bodies_anim.cpp",
+        "s2m_bodies_tgt.cpp",
         "s2m_damage.cpp",
         "s2m_quest.cpp",
     ):
