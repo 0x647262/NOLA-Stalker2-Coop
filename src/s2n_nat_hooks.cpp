@@ -1270,7 +1270,7 @@ std::unordered_set<std::wstring> g_asGive;
 WRef g_asMe, g_ksl;
 int32_t g_asUuid = 0x173000;
 int g_asLeft = 0;
-std::set<std::pair<UObject *, int32_t>> g_dupDeadHid;
+std::unordered_map<int32_t, NatHiddenDead> g_natHiddenDead;
 int g_asN = 0, g_asDone = 0, g_asTo = 0, g_asFail = 0, g_asSync = 0, g_asWaitN = 0;
 double g_asWait = 0, g_asWaitMax = 0;
 auto resident(const std::wstring &path) -> UObject *

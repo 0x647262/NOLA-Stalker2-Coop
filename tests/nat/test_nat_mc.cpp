@@ -1466,12 +1466,22 @@ static void t_nl_name()
           "nl_name: invalid/odd/empty hex returns empty");
 }
 
+static void t_dead_swap()
+{
+    CHECK(s2nmc::allow_dead_swap(0, false, false, true), "dead_swap: clean corpse in range is swapped");
+    CHECK(!s2nmc::allow_dead_swap(1, false, false, true), "dead_swap: a remade corpse (deadRm>0) is never swapped");
+    CHECK(!s2nmc::allow_dead_swap(0, true, false, true), "dead_swap: a corpse we hid is not swapped");
+    CHECK(!s2nmc::allow_dead_swap(0, false, true, true), "dead_swap: a natively hidden corpse is not swapped");
+    CHECK(!s2nmc::allow_dead_swap(0, false, false, false), "dead_swap: a corpse outside the death spot is not swapped");
+}
+
 int main()
 {
     t_l1_rows();
     t_zomb_fake();
     t_deadpos();
     t_nl_name();
+    t_dead_swap();
     t_hotdead();
     t_deadkeep();
     t_deadall();

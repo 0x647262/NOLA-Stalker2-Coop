@@ -1356,7 +1356,9 @@ auto parse_nn(std::string_view s, double now) -> void
             // here is the 3 s churn the playtest logged.
             const double jx = (double)x - E.h.x, jy = (double)y - E.h.y;
             if (reidN >= 1 && E.h.uid == uid && E.how == CopyHow::kSpawned && (E.st == LIVE || E.st == PARK) &&
-                jx * jx + jy * jy <= C.natr * C.natr)
+                jx * jx + jy * jy <= C.natr * C.natr &&
+                s2nat::pick_species_ok(E.h.mut(), E.h.sid, (fl & 1024) != 0,
+                                       (nr == 21 && std::strcmp(sd, "-") != 0) ? std::string(sd) : std::string()))
             {
                 ++K.reidSoft;
                 if (C.natlog && K.reidSoft <= 60)
@@ -2929,6 +2931,23 @@ auto release(Ent &e, const char *why, double now) -> void
     e.lsLost = false;
 }
 
+// Natives hidden as dead corpses on behalf of a host record. Keyed by object
+// index; WRef::get() rejects a recycled index, so a stale entry never matches.
+auto nat_track_hidden_dead(UObject *o, int32_t uid, uint32_t actorGen) -> void
+{
+    NatHiddenDead &h = g_natHiddenDead[o->GetInternalIndex()];
+    h.r.set(o);
+    h.uid = uid;
+    h.actorGen = actorGen;
+}
+
+auto nat_hidden_dead(UObject *o, int32_t uid, uint32_t actorGen) -> bool
+{
+    auto it = g_natHiddenDead.find(o->GetInternalIndex());
+    return it != g_natHiddenDead.end() && it->second.r.get() == o && it->second.uid == uid &&
+           it->second.actorGen == actorGen;
+}
+
 auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
 {
     if (e.body.raw && (e.copyActorGen == 0 || e.actorGen == 0 || e.copyActorGen != e.actorGen))
@@ -2959,6 +2978,8 @@ auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
              e.h.uid, e.lastUid, (unsigned long long)K.maskGen, K.deadMask.size(), (e.h.fl & 1) ? 1 : 0, e.h.x, e.h.y,
              e.h.zg, now - e.takeAt);
     logl(mb);
+    if (a)
+        nat_track_hidden_dead(a, e.h.uid, e.actorGen);
     set_hidden(a, true);
     release(e, "deadpos_too_far", now);
     if (how != 2)
@@ -3885,6 +3906,7 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             if (a && !prop_bool(a, STR("bHidden"), false))
             {
                 set_hidden(a, true);
+                nat_track_hidden_dead(a, e.h.uid, e.actorGen);
                 ++K.staleDead;
                 nola::diag::note("NAT|dead|" + std::to_string(e.h.uid), "host_live_native_dead", now, [&] {
                     return "npc.stale_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
@@ -6359,7 +6381,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             g_dsLocal.v.clear();
             ReleaseSRWLockExclusive(&g_dsLock);
         }
-        g_dupDeadHid.clear();
+        g_natHiddenDead.clear();
         g_wpnHide.clear();
         g_wsCli.clear();
         g_wsArmAt.clear();
@@ -6542,8 +6564,9 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                     continue;
                 if (p == PK_DEAD && s2nmc::stale_dead_for_live_host((e.h.fl & 1) != 0, false))
                 {
-                    if (g_dupDeadHid.insert({rb, e.h.uid}).second)
+                    if (!nat_hidden_dead(rb, e.h.uid, e.actorGen))
                     {
+                        nat_track_hidden_dead(rb, e.h.uid, e.actorGen);
                         set_hidden(rb, true);
                         logl("npc.dup_hide uid=" + std::to_string(e.h.uid) + " why=native_dead_while_host_live");
                     }
@@ -6565,6 +6588,27 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                     }
                     pick_note(e, p, rb, mh, "kept_spawned_copy");
                     continue;
+                }
+                if (p == PK_DEAD)
+                {
+                    double rx = 0, ry = 0, rz = 0;
+                    const bool locOk = loc_of(rb, rx, ry, rz);
+                    const double dx = rx - e.h.x, dy = ry - e.h.y;
+                    const bool hiddenByUs = nat_hidden_dead(rb, e.h.uid, e.actorGen);
+                    const bool nativeHidden = prop_bool(rb, STR("bHidden"), false);
+                    const bool corpsePosOk = locOk && s2nmc::dead_corpse_ok(true, (float)std::sqrt(dx * dx + dy * dy),
+                                                                            (float)e.hh, e.h.mut());
+                    if (!s2nmc::allow_dead_swap(e.deadRm, hiddenByUs, nativeHidden, corpsePosOk))
+                    {
+                        nola::diag::note("NAT|dswap|" + std::to_string(e.h.uid), "dead_swap_blocked", now, [&] {
+                            return "npc.dead_swap_block uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                                   " dead_rm=" + std::to_string(e.deadRm) +
+                                   " hidden_by_us=" + (hiddenByUs ? "1" : "0") +
+                                   " native_hidden=" + (nativeHidden ? "1" : "0") +
+                                   " corpse_ok=" + (corpsePosOk ? "1" : "0") + " actor=" + lf_q(w2u(rb->GetName()));
+                        });
+                        continue;
+                    }
                 }
                 ++K.swapReal;
                 ++K.swapW;

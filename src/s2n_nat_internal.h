@@ -1042,7 +1042,13 @@ extern std::atomic<uint64_t> g_profCpTrunc;
 extern std::atomic<uint64_t> g_profNwHit;
 extern std::atomic<uint64_t> g_profNwLook;
 extern std::map<std::string, int> g_propMissWho;
-extern std::set<std::pair<UObject *, int32_t>> g_dupDeadHid;
+struct NatHiddenDead
+{
+    WRef r;
+    int32_t uid = 0;
+    uint32_t actorGen = 0;
+};
+extern std::unordered_map<int32_t, NatHiddenDead> g_natHiddenDead;
 extern std::string g_mpLastWho;
 extern std::string g_qgLast;
 extern std::string g_stMsg;

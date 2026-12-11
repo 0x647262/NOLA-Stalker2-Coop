@@ -851,6 +851,14 @@ inline bool dead_corpse_ok(bool on, float distCm, float halfHeightCm, bool mut =
     return distCm <= tol;
 }
 
+// A native corpse may take over a host-dead record only when no remake
+// replaced it, we have not hidden it ourselves, the game has not hidden it,
+// and it sits within the death-spot tolerance.
+inline bool allow_dead_swap(int deadRm, bool hiddenByUs, bool nativeHidden, bool corpsePosOk)
+{
+    return deadRm <= 0 && !hiddenByUs && !nativeHidden && corpsePosOk;
+}
+
 inline std::string encode_nl_name(std::string_view s)
 {
     static constexpr char kHex[] = "0123456789abcdef";
