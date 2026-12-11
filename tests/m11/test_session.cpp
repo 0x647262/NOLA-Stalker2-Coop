@@ -1,6 +1,7 @@
 #include "../../src/s2m_session.h"
 #include "../../src/s2m_mod_detail.h"
 #include "../../src/s2m_wshot_fx_logic.h"
+#include "../../src/s2m_digest_logic.h"
 #include "../../src/s2r_budget_logic.h"
 
 #include <cstdio>
@@ -2600,8 +2601,83 @@ static void tTrack10ESession()
     }
 }
 
+static void tDigestCodec()
+{
+    s2m::digest::Digest d;
+    d.ready = true;
+    d.tk = 0x0123456789abcdefull;
+    d.q = 1;
+    d.dr = 0xffffffffffffffffull;
+    d.wd = 0;
+    d.np = 42;
+    s2m::digest::Digest back;
+    CHECK(s2m::digest::decode(s2m::digest::encode(d), back));
+    CHECK(back.ready && back.tk == d.tk && back.q == d.q && back.dr == d.dr && back.wd == d.wd && back.np == d.np);
+
+    s2m::digest::Digest idle;
+    CHECK(s2m::digest::encode(idle) == "0");
+    s2m::digest::Digest off;
+    off.ready = true;
+    CHECK(s2m::digest::decode("0", off) && !off.ready);
+    s2m::digest::Digest bad;
+    CHECK(!s2m::digest::decode("1;zz", bad) && !bad.ready);
+    CHECK(!s2m::digest::decode("1;0,0,0,0", bad) && !bad.ready);
+}
+
+static void tDigestSetOrder()
+{
+    const std::vector<std::string> ab = {"alpha", "beta"};
+    const std::vector<std::string> ba = {"beta", "alpha"};
+    uint64_t h1 = 0, h2 = 0, h3 = 0;
+    for (const std::string &s : ab)
+        h1 = s2m::digest::set_add(h1, s2m::digest::fnv64_str(s));
+    for (const std::string &s : ba)
+        h2 = s2m::digest::set_add(h2, s2m::digest::fnv64_str(s));
+    for (const char *s : {"alpha", "gamma"})
+        h3 = s2m::digest::set_add(h3, s2m::digest::fnv64_str(s));
+    CHECK(h1 == h2);
+    CHECK(h1 != h3);
+}
+
+static void tDigestTracker()
+{
+    s2m::digest::Digest a, b, quiet;
+    a.ready = b.ready = true;
+    a.tk = 1;
+    b.tk = 2;
+    s2m::digest::Tracker t;
+    CHECK(t.observe(a, b, 100.0).empty());
+    const auto fired = t.observe(a, b, 110.0);
+    CHECK(fired.size() == 1 && fired[0].fam == s2m::digest::kTaken && fired[0].streak == 2);
+    CHECK(t.observe(a, a, 120.0).empty());
+    CHECK(t.observe(a, b, 130.0).empty());
+    CHECK(t.observe(a, quiet, 140.0).empty());
+    CHECK(t.observe(a, b, 150.0).empty());
+    CHECK(t.observe(a, b, 160.0).empty());
+    CHECK(t.observe(a, b, 170.0).size() == 1);
+    CHECK(t.observe(a, quiet, 180.0).empty());
+    t.reset();
+    CHECK(t.observe(a, b, 190.0).empty());
+    CHECK(t.observe(a, b, 191.0).size() == 1);
+}
+
+static void tDigestSettle()
+{
+    s2m::digest::Settle s;
+    CHECK(!s.update(true, 0.0));
+    CHECK(!s.update(true, 9.0));
+    CHECK(s.update(true, 10.0));
+    CHECK(!s.update(false, 11.0));
+    CHECK(!s.update(true, 12.0));
+    CHECK(s.update(true, 22.0));
+}
+
 int main()
 {
+    tDigestCodec();
+    tDigestSetOrder();
+    tDigestTracker();
+    tDigestSettle();
     tPeer();
     tPeerLoadingAndIds();
     tManifest();

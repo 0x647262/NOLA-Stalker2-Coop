@@ -362,6 +362,8 @@ class World
     }
     std::string status();
     std::vector<std::string> export_dobj_broken() const;
+    // Order-independent 64-bit digest of the broken destructible set (read-only; doors are per-peer, not symmetric).
+    uint64_t digest() const;
     void restore_dobj_broken(const std::vector<std::string> &keys);
     const Tables &tables() const
     {
@@ -758,5 +760,6 @@ class World
 
 std::vector<std::string> world_export_dobj_broken();
 void world_restore_dobj_broken(const std::vector<std::string> &keys);
+uint64_t world_digest();
 
 } // namespace s2m

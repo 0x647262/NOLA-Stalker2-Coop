@@ -1,4 +1,5 @@
 #include "s2m_quest_internal.h"
+#include "s2m_digest_logic.h"
 
 namespace s2m_quest
 {
@@ -6088,6 +6089,15 @@ void hotFlush()
     }
     if (S.rw && S.rw->hotIn)
         hotOut(*S.rw, "RW");
+}
+uint64_t digest_applied()
+{
+    if (!E)
+        return 0;
+    uint64_t h = 0;
+    for (const auto &kv : SQ().ap)
+        h = s2m::digest::set_add(h, s2m::digest::fnv64_i64(kv.second, s2m::digest::fnv64_str(kv.first)));
+    return h;
 }
 bool is_hub_autodoor_node_sid(std::string_view sid)
 {

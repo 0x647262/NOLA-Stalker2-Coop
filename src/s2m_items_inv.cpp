@@ -10,6 +10,7 @@
 #include "nola_parse.h"
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
+#include "s2m_digest_logic.h"
 
 #include "s2m_items_internal.h"
 
@@ -5182,5 +5183,25 @@ extern "C" void s2m_items_before_save()
 extern "C" void s2m_items_hot_flush()
 {
     s2m_items::hotFlush();
+}
+
+uint64_t digest_taken()
+{
+    uint64_t h = 0;
+    for (const std::string &k : S().tk.set)
+        h = s2m::digest::set_add(h, s2m::digest::fnv64_str(k));
+    return h;
+}
+uint64_t digest_drops()
+{
+    uint64_t h = 0;
+    for (const auto &d : S().drop.ents)
+    {
+        uint64_t e = s2m::digest::fnv64_str(d.id);
+        e = s2m::digest::fnv64_str(d.sid, e);
+        e = s2m::digest::fnv64_i64(d.n, e);
+        h = s2m::digest::set_add(h, e);
+    }
+    return h;
 }
 } // namespace s2m_items

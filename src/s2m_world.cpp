@@ -2,6 +2,7 @@
 #include "nola_diag.h"
 #include "nola_strmap.h"
 #include "nola_time.h"
+#include "s2m_digest_logic.h"
 
 #include <algorithm>
 #include <array>
@@ -5575,6 +5576,15 @@ std::vector<std::string> World::export_dobj_broken() const
     std::vector<std::string> out(dobj_.broken.begin(), dobj_.broken.end());
     std::sort(out.begin(), out.end());
     return out;
+}
+
+uint64_t World::digest() const
+{
+    uint64_t h = 0;
+    const uint64_t brokenSeed = s2m::digest::fnv64_str("broken");
+    for (const std::string &k : dobj_.broken)
+        h = s2m::digest::set_add(h, s2m::digest::fnv64_str(k, brokenSeed));
+    return h;
 }
 
 void World::restore_dobj_broken(const std::vector<std::string> &keys)

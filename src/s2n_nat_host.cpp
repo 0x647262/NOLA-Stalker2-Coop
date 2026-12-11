@@ -8,6 +8,8 @@
 #endif
 #include "nola_seh.h"
 #include "s2n_nat_internal.h"
+#include "s2m_digest_logic.h"
+#include "s2n_nat.h"
 
 namespace s2nat_impl
 {
@@ -2931,3 +2933,14 @@ extern "C" void s2n_nat_host_view_reset(int view)
 {
     host_view_reset(view);
 }
+
+namespace s2n_nat
+{
+uint64_t host_digest_uids()
+{
+    uint64_t h = 0;
+    for (const auto &kv : s2nat_impl::H.byUid)
+        h = s2m::digest::set_add(h, static_cast<uint32_t>(kv.first));
+    return h;
+}
+} // namespace s2n_nat

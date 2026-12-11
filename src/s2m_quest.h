@@ -290,6 +290,8 @@ bool qb_on();
 void tick1000();
 void console(std::string_view full);
 void key_d_pressed();
+// Order-independent 64-bit digest of the applied-event counts (read-only, 0 while unbound).
+uint64_t digest_applied();
 
 std::string out_qn();
 std::string out_qnc();

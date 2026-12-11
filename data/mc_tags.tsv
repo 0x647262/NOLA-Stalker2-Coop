@@ -605,3 +605,9 @@ sXM	sscope	s	peer
 sXM	srelay	i	1
 sXM	srule	s	mod_event_state_bus
 sXM	slane	i	2
+sSD	smodule	s	session
+sSD	sfrom	s	both
+sSD	sscope	s	peer
+sSD	srelay	i	0
+sSD	srule	s	periodic_state_digest
+sSD	slane	i	2

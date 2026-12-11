@@ -15,6 +15,17 @@
 #include "s2r_x0.h"
 #include "nola_hash.h"
 #include "nola_time.h"
+#include "s2m_digest_logic.h"
+#include "s2m_items.h"
+#include "s2m_quest.h"
+#include "s2m_vault.h"
+#include "s2n_nat.h"
+#include "s2x_fr.h"
+
+namespace s2m
+{
+uint64_t world_digest();
+}
 
 #include <algorithm>
 #include <atomic>
@@ -1329,6 +1340,78 @@ bool time_peer_view(int v, long long w, long long &o)
 {
     return g_session && g_session->sentinelPeerView(v, w, o);
 }
+
+// #SD state digest. The wire value is refreshed every 10 s and compared against the last #SD each peer view sent.
+// A peer that is loading, reloading or not yet settled reports "0", which suppresses comparison.
+struct DigestSync
+{
+    static constexpr double kPeriod = 10.0;
+    s2m::digest::Settle settle;
+    s2m::digest::Tracker trk[s2r::proto::MAXV];
+    std::string wire = "0";
+    double refreshAt = -1e9;
+    bool wasHost = false;
+};
+
+bool digest_base_ready()
+{
+    uintptr_t pawn = 0;
+    return g_env.ioPawn(pawn) && !s2m_lshold_busy() && !s2m_vault::restore_suppress_active();
+}
+
+s2m::digest::Digest digest_local(bool ready)
+{
+    s2m::digest::Digest d;
+    d.ready = ready;
+    if (!ready)
+        return d;
+    d.tk = s2m_items::digest_taken();
+    d.dr = s2m_items::digest_drops();
+    d.q = s2m_quest::digest_applied();
+    d.wd = s2m::world_digest();
+    d.np = x0::is_host() ? s2n_nat::host_digest_uids() : s2n_nat::client_digest_uids();
+    return d;
+}
+
+void digest_tick(DigestSync &dg, double now)
+{
+    const bool host = x0::is_host();
+    if (host != dg.wasHost)
+    {
+        dg.wasHost = host;
+        for (auto &t : dg.trk)
+            t.reset();
+        dg.settle.reset();
+    }
+    const bool settled = dg.settle.update(digest_base_ready(), now);
+    if (!settled)
+        dg.wire = "0";
+    if (now - dg.refreshAt < DigestSync::kPeriod)
+        return;
+    dg.refreshAt = now;
+    const s2m::digest::Digest local = digest_local(settled);
+    dg.wire = s2m::digest::encode(local);
+    const int views = std::min(x0::views(), s2r::proto::MAXV);
+    for (int v = 0; v < views; ++v)
+    {
+        std::string raw;
+        s2m::digest::Digest remote;
+        if (x0::rpart("SD", raw, v))
+            s2m::digest::decode(raw, remote);
+        for (const s2m::digest::Event &ev : dg.trk[v].observe(local, remote, now))
+        {
+            const char *fam = s2m::digest::kFamNames[ev.fam];
+            // npc is not symmetric: the host set is the union over peers while the client holds in-bubble copies only.
+            const bool symmetric = ev.fam != s2m::digest::kNpc;
+            x0::logf(symmetric ? x0::LogLevel::Warn : x0::LogLevel::Debug,
+                     "sync.digest_mismatch view=%d fam=%s loc=%016llx rem=%016llx streak=%u", v, fam,
+                     static_cast<unsigned long long>(ev.local), static_cast<unsigned long long>(ev.remote),
+                     static_cast<unsigned>(ev.streak));
+            if (symmetric)
+                x0::fr_trigger(std::string("digest_mismatch_") + fam);
+        }
+    }
+}
 } // namespace
 
 X0_MODULE(session)
@@ -1336,6 +1419,16 @@ X0_MODULE(session)
     g_session = session_create(g_env);
     nola::time::bind({time_local, time_peer, time_peer_view});
     Session *s = g_session.get();
+    auto dg = std::make_shared<DigestSync>();
+    x0::every(x0::Mod::session, "sdigest1000", x0::Rate::t1000, [dg] {
+        if (x0::port(x0::Mod::session))
+            digest_tick(*dg, x0::now());
+    });
+    x0::on_view_session(x0::Mod::session, [dg](int v, const x0::Peer &) {
+        if (v >= 0 && v < s2r::proto::MAXV)
+            dg->trk[v].reset();
+        dg->settle.reset();
+    });
     x0::every(x0::Mod::session, "session100", x0::Rate::t100, [s] {
         if (x0::port(x0::Mod::session))
             s->tick100();
@@ -1397,6 +1490,7 @@ X0_MODULE(session)
         std::string o = s->outClockReply();
         return o.size() > 4 ? o.substr(4) : std::string();
     });
+    x0::own_tag(x0::Mod::session, "SD", [dg] { return dg->wire; });
     x0::own_tag_hub(x0::Mod::session, "CK", [s](int v) {
         std::string o = s->outClockView(v);
         return o.size() > 4 ? o.substr(4) : std::string();

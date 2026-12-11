@@ -8,6 +8,8 @@
 #endif
 #include "nola_seh.h"
 #include "s2n_nat_internal.h"
+#include "s2m_digest_logic.h"
+#include "s2n_nat.h"
 #include "s2n_wpn_logic.h"
 
 namespace s2nat_impl
@@ -9680,3 +9682,14 @@ extern "C" bool s2n_nat_story_guid(uint64_t a, char *buf, int cap)
     std::memcpy(buf, g.c_str(), g.size() + 1);
     return true;
 }
+
+namespace s2n_nat
+{
+uint64_t client_digest_uids()
+{
+    uint64_t h = 0;
+    for (const auto &kv : s2nat_impl::K.E)
+        h = s2m::digest::set_add(h, static_cast<uint32_t>(kv.first));
+    return h;
+}
+} // namespace s2n_nat

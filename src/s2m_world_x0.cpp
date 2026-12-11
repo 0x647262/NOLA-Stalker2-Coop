@@ -1234,6 +1234,11 @@ void world_restore_dobj_broken(const std::vector<std::string> &keys)
     if (g_world)
         g_world->restore_dobj_broken(keys);
 }
+
+uint64_t world_digest()
+{
+    return g_world ? g_world->digest() : 0;
+}
 } // namespace s2m
 
 X0_MODULE(world)

@@ -413,6 +413,9 @@ void lootReshow(Obj o);
 std::string status();
 std::string statusExtra();
 std::string idropNow(const std::string &sid, long long n);
+// Order-independent 64-bit digests of the taken ledger and the active drop registry (read-only).
+uint64_t digest_taken();
+uint64_t digest_drops();
 #if defined(S2X_DEVCMD)
 void census(std::vector<cen::Row> &out);
 #endif
