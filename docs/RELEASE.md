@@ -2,7 +2,7 @@
 
 NOLA ships as a single unified GPLv3 build in a drop-in `Stalker2\` zip (`dwmapi.dll`, `ue4ss\`, `NolaNative\dlls\main.dll`, `assets\nola_title.png`, and `Content\Paks\~mods\zzzzzz_Nola_P.pak`). Extract directly onto the S.T.A.L.K.E.R. 2 install root — no installer script and no files outside the game folder. Runtime state and optional `flags.txt` overrides live per Windows user at `%LOCALAPPDATA%\Stalker2\Saved\NOLA\` (overridable via `S2_BRIDGE`; legacy `C:\nola_bridge\` files are migrated once on first launch).
 
-Every table the DLL reads at runtime (37 class-`a` tables, including `s2u_vendor.tsv`, `s2u_b164.tsv`, and `flags.tsv`) must be embedded inside `main.dll` as RCDATA (`src/s2x_data.rc`) so a fresh install with an empty NOLA state folder works out of the box. At runtime, `x0::data()` overlays optional Layer 1 (`s2x_data\`), Layer 2 (`pack_data\<pak_sig>\`), and Layer 3 (`mod_data\<ModName>\`) tables on top of these embedded vanilla tables — see [MOD_SUPPORT.md](MOD_SUPPORT.md).
+Every table the DLL reads at runtime (39 class-`a` tables, including `s2u_vendor.tsv`, `s2u_b164.tsv`, and `flags.tsv`) must be embedded inside `main.dll` as RCDATA (`src/s2x_data.rc`) so a fresh install with an empty NOLA state folder works out of the box. At runtime, `x0::data()` overlays optional Layer 1 (`s2x_data\`), Layer 2 (`pack_data\<pak_sig>\`), and Layer 3 (`mod_data\<ModName>\`) tables on top of these embedded vanilla tables — see [MOD_SUPPORT.md](MOD_SUPPORT.md).
 
 ## The manifest: `data/nola_runtime.tsv`
 
@@ -47,7 +47,7 @@ There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic t
 - **Optional baked CMake build (`-DNOLA_MODS_DIR`):** To bake a modpack's tables directly into a custom `main.dll` and `zzzzzz_Nola_P.pak` without modifying tracked `data/`:
   - Run `python tools/build.py --mods-dir "<path-to-~mods>"` (or configure CMake with `-DNOLA_MODS_DIR="<path-to-~mods>"` and optional `-DNOLA_MOD_QUESTS=off|<QuestSID1,QuestSID2>`).
   - `tools/mod_overlay.py` unpacks non-NOLA `.pak`s in UE5 `_P` precedence order, overlays `{bpatch}`/`{bskipref}`/`{refkey}`/`removenode`/`[*]` patches onto a build-dir merged `GameData`, and writes regenerated runtime tables (including `s2u_vendor.tsv` and `s2u_b164.tsv`), `s2x_data.rc`, and `mod_build_manifest.txt` into `${CMAKE_BINARY_DIR}/mod_data/`.
-  - `stage_dist.py --data "${CMAKE_BINARY_DIR}/mod_data"` verifies all 37 embedded tables against the modded outputs and copies `mod_build_manifest.txt` alongside `SHA256SUMS.txt`.
+  - `stage_dist.py --data "${CMAKE_BINARY_DIR}/mod_data"` verifies all 39 embedded tables against the modded outputs and copies `mod_build_manifest.txt` alongside `SHA256SUMS.txt`.
 
 - **`.uasset`-only tables (4):** `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc` are derived from cooked `.uasset` / animation exports rather than `.cfg` dumps and remain pinned unless regenerated from asset exports.
 

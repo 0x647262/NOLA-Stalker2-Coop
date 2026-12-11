@@ -7,12 +7,15 @@ One command builds and runs every suite and prints one table:
 It exits 0 when there is no new failure and 1 when there is at least one. A failure that is listed in
 `tests\baseline.tsv` is shown as "known" and does not fail the run.
 
-Additional targeted standalone tests can be invoked directly when `cppbuild\Output` or local fixtures are
-in another path: `tests\save\build_vault_timeline.bat`, `tests\orphans\build_test.bat` (`console-only` compiles
-and runs `out\test_orphans.exe console` without the `out\test_ply.exe` replay),
-`tests\strip\out\test_strip.exe --unit`, `tests\nat\build\test_nat_bin.exe`, `tests\net\build_sxreq.bat`,
-`tests\net\build_test.bat` + `udp_test.py` + `hub_world.py`, `tests\steam\build_test.bat`,
-`tests\eos\build_test.bat` (ABI + fake-SDK + optional `smoke_real_dll`), `tests\log\build_test.bat`, and
+Core self-contained tests — including `steam`, `net`, `net_udp_core`, `strip_unit`, `savefile_unit`,
+`wsplice_unit`, `lock` (`test_lock.exe --self` + `run_mc.py`), `save` (`build_vault_timeline.bat` +
+`test_migrate_save.py`), `bodies` (`test_hold.exe`), and `buildchk_self` (`test_pe_re.py`) — all run under
+`--all` with zero external fixtures or PolyHook2. Additional targeted targets can be invoked directly when
+`cppbuild\Output` or local fixtures live in another path: `tests\steam\build_test.bat glue` +
+`tests\steam\out_glue\glue_steam_test.exe`, `tests\net\build_test.bat glue` + `tests\net\udp_test.py`
+(`--only-glue --glue-exe tests\net\out_glue\glue_test.exe --port 28000`), `tests\orphans\build_test.bat`
+(`console-only` runs `out\test_orphans.exe console`; `test_ply.cpp` stays excluded pending `wshotFast`
+rewrite), `tests\eos\build_test.bat` (ABI + fake-SDK + optional `smoke_real_dll`), and
 `tests\wpkg\build_test.bat <host_save.sav>`.
 
 ## Options
@@ -29,8 +32,12 @@ and runs `out\test_orphans.exe console` without the `out\test_ply.exe` replay),
 | `--strict` | exit 2 when a baseline row no longer fails (stale row) |
 
 Each suite log is written to `tests\.run\<suite>.log`. Suites that need an unavailable input (the offline
-fixtures under `%NOLA_OFFLINE_DIR%`, the polyhook sources of a built worktree) are shown as SKIP.
-The `excl` group (`net_udp`) runs alone after the parallel suites because it uses fixed UDP ports and timing.
+fixtures under `%NOLA_OFFLINE_DIR%`, the polyhook sources of a built worktree) are shown as `SKIP`; suites
+whose earlier steps passed and whose optional trailing step returned exit `77` (`bodies`, `quest`) are shown
+as `PARTIAL` (exit 0). Parallel glue suites (`steam_glue`, `net_glue`) build into isolated `out_glue\`
+directories so they never collide with `out\` builds under `--jobs N`. The `excl` group (`net_udp_core`,
+`net_glue`, `buildchk`) runs sequentially after the parallel suites because it uses fixed UDP ports, timing,
+or the game EXE.
 
 ## Files
 
