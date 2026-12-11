@@ -65,7 +65,7 @@ The output is `cppbuild\Output\NolaNative\Game__Shipping__Win64\NolaNative.dll` 
 
 When S.T.A.L.K.E.R. 2 updates — or when players sync third-party modpacks without a C++ compiler — the Python/CMake tooling handles table generation, EXE verification, pak building, and drop-in staging:
 
-- `tools/sync_modpack.py` — **zero-compiler modpack + quest-mod sync** for players and modders. Computes `<pak_sig>` (XXH64 over non-NOLA `~mods\**\*.pak`), generates diff-only Layer 2 overlays into `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\` via `refresh_gamedata.py --overlay-out ... --diff-only`, and conditionally regenerates `~mods\zzzzzz_Nola_P.pak` if `QuestNodePrototypes` overrides or `mod_data\<ModName>\mod_quests.txt` files are present. See [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md).
+- `tools/sync_modpack.py` — **zero-compiler modpack + quest-mod sync** for players and modders. Computes `<pak_sig>` (XXH64 over non-NOLA `~mods\**\*.pak`), generates diff-only Layer 2 overlays into `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\` via `refresh_gamedata.py --overlay-out ... --diff-only`, and emits, updates, or deletes the optional delta companion `~mods\zzzzzz_Nola_zMod_P.pak` when quest or faction deltas exist. The vanilla `zzzzzz_Nola_P.pak` is never overwritten. See [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md).
 - `tools/refresh_gamedata.py` — bootstraps `repak` via `cargo`, unpacks `GameData/**/*.cfg.bin` from `<STALKER2_DIR>\Stalker2\Content\Paks\pakchunk*.pak`, decodes `.cfg.bin` → plain `.cfg` via `tools/bin2cfg.py`, and runs the `.cfg`-driven `tools/gen_*.py` scripts + `gen_x0_data.py --rc`. Pass `--mods-dir <~mods>` with either `--overlay-out <dir> --diff-only` (runtime Layer 2 overlay) or `--out-data <dir>` (baked build) to merge third-party `.pak`s via `tools/mod_overlay.py` without mutating tracked `data/`.
 - `tools/check_exe_sigs.py` — statically scans all 6 `UE4SS_Signatures\*.lua` AOB patterns against `Stalker2-Win64-Shipping.exe` before launch.
 - `tools/gen_pak.py` — regenerates `zzzzzz_Nola_P.pak` (combining `paksrc\static\` and generated `QuestNodePrototypes\zzzzzz_S2*` `.cfg` files) and packs it with `repak pack --version V3 --compression Zlib`. Brand-new modded quests are skipped by default (`--mod-quests=off`), or included via `--mod-quests`, `--mod-quests-file`, or `--mod-data-dir` (discovering `mod_data\*\mod_quests.txt`).
@@ -132,9 +132,26 @@ The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discove
 
 ## Install a dev build
 
-Extract the staged `Stalker2\` folder onto your game root, or copy `NolaNative.dll` directly to `Stalker2\Binaries\Win64\ue4ss\Mods\NolaNative\dlls\main.dll`. *(When `hotreload=1` is enabled in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`, NOLA supports in-process DLL hot-reload; note `tools\hotreload.ps1` is a local multi-instance developer helper containing author-specific `C:\nola_inst` / `C:\S2DevRoot*` paths.)*
+Extract the staged `Stalker2\` folder onto your game root, or copy `NolaNative.dll` directly to `Stalker2\Binaries\Win64\ue4ss\Mods\NolaNative\dlls\main.dll`. In-process hot reload is opt-in; see [Manual hot reload](#manual-hot-reload) below.
 
 For live debugging, [Game Crawler](https://github.com/Joaovitor404silva/Game-Crawler) (an in-process debugger with an MCP server) and its [Anomaly Scanner](https://github.com/Joaovitor404silva/Anomaly-Scanner) plugin work with NOLA.
+
+### Manual hot reload
+
+With `hotreload=1` in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`, the in-process stub (`src/s2x_hot.cpp`) polls `%LOCALAPPDATA%\Stalker2\Saved\NOLA\hot\` every 500 ms. To reload a new build:
+
+1. Copy the new DLL to `hot\next.dll`.
+2. Write a new non-empty token to `hot\go` (for example, a counter or timestamp). The stub reloads only when the token differs from the previous one; writing the same token again does nothing.
+
+The stub copies `next.dll` to a per-generation file and loads it. The reload boundary is:
+
+- `hotreload=1` reloads `main.dll` and the TSV overlays live.
+- Any change under `~mods\` (`*.pak`, `*.utoc`, `*.ucas`) requires a full game restart.
+
+### Live-test shortcuts
+
+- **UE4SS console quick-check:** `XApplyEffectOnPlayer <EffectSID>` applies a status effect to the local player, and `XCreateItemInInventoryByID <SID> 0 <Count> 1` adds an item to the inventory. Use them to confirm an effect or item before a full flow test.
+- **Mid-session client disconnect checklist:** before a client quits mid-session, confirm `vault.upload ok=1` and `modsub.capture ok=1` in the client's NOLA log, then press `F5` on the host.
 
 ## Reverse engineering
 

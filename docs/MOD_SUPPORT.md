@@ -24,7 +24,7 @@ Many S.T.A.L.K.E.R. 2 mods work automatically with NOLA with **zero configuratio
 |---|---|---|
 | **Cosmetic / Audio / UI / QoL** (textures, shaders, weather visuals, HUD) | Yes (matching `~mods` required) | None — works automatically. |
 | **`.cfg` / `{bpatch}` Gameplay, Item, Weapon, Stash, Economy Mods** | Partial (live `istate=1` syncs custom items; table overrides need sync) | Run `python tools/sync_modpack.py` (scans all 3 config roots: `GameData`, `DLCGameData`, `Mods/<Plugin>/Content/GameLite/ModGameData/<Plugin>`). |
-| **Quest-Changing Mods** (`QuestNodePrototypes` overrides or new story quests) | Needs pak sync | Run `python tools/sync_modpack.py` (rebuilds `zzzzzz_Nola_P.pak` only when vanilla quests are mutated or `mod_quests.txt` / `mod_meta.tsv` `quest ... mirror` opts a quest in). |
+| **Quest-Changing Mods** (`QuestNodePrototypes` overrides or new story quests) | Needs pak sync | Run `python tools/sync_modpack.py` (writes the tiny delta companion `zzzzzz_Nola_zMod_P.pak` only when quest or faction deltas exist; `zzzzzz_Nola_P.pak` is never rewritten). |
 | **ZoneKit `UModWorldSubsystem` Mods** (IoStore `.utoc`/`.ucas` Blueprints with `.sav` state, e.g., Backpacks PoNR `#2022`, `MWS_MCM_C`, PIR StashRework) | Yes with `vaultmodsub=1` (default) | Per-player subsystems isolate automatically in `Host.shadow` / `nola_<hguid>.sav`; configure `world` vs `player` in `mod_meta.tsv` or `vaultmodsub_deny`. |
 | **External Proxy DLLs (`version.dll` like `Stalker2PerfFix`, `TrueLedgeGrab`) & `Engine.ini` Packs** | Yes | NOLA `perfcvar` (`hc=0`) yields automatically to `Stalker2PerfFix`; graphics/perf DLLs are excluded from `modstrict=1` while `LogicMods` (+ `TrueLedgeGrab.ini` if `hid.dll` exists) stay hashed and advisory `session.bin_mods` logs Win64 proxies. |
 | **Third-Party UE4SS Lua Mods** (`ue4ss\Mods\<Mod>\Scripts\main.lua`) | Client-local only (not replicated) | Gameplay-mutating Lua mods do not replicate and share the GameThread `ProcessEvent` chain; check `framegap10 - nola_avg` via `tools/log_audit.py`. |
@@ -76,27 +76,31 @@ python tools/sync_modpack.py --game-dir "D:\Games\STALKER 2" --clean-stale
 
 ### What `tools/sync_modpack.py` Does
 
-1. **Computes `<pak_sig>`** over all non-NOLA `.pak` files under `~mods`. If no third-party `.pak` files are present (`vanilla`), it exits cleanly without modifying anything.
+1. **Computes `<pak_sig>`** over all non-NOLA `.pak` files under `~mods`. If no third-party `.pak` files are present (`vanilla`), it exits cleanly without writing an overlay; step 3 still removes a stale delta companion.
 2. **Generates a diff-only Layer 2 overlay** by invoking:
    ```powershell
    python tools/refresh_gamedata.py --reuse-work --game-dir <game_root> --mods-dir <~mods> --overlay-out <NolaNative>\pack_data\<pak_sig> --diff-only
    ```
    This unpacks and merges your `~mods` `.cfg` / `.cfg.bin` / `{bpatch}` overrides via `tools/mod_overlay.py` (including `AbilityPrototypes` and `{removenode}` tracking), runs NOLA's table generators (including `gen_nat_classes.py --no-mont` for plugin roots `/<Plugin>/...` and index-preserving `gen_world_data.py` keeping vanilla `s2u_artspawn.tsv` rows `1..85` while appending new spawners at `86+`), and writes **only the tables that differ from vanilla** (plus `pack_manifest.txt`) into `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\`.
-3. **Smart quest-pak gate (`zzzzzz_Nola_P.pak`):**
-   - Checks `quest_vanilla_mutated` (whether vanilla `QuestNodePrototypes` entries or vanilla `QuestSID`s were mutated/removed), `mod_data\<ModName>\mod_quests.txt`, and `mod_meta.tsv` `quest <QuestSID> mirror` directives.
-   - Rebuilds `~mods\zzzzzz_Nola_P.pak` via `tools/gen_pak.py` only when vanilla quests changed, an explicit quest opt-in exists, or `--force-pak` is passed — leaving the stock single compressed `~4.2 MB` `zzzzzz_Nola_P.pak` untouched otherwise.
+3. **Delta companion pak (`zzzzzz_Nola_zMod_P.pak`):**
+   - `zzzzzz_Nola_P.pak` is the stock vanilla NOLA pak (single compressed `~4.2 MB` file). `sync_modpack.py` never overwrites or rebuilds it.
+   - Quest and faction deltas are detected from vanilla `QuestNodePrototypes` / `QuestSID` mutations, `mod_data\<ModName>\mod_quests.txt`, and `mod_meta.tsv` `quest <QuestSID> mirror` opt-ins. When any exist, the tiny delta companion `~mods\zzzzzz_Nola_zMod_P.pak` is emitted or updated via `tools/gen_pak.py`. It mounts after `zzzzzz_Nola_P.pak` (both are `_P.pak` files, and it sorts after it by name).
+   - When no deltas exist, a previously emitted companion is deleted automatically, so the install returns to vanilla quests.
+   - If `quest_input_sha16` matches the previous run, the repack is skipped.
+   - The companion is excluded from `<pak_sig>` (it matches `zzzzzz*_nola*.pak`), but it is hashed by `#HM`/`#MH` peer parity (see section 6.1).
 
 ### Useful `sync_modpack.py` Flags
 
 | Flag | Effect |
 |---|---|
-| `--dry-run` | Prints `<pak_sig>`, planned overlay output path, and whether `zzzzzz_Nola_P.pak` would be rebuilt without writing any files. |
+| `--dry-run` | Prints `<pak_sig>`, planned overlay output path, and whether `zzzzzz_Nola_zMod_P.pak` would be emitted, updated, or deleted, without writing any files. |
 | `--clean-stale` | Deletes older `pack_data\<old_sig>\` directories that no longer match your current `~mods`. |
-| `--force-pak` | Forces regeneration of `~mods\zzzzzz_Nola_P.pak` even if no quest overrides were detected. |
+| `--force-pak` | Rebuilds `~mods\zzzzzz_Nola_zMod_P.pak` even when `quest_input_sha16` matches. Mutually exclusive with `--no-pak`. |
+| `--no-pak` | Writes only the diff-only `pack_data\<pak_sig>\` overlay; never emits, updates, or deletes `zzzzzz_Nola_zMod_P.pak`. Mutually exclusive with `--force-pak`. |
 | `--skip-bad-bin` | Warns instead of aborting if a third-party mod ships a malformed `.cfg.bin` file. |
 | `--game-data <dir>` | Reuses an already-decoded vanilla `GameData` directory instead of unpacking base `pakchunk*.pak` files. |
 
-> **Sharing with friends:** After running `tools/sync_modpack.py`, zip and share your `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\` folder (and the rebuilt `~mods\zzzzzz_Nola_P.pak` if `quest_pak_rebuilt=1` in `pack_manifest.txt`) with your co-op group so every player has identical files without needing Python installed on every PC.
+> **Sharing with friends:** After running `tools/sync_modpack.py`, zip and share your `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\` folder, your `ue4ss\Mods\NolaNative\mod_data\` folder, and `~mods\zzzzzz_Nola_zMod_P.pak` if it was emitted, with your co-op group so every player has identical files without needing Python installed on every PC. Exclude transient `ue4ss\Mods\NolaNative\dlls\hot_*.dll` hot-reload copies; they are generated at runtime and must not be shared.
 
 ### Companion Merge Pak Note: PIR StashRework + Backpacks PoNR
 
@@ -157,7 +161,7 @@ MyMod_SQ01_Intro
 MyMod_SQ02_ArtifactHunt
 ```
 
-When a player installs a quest mod that includes `mod_quests.txt`, running `python tools/sync_modpack.py` automatically discovers every `mod_data\<ModName>\mod_quests.txt` file and mirrors those custom QuestSIDs into `~mods\zzzzzz_Nola_P.pak`.
+When a player installs a quest mod that includes `mod_quests.txt`, running `python tools/sync_modpack.py` automatically discovers every `mod_data\<ModName>\mod_quests.txt` file and mirrors those custom QuestSIDs into the delta companion `~mods\zzzzzz_Nola_zMod_P.pak`. The vanilla `zzzzzz_Nola_P.pak` is never modified.
 
 ### 4.3 Optional Baked CMake Builds
 
@@ -171,6 +175,11 @@ python tools/build.py --mods-dir "C:\path\to\~mods"
 cmake -DNOLA_MODS_DIR="C:/path/to/~mods" -DNOLA_MOD_QUESTS=MyMod_SQ01,MyMod_SQ02 ...
 cmake --build <build_dir> --target nola_refresh_data NolaNative nola_pak nola_dist
 ```
+
+### 4.4 Authoring Notes
+
+- **ZoneKit `{bpatch}` layout:** ship ZoneKit config overrides inside a `*_P.pak` at `Stalker2/Mods/<UpstreamPlugin>/Content/GameLite/ModGameData/<UpstreamPlugin>/...`. `tools/mod_overlay.py` discovers this path automatically, so no extra registration is needed.
+- **Read the whole enclosing block first:** always inspect the full vanilla `.cfg` block before patching a scalar value, because sibling fields such as multipliers (`Charges`) or threshold arrays can change the effective runtime value.
 
 ---
 
@@ -217,7 +226,7 @@ Because `vaultmodsub` and `vaultmodsub_deny` are both host-controlled (`hc=1`), 
 
 When NOLA starts, a background worker (`src/s2m_session_x0.cpp`) hashes every active file under:
 
-- `Stalker2\Content\Paks\~mods\` *(including `zzzzzz_Nola_P.pak` so peer `#HM`/`#MH` parity catches NOLA pak drift; by contrast, `<pak_sig>` in `src/s2x_io.cpp` intentionally excludes `zzzzzz*_nola*.pak` so NOLA pak rebuilds never invalidate third-party `pack_data\<pak_sig>\` caches)*
+- `Stalker2\Content\Paks\~mods\` *(including `zzzzzz_Nola_P.pak` and the optional `zzzzzz_Nola_zMod_P.pak` so peer `#HM`/`#MH` parity catches NOLA pak drift; by contrast, `<pak_sig>` in `src/s2x_io.cpp` intentionally excludes `zzzzzz*_nola*.pak` so NOLA pak rebuilds never invalidate third-party `pack_data\<pak_sig>\` caches)*
 - `Stalker2\Content\Paks\LogicMods\` (+ `TrueLedgeGrab.ini` when `hid.dll` is present)
 - `Stalker2\Binaries\Win64\ue4ss\Mods\` (which automatically covers `NolaNative\pack_data\` and `NolaNative\mod_data\`)
 - `Stalker2\Binaries\Win64\ue4ss\mods.txt`
