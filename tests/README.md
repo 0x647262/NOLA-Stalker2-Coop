@@ -47,8 +47,14 @@ or the game EXE.
 A `needs` path may contain `%NAME%` environment placeholders. An unset variable leaves the placeholder
 verbatim, so the suite is skipped instead of resolving to a bogus path. The offline save/oracle suites read
 `NOLA_OFFLINE_DIR` (a root holding `s1\port\oracle`, `s1\reA`, `s1\s1c_oracle` and `testsave\be_*`) and
-`NOLA_OODLE_DLL` (path to `oo2core_9_win64.dll`); the matching `build*.bat` prints the missing variable and
-exits 2.
+`NOLA_OODLE_DLL` (path to an externally supplied `oo2core_9_win64.dll` — Steam STALKER 2 embeds Oodle
+statically inside `Stalker2-Win64-Shipping.exe` rather than shipping a standalone DLL); the matching
+`build*.bat` prints the missing variable and exits 2.
+
+Targeted `--changed` selection (`select_changed()` in `tests\run_tests.py`) maps touched `src/` headers and
+files to suites by scanning identifier tokens across `tests\<dir>\*` (as well as `suites.tsv` globs), so
+keeping `.bat` entry points and referencing real `src/` header/module names in tests is load-bearing for
+automatic suite selection.
 
 `baseline.tsv`: suite, case, reason, since. `case` is a prefix of the failure text printed by the suite.
 When a baselined case passes again the runner prints "FIXED (remove from baseline.tsv)".

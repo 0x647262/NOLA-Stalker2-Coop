@@ -102,6 +102,8 @@ python tools/sync_modpack.py --game-dir "D:\Games\STALKER 2" --clean-stale
 
 If you combine **PIR StashRework** and **Backpacks of the Zone (PoNR)** in the same modpack, both mods edit overlapping stash/item prototypes. Use a companion merge pak such as `z_PIR_PoNR_StashMerge_P.pak` (loaded after both mods via `z_` prefix) so the merged `.cfg` rules resolve cleanly before running `tools/sync_modpack.py`, and keep `vaultmodsub=1` with `vaultmodsub_deny=PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C` (the default; see [ZoneKit `UModWorldSubsystem`, `mod_meta.tsv` & Built-In Survival Vitals](#5-zonekit-umodworldsubsystem-mod_metatsv--built-in-survival-vitals)).
 
+> **`_P.pak` precedence & `.pak` vs IoStore split:** UE5 mounts all non-`_P` `.pak` files alphabetically *before* all `*_P.pak` files alphabetically — a patch named `zzz_Fix.pak` still loses to `aaa_Mod_P.pak`, so companion merges and patches **must** end in `_P.pak`. Note also that `repak` only unpacks `.pak` containers (`.cfg`/`.cfg.bin`/loose overlays); ZoneKit Blueprints and cooked assets live in `.utoc`/`.ucas` IoStore containers where only the header/directory index (`FIoDirectoryIndexResource`) and `AssetRegistry.bin` are readable without Oodle `.ucas` decoding.
+
 ---
 
 ## 4. For Mod Authors: Stackable `mod_data\` Patches (Layer 3)
@@ -197,9 +199,9 @@ quest	MyMod_HostScripted	host_only
 | `vaultmodsub` 🔗 | `1` | Host-controlled (`hc=1`) | On clients, suppresses `OnSaveDataLoaded` + zeroes `DataForSave.Num` for `player`-scoped `UModWorldSubsystem` instances and persists per-Client blobs in `Host.shadow` / `nola_<hguid>.sav`. |
 | `vaultmodsub_deny` 🔗 | `PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C` | Host-controlled (`hc=1`) | Comma-separated **class-name or path-segment substrings** overriding `mod_meta.tsv` to force **`world`** scope (`MWS_MCM_C` is `player`-scoped in `data/mod_meta.tsv`). |
 
-### `vaultmodsub_deny` Syntax Rule
+### String Flag Syntax Rule (`flags.txt` & `vaultmodsub_deny`)
 
-Because `flags.txt` and `nola config set` only permit characters matching `[A-Za-z0-9._-,:]`, entries in `vaultmodsub_deny` **must not contain `/`, `;`, or spaces**:
+Across **all** string flags in `flags.txt` and `nola config set` (including `vaultmodsub_deny`), values only permit characters matching `[A-Za-z0-9._-,:]` and **must not contain `/`, `;`, or spaces**:
 
 - ✅ Good: `vaultmodsub_deny=PIR_ModWorldSubSystem_StashRework_C,MyWorldMod_SubSystem_C`
 - ❌ Bad: `vaultmodsub_deny=/Game/Mods/PIR/PIR_ModWorldSubSystem_StashRework_C` (contains `/`)
@@ -215,7 +217,7 @@ Because `vaultmodsub` and `vaultmodsub_deny` are both host-controlled (`hc=1`), 
 
 When NOLA starts, a background worker (`src/s2m_session_x0.cpp`) hashes every active file under:
 
-- `Stalker2\Content\Paks\~mods\`
+- `Stalker2\Content\Paks\~mods\` *(including `zzzzzz_Nola_P.pak` so peer `#HM`/`#MH` parity catches NOLA pak drift; by contrast, `<pak_sig>` in `src/s2x_io.cpp` intentionally excludes `zzzzzz*_nola*.pak` so NOLA pak rebuilds never invalidate third-party `pack_data\<pak_sig>\` caches)*
 - `Stalker2\Content\Paks\LogicMods\` (+ `TrueLedgeGrab.ini` when `hid.dll` is present)
 - `Stalker2\Binaries\Win64\ue4ss\Mods\` (which automatically covers `NolaNative\pack_data\` and `NolaNative\mod_data\`)
 - `Stalker2\Binaries\Win64\ue4ss\mods.txt`

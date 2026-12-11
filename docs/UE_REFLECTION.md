@@ -20,6 +20,11 @@ Always pick the lowest-fragility mechanism that can actually read the data you n
 | **2** | `.cfg`-generated static TSVs (`tools/s2cfg.py` → `data/*.tsv`) | **High** (0 EXE RVAs; regenerated in seconds) | Data is offline/unloaded (World Partition streamed-out triggers, pre-dialog vendor checks, raw `.sav` splicing, multi-hop quest graphs) or lives only in non-reflected GSC prototype `.cfg`s. See [DATA_DESIGN.md](DATA_DESIGN.md). |
 | **3 (Last resort)** | Native EXE hooks / struct offsets (`src/s2n_*`, `s2x_istate_nat.cpp`) | **Fragile** (breaks on `.exe` updates) | Runtime state lives strictly inside non-reflected GSC C++ managers (`ScenarioManager`, `TriggerManager`, item pool `0xa74b120`, `UAISwarmComponent::SimulatePart2`). **Every RVA must be registered in `data/buildchk.tsv`** and regenerated into `src/s2x_buildchk_tab.inc`. Locate and verify anchors with `uv run tools/s2_re.py`: `pdata <rva>` (`.pdata` bounds), `disasm <rva>`, `pro <rva>` (unique prologue AOB for `data/hooks.tsv`), `ufunc <Name>` (which pointer is the `exec` thunk vs `Z_Construct_UFunction_*`), `rtti <ClassRegex>`, `xref <rva>`, `writes <disp> --callee <rva>`, and `port-hooks --old-exe <old> --new-exe <new>` after a game patch. Ghidra 12.2+ (JDK 25+) is only for native C pseudocode (`DecompDump.java`), SDK struct propagation (`ApplySdk.java`) and unconstrained disp8 scans (`FindOffsetWrites.java`). |
 
+#### Static RE & Engine Introspection Traps
+- **UE5 `/GR-` RTTI limit**: `Stalker2-Win64-Shipping.exe` builds `UObject`/`AActor` with `/GR-` (~776 `.?AV`/`.?AU` entries total: GSC `U*Manager` singletons + STL/third-party only). Do not expect `s2_re.py rtti` to find `AActor` or `UAnimInstance` vtables.
+- **Zero PE base relocs in `.text` & immediate RIP-rel addressing**: Every `??` wildcard in `data/hooks.tsv` `.text` patterns is an x64 RIP-relative `disp32` or relative branch/call `imm8`/`imm32`, never a PE `.reloc`. For immediate-operand RIP-relative instructions (e.g. `cmp [rip+disp32], imm8`), `RIP_next = disp_end + imm_size`, not `disp_end`.
+- **Modded UE 5.5 != stock Epic UE 5.5**: Use Epic 5.5 source for architectural orientation only — GSC heavily customized `SaveLoadManager`, `FText`, A-Life/`GSCNavigation`, and prototype `.cfg` loaders (bypassing `UDataTable`). Always verify offsets and signatures against live reflection or the shipping EXE.
+
 ---
 
 ### 1.2 Core `x0` Reflection API (`src/s2x.h`, `src/s2x_ref.cpp`)
@@ -172,11 +177,11 @@ Windows PowerShell and standard `cmd.exe` terminals do **not** put MSVC on `PATH
 
 Never hard-code `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\...` in new scripts — contributors use different editions (Community, Professional, Enterprise, BuildTools) and newer Visual Studio releases (VS 2022 / VS 18).
 
-Use [`tests/_vsenv.cmd`](../tests/_vsenv.cmd), which queries `vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64` first and falls back across known install roots before calling `vcvars64.bat` (for standard single-TU `/W4 /O2` offline tests, call [`tests/_cl_test.cmd`](../tests/_cl_test.cmd) directly):
+Use [`tests/_vsenv.cmd`](../tests/_vsenv.cmd), which queries `vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64` first and falls back across known install roots before calling `vcvars64.bat` (for standard single-TU `/W4 /O2` offline tests, call [`tests/_cl_test.cmd`](../tests/_cl_test.cmd) directly). Note that `_vsenv.cmd` short-circuits on `if defined VSCMD_VER` — never place custom build or flag env vars inside `_vsenv.cmd`, as they stay unset inside Visual Studio Developer Prompts or chained calls.
 
 ```bat
 call tests\_vsenv.cmd || exit /b 1
-cl /nologo /utf-8 /EHsc /std:c++latest /O2 /W3 ...
+cl /nologo /utf-8 /EHsc /std:c++latest /O2 /W3 ... || exit /b 1
 ```
 
 ### 2.3 Critical PowerShell Gotcha (Environment Persistence)
@@ -214,12 +219,16 @@ All DLL builds go through the unified portable `tools/build.py` CLI (auto-discov
 
 ### 2.5 Common MSVC Build Pitfalls in NOLA
 
-1. **`src/nola_pch.h` & `<windows.h>` macro collisions**:
+1. **`/std:c++latest` (never literal `/std:c++23`)**: Local VS 18 (MSVC 19.52+) accepts `/std:c++23`, but GitHub `windows-2022` CI runs VS 2022 19.4x where literal `/std:c++23` emits `D9002` and silently falls back to C++14. Always pass `/std:c++latest`.
+2. **Custom `.bat` `cl` error masking & `extern "C"` ABI drift**:
+   - In custom test `.bat` scripts (outside `_cl_test.cmd`), always chain `cl ... || exit /b 1`; without it, a failed compile silently runs a stale `out\test_*.exe` and exits `0`.
+   - Always declare every `extern "C"` symbol in a shared `*_api.h` / `s2x_extern.h` and `#include` it in both the defining `.cpp` and every caller. `extern "C"` disables C++ name mangling, so hand-redeclared parameter drift links silently with UB.
+3. **`src/nola_pch.h` & `<windows.h>` macro collisions**:
    - `<winsock2.h>` / `<ws2tcpip.h>` must stay **before** `<Windows.h>`, `WIN32_LEAN_AND_MEAN` and `NOMINMAX` stay defined before `<Windows.h>`, and `#undef AI_ALL` is kept for `s2m_pop.cpp`.
    - Windows headers define `#define near` and `#define far` (empty legacy 16-bit macros needed by `<winsock2.h>` `FAR`), which break local variables or struct fields named `near` / `far` (as happened in `src/s2m_throw.cpp`) — use non-colliding identifiers like `nearR`/`farR` or include pure `*_logic.h` headers before `<Windows.h>`.
    - **`/Zc:preprocessor` macro parameter hazard**: Never name a macro parameter `d` if the macro body invokes `.d()` (`NAT_FD`, `FL`, etc.).
    - Keep `/Zc:__cplusplus` and `/w14477` clean, and avoid the C++23 Do-Not-Adopt ban list: `<format>`/`<print>` (breaks `/EHsc` SEH `C2712`; use `snprintf` + `/w14477`), `std::jthread` (bypasses `tests/hot/coverage.py` + Loader Lock deadlock on `DLL_PROCESS_DETACH`), C++20/23 Modules (`.ixx`), `std::flat_map`/`std::flat_set` (absent on `windows-2022` CI) & hot-loop `<ranges>`, and runtime `<stacktrace>` (`dbghelp` game-thread stalls; use Flight Recorder `src/s2x_fr.cpp`).
-2. **`RCDATA` table dependency tracking**:
+4. **`RCDATA` table dependency tracking**:
    - `src/CMakeLists.txt` parses `src/s2x_data.rc` at configure time to register `OBJECT_DEPENDS` on every embedded `data/*` file. If you add/remove a file in `data/`, update `src/s2x_data.rc` (via `tools/gen_x0_data.py --rc`) so CMake reconfigures and re-embeds resources.
-3. **PowerShell 5.1 command chaining**:
+5. **PowerShell 5.1 command chaining**:
    - Windows ships PowerShell 5.1 by default, which does **not** support `&&` or `||` outside `cmd /c "..."`. Use `;` and check `$LASTEXITCODE` in PowerShell scripts.

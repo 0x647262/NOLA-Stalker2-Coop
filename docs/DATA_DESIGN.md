@@ -2,7 +2,7 @@
 
 This document records why NOLA keeps static embedded TSV tables (`RCDATA` in `src/s2x_data.rc`), which subsystems have migrated to live UE5 reflection with zero new EXE RVAs, which tables are intentionally static (and why), and how to regenerate them from STALKER 2 `.cfg` dumps.
 
-See also: [MOD_SUPPORT.md](MOD_SUPPORT.md) (zero-rebuild 4-layer runtime TSV overlays), [RELEASE.md](RELEASE.md) (release packaging and `data/nola_runtime.tsv` checks), and [SYNC_ARCHITECTURE.md](SYNC_ARCHITECTURE.md) (runtime sync protocols).
+See also: [MOD_SUPPORT.md](MOD_SUPPORT.md) (zero-rebuild 5-layer runtime TSV overlays), [RELEASE.md](RELEASE.md) (release packaging and `data/nola_runtime.tsv` checks), and [SYNC_ARCHITECTURE.md](SYNC_ARCHITECTURE.md) (runtime sync protocols).
 
 ---
 
@@ -12,11 +12,12 @@ Every runtime table is compiled directly into `main.dll` as a raw UTF-8 `RCDATA`
 
 - **Hot-path execution still needs in-memory containers**: 60 Hz frame ticks (`worldFrame`, `bodies`, `nat`) and 10 Hz sync ticks (`itemsT100`, `worldT100`) require O(1) hash lookups and tight vector scans. Even with SQLite, every module would still deserialize its tables into `std::unordered_map` / `std::vector` at startup; querying SQLite on hot ticks would regress frame times.
 - **Binary size & storage overhead**: Linking the SQLite amalgamation adds ~700 KB of code to `main.dll`, and SQLite B-tree pages + indexes are larger on disk than compact TSVs for small-to-medium read-only key/value tables.
-- **Git diffs & zero-rebuild runtime overlays**: Plain text TSVs produce reviewable line-level `git diff`s across STALKER 2 patches and power NOLA's **4-layer runtime overlay stack** (`src/s2x_io.cpp`, `src/s2x_overlay_logic.h`):
-  1. Loose dev overrides in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\s2x_data\`
-  2. Whole-modpack diff-only snapshots in `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\` (generated with pure Python via `tools/sync_modpack.py`)
-  3. Stackable mod-author patches in `ue4ss\Mods\NolaNative\mod_data\<ModName>\` merged via a 4-mode schema registry (`d1_eav`, `keyed_tsv`, `line_set`, `append_indexed` / `full_replace`; `flags.tsv`, `mc_tags.tsv`, and `nola_runtime.tsv` are deny-listed)
-  4. Embedded vanilla RCDATA base tables inside `main.dll`
+- **Git diffs & zero-rebuild runtime overlays**: Plain text TSVs produce reviewable line-level `git diff`s across STALKER 2 patches and power NOLA's **5-layer runtime overlay stack** (`src/s2x_io.cpp`, `src/s2x_overlay_logic.h`):
+  1. Layer 1 — Loose dev overrides in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\s2x_data\`
+  2. Layer 3b — Stackable loose mod-author patches in `ue4ss\Mods\NolaNative\mod_data\<ModName>\` merged via a 4-mode schema registry (`d1_eav`, `keyed_tsv`, `line_set`, `append_indexed` / `full_replace`; `flags.tsv`, `mc_tags.tsv`, and `nola_runtime.tsv` are deny-listed)
+  3. Layer 2 — Whole-modpack diff-only snapshots in `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\` (generated with pure Python via `tools/sync_modpack.py`)
+  4. Layer 3a — In-pak `NOLA/` overlays inside `~mods\*.pak` in UE5 mount order (`non-_P` alphabetical, then `*_P` alphabetical)
+  5. Layer 4 — Embedded vanilla RCDATA base tables inside `main.dll`
   See [MOD_SUPPORT.md](MOD_SUPPORT.md) for the complete overlay specification.
 
 ### Where SQLite or Compression *Would* Fit
@@ -84,7 +85,7 @@ All 22 `.cfg` generators import `tools/s2cfg.py`, which resolves GameData in ord
 3. `S2_GAMEDATA` environment variable (monolithic unpacked `GameData/*.cfg` dump).
 4. `S2_ZONEKIT` environment variable (split ZoneKit `GameData/<Group>/**/*.cfg` tree).
 
-`s2cfg.normalize_gamedata()` accepts either the repo/dump root containing `Stalker2\Content\GameLite\GameData` or the `GameData` directory directly, and `s2cfg.cfg_sources()` automatically folds sibling `../DLCGameData/*/` overlays after base `GameData`. Shared helpers in `tools/s2cfg.py` also centralize `default_paksrc()` (`NOLA_PAKSRC` / `S2_PAKSRC` → `.tools/paksrc`), `quest_paths()`, `d1_esc()`, `load_quest_item_meta()`, and `write_or_check()`. Prototype `refkey` inheritance is resolved by `resolve_get()` / `resolve_merged()`, while the 6 `QuestNodePrototypes` generators (`gen_lockbehind`, `gen_qcatch`, `gen_qmute`, `gen_qobj`, `gen_qbranch`, `gen_qdist`) intentionally keep fast custom streaming scanners (preserving duplicate block keys and avoiding ~25–30 s `parse_block()` overhead across 2.38M lines, while stripping inline `//` comments without truncating `://` URLs).
+`s2cfg.normalize_gamedata()` accepts either the repo/dump root containing `Stalker2\Content\GameLite\GameData` or the `GameData` directory directly, and `s2cfg.cfg_sources()` handles both monolithic (`<Group>.cfg`) and split (`<Group>/*.cfg`) layouts across `GameData`, sibling `../DLCGameData/*/`, and `Mods/<Plugin>/Content/GameLite/ModGameData/<Plugin>/`. Shared helpers in `tools/s2cfg.py` also centralize `default_paksrc()` (`NOLA_PAKSRC` / `S2_PAKSRC` → `.tools/paksrc`), `quest_paths()`, `d1_esc()`, `load_quest_item_meta()`, and `write_or_check()`. Never "fix" unusual spelling in `.cfg` filters without checking vanilla dumps first (for example, GSC's literal `"tamplate"` typo in vanilla SIDs handled by `tools/s2cfg.py`). Prototype `refkey` inheritance is resolved by `resolve_get()` / `resolve_merged()`, while the 6 `QuestNodePrototypes` generators (`gen_lockbehind`, `gen_qcatch`, `gen_qmute`, `gen_qobj`, `gen_qbranch`, `gen_qdist`) intentionally keep fast custom streaming scanners (preserving duplicate block keys and avoiding ~25–30 s `parse_block()` overhead across 2.38M lines, while stripping inline `//` comments without truncating `://` URLs).
 
 ### 4.2 All 22 `.cfg` Generators
 
@@ -113,7 +114,7 @@ All 22 `.cfg` generators import `tools/s2cfg.py`, which resolves GameData in ord
 | `tools/gen_weapons_main.py` | `data/weapons_main.tsv`, `data/diff_weapon_mult_main.tsv`, `data/s2u_wshot.tsv` |
 | `tools/gen_world_data.py` | `data/s2u_destruct.tsv`, `data/s2u_artspawn.tsv` *(see order caveat)*, `data/s2u_anomaly.tsv` |
 
-Run any generator in check mode first:
+Run any generator in check mode first (note `--out` CLI asymmetry across generators: roughly half take `--out <dir>` and half take `--out <file>` — check `tools/refresh_gamedata.py` or `--help` before wrapping):
 ```powershell
 uv run --no-project python -I tools\gen_vendor.py --gamedata $env:S2_GAMEDATA --check
 ```

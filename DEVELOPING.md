@@ -23,7 +23,7 @@ Core DLL builds (`tools/build.py`) and portable offline tests work on a fresh Wi
 | `NOLA_GAMEDATA_DIR` / `S2_GAMEDATA` / `S2_ZONEKIT` | Unpacked vanilla STALKER 2 `GameData` path (resolved in that order by `tools/s2cfg.py` across all `.cfg` generators, automatically folding sibling `../DLCGameData/*/` overlays). |
 | `NOLA_PAKSRC` / `S2_PAKSRC` | Optional override for `s2cfg.default_paksrc()` (defaults to `.tools/paksrc`). |
 | `S2_GAME_DIR` / `S2_EXE` | STALKER 2 install root for `tools/check_exe_sigs.py`, `tools/gen_pak.py`, `tools/stage_dist.py` and `tools/refresh_gamedata.py`, and an out-of-tree copy of `Stalker2-Win64-Shipping.exe` for `tools/s2_re.py` / `tools/pe_util.py` static introspection (RVAs and VAs are both accepted). |
-| `NOLA_OFFLINE_DIR` / `NOLA_OODLE_DLL` | Optional local-fixture root for the save/oracle suites (holding `s1\port\oracle`, `s1\reA`, `testsave\be_*`) and the path to `oo2core_9_win64.dll`; a suite whose `needs` placeholder stays unresolved reports `SKIP`. |
+| `NOLA_OFFLINE_DIR` / `NOLA_OODLE_DLL` | Optional local-fixture root for the save/oracle suites (holding `s1\port\oracle`, `s1\reA`, `testsave\be_*`) and the path to an externally supplied `oo2core_9_win64.dll` (Steam STALKER 2 ships no standalone Oodle DLL — Oodle is statically compiled into `Stalker2-Win64-Shipping.exe` and called live via `src/s2m_oodle.cpp`); a suite whose `needs` placeholder stays unresolved reports `SKIP`. |
 | `REPAK` | Optional `repak_cli` executable path (`tools/repak_bootstrap.py` auto-caches into `.tools/repak` if unset). |
 | `NOLA_BENCH_DIR` | Optional local `nbot` benchmark/harness workspace directory. |
 | `WT_MAIN` / `WT_UE4SS` | Overrides for `tools/wt.ps1` worktree helper (`WT_MAIN` defaults to the current repo root). |
@@ -127,7 +127,7 @@ The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discove
 ## Paks and the drop-in release package
 
 - `paksrc\static\` tracks the 5 small NOLA-authored `.cfg` prototypes (`NolaPuppet`, `NolaDowned`, `NolaAvatar` incl. `Nola_NpcCopy`/`Nola_LootBody`, `NolaPuppetThreat`, `RelationPrototypes` seed). `Nola_NpcCopy`/`NolaCopy` relations live in the 6-`z` files, never in retired 7-`z` shards.
-- `tools\gen_pak.py` generates the single `zzzzzz_Nola_P.pak` from decoded game `.cfg` files + `paksrc\static\` using `repak` (`V3` + `Zlib`, one merged `.cfg` per node family, `--split-files` fallback), stamps `Stalker2/Content/NOLA/pak_meta.txt` (`pak_schema`, `node_count`, `static_sha16`) for the DLL's startup staleness check, and verifies node counts via `tools\check_pak_nodes.py`.
+- `tools\gen_pak.py` generates the single `zzzzzz_Nola_P.pak` from decoded game `.cfg` files + `paksrc\static\` using `repak` (`V3` + `Zlib` — never `Oodle`, which needs a proprietary encoder DLL and breaks built-in `nola_zlib.h` reading; one merged `.cfg` per node family, `--split-files` fallback), stamps `Stalker2/Content/NOLA/pak_meta.txt` (`pak_schema`, `node_count`, `static_sha16`) for the DLL's startup staleness check, and verifies node counts via `tools\check_pak_nodes.py`.
 - `tools\stage_dist.py` assembles the drop-in `Stalker2\` directory and `.zip` ready to extract onto any S.T.A.L.K.E.R. 2 install root.
 
 ## Install a dev build
@@ -151,7 +151,7 @@ Use what you learn to write your own code. Don't commit decompiler output (see [
 
 ## Design notes
 
-- [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md): player and mod-author guide to zero-rebuild 4-layer overlays (`pack_data\`, `mod_data\`), `sync_modpack.py`, ZoneKit `UModWorldSubsystem` isolation, and peer parity.
+- [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md): player and mod-author guide to zero-rebuild 5-layer overlays (`pack_data\`, `mod_data\`, in-pak `NOLA/`), `sync_modpack.py`, ZoneKit `UModWorldSubsystem` isolation, and peer parity.
 - [docs/RELEASE.md](docs/RELEASE.md): what a release contains, how runtime tables are embedded, and how to regenerate tables for a new game patch.
 - [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md): static table architecture, `.cfg` vs `.uasset` sources, and runtime UE reflection boundaries.
 - [docs/UE_REFLECTION.md](docs/UE_REFLECTION.md): `x0` UE5 reflection playbook, dynamic `UClass`/`UFunction` scanning, GC/SEH rules, and MSVC `vcvars64` build/test workflows.

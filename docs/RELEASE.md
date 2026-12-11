@@ -23,7 +23,7 @@ One row for every file the DLL reads or writes:
 1. Put the file in `data/`.
 2. Add a `file <name> a <reader>` row to `data/nola_runtime.tsv`.
 3. Run `uv run --no-project python -I tools/gen_x0_data.py --rc` to validate `data/nola_runtime.tsv` and regenerate `src/s2x_data.rc`, and verify `schema_for()` in `src/s2x_overlay_logic.h`.
-4. Read it with `x0::data`, `x0::data_tsv`, or `x0::table` (supports 4-layer runtime overlays and embedded RCDATA fallback).
+4. Read it with `x0::data`, `x0::data_tsv`, or `x0::table` (supports 5-layer runtime overlays and embedded RCDATA fallback).
 5. Rebuild (`python tools/build.py` or `python tools/build.py --fast <cppbuild_dir> <ue4ss_build_dir>`) and run `uv run --no-project python -I tools/check_ci_data.py` + `tests\x0` (`test_x0.exe`).
 
 ## Developer & diagnostic features (unified GPLv3 build)
@@ -38,7 +38,7 @@ There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic t
    - Decodes `.cfg.bin` → plain `.cfg` via `tools/bin2cfg.py`.
    - Runs all `.cfg`-driven `tools/gen_*.py` generators + `tools/gen_x0_data.py --rc`.
 2. Run `uv run --no-project python -I tools/check_exe_sigs.py` (CMake `nola_check_exe` target) to statically verify all 6 `UE4SS_Signatures/*.lua` AOB patterns against the updated `Stalker2-Win64-Shipping.exe`.
-3. Run `uv run --no-project python -I tools/gen_pak.py` (CMake `nola_pak` target) to regenerate `zzzzzz_Nola_P.pak` from decoded `.cfg`s + `paksrc/static/` and verify with `tools/check_pak_nodes.py`.
+3. Run `uv run --no-project python -I tools/gen_pak.py` (CMake `nola_pak` target) to regenerate `zzzzzz_Nola_P.pak` from decoded `.cfg`s + `paksrc/static/` using `repak pack --version V3 --compression Zlib` (never `--compression Oodle`: Oodle packing needs an external proprietary encoder DLL absent on clean/CI boxes, and NOLA's in-DLL pak reader in `src/s2x_io.cpp` decodes `Zlib` via built-in `nola_zlib.h` with zero Oodle init-order dependency) and verify with `tools/check_pak_nodes.py`.
 4. Build `NolaNative` (+ `UE4SS` + `proxy`) via `python tools/build.py` and run `uv run --no-project python -I tools/stage_dist.py` (CMake `nola_dist` target) to emit the drop-in `Stalker2\` folder and `.zip`.
 
 ## Modpacks: zero-rebuild overlays vs. baked builds (`-DNOLA_MODS_DIR`)
@@ -51,4 +51,4 @@ There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic t
 
 - **`.uasset`-only tables (4):** `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc` are derived from cooked `.uasset` / animation exports rather than `.cfg` dumps and remain pinned unless regenerated from asset exports.
 
-See [DATA_DESIGN.md](DATA_DESIGN.md) for the full table inventory and [MOD_SUPPORT.md](MOD_SUPPORT.md) for the 4-layer runtime overlay architecture.
+See [DATA_DESIGN.md](DATA_DESIGN.md) for the full table inventory and [MOD_SUPPORT.md](MOD_SUPPORT.md) for the 5-layer runtime overlay architecture.
