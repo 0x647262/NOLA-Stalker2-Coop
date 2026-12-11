@@ -20,6 +20,10 @@ void host_on_load(const std::string &hguid);
 // written before the load that is now current is a pre-existing file, not a new save, and is rejected.
 void host_on_save(const std::string &hguid, double fileWriteTime = 0.0);
 void host_set_timeline(const std::string &cid, int kh, bool loadBusy);
+// Timebase of the load stamp and of a .sav write time: unix (1970) seconds. The save-watcher staleness guard
+// compares both, so neither may use the Windows FILETIME (1601) epoch.
+double host_now_unix_sec();
+double host_sav_file_time(const std::string &hguid);
 void vault_flush_sync();
 // Per-player legacy V1 loadout text, served from the save envelope's shadow record (no sidecar files).
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src);

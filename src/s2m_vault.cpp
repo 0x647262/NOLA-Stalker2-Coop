@@ -1192,6 +1192,7 @@ struct HostState
     // Timeline of the last host load, used to reject save-watcher ticks that name files already on disk.
     double hostLoadFileTime = 0.0; // unix seconds when the current save finished loading
     std::string preLoadGuid;       // H.curGuid just before that load
+    int busyStartKh = -1;          // H.curKh when the running load began (curKh is -1 while busy)
 
     // GameThread-refreshed snapshot cache so host_build_sx_pkg / host_snapshot_envelope never touch UE or session
     // mutexes off-thread
@@ -1255,6 +1256,18 @@ void merge_shadow_player_locked(std::map<std::string, meta::EnvPlayer> &pm, cons
             np.first_kh = it->second.first_kh;
         if (it->second.latest_kh > np.latest_kh)
             np.latest_kh = it->second.latest_kh;
+        // A periodic #VS I| is a lightweight update: it drops the legacy V1 loadout text (and carries the ledger
+        // tails only when they exist locally). An empty field therefore means "unchanged", not "cleared" —
+        // overwriting it makes host_load_payload() reject the record and the Client fall back to the save-native
+        // loadout (the Host's gear).
+        if (np.legacy_v1_payload.empty())
+            np.legacy_v1_payload = std::move(it->second.legacy_v1_payload);
+        if (np.legacy_ckey.empty())
+            np.legacy_ckey = std::move(it->second.legacy_ckey);
+        if (np.taken_mine.empty())
+            np.taken_mine = std::move(it->second.taken_mine);
+        if (np.qshare_mine.empty())
+            np.qshare_mine = std::move(it->second.qshare_mine);
     }
     pm[ckey] = std::move(np);
 }
@@ -1284,6 +1297,16 @@ void migrate_shadow_key_locked(const std::string &fromCid, const std::string &to
                 dit->second.first_kh = v.first_kh;
             if (v.latest_kh > dit->second.latest_kh)
                 dit->second.latest_kh = v.latest_kh;
+            // Same rule as merge_shadow_player_locked(): the destination record is often the lightweight
+            // #VS I| copy, so an empty field must not shadow the archived value the source still holds.
+            if (dit->second.legacy_v1_payload.empty())
+                dit->second.legacy_v1_payload = std::move(v.legacy_v1_payload);
+            if (dit->second.legacy_ckey.empty())
+                dit->second.legacy_ckey = std::move(v.legacy_ckey);
+            if (dit->second.taken_mine.empty())
+                dit->second.taken_mine = std::move(v.taken_mine);
+            if (dit->second.qshare_mine.empty())
+                dit->second.qshare_mine = std::move(v.qshare_mine);
         }
     }
     H.shadow.erase(fit);
@@ -4036,11 +4059,18 @@ void host_set_timeline(const std::string &cid, int kh, bool loadBusy)
         x0::logf("vault.timeline act=set cid=%s kh=%d busy=%d", H.curCid.empty() ? "-" : H.curCid.c_str(), H.curKh,
                  H.hostLoadBusy ? 1 : 0);
     }
-    // This timeline now differs from what the peers last saw (a load began, or it was rewound). Fence every
-    // peer's #VS stream until it confirms the restore onto H.curGuid (#VB P).
-    const bool rewound = H.curKh >= 0 && prevKh >= 0 && H.curKh < prevKh;
-    if ((loadBusy && !prevBusy) || rewound)
-        host_fence_vs(loadBusy ? "timeline_busy" : "timeline_rewind");
+    // This timeline differs from what the peers last saw only when it was rewound to an older kh. A normal
+    // forward autosave just flips busy=1 -> busy=0 and never asks a peer to reload, so fencing there would wait
+    // for a #VB P confirm for the new autosave guid that no Client ever sends — muting #VS for the whole fence
+    // window after every autosave. While busy == 1, vs_timeline_unsettled() already drops the stream, and a real
+    // load fences itself in host_on_load().
+    if (loadBusy && !prevBusy)
+        H.busyStartKh = prevKh; // remember the settled kh so a load that stays busy is still judged by it
+    // A load leaves curKh unknown while it runs, so a busy cycle is judged against the kh it began from.
+    const int rewindFromKh = prevBusy ? H.busyStartKh : prevKh;
+    const bool rewound = H.curKh >= 0 && rewindFromKh >= 0 && H.curKh < rewindFromKh;
+    if (rewound)
+        host_fence_vs("timeline_rewind");
 }
 
 void host_save_payload(int view, const std::string &hguid, const std::string &ckey, const std::string &payload)
@@ -4163,6 +4193,21 @@ void import_legacy_world_readonly(meta::EnvWorld &wOut)
         wOut.dobj_broken = s2m::world_export_dobj_broken();
 }
 
+// One timebase for both sides of the staleness guard: Windows FILETIME counts 100 ns ticks from 1601, unix
+// epoch seconds from 1970. A load stamp in either unit compared against the other never matches, so both
+// host_now_unix_sec() and host_sav_file_time() subtract this exact offset.
+constexpr uint64_t kUnixEpochFiletime = 116444736000000000ULL;
+
+// Unix (1970) seconds of "now", in the same unit as a .sav write time. x0::wall_ms() deliberately keeps its
+// own FILETIME-based epoch for the scheduler, so the load stamp cannot reuse it.
+double host_now_unix_sec()
+{
+    FILETIME ft{};
+    GetSystemTimePreciseAsFileTime(&ft);
+    const uint64_t t = (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    return t <= kUnixEpochFiletime ? 0.0 : static_cast<double>(t - kUnixEpochFiletime) / 1e7;
+}
+
 void host_on_load(const std::string &hguid)
 {
     if (!x0::is_host())
@@ -4182,7 +4227,7 @@ void host_on_load(const std::string &hguid)
         // The save watcher's next tick may name a .sav that was already on disk before this load (the game
         // keeps the previous autosave next to the loaded one). Stamp the load so host_on_save can reject it.
         H.preLoadGuid = H.curGuid;
-        H.hostLoadFileTime = static_cast<double>(x0::wall_ms()) / 1000.0;
+        H.hostLoadFileTime = host_now_unix_sec();
         H.curGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
         {
             std::lock_guard<std::mutex> lk(g_shadowMu);
@@ -4373,8 +4418,6 @@ void host_on_load(const std::string &hguid)
 }
 
 // Unix (epoch seconds) write time of <hguid>.sav under the active coop store, 0 when it cannot be read.
-constexpr uint64_t kUnixEpochFiletime = 116444736000000000ULL;
-
 double host_sav_file_time(const std::string &hguid)
 {
     if (!tok_ok(hguid, 40))
@@ -4402,7 +4445,11 @@ bool host_save_stale(const std::string &hguid, double fileWriteTime)
         return false;
     if (fileWriteTime > 0.0)
     {
-        if (fileWriteTime >= H.hostLoadFileTime)
+        // NTFS write times can land a few ms before the wall clock read that stamped the load, and a save that
+        // completed in the same second as the load is still a genuine post-load file. Pre-load files are
+        // seconds-to-minutes older, so a small slack separates the two cleanly.
+        constexpr double kSaveMtimeSlackSec = 0.05;
+        if (fileWriteTime + kSaveMtimeSlackSec >= H.hostLoadFileTime)
             return false;
         x0::logf("vault.host_save_skip reason=stale_mtime save=%s wrote_at=%.3f loaded_at=%.3f", sub8(hguid).c_str(),
                  fileWriteTime, H.hostLoadFileTime);

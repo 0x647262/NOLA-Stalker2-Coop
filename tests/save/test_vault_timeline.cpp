@@ -139,6 +139,17 @@ bool raw_write_atomic(const fs::path &p, std::string_view text)
     }
     return true;
 }
+
+// Unix (1970) seconds of "now", the timebase the vault load stamp and .sav write times use. Save-watcher tests
+// must hand host_on_save() times on this epoch, not synthetic logical-clock seconds.
+double unix_now_s()
+{
+    FILETIME ft{};
+    GetSystemTimePreciseAsFileTime(&ft);
+    constexpr uint64_t kUnixEpochFiletime = 116444736000000000ULL;
+    const uint64_t t = (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+    return t <= kUnixEpochFiletime ? 0.0 : static_cast<double>(t - kUnixEpochFiletime) / 1e7;
+}
 } // namespace
 
 // -----------------------------------------------------------------------------
@@ -936,12 +947,12 @@ int main()
 
         // The pre-load autosave was written before the load: it must be rejected, leaving H.curGuid alone.
         clearLogs();
-        s2m_vault::host_on_save(hStale, 995.0);
+        s2m_vault::host_on_save(hStale, unix_now_s() - 5.0);
         check(sawLog("vault.host_save_skip reason=stale_mtime") && G.vaProducer(0).empty(),
               "host-save-guard: a save written before the load is skipped (no re-ask on a stale guid)");
 
         // A save written after the load is the real new save and re-points the timeline.
-        s2m_vault::host_on_save(hNew, 1005.0);
+        s2m_vault::host_on_save(hNew, unix_now_s() + 1.0);
         const std::string asked = G.vaProducer(0);
         check(asked.rfind("Q|", 0) == 0 && asked.find(hNew) != std::string::npos,
               "host-save-guard: a save written after the load is accepted and asked for");
@@ -1604,7 +1615,7 @@ int main()
         const std::string gear = "V1|22120|100;I|1|AK74";
         s2m_vault::host_save_payload(0, hAhead, ckeyFwd, gear);
         s2m_vault::vault_flush_sync();
-        s2m_vault::host_on_save(hAhead, G.nowS + 1000.0); // the save re-points H.curGuid to hAhead
+        s2m_vault::host_on_save(hAhead, unix_now_s() + 1000.0); // the save re-points H.curGuid to hAhead
         check(s2m_vault::host_load_payload(hAhead, ckeyFwd, out, src) && src == "exact" && out == gear,
               "forward save/load at kh=2500 persists and restores the client vault exactly");
 
@@ -1753,6 +1764,207 @@ int main()
         check(G.dobjRestoreCalls == 1 && G.lastDobjRestored.empty() && sawMetaStashLoad,
               "11E-meta-restore: host_on_load restores empty dobj_broken and hydrates shared_stash from NolaMeta");
         G.flagsI["sharedstash"] = 0;
+    }
+
+    // -------------------------------------------------------------------------
+    // Save-watcher staleness guard: the load stamp and a .sav write time share one timebase
+    // -------------------------------------------------------------------------
+    reset_env(root / "r15time");
+    {
+        const fs::path rt = root / "r15time";
+        G.saveApiDir = (rt / "saved").string();
+        const fs::path hostData = rt / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "Data";
+        fs::create_directories(hostData, ec);
+        const std::string hLoad = "0102030405060708090a0b0c0d0e0f10";
+        const std::string hNew = "1112131415161718191a1b1c1d1e1f20";
+        auto clearLogs = [&] {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            G.logs.clear();
+        };
+        auto sawLog = [&](const std::string &needle) {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            for (const auto &l : G.logs)
+                if (l.find(needle) != std::string::npos)
+                    return true;
+            return false;
+        };
+
+        s2m_vault::host_on_load(hLoad);
+        const double loadAt = s2m_vault::host_now_unix_sec();
+        check(loadAt > 1.6e9 && loadAt < 2.2e9, "load-time: the load stamp is unix 1970 seconds");
+
+        // A .sav the game wrote just after the load. Probing its mtime must land on the same epoch, otherwise the
+        // staleness comparison can never hold and every genuine new save is rejected as stale.
+        raw_write_atomic(hostData / (hNew + ".sav"), "SAV");
+        const double wroteAt = s2m_vault::host_sav_file_time(hNew);
+        check(wroteAt >= loadAt && wroteAt <= loadAt + 5.0,
+              "load-time: a .sav write time is measured on the same unix epoch as the load stamp");
+
+        clearLogs();
+        s2m_vault::host_on_save(hNew); // no explicit time: probes the file just written
+        check(!sawLog("reason=stale_mtime") && sawLog("vault.host_save save="),
+              "load-time: a save written after the load is accepted, not rejected as stale");
+
+        clearLogs();
+        s2m_vault::host_on_save(hLoad, s2m_vault::host_now_unix_sec() - 10.0);
+        check(sawLog("vault.host_save_skip reason=stale_mtime"),
+              "load-time: a save written 10 s before the load is still rejected as stale");
+    }
+
+    // -------------------------------------------------------------------------
+    // A lightweight #VS I| must not wipe the archived legacy V1 loadout
+    // -------------------------------------------------------------------------
+    reset_env(root / "r15legacy");
+    {
+        const fs::path rl = root / "r15legacy";
+        G.saveApiDir = (rl / "saved").string();
+        const fs::path hostMeta = rl / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
+        fs::create_directories(hostMeta, ec);
+        const std::string ckey = "r15legacyck";
+        const std::string hLoad = "31415926535897932384626433832795";
+        const std::string gear = "V1|4242|100;I|1|AK74";
+        // #VS I| upload straight into H.shadow (same wire form the Client emits; the periodic tick drops the
+        // legacy payload from it).
+        auto pushInv = [&](const std::string &cid, uint64_t seq, int64_t money) {
+            s2m_vault::meta::EnvPlayer ep;
+            ep.ckey = ckey;
+            ep.money = money;
+            std::vector<uint8_t> bin = s2m_vault::meta::encode_player_blob(ep);
+            std::string b64 = x0::modsub::b64url_encode(bin.data(), bin.size());
+            x0::Snap sn;
+            G.vsConsumer("I|" + std::to_string(seq) + "|" + cid + "|" + ckey + "|0/1|" + b64, sn, 0);
+        };
+
+        s2m_vault::host_on_load(hLoad);
+        s2m_vault::host_set_timeline("campL", 100, false);
+        send_vb("P|1|" + hLoad + "|" + ckey); // the peer confirms the load, lifting the #VS fence
+        s2m_vault::host_save_payload(0, hLoad, ckey, gear);
+        std::string out, src;
+        check(s2m_vault::host_load_payload(hLoad, ckey, out, src) && out == gear && src == "exact",
+              "legacy-v1: the archival V1 loadout is served before any incremental update");
+
+        pushInv("campL", 201, 4242);
+        int64_t money = 0;
+        int firstKh = -1, latestKh = -1;
+        check(s2m_vault::host_env_player_snapshot(hLoad, ckey, money, firstKh, latestKh) && money == 4242,
+              "legacy-v1: the lightweight #VS I| still merges its vitals into the shadow record");
+        out.clear();
+        src.clear();
+        check(s2m_vault::host_load_payload(hLoad, ckey, out, src) && out == gear,
+              "legacy-v1: the #VS I| keeps the archived V1 loadout instead of serving the Host's gear");
+    }
+
+    // -------------------------------------------------------------------------
+    // A campaign switch folds the default bucket into the named one: the archived V1 loadout survives
+    // -------------------------------------------------------------------------
+    reset_env(root / "r15migrate");
+    {
+        const fs::path rm = root / "r15migrate";
+        G.saveApiDir = (rm / "saved").string();
+        const fs::path hostMeta = rm / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
+        fs::create_directories(hostMeta, ec);
+        const std::string ckey = "r15migrateck";
+        const std::string hSeed = "16180339887498948482045868343656"; // names the campaign, no players
+        const std::string hDef = "57721566490153286060651209008240";  // no campaign => default bucket
+        const std::string gear = "V1|777|100;I|1|VSS";
+        auto pushInv = [&](const std::string &cid, uint64_t seq, int64_t money) {
+            s2m_vault::meta::EnvPlayer ep;
+            ep.ckey = ckey;
+            ep.money = money;
+            std::vector<uint8_t> bin = s2m_vault::meta::encode_player_blob(ep);
+            std::string b64 = x0::modsub::b64url_encode(bin.data(), bin.size());
+            x0::Snap sn;
+            G.vsConsumer("I|" + std::to_string(seq) + "|" + cid + "|" + ckey + "|0/1|" + b64, sn, 0);
+        };
+        auto writeMeta = [&](const std::string &hguid, const std::string &cid, bool withPlayer) {
+            s2m_vault::meta::EnvEnvelope env;
+            env.header.hguid = hguid;
+            env.header.cid = cid;
+            env.header.kh = 100;
+            if (withPlayer)
+            {
+                s2m_vault::meta::EnvPlayer ep;
+                ep.ckey = ckey;
+                ep.money = 777;
+                ep.first_kh = 100;
+                ep.latest_kh = 100;
+                ep.legacy_v1_payload = gear;
+                env.players[ckey] = ep;
+            }
+            auto bytes = s2m_vault::meta::encode_envelope(env);
+            raw_write_atomic(hostMeta / ("nola_" + hguid + ".sav"),
+                             std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+        };
+
+        // The campaign bucket starts as a lightweight record with no legacy payload of its own.
+        writeMeta(hSeed, "campM", false);
+        s2m_vault::host_on_load(hSeed);
+        s2m_vault::host_set_timeline("campM", 100, false);
+        send_vb("P|1|" + hSeed + "|" + ckey);
+        pushInv("campM", 301, 111);
+
+        // A save with no campaign archives the full V1 loadout under "default"; switching the timeline to the
+        // named campaign folds that bucket in, and the destination record must not shadow it.
+        writeMeta(hDef, "", true);
+        s2m_vault::host_on_load(hDef);
+        s2m_vault::host_set_timeline("campM", 100, false);
+        std::string out, src;
+        check(s2m_vault::host_load_payload(hDef, ckey, out, src) && out == gear,
+              "legacy-v1: a bucket migration keeps the archived V1 loadout over the lightweight destination");
+    }
+
+    // -------------------------------------------------------------------------
+    // A normal forward autosave must not fence #VS for the whole fence window
+    // -------------------------------------------------------------------------
+    reset_env(root / "r15fence");
+    {
+        const fs::path rf = root / "r15fence";
+        G.saveApiDir = (rf / "saved").string();
+        const std::string ckey = "r15fenceck";
+        const std::string hLoad = "27182818284590452353602874713526";
+        auto clearLogs = [&] {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            G.logs.clear();
+        };
+        auto sawLog = [&](const std::string &needle) {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            for (const auto &l : G.logs)
+                if (l.find(needle) != std::string::npos)
+                    return true;
+            return false;
+        };
+        auto pushInv = [&](const std::string &cid, uint64_t seq, int64_t money) {
+            s2m_vault::meta::EnvPlayer ep;
+            ep.ckey = ckey;
+            ep.money = money;
+            std::vector<uint8_t> bin = s2m_vault::meta::encode_player_blob(ep);
+            std::string b64 = x0::modsub::b64url_encode(bin.data(), bin.size());
+            x0::Snap sn;
+            G.vsConsumer("I|" + std::to_string(seq) + "|" + cid + "|" + ckey + "|0/1|" + b64, sn, 0);
+        };
+
+        s2m_vault::host_on_load(hLoad);
+        s2m_vault::host_set_timeline("campF", 400, false);
+        send_vb("P|1|" + hLoad + "|" + ckey);
+
+        // Autosave: the timeline goes busy with kh unknown and settles one step forward. No peer is reloaded, so
+        // no #VB P confirm will ever arrive to lift a fence here.
+        clearLogs();
+        s2m_vault::host_set_timeline("campF", -1, true);
+        s2m_vault::host_set_timeline("campF", 401, false);
+        check(!sawLog("vault.vs_fence act=set"),
+              "forward-autosave: busy=1 -> busy=0 does not fence #VS for the next 300 s");
+        pushInv("campF", 402, 5151);
+        int64_t money = 0;
+        int firstKh = -1, latestKh = -1;
+        check(s2m_vault::host_env_player_snapshot(hLoad, ckey, money, firstKh, latestKh) && money == 5151,
+              "forward-autosave: the peer's next #VS I| merges immediately");
+
+        // A real rewind still fences: that peer is still standing on the newer timeline.
+        clearLogs();
+        s2m_vault::host_set_timeline("campF", 300, false);
+        check(sawLog("vault.vs_fence act=set why=timeline_rewind"),
+              "rewind: a timeline rewind still fences #VS until the peer confirms the restored save");
     }
 
     std::cout << (g_fails ? "FAIL" : "PASS") << " test_vault_timeline: " << g_fails << " failures\n";
