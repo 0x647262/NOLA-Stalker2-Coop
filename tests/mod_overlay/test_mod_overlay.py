@@ -2,9 +2,11 @@
 
 import collections
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOOLS = os.path.join(REPO, "tools")
@@ -581,6 +583,9 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
 
             def fake_runner(cmd, cwd):
                 calls.append(cmd)
+                if "--delta-out" in cmd:
+                    with open(cmd[cmd.index("--delta-out") + 1], "wb") as fh:
+                        fh.write(b"DELTA")
                 return (
                     0,
                     "subtables_touched=ItemPrototypes\nchanged_tables=loot_sids.tsv\n",
@@ -1531,12 +1536,22 @@ class TestModDeltaPakSync(unittest.TestCase):
         return game_dir, mods_dir, mod_dir
 
     @staticmethod
-    def _runner(calls):
+    def _runner(calls, subtables="QuestNodePrototypes", delta_bytes=b"DELTA"):
+        """Fake refresh/gen_pak runner: gen_pak writes the delta pak, or removes it when delta_bytes is None (empty delta)."""
+
         def run(cmd, cwd):
             calls.append(cmd)
+            if "--delta-out" in cmd:
+                out = cmd[cmd.index("--delta-out") + 1]
+                if delta_bytes is None:
+                    if os.path.isfile(out):
+                        os.remove(out)
+                else:
+                    with open(out, "wb") as fh:
+                        fh.write(delta_bytes)
             return (
                 0,
-                "subtables_touched=QuestNodePrototypes\nchanged_tables=QuestNodePrototypes.cfg\n",
+                f"subtables_touched={subtables}\nchanged_tables={subtables}.cfg\n",
             )
 
         return run
@@ -1690,12 +1705,7 @@ class TestModDeltaPakSync(unittest.TestCase):
             game_dir, mods_dir, mod_dir = self._setup(td)
             calls = []
 
-            def run(cmd, cwd):
-                calls.append(cmd)
-                return (
-                    0,
-                    "subtables_touched=RelationPrototypes\nchanged_tables=RelationPrototypes.cfg\n",
-                )
+            run = self._runner(calls, subtables="RelationPrototypes")
 
             res = sm.sync_modpack(
                 game_dir=game_dir,
@@ -1731,6 +1741,121 @@ class TestModDeltaPakSync(unittest.TestCase):
             self.assertTrue(should)
             self.assertTrue(
                 any(r.startswith("RelationPrototypes overridden in:") for r in reasons)
+            )
+
+    def test_empty_delta_is_not_rebuilt_on_every_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            calls = []
+            kwargs = {
+                "game_dir": game_dir,
+                "mods_dir": mods_dir,
+                "mod_dir": mod_dir,
+                "runner": self._runner(
+                    calls, subtables="RelationPrototypes", delta_bytes=None
+                ),
+                "list_pak_fn": lambda p: [],
+                "read_pak_file_fn": lambda p, e: "",
+            }
+            res1 = sm.sync_modpack(**kwargs)
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(res1["quest_pak_rebuilt"])
+            self.assertTrue(res1["delta_empty"])
+            manifest = sm.read_pack_manifest(
+                os.path.join(res1["overlay_out"], "pack_manifest.txt")
+            )
+            self.assertEqual(manifest.get("delta_empty"), "1")
+            self.assertEqual(
+                manifest.get("quest_input_sha16"), res1["quest_input_sha16"]
+            )
+
+            calls.clear()
+            res2 = sm.sync_modpack(**kwargs)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(res2["delta_empty"])
+            self.assertFalse(res2["quest_pak_rebuilt"])
+
+            calls.clear()
+            sm.sync_modpack(**kwargs, force_pak=True)
+            self.assertEqual(len(calls), 2)
+            self.assertIn("--delta-out", calls[1])
+
+    def test_empty_delta_removes_stale_pak_and_reports_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            delta = os.path.join(mods_dir, self.DELTA)
+            with open(delta, "wb") as fh:
+                fh.write(b"OLD")
+            calls = []
+            res = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=self._runner(
+                    calls, subtables="RelationPrototypes", delta_bytes=None
+                ),
+                list_pak_fn=lambda p: [],
+                read_pak_file_fn=lambda p, e: "",
+            )
+            self.assertTrue(res["mod_pak_removed"])
+            self.assertFalse(res["quest_pak_rebuilt"])
+            self.assertTrue(res["delta_empty"])
+            self.assertFalse(os.path.exists(delta))
+
+    def test_quest_input_sha16_hashes_raw_cfg_bin_bytes(self):
+        entry = (
+            "Stalker2/Content/GameLite/GameData/QuestNodePrototypes/E01_MQ01.cfg.bin"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            _, mods_dir, mod_dir = self._setup(td)
+
+            def digest(payload):
+                return sm.quest_input_sha16(
+                    mods_dir, mod_dir, lambda p: [entry], lambda p, e: payload
+                )
+
+            self.assertNotEqual(digest(b"\x80\xfe"), digest(b"\x81\xff"))
+            self.assertNotEqual(digest(b"a\r\nb"), digest(b"a\nb"))
+
+    def test_default_pak_bytes_reader_returns_raw_payload(self):
+        raw = b"\xff\x80\r\n"
+        seen = {}
+
+        def fake_run(args, **kw):
+            seen.update(kw)
+            return subprocess.CompletedProcess(args, 0, stdout=raw, stderr=b"")
+
+        with mock.patch.object(sm.subprocess, "run", side_effect=fake_run):
+            got = sm._default_read_pak_bytes("repak")("a.pak", "E01_MQ01.cfg.bin")
+        self.assertEqual(got, raw)
+        self.assertFalse(seen.get("text", False))
+
+    def test_no_pak_records_quest_digest_in_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            delta = os.path.join(mods_dir, self.DELTA)
+            with open(delta, "wb") as fh:
+                fh.write(b"KEEP")
+            calls = []
+            res = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=self._runner(calls),
+                list_pak_fn=lambda p: [self.QUEST],
+                read_pak_file_fn=lambda p, e: "x",
+                no_pak=True,
+            )
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(res["quest_pak_rebuilt"])
+            self.assertTrue(res["quest_input_sha16"])
+            with open(delta, "rb") as fh:
+                self.assertEqual(fh.read(), b"KEEP")
+            manifest = sm.read_pack_manifest(
+                os.path.join(res["overlay_out"], "pack_manifest.txt")
+            )
+            self.assertEqual(
+                manifest.get("quest_input_sha16"), res["quest_input_sha16"]
             )
 
 

@@ -10,6 +10,8 @@ Pure Python + repak (no Visual Studio, CMake, or C++ compiler required):
   4. Maintains the mod delta pak <mods_dir>/zzzzzz_Nola_zMod_P.pak. The stock
      zzzzzz_Nola_P.pak is vanilla and is never rewritten. The delta is rebuilt only
      when its input digest (quest_input_sha16) changes, and removed when no longer needed.
+     A quest/faction delta that is empty writes no pak; the manifest records delta_empty=1 so it is
+     not re-evaluated until its inputs change.
 """
 
 from __future__ import annotations
@@ -67,31 +69,56 @@ def _default_list_pak(repak_exe: str):
     return _list
 
 
-def _default_read_pak(repak_exe: str):
-    def _read(pak_path: str, entry_path: str) -> str:
+def _as_text(data: bytes | str | None) -> str:
+    """Metadata text: UTF-8 (BOM stripped, invalid bytes replaced) with newlines normalized."""
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
+    return data
+
+
+def _as_bytes(data: bytes | str | None) -> bytes:
+    """Raw entry bytes for hashing: injected text is UTF-8 encoded; a missing entry hashes as empty."""
+    if data is None:
+        return b""
+    if isinstance(data, str):
+        return data.encode("utf-8", errors="replace")
+    return data
+
+
+def _default_read_pak_bytes(repak_exe: str):
+    def _read(pak_path: str, entry_path: str) -> bytes | None:
         r = subprocess.run(
             [repak_exe, "get", pak_path, entry_path],
             capture_output=True,
-            text=True,
-            encoding="utf-8-sig",
-            errors="replace",
             check=False,
         )
-        return r.stdout if r.returncode == 0 else ""
+        return r.stdout if r.returncode == 0 else None
+
+    return _read
+
+
+def _default_read_pak(repak_exe: str):
+    read_bytes = _default_read_pak_bytes(repak_exe)
+
+    def _read(pak_path: str, entry_path: str) -> str:
+        return _as_text(read_bytes(pak_path, entry_path))
 
     return _read
 
 
 def _pak_readers(list_pak_fn=None, read_pak_file_fn=None):
-    """Return (list_fn, read_fn, using_default_repak); missing callables default to repak."""
+    """Return (list_fn, text_read_fn, bytes_read_fn, using_default_repak); missing callables default to repak."""
     if list_pak_fn is not None and read_pak_file_fn is not None:
-        return list_pak_fn, read_pak_file_fn, False
+        return list_pak_fn, read_pak_file_fn, read_pak_file_fn, False
     import repak_bootstrap
 
     repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
     return (
         list_pak_fn or _default_list_pak(repak),
         read_pak_file_fn or _default_read_pak(repak),
+        read_pak_file_fn or _default_read_pak_bytes(repak),
         list_pak_fn is None,
     )
 
@@ -212,7 +239,7 @@ def quest_input_sha16(
     mods_dir: str,
     mod_dir: str,
     list_pak_fn,
-    read_pak_file_fn,
+    read_pak_bytes_fn,
     skip_tiny: bool = False,
     extra_meta_dirs: list[str] | None = None,
 ) -> str:
@@ -232,7 +259,7 @@ def quest_input_sha16(
             if not (_entry_is_delta_input(ep) or low.endswith("nola/mod_meta.tsv")):
                 continue
             h.update(f"pak:{rel_low}:{ep}\n".encode())
-            h.update(read_pak_file_fn(full, ep).encode("utf-8", errors="replace"))
+            h.update(_as_bytes(read_pak_bytes_fn(full, ep)))
             h.update(b"\n")
 
     mod_data_dir = os.path.join(mod_dir, "mod_data")
@@ -247,16 +274,29 @@ def quest_input_sha16(
     return h.hexdigest()[:16]
 
 
+def _parse_kv_text(text: str) -> dict[str, str]:
+    kv: dict[str, str] = {}
+    for ln in text.splitlines():
+        k, sep, v = ln.partition("=")
+        if sep:
+            kv[k.strip()] = v.strip()
+    return kv
+
+
 def read_delta_meta(pak_path: str, read_pak_file_fn) -> dict[str, str]:
     """Key=value pairs from the mod delta pak's mod_pak_meta.txt; empty when no delta pak exists."""
     if not os.path.isfile(pak_path):
         return {}
-    meta: dict[str, str] = {}
-    for ln in read_pak_file_fn(pak_path, MOD_META_ENTRY).splitlines():
-        k, sep, v = ln.partition("=")
-        if sep:
-            meta[k.strip()] = v.strip()
-    return meta
+    return _parse_kv_text(_as_text(read_pak_file_fn(pak_path, MOD_META_ENTRY)))
+
+
+def read_pack_manifest(path: str) -> dict[str, str]:
+    """Key=value pairs from a pack_manifest.txt; empty when missing or unreadable."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return _parse_kv_text(fh.read())
+    except (OSError, UnicodeDecodeError):
+        return {}
 
 
 def delta_pak_is_current(meta: dict[str, str], quest_sha16: str) -> bool:
@@ -309,6 +349,7 @@ def write_pack_manifest(
     changed_tables: list[str],
     quest_pak_rebuilt: bool,
     quest_input_sha16: str = "",
+    delta_empty: bool = False,
 ) -> str:
     """Write <overlay_out>/pack_manifest.txt summarizing the synced modpack overlay."""
     os.makedirs(overlay_out, exist_ok=True)
@@ -321,6 +362,8 @@ def write_pack_manifest(
     ]
     if quest_input_sha16:
         lines.append(f"quest_input_sha16={quest_input_sha16}")
+    if delta_empty:
+        lines.append("delta_empty=1")
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
     return path
@@ -412,6 +455,7 @@ def sync_modpack(
             "mod_pak_removed": mod_pak_removed,
             "delta_pak": delta_pak,
             "quest_input_sha16": "",
+            "delta_empty": False,
             "stale_removed": stale_removed,
             "dry_run": dry_run,
         }
@@ -484,6 +528,20 @@ def sync_modpack(
     quest_pak_rebuilt = False
     quest_sha16 = ""
     mod_pak_removed = False
+    delta_empty = False
+    delta_exists = os.path.isfile(delta_pak)
+    if need_pak or (no_pak and delta_exists):
+        list_fn, read_text_fn, read_bytes_fn, using_default = _pak_readers(
+            list_pak_fn, read_pak_file_fn
+        )
+        quest_sha16 = quest_input_sha16(
+            mods_dir,
+            mod_dir,
+            list_fn,
+            read_bytes_fn,
+            skip_tiny=using_default,
+            extra_meta_dirs=[overlay_out],
+        )
     if no_pak:
         print(f"sync_modpack: --no-pak: {DELTA_PAK_NAME} left as is.")
     elif not need_pak:
@@ -493,21 +551,23 @@ def sync_modpack(
         )
         mod_pak_removed = _remove_delta_pak(delta_pak, dry_run)
     else:
-        list_fn, read_fn, using_default = _pak_readers(list_pak_fn, read_pak_file_fn)
-        quest_sha16 = quest_input_sha16(
-            mods_dir,
-            mod_dir,
-            list_fn,
-            read_fn,
-            skip_tiny=using_default,
-            extra_meta_dirs=[overlay_out],
-        )
-        meta = read_delta_meta(delta_pak, read_fn)
+        meta = read_delta_meta(delta_pak, read_text_fn)
+        manifest = read_pack_manifest(os.path.join(overlay_out, "pack_manifest.txt"))
         reason_str = "; ".join(reasons)
         if not force_pak and delta_pak_is_current(meta, quest_sha16):
             print(
                 f"sync_modpack: {DELTA_PAK_NAME} current (quest_input_sha16={quest_sha16}) — not rebuilt."
             )
+        elif (
+            not force_pak
+            and not delta_exists
+            and manifest.get("quest_input_sha16") == quest_sha16
+            and manifest.get("delta_empty") == "1"
+        ):
+            print(
+                f"sync_modpack: quest delta still empty (quest_input_sha16={quest_sha16}) — gen_pak skipped."
+            )
+            delta_empty = True
         elif dry_run:
             print(
                 f"sync_modpack [dry-run]: would rebuild {delta_pak} ({reason_str}; quest_input_sha16={quest_sha16})"
@@ -539,10 +599,18 @@ def sync_modpack(
                 pak_cmd += ["--mod-data-dir", mod_data_dir]
             if skip_bad_bin:
                 pak_cmd += ["--skip-bad-bin"]
+            had_delta_before = os.path.isfile(delta_pak)
             rc, _ = run_fn(pak_cmd, REPO)
             if rc != 0:
                 raise SystemExit(f"ERROR: gen_pak.py failed ({rc})")
-            quest_pak_rebuilt = True
+            has_delta_after = os.path.isfile(delta_pak)
+            quest_pak_rebuilt = has_delta_after
+            mod_pak_removed = had_delta_before and not has_delta_after
+            delta_empty = not has_delta_after
+            if delta_empty:
+                print(
+                    f"sync_modpack: gen_pak wrote no {DELTA_PAK_NAME} (no effective quest/faction delta)."
+                )
 
     if not dry_run:
         manifest_path = write_pack_manifest(
@@ -552,6 +620,7 @@ def sync_modpack(
             changed_tables=changed_tables,
             quest_pak_rebuilt=quest_pak_rebuilt,
             quest_input_sha16=quest_sha16,
+            delta_empty=delta_empty,
         )
         print(
             f"sync_modpack: wrote {manifest_path} ({len(changed_tables)} changed table(s), quest_pak_rebuilt={quest_pak_rebuilt})"
@@ -567,6 +636,7 @@ def sync_modpack(
         "quest_pak_reasons": reasons,
         "quest_input_sha16": quest_sha16,
         "mod_pak_removed": mod_pak_removed,
+        "delta_empty": delta_empty,
         "delta_pak": delta_pak,
         "stale_removed": stale_removed,
         "dry_run": dry_run,
