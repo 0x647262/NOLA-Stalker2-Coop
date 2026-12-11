@@ -40,6 +40,22 @@ jobs:
       - name: Ruff check
         run: uv run --no-project --with ruff==0.17.7 ruff check --isolated tools tests
 
+  cpp-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: clang-format (Microsoft style, pinned LLVM 23.1.5)
+        shell: bash
+        run: |
+          mapfile -d '' files < <(git ls-files -z 'src/*' 'tests/*' | grep -zEi '\.(cpp|h|hpp|c|cc|cxx)$')
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "no tracked C++ files found" >&2
+            exit 1
+          fi
+          echo "checking ${#files[@]} tracked C++ files (generated .inc excluded by .clang-format-ignore)"
+          uv run --no-project --with clang-format==23.1.5 clang-format --dry-run --Werror --style=file "${files[@]}"
+
   offline-tests:
     runs-on: windows-2022
     timeout-minutes: 60
