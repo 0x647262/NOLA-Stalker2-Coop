@@ -580,7 +580,8 @@ def add_extra(g):
         "s2m_bodies_anim.cpp",
         "s2m_bodies_tgt.cpp",
         "s2m_damage.cpp",
-        "s2m_quest.cpp",
+        "s2m_quest_host.cpp",
+        "s2m_quest_client.cpp",
     ):
         path = os.path.join(g.SRC, base)
         if not os.path.exists(path):

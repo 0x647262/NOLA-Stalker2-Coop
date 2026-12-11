@@ -48,7 +48,7 @@ MODFILES = {
     ],
     "M5 world": ["s2m_world_x0.cpp", "s2m_world.cpp"],
     "M6 pop": ["s2m_pop_x0.cpp", "s2m_pop.cpp"],
-    "M7 quest": ["s2m_quest.cpp"],
+    "M7 quest": ["s2m_quest_host.cpp", "s2m_quest_client.cpp"],
     "M8 lock": ["s2m_lock.cpp"],
     "M9 save": ["s2m_save.cpp", "s2m_save_x0.cpp"],
     "M10 travel": ["s2m_travel_x0.cpp", "s2m_travel.cpp"],

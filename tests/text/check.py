@@ -58,7 +58,8 @@ SKIP = {"s2m_text_tab.inc", "s2m_text.h", "s2m_text.cpp"}
 sinkfiles = [
     "s2m_session.cpp",
     "s2m_save.cpp",
-    "s2m_quest.cpp",
+    "s2m_quest_host.cpp",
+    "s2m_quest_client.cpp",
     "s2m_menu.cpp",
     "s2m_session_x0.cpp",
     "s2m_save_x0.cpp",
