@@ -41,7 +41,7 @@ game relay (s2r::Net) 127.0.0.1:listen  <-UDP loopback->  shim 127.0.0.1:ephemer
 - `src\s2r_steam.h`, `src\s2r_steam.cpp`: the Link (shim, pump hook, SDR `SendRateMax`/`SendBufferSize` config, lobby state machine, sessions). It has no `x0` or UObject dependency.
 - `src\s2r_steam_x0.cpp`: `x0` glue. `steam_route(Config&)`, `steam_stop`, `steam_invite`, the Home key, the `steam` command (`status | invite | join <id> | leave`), the status line, and automatic Steam/EOS/IP route resolution.
 - `tests\steam\fake_steam_api.cpp`, `fake_backend.h`, `fake_world.h`: a fake `steam_api64.dll` that reproduces the dll's raw dispatch (`vtable[1]` for callbacks; `vtable[2]` then `vtable[0]` for call results; flags/id checks), session-request semantics, and a lobby world.
-- `tests\steam\steam_test.cpp`, `glue_steam_test.cpp`, `build_test.bat` (`core` builds `out\steam_test.exe` without PolyHook2; `glue` builds `out_glue\glue_steam_test.exe` in an isolated dir so `steam` and `steam_glue` can run in parallel).
+- `tests\steam\steam_test.cpp`, `glue_steam_test.cpp` (declared as Ninja targets in `tests\test_build.py`: the core build runs without PolyHook2, and `steam_glue` builds `glue_steam_test.exe` as its own target so `steam` and `steam_glue` can run in parallel).
 
 ## 4. Status line and logs
 

@@ -30,7 +30,7 @@ Core DLL builds (`tools/build.py`) and portable offline tests work on a fresh Wi
 
 *Note: Baked mod builds (`--mods-dir` / `-DNOLA_MODS_DIR`, `--mod-quests` / `-DNOLA_MOD_QUESTS`, `--game-dir` / `-DNOLA_GAME_DIR`) are CLI / CMake cache options rather than environment variables.*
 
-Verify your local toolchain (MSVC via `tests/_vsenv.cmd`, CMake, Ninja, Rust, RE-UE4SS) before building:
+Verify your local toolchain (MSVC via `vswhere`, CMake, Ninja, Rust, RE-UE4SS) before building:
 
 ```powershell
 python tools/build.py --check-env
@@ -107,11 +107,12 @@ uv run --no-project python -I tests\run_tests.py --only strip_unit,steam,savefil
 powershell -File tools\run_tests.ps1 --all --jobs 4
 
 # 4. Standalone / PolyHook2 / fixture targets (when invoked directly outside `--all`)
-cmd /c tests\steam\build_test.bat glue
-tests\steam\out_glue\glue_steam_test.exe
-cmd /c tests\net\build_test.bat glue
-uv run --no-project python -I tests\net\udp_test.py tests\net\out_glue\udp --only-glue --glue-exe tests\net\out_glue\glue_test.exe --port 28000
-cmd /c tests\wpkg\build_test.bat <path-to-host-save.sav>
+uv run --no-project python -I tests\test_build.py --build steam_glue net_glue
+uv run --no-project python -I tests\run_tests.py --only steam_glue,net_glue
+uv run --no-project python -I tests\net\udp_test.py <udp-out-dir> --only-glue --glue-exe <glue_test.exe built by net_glue> --port 28000
+uv run --no-project python -I tests\test_build.py --run wpkg -- <path-to-host-save.sav>
+uv run --no-project python -I tests\test_build.py --asan-fuzz
+uv run --no-project python -I tests\test_build.py --fuzz-build msvc|clang
 
 # 5. Audit multi-peer NOLA session logs (`nola.log` / `UE4SS.log`), correlate peer IDs, or lint logfmt syntax
 uv run --no-project python -I tools\log_audit.py path\to\host\nola.log path\to\client\nola.log
@@ -122,7 +123,7 @@ uv run --no-project python -I tools\log_audit.py --lint path\to\nola.log
 uv run --no-project python -I tools\verify_expect_diff.py
 ```
 
-The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discovery) and `tests/_cl_test.cmd` (shared `/utf-8 /std:c++latest` compile/run helper for single-TU `.bat` wrappers) to build C++ test binaries cleanly without hard-coded Visual Studio paths. `tests/suites.tsv` spans 3 tiers across **55** rows (**54** non-`full` + `strip_full`): **42** clean portable offline suites (including `steam`, `net`, `net_udp_core`, `strip_unit`, `savefile_unit`, `wsplice_unit`, `lock` runtime checks, `save` with `vault_timeline` + `test_migrate_save`, `buildchk_self` with `test_pe_re`, `hot`, `orphans`, `wshot`, `modbus`, `nat`, `mod_patch`, `log`, `eos`, and `lockbehind`, plus `bodies` and `quest`, which report `PARTIAL` when optional PolyHook2/`S2_GD` trailing steps exit `77`), **3** post-CMake suites (`steam_glue`, `net_glue`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`, with `steam_glue`/`net_glue` building into isolated `out_glue\` dirs), and **10** local-fixture/exe suites (`buildchk`, `strip`, `strip_full`, `strip_be`, `savefile`, `savefile_be`, `wsplice`, `wsplice_be`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\.tools\paksrc`, no Steam game-install junction). CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
+The test runner (`tests/run_tests.py`) builds C++ test binaries from one declarative Ninja graph in `tests/.build/`, written by the Python-only `tests/test_build.py` (`vswhere` MSVC discovery with `vcvars64.bat` captured into the build environment), so no Visual Studio paths are hard-coded and `tests/` contains no `.bat`/`.cmd` build scripts. `tests/suites.tsv` spans 3 tiers across **55** rows (**54** non-`full` + `strip_full`): **42** clean portable offline suites (including `steam`, `net`, `net_udp_core`, `strip_unit`, `savefile_unit`, `wsplice_unit`, `lock` runtime checks, `save` with `vault_timeline` + `test_migrate_save`, `buildchk_self` with `test_pe_re`, `hot`, `orphans`, `wshot`, `modbus`, `nat`, `mod_patch`, `log`, `eos`, and `lockbehind`, plus `bodies` and `quest`, which report `PARTIAL` when optional PolyHook2/`S2_GD` trailing steps exit `77`), **3** post-CMake suites (`steam_glue`, `net_glue`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`, with `steam_glue`/`net_glue` building into their own targets), and **10** local-fixture/exe suites (`buildchk`, `strip`, `strip_full`, `strip_be`, `savefile`, `savefile_be`, `wsplice`, `wsplice_be`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\.tools\paksrc`, no Steam game-install junction). CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
 
 ## Paks and the drop-in release package
 

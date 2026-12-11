@@ -39,7 +39,7 @@ game relay (s2r::Net) 127.0.0.1:listen  <-UDP loopback->  shim 127.0.0.1:ephemer
 - `src\s2r_eos.h`, `src\s2r_eos.cpp`: EOS Link (dynamic DLL loader, `bcrypt` CSPRNG join codes, `DeviceID` login + 60-min `AuthExpiration` refresh, lobby/scan state machine, `KEY_WIRE` validation, multi-peer P2P loopback shim). Zero `x0`, `UObject`, or `std::thread` dependency.
 - `src\s2r_eos_x0.cpp`: `x0` glue (`eos_pump_frame`, `eos_host_open`, `eos_join_code_or_puid`, `eos_scan`, `eos_probe_code`, lazy `K::ready` command queue, `nola_eos_c_*` C bridge for `s2r_steam_x0.cpp`).
 - `src\s2m_console.cpp` + `src\s2m_console_logic.h`: unified `nola peer` CLI (`eos|steam|ip` `list|scan|join|add|remove|clear|invite|code|id|restart|reconnect`) and `eospeers`/`steampeers` persistence.
-- `tests\eos\fake_eos_sdk.cpp`, `eos_test.cpp`, `check_abi.cpp`, `smoke_real_dll.cpp`, `build_test.bat`: ABI layout static assertions, fake-SDK offline test suite (registered as `eos` in `tests\suites.tsv`), and optional real-DLL smoke test.
+- `tests\eos\fake_eos_sdk.cpp`, `eos_test.cpp`, `check_abi.cpp`, `smoke_real_dll.cpp` (built from the Ninja graph in `tests\test_build.py`): ABI layout static assertions, fake-SDK offline test suite (registered as `eos` in `tests\suites.tsv`, run with `tests\run_tests.py --only eos`), and optional real-DLL smoke test.
 
 ## 4. Status line and logs
 

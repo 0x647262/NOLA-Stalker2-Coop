@@ -173,33 +173,33 @@ Windows PowerShell and standard `cmd.exe` terminals do **not** put MSVC on `PATH
 - `dumpbin.exe` (PE export/import/section inspection)
 - `cmake` / `ninja` / `msbuild`
 
-### 2.2 Portable Discovery via `tests/_vsenv.cmd`
+### 2.2 Portable Discovery via `tests/test_build.py`
 
 Never hard-code `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\...` in new scripts — contributors use different editions (Community, Professional, Enterprise, BuildTools) and newer Visual Studio releases (VS 2022 / VS 18).
 
-Use [`tests/_vsenv.cmd`](../tests/_vsenv.cmd), which queries `vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64` first and falls back across known install roots before calling `vcvars64.bat` (for standard single-TU `/W4 /O2` offline tests, call [`tests/_cl_test.cmd`](../tests/_cl_test.cmd) directly). Note that `_vsenv.cmd` short-circuits on `if defined VSCMD_VER` — never place custom build or flag env vars inside `_vsenv.cmd`, as they stay unset inside Visual Studio Developer Prompts or chained calls.
+Use the Python driver [`tests/test_build.py`](../tests/test_build.py). It queries `vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64` first and falls back across known install roots (the same lookup as `tools/build.py`), then captures `vcvars64.bat` into the environment of every Ninja compile step. Offline C++ test programs are declared as Ninja targets there; no `.bat` or `.cmd` wrapper remains under `tests/`.
 
-```bat
-call tests\_vsenv.cmd || exit /b 1
-cl /nologo /utf-8 /EHsc /std:c++latest /O2 /W3 ... || exit /b 1
+```powershell
+uv run --no-project python -I tests\test_build.py --build <target>
 ```
 
 ### 2.3 Critical PowerShell Gotcha (Environment Persistence)
 
 Running `cmd /c "call vcvars64.bat"` in PowerShell **discards** all environment variables as soon as `cmd.exe` exits — the next command in PowerShell will still fail with `'cl' is not recognized`.
 
-Always chain the environment setup and the compiler/tool invocation inside **one** `cmd /c` call (or run a `.cmd`/`.bat` wrapper):
+Always chain the environment setup and the compiler/tool invocation inside **one** `cmd /c` call:
 
 ```powershell
+# <vcvars64.bat> is the path found by the vswhere lookup in tests/test_build.py (section 2.2).
 # Compile and run a single offline C++ test cleanly from PowerShell 5.1:
-cmd /c tests\wsplice\build_cap.bat
+uv run --no-project python -I tests\run_tests.py --only wsplice_unit
 
 # Syntax/compile-check a single pure logic header or standalone test without a full DLL build:
-cmd /c "call tests\_vsenv.cmd && cl /nologo /utf-8 /EHsc /std:c++latest /Zs /W3 /Isrc src\s2r_budget_logic.h"
+cmd /c "call <vcvars64.bat> && cl /nologo /utf-8 /EHsc /std:c++latest /Zs /W3 /Isrc src\s2r_budget_logic.h"
 
 # Inspect PE exports or delay-load imports (e.g. verifying AK::SoundEngine::PostEvent or steam_api64):
-cmd /c "call tests\_vsenv.cmd && dumpbin /exports Stalker2-Win64-Shipping.exe | findstr PostEvent"
-cmd /c "call tests\_vsenv.cmd && dumpbin /imports NolaNative.dll | findstr /i steam"
+cmd /c "call <vcvars64.bat> && dumpbin /exports Stalker2-Win64-Shipping.exe | findstr PostEvent"
+cmd /c "call <vcvars64.bat> && dumpbin /imports NolaNative.dll | findstr /i steam"
 ```
 
 ### 2.4 Full DLL & Fast Incremental Builds
@@ -214,14 +214,14 @@ All DLL builds go through the unified portable `tools/build.py` CLI (auto-discov
 | **Fast incremental build** | `python tools/build.py --fast <cppbuild_dir> <ue4ss_build_dir>` | Ninja + `sccache` + prebuilt RE-UE4SS `.lib` cache; links only `NolaNative.dll` in seconds. |
 | **Cached VS build** | `python tools/build.py --cached <cppbuild_dir> <cache_dir>` | VS build reusing cached RE-UE4SS Output `.lib`s without rebuilding project references. |
 | **Baked mod-integrated build** | `python tools/build.py --mods-dir <~mods> [--mod-quests ...]` | Runs mod overlay into build dir and embeds modded tables into `NolaNative.dll`. |
-| **Offline test suite** | `powershell -File tools\run_tests.ps1 --all --jobs 4` | Calls `tests/_vsenv.cmd` inside each C++ test's `build_*.bat` automatically. |
+| **Offline test suite** | `powershell -File tools\run_tests.ps1 --all --jobs 4` | Builds the C++ test targets from the Ninja graph in `tests/test_build.py` (output in `tests/.build/`) and runs the suites in `tests/suites.tsv`. |
 | **CI data & logfmt checks** | `uv run --no-project python -I tools\check_ci_data.py` | Validates `flags.tsv`, `s2u_artspawn.tsv`, `s2x_data.rc`, `nola_texts.tsv`, and `.expect` logfmt. |
 
 ### 2.5 Common MSVC Build Pitfalls in NOLA
 
 1. **`/std:c++latest` (never literal `/std:c++23`)**: Local VS 18 (MSVC 19.52+) accepts `/std:c++23`, but GitHub `windows-2022` CI runs VS 2022 19.4x where literal `/std:c++23` emits `D9002` and silently falls back to C++14. Always pass `/std:c++latest`.
-2. **Custom `.bat` `cl` error masking & `extern "C"` ABI drift**:
-   - In custom test `.bat` scripts (outside `_cl_test.cmd`), always chain `cl ... || exit /b 1`; without it, a failed compile silently runs a stale `out\test_*.exe` and exits `0`.
+2. **Build-step `cl` error masking & `extern "C"` ABI drift**:
+   - Every compile step in the `tests/test_build.py` Ninja graph must stop on a nonzero `cl` exit; without that, a failed compile silently runs a stale `tests\.build\test_*.exe` and the suite exits `0`.
    - Always declare every `extern "C"` symbol in a shared `*_api.h` / `s2x_extern.h` and `#include` it in both the defining `.cpp` and every caller. `extern "C"` disables C++ name mangling, so hand-redeclared parameter drift links silently with UB.
 3. **`src/nola_pch.h` & `<windows.h>` macro collisions**:
    - `<winsock2.h>` / `<ws2tcpip.h>` must stay **before** `<Windows.h>`, `WIN32_LEAN_AND_MEAN` and `NOMINMAX` stay defined before `<Windows.h>`, and `#undef AI_ALL` is kept for `s2m_pop.cpp`.
