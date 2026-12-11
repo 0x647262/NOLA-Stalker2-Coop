@@ -1,5 +1,6 @@
 #include "s2m_vault.h"
 #include "nola_fastcdc.h"
+#include "nola_fs.h"
 #include "s2m_csave_logic.h"
 #include "s2m_lock.h"
 #include "s2m_oodle.h"
@@ -66,8 +67,10 @@ constexpr int kMaxChunks = 512;
 constexpr int kMaxVsModChunks = 4096; // #VS M| carries the binary mod blob (<= 2 MB raw, b64 in 700 B chunks)
 constexpr double kKickGap = 0.35;
 constexpr double kTxTimeout = 25.0;
+constexpr double kTxAbsTimeout = 90.0;
 constexpr double kLockHbTimeout = 5.0;
 constexpr double kLockCommitTimeout = 25.0;
+constexpr double kLockCommitAbsTimeout = 90.0;
 constexpr double kPeriodicGap = 30.0;
 
 x0::Flag F_on("hostinvsave");
@@ -222,7 +225,8 @@ struct ChunkTx
     uint64_t id = 0;
     std::vector<std::string> chunks;
     int idx = 0;
-    double at = 0;
+    double startedAt = 0;
+    double progressAt = 0; // refreshed only when ack() advances to a new chunk index
     double kickAt = 0;
 
     void start(uint64_t newId, std::vector<std::string> c, double now)
@@ -231,7 +235,8 @@ struct ChunkTx
         id = newId;
         chunks = std::move(c);
         idx = 0;
-        at = now;
+        startedAt = now;
+        progressAt = now;
         kickAt = now;
     }
 
@@ -241,7 +246,8 @@ struct ChunkTx
         id = newId;
         chunks.clear();
         idx = 0;
-        at = now;
+        startedAt = now;
+        progressAt = now;
         kickAt = now;
     }
 
@@ -257,6 +263,7 @@ struct ChunkTx
         if (!on || id != ackId || ackIdx != idx)
             return AckRes::ignored;
         ++idx;
+        progressAt = now;
         kickAt = now;
         if (idx >= (int)chunks.size())
         {
@@ -271,7 +278,7 @@ struct ChunkTx
 
     bool timed_out(double now, double limit = kTxTimeout) const
     {
-        return on && (now - at > limit);
+        return on && ((now - progressAt > limit) || (now - startedAt > kTxAbsTimeout));
     }
 
     bool due_kick(double now)
@@ -608,33 +615,7 @@ std::wstring active_host_root()
 
 bool write_binary_atomic(const std::filesystem::path &dst, std::span<const uint8_t> bytes)
 {
-    if (dst.empty())
-        return false;
-    std::error_code ec;
-    if (!dst.parent_path().empty())
-        std::filesystem::create_directories(dst.parent_path(), ec);
-    std::filesystem::path tmp = dst;
-    tmp += L".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out)
-            return false;
-        if (!bytes.empty())
-            out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        out.flush();
-        if (!out)
-        {
-            out.close();
-            DeleteFileW(tmp.c_str());
-            return false;
-        }
-    }
-    if (!MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-    {
-        DeleteFileW(tmp.c_str());
-        return false;
-    }
-    return true;
+    return !dst.empty() && nola::fs::write_atomic(dst, bytes, {.durable = true, .replace = true, .createDirs = true});
 }
 
 bool read_binary_all(const std::filesystem::path &src, std::vector<uint8_t> &out)
@@ -1163,7 +1144,8 @@ struct HostStash
     int lockView = -1;   // view index if client holds, -1 otherwise
     StashLock lockState = StashLock::Idle;
     uint64_t lockCommitSeq = 0;
-    double lockAt = 0;
+    double lockStartedAt = 0;  // set when the commit lock is acquired or enters Syncing
+    double lockProgressAt = 0; // refreshed only when a new TS| chunk index is accepted
     double lockHbAt = 0;
     double hostBlockToastAt = -1e9;
     int hostBlockedOpens = 0;
@@ -1369,7 +1351,8 @@ void host_release_lock(const char *why)
     H.stash.lockView = -1;
     H.stash.lockState = StashLock::Idle;
     H.stash.lockCommitSeq = 0;
-    H.stash.lockAt = 0;
+    H.stash.lockStartedAt = 0;
+    H.stash.lockProgressAt = 0;
     H.stash.lockHbAt = 0;
     x0::io_urgent("stash_lock");
 }
@@ -1436,7 +1419,8 @@ void host_in_sc(int vi, std::string_view val)
             H.stash.lockView = vi;
             H.stash.lockState = StashLock::Open;
             H.stash.lockCommitSeq = 0;
-            H.stash.lockAt = now;
+            H.stash.lockStartedAt = now;
+            H.stash.lockProgressAt = now;
             H.stash.lockHbAt = now;
             x0::logf("stash.lock act=acquire pid=%d view=%d seq=%llu ver=%llu", pid, vi, (unsigned long long)seq,
                      (unsigned long long)H.stash.ver);
@@ -1472,7 +1456,8 @@ void host_in_sc(int vi, std::string_view val)
             {
                 H.stash.lockState = StashLock::Syncing;
                 H.stash.lockCommitSeq = seq;
-                H.stash.lockAt = now;
+                H.stash.lockStartedAt = now;
+                H.stash.lockProgressAt = now;
                 x0::logf("stash.lock act=syncing pid=%d view=%d seq=%llu", pid, vi, (unsigned long long)seq);
                 x0::io_urgent("stash_lock");
             }
@@ -1581,9 +1566,14 @@ void host_in_vb(int vi, std::string_view val)
             hv.stRx.begin(seq, tot, now);
             hv.stRxDoneVer = 0;
         }
+        const int gotBefore = hv.stRx.got;
         bool done = hv.stRx.accept(idx, std::move(chunk), now, 2.0);
         if (H.stash.lockHolder == pid)
+        {
             H.stash.lockHbAt = now;
+            if (hv.stRx.got > gotBefore)
+                H.stash.lockProgressAt = now;
+        }
         if (done)
         {
             std::string full = hv.stRx.take();
@@ -1945,8 +1935,10 @@ void host_stash_tick(double now)
     {
         if (H.stash.lockState == StashLock::Open && now - H.stash.lockHbAt > kLockHbTimeout)
             host_release_lock("heartbeat_timeout_5s");
-        else if (H.stash.lockState == StashLock::Syncing && now - H.stash.lockAt > kLockCommitTimeout)
-            host_release_lock("commit_timeout_25s");
+        else if (H.stash.lockState == StashLock::Syncing && now - H.stash.lockProgressAt > kLockCommitTimeout)
+            host_release_lock("commit_idle_25s");
+        else if (H.stash.lockState == StashLock::Syncing && now - H.stash.lockStartedAt > kLockCommitAbsTimeout)
+            host_release_lock("commit_abs_90s");
     }
     uintptr_t ctr = 0;
     uint64_t w = 0;
@@ -1978,7 +1970,8 @@ void host_stash_tick(double now)
             H.stash.lockView = -1;
             H.stash.lockState = StashLock::Open;
             H.stash.lockCommitSeq = 0;
-            H.stash.lockAt = now;
+            H.stash.lockStartedAt = now;
+            H.stash.lockProgressAt = now;
             H.stash.lockHbAt = now;
             x0::logf("stash.lock act=acquire pid=0 ver=%llu", (unsigned long long)H.stash.ver);
             x0::io_urgent("stash_lock");
@@ -2235,6 +2228,7 @@ struct ClientStash
     // Outgoing TS
     ChunkTx tx;
     std::string txPayload;
+    int txRetries = 0; // automatic re-sends of txPayload after a non-conflict transport timeout
 
     // Shared stash lock state (#SS / #SC)
     int ssHolder = -1;
@@ -3051,6 +3045,7 @@ void client_in_va(std::string_view val)
         AckRes ar = C.stash.tx.ack(seq, idx, now, &nChunks);
         if (ar == AckRes::completed)
         {
+            C.stash.txRetries = 0;
             if (!C.stash.txPayload.empty())
             {
                 C.stash.payload = std::move(C.stash.txPayload);
@@ -3211,22 +3206,21 @@ std::string client_out_vb()
     // Post-restore sync confirm (#VB P|<seq>|<guid>|<ckey>) — lifts the Host's #VS fence for this peer.
     if (C.rs == RState::none && C.vsSyncSeq != 0 && now < C.vsSyncUntil)
         return "P|" + std::to_string(C.vsSyncSeq) + "|" + C.vsSyncGuid + "|" + client_key();
-    if (enabled())
-    {
-        if (C.rs == RState::requesting)
-            return "G|" + std::to_string(C.rSeq) + "|" + C.rGuid + "|" + client_key();
-        if (C.tx.has_chunk())
-            return "S|" + std::to_string(C.tx.id) + "|" + C.txGuid + "|" + client_key() + "|" + C.tx.frame();
-    }
+    if (enabled() && C.rs == RState::requesting)
+        return "G|" + std::to_string(C.rSeq) + "|" + C.rGuid + "|" + client_key();
+    // Interactive stash frames hold the shared lock, so they go ahead of the periodic inventory backup (S|).
     if (stash_on())
     {
         if (C.stash.rx.on || C.stash.rx.ack_active(now))
             return "TK|" + std::to_string(C.stash.rx.id) + "|" + std::to_string(C.stash.rx.lastAck);
         if (C.stash.tx.has_chunk())
             return "TS|" + std::to_string(C.stash.tx.id) + "|" + C.stash.tx.frame();
-        if (C.rs == RState::none && C.stash.pullOn && !C.stash.rx.on && !C.stash.tx.on && C.stash.pullSeq != 0)
-            return "SP|" + std::to_string(C.stash.pullSeq) + "|" + std::to_string(C.stash.ver);
     }
+    if (enabled() && C.tx.has_chunk())
+        return "S|" + std::to_string(C.tx.id) + "|" + C.txGuid + "|" + client_key() + "|" + C.tx.frame();
+    if (stash_on() && C.rs == RState::none && C.stash.pullOn && !C.stash.rx.on && !C.stash.tx.on &&
+        C.stash.pullSeq != 0)
+        return "SP|" + std::to_string(C.stash.pullSeq) + "|" + std::to_string(C.stash.ver);
     if (enabled() && C.rs == RState::none && !C.tx.on && C.noopSeq != 0 && now < C.noopUntil)
         return "N|" + std::to_string(C.noopSeq);
     return {};
@@ -3276,15 +3270,37 @@ void client_stash_tick(double now)
         const int txMyPid = x0::my_pid();
         const bool txLockLost = (C.stash.ssHolder != -1 && C.stash.ssHolder != txMyPid);
         const bool txVerStale = (C.stash.ssVer != 0 && C.stash.ssVer != C.stash.ver);
-        if (C.stash.tx.timed_out(now) || !peerUp || txLockLost || txVerStale)
+        const bool conflict = txLockLost || txVerStale;
+        if (conflict || !peerUp || C.stash.tx.timed_out(now))
         {
             const char *why =
-                !peerUp ? "peer_down" : (txLockLost ? "lock_lost" : (txVerStale ? "ver_stale" : "timeout_25s"));
-            x0::logf(x0::LogLevel::Warn, "stash.upload ok=0 why=%s seq=%llu", why, (unsigned long long)C.stash.tx.id);
-            C.stash.tx.reset();
-            C.stash.txPayload.clear();
-            C.stash.appliedVer = 0;
-            x0::io_urgent("stash_lock");
+                !peerUp ? "peer_down" : (txLockLost ? "lock_lost" : (txVerStale ? "ver_stale" : "timeout"));
+            if (!conflict && peerUp && C.stash.txRetries == 0)
+            {
+                // Transport timeout while lock and version still match: re-send the same snapshot once.
+                // openSnap is kept, so the close path still compares against the snapshot the user saw.
+                C.stash.txRetries = 1;
+                x0::logf(x0::LogLevel::Warn, "stash.upload ok=0 why=%s seq=%llu retry=%d", why,
+                         (unsigned long long)C.stash.tx.id, C.stash.txRetries);
+                std::string payload = std::move(C.stash.txPayload);
+                C.stash.tx.reset();
+                client_start_stash_upload(payload);
+            }
+            else
+            {
+                x0::logf(x0::LogLevel::Warn, "stash.upload ok=0 why=%s seq=%llu retry=%d", why,
+                         (unsigned long long)C.stash.tx.id, C.stash.txRetries);
+                C.stash.tx.reset();
+                C.stash.txPayload.clear();
+                C.stash.appliedVer = 0;
+                if (conflict)
+                {
+                    // Never re-send over a peer's newer commit: drop the baseline, a later open re-captures it.
+                    C.stash.openSnap.clear();
+                    C.stash.txRetries = 0;
+                }
+                x0::io_urgent("stash_lock");
+            }
         }
         else
             (void)C.stash.tx.due_kick(now);
@@ -3417,6 +3433,7 @@ void client_stash_tick(double now)
     {
         C.stash.isOpen = false;
         C.stash.claimSeq = 0;
+        C.stash.txRetries = 0;
         const bool lostLock = (C.stash.ssHolder != -1 && C.stash.ssHolder != myPid);
         const bool safeToUpload = !lostLock && C.stash.synced && !C.stash.rx.on && !C.stash.tx.on &&
                                   (C.stash.ver == 0 || C.stash.appliedVer == C.stash.ver);
@@ -4528,6 +4545,7 @@ void client_on_host_save_loaded(const std::string &hguid, int hs, int kh)
     C.stash.liveSnap.clear();
     C.stash.rx.reset();
     C.stash.tx.reset();
+    C.stash.txRetries = 0;
     C.stash.txPayload.clear();
     C.stash.claimSeq = 0;
     C.stash.ssHolder = -1;

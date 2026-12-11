@@ -22,6 +22,7 @@
 #include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -74,6 +75,9 @@ struct StubEnv
     std::vector<std::string> urgents;
     bool mockPawnReady = false;
     std::vector<s2x_is::Inst> mockPawnItems;
+    bool stashOpen = false;
+    std::function<void(std::string_view, const x0::Snap &)> ssConsumer;
+    std::function<void(std::string_view, const x0::Snap &, int)> scConsumer;
 
     std::mutex hookMu;
     std::condition_variable hookCv;
@@ -275,6 +279,8 @@ void on_tag(Mod, std::string_view tag, Consumer c)
 {
     if (tag == "VA")
         G.vaConsumer = std::move(c);
+    else if (tag == "SS")
+        G.ssConsumer = std::move(c);
 }
 void on_tag_view(Mod, std::string_view tag, ConsumerV c)
 {
@@ -282,6 +288,8 @@ void on_tag_view(Mod, std::string_view tag, ConsumerV c)
         G.vbConsumer = std::move(c);
     else if (tag == "VS")
         G.vsConsumer = std::move(c);
+    else if (tag == "SC")
+        G.scConsumer = std::move(c);
 }
 int every(Mod, const char *name, Rate, std::function<void()> fn)
 {
@@ -702,9 +710,15 @@ extern "C"
     {
         return false;
     }
-    bool s2m_items_open_stash(uintptr_t *, uint64_t *)
+    bool s2m_items_open_stash(uintptr_t *ctr, uint64_t *w)
     {
-        return false;
+        if (!G.stashOpen)
+            return false;
+        if (ctr)
+            *ctr = 1;
+        if (w)
+            *w = 0;
+        return true;
     }
     bool s2m_items_refresh_widget(uint64_t)
     {
@@ -748,6 +762,38 @@ void send_vb(std::string_view msg, int view = 0)
 {
     x0::Snap s;
     G.vbConsumer(msg, s, view);
+}
+
+void vault_clear_logs()
+{
+    std::lock_guard<std::mutex> lk(G.logMu);
+    G.logs.clear();
+}
+int vault_log_count(const std::string &needle)
+{
+    std::lock_guard<std::mutex> lk(G.logMu);
+    int n = 0;
+    for (const auto &l : G.logs)
+        if (l.find(needle) != std::string::npos)
+            ++n;
+    return n;
+}
+bool vault_log_has(const std::string &needle)
+{
+    return vault_log_count(needle) > 0;
+}
+// The number after `key` on the first log line containing `needle`; 0 when there is none.
+uint64_t vault_log_u64(const std::string &needle, const std::string &key)
+{
+    std::lock_guard<std::mutex> lk(G.logMu);
+    for (const auto &l : G.logs)
+    {
+        if (l.find(needle) == std::string::npos)
+            continue;
+        const size_t at = l.find(key);
+        return at == std::string::npos ? 0 : std::strtoull(l.c_str() + at + key.size(), nullptr, 10);
+    }
+    return 0;
 }
 } // namespace
 
@@ -2257,6 +2303,243 @@ int main()
             check(!gated, "meta-kh: no past_latest_kh gate fires against the stale high-water mark");
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Mirror restore: a 0-byte bridge ledger is rewritten even when its mtime is newer than the mirror's
+    // -------------------------------------------------------------------------
+    {
+        const fs::path mirror = root / "restore_meta";
+        const fs::path bridge = root / "restore_bridge";
+        fs::create_directories(mirror, ec);
+        fs::create_directories(bridge, ec);
+        raw_write_atomic(mirror / "taken.sav", "loot_A\r\n");
+        raw_write_atomic(bridge / "taken.txt", "");
+        const auto t = fs::file_time_type::clock::now();
+        fs::last_write_time(mirror / "taken.sav", t - std::chrono::hours(1), ec);
+        fs::last_write_time(bridge / "taken.txt", t, ec);
+        const auto rep = s2m_vault::cloud::restore_from_mirror(bridge, mirror);
+        std::string got;
+        check(rep.restored == 1 && raw_read_all(bridge / "taken.txt", got) && got == "loot_A\r\n",
+              "restore: a 0-byte bridge ledger is rewritten from a non-empty mirror despite a newer mtime");
+
+        raw_write_atomic(bridge / "taken.txt", "newer_local\r\n");
+        fs::last_write_time(bridge / "taken.txt", t, ec);
+        const auto rep2 = s2m_vault::cloud::restore_from_mirror(bridge, mirror);
+        check(rep2.restored == 0 && raw_read_all(bridge / "taken.txt", got) && got == "newer_local\r\n",
+              "restore: a non-empty bridge ledger newer than the mirror is left alone");
+    }
+
+    // -------------------------------------------------------------------------
+    // Frame order: restore frames (K| P| G|) and the stash push ack (TK|) go ahead of the periodic S| backup
+    // -------------------------------------------------------------------------
+    reset_env(root);
+    {
+        G.flagsI["sharedstash"] = 1;
+        const std::string g = "1234567890abcdef1234567890abcdef";
+        G.isHost = false;
+        G.isClient = true;
+        G.roleCb("host", "client");
+        G.mockPawnReady = false;
+        s2m_vault::client_on_host_save_loaded(g, 0, 1);
+        G.mockPawnReady = true;
+        s2x_is::Inst med;
+        med.st.sid = "Medkit";
+        med.n = 2;
+        G.mockPawnItems = {med};
+        G.nowS += 1.0;
+        G.vaultTick();
+        G.nowS += 1.0;
+        G.vaultTick();
+        const std::string gReq = G.vbProducer();
+        size_t b1 = gReq.find('|');
+        size_t b2 = (b1 != std::string::npos) ? gReq.find('|', b1 + 1) : std::string::npos;
+        const std::string seq =
+            (b1 != std::string::npos && b2 != std::string::npos) ? gReq.substr(b1 + 1, b2 - b1 - 1) : std::string("1");
+        x0::Snap sn;
+        G.vaConsumer("SR|301|0/2|abc", sn); // a stash push with 1 of 2 chunks in: TK| is due
+        check(G.vbProducer().rfind("G|", 0) == 0, "vb-order: the restore request G| goes ahead of a pending TK|");
+        G.vaConsumer("E|" + seq + "|" + g, sn);
+        check(G.vbProducer().rfind("K|", 0) == 0, "vb-order: the restore ACK K| goes ahead of a pending TK|");
+        G.nowS += 1.6;
+        check(G.vbProducer().rfind("P|", 0) == 0, "vb-order: the P| confirm goes ahead of a pending TK|");
+        G.nowS += 0.5;
+        check(G.vbProducer().rfind("TK|301|0", 0) == 0, "vb-order: TK| is emitted once the restore confirms expire");
+        G.vaConsumer("Q|201|latest", sn);
+        check(G.vbProducer().rfind("TK|301|0", 0) == 0, "vb-order: a pending TK| goes ahead of the periodic S| backup");
+        G.vaConsumer("SR|301|1/2|def", sn); // completes the push; TK| keeps its ack window
+        check(G.vbProducer().rfind("TK|301|1", 0) == 0, "vb-order: the TK| ack window still goes ahead of S|");
+        G.nowS += 1.6;
+        check(G.vbProducer().rfind("S|201|latest|", 0) == 0, "vb-order: S| goes out once the TK| ack window closes");
+    }
+
+    // A synced client closes an edited shared stash: exactly one stash upload of about `items` records starts.
+    auto start_stash_upload = [&](int items) {
+        reset_env(root);
+        vault_clear_logs();
+        G.flagsI["sharedstash"] = 1;
+        G.isHost = false;
+        G.isClient = true;
+        G.roleCb("host", "client");
+        G.mockPawnReady = true;
+        G.mockPawnItems.clear();
+        for (int i = 0; i < items; ++i)
+        {
+            s2x_is::Inst it;
+            it.uid = 1000u + static_cast<uint32_t>(i);
+            it.n = i + 1;
+            it.st.sid = "Medkit";
+            G.mockPawnItems.push_back(it);
+        }
+        x0::Snap sn;
+        G.ssConsumer("-1|0|0", sn);      // no lock holder, no ver stamp
+        G.vaConsumer("SR|5|0/1|S1", sn); // a complete cached stash at ver 5: the client is synced
+        G.stashOpen = true;
+        G.nowS += 1.0;
+        G.vaultTick(); // opens: applies ver 5 and captures the baseline
+        s2x_is::Inst extra;
+        extra.uid = 2000u;
+        extra.n = 1;
+        extra.st.sid = "Bandage";
+        G.mockPawnItems.push_back(extra);
+        G.nowS += 0.5;
+        G.vaultTick(); // the 0.25 s poll refreshes the live snapshot
+        G.stashOpen = false;
+        vault_clear_logs();
+        G.vaultTick(); // close: the edited snapshot is uploaded
+    };
+
+    // -------------------------------------------------------------------------
+    // Stash upload retry: a transport timeout re-sends the snapshot once; lock or version conflicts never retry
+    // -------------------------------------------------------------------------
+    start_stash_upload(4);
+    check(vault_log_count("stash.upload act=start") == 1,
+          "stash-retry: closing an edited shared stash starts one upload");
+    G.nowS += 26.0;
+    G.vaultTick();
+    check(vault_log_count("stash.upload act=start") == 2 && vault_log_count("stash.upload ok=0 why=timeout") == 1 &&
+              vault_log_has("retry=1"),
+          "stash-retry: a transport timeout re-sends the snapshot once");
+    G.nowS += 26.0;
+    G.vaultTick();
+    check(vault_log_count("stash.upload act=start") == 2 && vault_log_count("stash.upload ok=0 why=timeout") == 2,
+          "stash-retry: the second transport timeout gives up without another send");
+
+    start_stash_upload(4);
+    x0::Snap ss;
+    G.ssConsumer("1|7|1", ss); // the Host stamps ver 7 while we (pid 1) hold the lock: a version conflict
+    G.nowS += 0.5;
+    G.vaultTick();
+    check(vault_log_count("stash.upload ok=0 why=ver_stale") == 1 && vault_log_count("stash.upload act=start") == 1,
+          "stash-retry: a version conflict discards the upload and never retries");
+
+    start_stash_upload(4);
+    G.ssConsumer("2|5|1", ss); // another peer holds the commit lock: a lock conflict
+    G.nowS += 0.5;
+    G.vaultTick();
+    check(vault_log_count("stash.upload ok=0 why=lock_lost") == 1 && vault_log_count("stash.upload act=start") == 1,
+          "stash-retry: a lost lock discards the upload and never retries");
+
+    // -------------------------------------------------------------------------
+    // ChunkTx timers: the 25 s idle timeout restarts only on a new chunk index; 90 s is an absolute cap
+    // -------------------------------------------------------------------------
+    x0::Snap ta;
+    start_stash_upload(200);
+    const std::string progId = std::to_string(vault_log_u64("stash.upload act=start", "seq="));
+    check(vault_log_u64("stash.upload act=start", "chunks=") >= 6,
+          "chunk-timers: the fixture upload spans at least 6 chunks");
+    for (int idx = 0; idx < 3; ++idx)
+    {
+        G.nowS += 10.0;
+        G.vaultTick();
+        G.vaConsumer("TA|" + progId + "|" + std::to_string(idx), ta);
+    }
+    check(vault_log_count("stash.upload ok=0") == 0 && G.vbProducer().rfind("TS|" + progId + "|", 0) == 0,
+          "chunk-timers: new-chunk acks keep the upload alive past 25 s");
+    G.vaConsumer("Q|901|latest", ta); // a periodic inventory backup is due as well
+    check(G.vbProducer().rfind("TS|" + progId + "|", 0) == 0,
+          "vb-order: a pending TS| goes ahead of the periodic S| backup");
+
+    start_stash_upload(200);
+    const std::string dupId = std::to_string(vault_log_u64("stash.upload act=start", "seq="));
+    G.nowS += 10.0;
+    G.vaultTick();
+    G.vaConsumer("TA|" + dupId + "|0", ta); // the only new chunk: the idle timer restarts at +10 s
+    G.nowS += 10.0;
+    G.vaultTick();
+    G.vaConsumer("TA|" + dupId + "|0", ta); // duplicate at +20 s
+    G.nowS += 5.0;
+    G.vaultTick();
+    G.vaConsumer("TA|" + dupId + "|0", ta); // duplicate at +25 s
+    G.nowS += 5.0;
+    G.vaultTick();
+    G.vaConsumer("TA|" + dupId + "|0", ta); // duplicate at +30 s
+    check(vault_log_count("stash.upload ok=0") == 0, "chunk-timers: duplicate acks do not refresh the 25 s idle timer");
+    G.nowS += 6.0;
+    G.vaultTick(); // +36 s: 26 s after the last new chunk
+    check(vault_log_count("stash.upload ok=0 why=timeout") >= 1,
+          "chunk-timers: the idle timer fires 25 s after the last new chunk");
+
+    start_stash_upload(200);
+    const std::string capId = std::to_string(vault_log_u64("stash.upload act=start", "seq="));
+    for (int idx = 0; idx < 4; ++idx)
+    {
+        G.nowS += 20.0;
+        G.vaultTick();
+        G.vaConsumer("TA|" + capId + "|" + std::to_string(idx), ta);
+    }
+    check(vault_log_count("stash.upload ok=0") == 0,
+          "chunk-timers: a new chunk every 20 s is not cut before the 90 s cap");
+    G.nowS += 20.0;
+    G.vaultTick(); // +100 s: 90 s since the upload began, only 20 s since the last new chunk
+    check(vault_log_count("stash.upload ok=0 why=timeout") == 1,
+          "chunk-timers: continuous progress still aborts at the 90 s absolute cap");
+    G.stashOpen = false;
+
+    // -------------------------------------------------------------------------
+    // Host commit lock: the 25 s idle timer restarts only on a new TS| chunk; 90 s caps the whole commit
+    // -------------------------------------------------------------------------
+    auto host_commit_begin = [&](uint64_t seq) {
+        reset_env(root);
+        G.flagsI["sharedstash"] = 1;
+        G.nowS += 200.0;
+        G.vaultTick(); // a lock left behind by an earlier block times out first
+        vault_clear_logs();
+        x0::Snap sc;
+        G.scConsumer("1|" + std::to_string(seq) + "|0", sc, 0); // mode 1: the client asks for the commit lock
+        G.scConsumer("2|" + std::to_string(seq), sc, 0);        // mode 2: the commit starts (Syncing)
+    };
+
+    host_commit_begin(7);
+    send_vb("TS|7|0/20|aaa"); // new chunk: the idle timer starts
+    G.nowS += 10.0;
+    G.vaultTick();
+    send_vb("TS|7|0/20|aaa"); // duplicate: must not refresh the timer
+    G.nowS += 10.0;
+    G.vaultTick();
+    send_vb("TS|7|0/20|aaa"); // duplicate
+    check(!vault_log_has("stash.lock act=release"),
+          "host-lock: the commit lock survives while its last new chunk is 20 s old");
+    G.nowS += 6.0;
+    G.vaultTick();
+    check(vault_log_has("stash.lock act=release why=commit_idle_25s"),
+          "host-lock: duplicate TS| chunks do not refresh the 25 s idle timer");
+
+    host_commit_begin(8);
+    send_vb("TS|8|0/20|aaa");
+    for (int idx = 1; idx <= 8; ++idx)
+    {
+        G.nowS += 10.0;
+        G.vaultTick();
+        send_vb("TS|8|" + std::to_string(idx) + "/20|aaa");
+    }
+    check(!vault_log_has("stash.lock act=release"),
+          "host-lock: a new chunk every 10 s keeps the commit lock past 25 s");
+    G.nowS += 11.0;
+    G.vaultTick(); // 91 s since the commit started, 11 s since the last new chunk
+    check(vault_log_has("stash.lock act=release why=commit_abs_90s"),
+          "host-lock: continuous progress still ends at the 90 s absolute cap");
+
+    G.flagsI["sharedstash"] = 0;
 
     std::cout << (g_fails ? "FAIL" : "PASS") << " test_vault_timeline: " << g_fails << " failures\n";
     return g_fails ? 1 : 0;
