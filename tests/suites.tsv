@@ -41,7 +41,7 @@ natlayer	par	120	{repo}\cppbuild\Output\Game__Shipping__Win64\lib\Unreal.lib	bat
 paknodes	par	15	{repo}\.tools\paksrc	py paknodes/check.py	
 flight	par	20		bat flight/build_test.bat ;; exe flight/out/test_fr.exe wrap.frd ;; py flight/check_fr.py	
 census	par	15		bat census/build_test.bat ;; py census/worlddiff_test.py	
-fuzz	par	65		bat fuzz/build_test.bat	
+fuzz	par	120		bat fuzz/build_test.bat	tests/fuzz/*;src/s2m_savefile*;src/s2m_strip*;src/s2m_wsplice*;src/s2m_wpkg*;src/s2r_bin*;src/s2r_net_*;src/s2x_overlay_logic.h;src/nola_parse*;src/s2m_equip_parse*;src/nola_tlv.h;src/s2m_vault_meta.h;src/nola_fastcdc.h
 nbot	par	10		bat nbot/build_test.bat	
 buildchk_self	par	15		bat buildchk/build_test.bat ;; exe buildchk/out/test_buildchk.exe self ;; py buildchk/test_pe_re.py	
 buildchk	excl	60	C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe	bat buildchk/build_test.bat ;; py buildchk/run.py	

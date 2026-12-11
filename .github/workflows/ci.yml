@@ -86,3 +86,13 @@ jobs:
             tests/.run/
           retention-days: 14
           include-hidden-files: true
+
+  asan-fuzz-replay:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ASan replay of offline fuzz targets
+        shell: cmd
+        run: cmd /c tests\fuzz\build_asan_replay.bat
