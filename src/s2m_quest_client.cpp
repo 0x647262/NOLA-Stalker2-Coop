@@ -664,16 +664,7 @@ void qbPeer(Qb &B, const std::string &s, double t)
         r.fin = p[3] == "1";
         const double wireTp = t - std::atof(p[4].c_str());
         auto o = B.peer.find(r.key);
-        if (o != B.peer.end())
-        {
-            r.tp = o->second.tp;
-            if (wireTp > r.tp + 2.0)
-                r.tp = wireTp;
-        }
-        else
-        {
-            r.tp = wireTp;
-        }
+        r.tp = o != B.peer.end() ? o->second.tp : wireTp;
         nw[r.key] = r;
     }
     for (auto &ent : gm(sec[2], '|'))
@@ -744,6 +735,8 @@ void qbTick()
             qbRelease(*S.qb, "qbranch_off");
         return;
     }
+    if (!E->pawn())
+        return;
     Qb &B = qbSt();
     if (!qbTab(B) || host())
         return;
@@ -897,13 +890,21 @@ void qbTick()
         }
         const QbNode &N = it->second;
         const QbRec *r = qbFind(B, h.node, h.fin);
-        if (r)
+        double holdLim = (N.kind == 'D' || N.kind == 'T') ? fl("qbholddlg", 300) : fl("qbhold", 120);
+        if (r && qbBusy(B))
         {
-            if (qbBusy(B))
+            // A dialogue busy holds the record for the whole window; other busy reasons force the host's pin at
+            // holdLim.
+            if (B.busy == "dialog" || holdLim <= 0 || t - h.at < holdLim)
             {
                 h.defer += 1;
                 continue;
             }
+        }
+        else if (!r && (holdLim <= 0 || t - h.at < holdLim))
+            continue;
+        if (r)
+        {
             std::string pin = qbPinS(N, r->pin), e;
             B.used.insert(r->key);
             QbRec rc = *r;
@@ -918,9 +919,6 @@ void qbTick()
             gone.push_back(k);
             continue;
         }
-        double holdLim = (N.kind == 'D' || N.kind == 'T') ? fl("qbholddlg", 300) : fl("qbhold", 120);
-        if (holdLim <= 0 || t - h.at < holdLim)
-            continue;
         std::string e;
         int ok = qbForce(B, h.node, h.pin, h.fin, e);
         B.nrel += 1;

@@ -822,7 +822,7 @@ void Travel::cineFreeze()
         why = "non_main_quest";
     else if (cv_.rc || now < cv_.hideUntil)
         want = true;
-    if (!cv_.rc)
+    if (!want)
         cv_.fzBlock = false;
     if (want && cv_.fzBlock)
         return;

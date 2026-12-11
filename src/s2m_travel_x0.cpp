@@ -6,6 +6,8 @@
 #include "s2m_lock.h"
 #include "s2m_dlgview.h"
 #include "s2m_bodies.h"
+#include "s2m_cine_x0.h"
+#include "s2x_hot_reg.h"
 
 #include <cmath>
 #include <cstdint>
@@ -330,9 +332,7 @@ class XEnv : public s2t::Env
 
     bool pcCinematicLocked() override
     {
-        Ref pc = pcRef();
-        bool cin = false;
-        return pc && x0::prop(pc, "bInCinematicSequence", cin) && cin && x0::call_b(pc, L"IsMoveInputIgnored", false);
+        return nola::x0_util::pc_cinematic_locked(pcRef());
     }
     bool pawnSleeping() override
     {
@@ -541,6 +541,7 @@ X0_MODULE(travel)
     std::string tsv;
     x0::data("s2u_cine.tsv", tsv);
     s2m_travel_init(&g_env, tsv);
+    x0::hot::on_shutdown([] { s2m_travel_shutdown(); });
     x0::every(x0::Mod::travel, "travelA", x0::Rate::t250, [] {
         if (x0::port(x0::Mod::travel))
             s2m_travel_tick_a();

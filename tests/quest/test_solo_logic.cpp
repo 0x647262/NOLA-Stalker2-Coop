@@ -204,6 +204,20 @@ static void test_spawner_signals()
     CHECK(!solo::is_playvideo_node("E06_MQ02_C01_ItemRemove_Gun"));
 }
 
+static void test_vendor_dialog_sid()
+{
+    // Vendor names count only as a whole token (optionally with a suffix), never inside a longer word.
+    CHECK(!solo::is_vendor_dialog_sid(L"E14_MQ02_SetDialog_E14_MQ02_Dialog_RichterRedForest"));
+    CHECK(!solo::is_vendor_dialog_sid(L"E03_MQ02_SetDialog_E03_MQ02_Dialog_KunitsaBeforeStar"));
+    CHECK(!solo::is_vendor_dialog_sid(L"E04_MQ01_SetDialog_E04_MQ01_Dialog_InjuredNoonBeforeStorage"));
+    CHECK(!solo::is_vendor_dialog_sid(L"E05_MQ01_SetDialog_E05_MQ01_Comment_Kudravyj_BeforeStashFound"));
+    CHECK(!solo::is_vendor_dialog_sid(L"E01_MQ01_OnSignalReceived_Button"));
+    CHECK(solo::is_vendor_dialog_sid(L"E01_SetDialog_Sidorovich_Hello"));
+    CHECK(solo::is_vendor_dialog_sid(L"E02_SetDialog_OnTihijBase"));
+    CHECK(solo::is_vendor_dialog_sid(L"E02_SetDialog_Doktor_Hananasvili_Hello"));
+    CHECK(solo::is_vendor_dialog_sid(L"npc_hellotopic_1"));
+}
+
 int main()
 {
     test_chained_dialog();
@@ -213,6 +227,7 @@ int main()
     test_client_video();
     test_cutscene_helpers();
     test_spawner_signals();
+    test_vendor_dialog_sid();
     std::printf("solo_logic: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

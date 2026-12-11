@@ -9,6 +9,7 @@
 #include "s2m_mod_detail.h"
 #include "s2m_travel.h"
 #include "s2m_damage.h"
+#include "s2m_cine_x0.h"
 #include "s2r_net.h"
 #include "s2r_steam.h"
 #include "s2r_x0.h"
@@ -1132,9 +1133,7 @@ class XEnv : public Env
     bool inCinematic() override
     {
         Ref pc = pcRef(), ch = x0::first_of(L"PC");
-        bool cin = false;
-        return pc && ch && x0::prop(ch, "bInCinematicSequence", cin) && cin &&
-               x0::call_b(pc, L"IsMoveInputIgnored", false);
+        return nola::x0_util::pc_cinematic_locked(ch, pc);
     }
 };
 

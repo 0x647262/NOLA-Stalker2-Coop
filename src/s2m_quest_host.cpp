@@ -2427,6 +2427,11 @@ std::string qbHeldKey(const std::string &node, const std::string &pin, bool fin)
 
 int qbForce(Qb &B, const std::string &node, const std::string &pin, bool fin, std::string &err)
 {
+    if (!E->pawn())
+    {
+        err.clear();
+        return 0;
+    }
     B.forcing = node;
     int r = E->qb_force(node, B.tab[node].q, pin, fin, err);
     B.forcing.clear();
@@ -3332,6 +3337,24 @@ void qlogFlush()
     Q.pend.reset();
 }
 
+// Drops reward-ledger rows whose quest-log position no longer exists after a log truncation.
+void rwLedgerPrune()
+{
+    if (!S.rw || S.rw->ledger.empty())
+        return;
+    const size_t before = S.rw->ledger.size();
+    S.rw->ledger.erase(std::remove_if(S.rw->ledger.begin(), S.rw->ledger.end(),
+                                      [&](const RwLed &l) { return l.logN > S.qs.log.size(); }),
+                       S.rw->ledger.end());
+    if (S.rw->ledger.size() == before)
+        return;
+    std::string txt;
+    for (const auto &l : S.rw->ledger)
+        txt += F("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm, l.items.c_str());
+    E->write("rw_ledger.txt", txt);
+    log(F("quest.reward_trunc dropped=%zu log=%zu", before - S.rw->ledger.size(), S.qs.log.size()));
+}
+
 void questRollback()
 {
     if (!host() || fl("qsync", 0) != 1)
@@ -3381,21 +3404,7 @@ void questRollback()
     qlogRewrite();
     S.evHost.truncate(Q.log.size(), static_cast<uint64_t>(rbGen() + 2));
     S.evSynced = false;
-    if (S.rw && !S.rw->ledger.empty())
-    {
-        size_t before = S.rw->ledger.size();
-        S.rw->ledger.erase(std::remove_if(S.rw->ledger.begin(), S.rw->ledger.end(),
-                                          [&](const RwLed &l) { return l.logN > Q.log.size(); }),
-                           S.rw->ledger.end());
-        if (S.rw->ledger.size() != before)
-        {
-            std::string txt;
-            for (const auto &l : S.rw->ledger)
-                txt += F("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm, l.items.c_str());
-            E->write("rw_ledger.txt", txt);
-            log(F("quest.reward_trunc dropped=%zu log=%zu", before - S.rw->ledger.size(), Q.log.size()));
-        }
-    }
+    rwLedgerPrune();
     Q.cu.reset();
     for (auto &c : Q.cuv)
         c.cu.reset();
@@ -3883,6 +3892,7 @@ void rbTick()
                       static_cast<int>(Q.log.size() - keep.size())));
                 Q.log = keep;
                 qlogRewrite();
+                rwLedgerPrune();
                 rbBumpI("host_new_pawn");
             }
         }

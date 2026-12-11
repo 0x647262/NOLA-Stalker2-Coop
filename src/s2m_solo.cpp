@@ -270,8 +270,6 @@ volatile LONG g_scHost = 0, g_scActive = 0, g_scHostOpen = 0, g_snSeen = 0;
 // Client-side: set while a kind 'V' scene is open and the host still reports alive=1.
 volatile LONG g_scVidHold = 0;
 
-bool is_vendor_dialog_sid(const std::wstring &low);
-
 bool report_node(const std::wstring &s)
 {
     for (auto &x : g_mp)
@@ -280,7 +278,7 @@ bool report_node(const std::wstring &s)
     return false;
 }
 
-bool sid_str(uint32_t h, std::wstring &out)
+bool sid_str_raw(uint32_t h, std::wstring &out)
 {
     uint8_t *b = exe();
     if (!b)
@@ -291,9 +289,23 @@ bool sid_str(uint32_t h, std::wstring &out)
     if (n <= 0)
         return false;
     out.assign(buf, static_cast<size_t>(n));
+    return !out.empty();
+}
+
+bool sid_str(uint32_t h, std::wstring &out)
+{
+    if (!sid_str_raw(h, out))
+        return false;
     for (auto &c : out)
         c = (wchar_t)std::towlower(c);
-    return !out.empty();
+    return true;
+}
+
+// Vendor test on the sid as the game spells it: CamelCase boundaries are token edges, so case must survive.
+bool sid_is_vendor(uint32_t h)
+{
+    std::wstring raw;
+    return sid_str_raw(h, raw) && solo::is_vendor_dialog_sid(raw);
 }
 
 void sid_release(uint32_t *h)
@@ -394,7 +406,7 @@ void sn_detour(int64_t sm, uint32_t *q, uint32_t *n)
                 }
             }
         }
-        if (hit && sidOk && is_vendor_dialog_sid(s))
+        if (hit && sidOk && sid_is_vendor(*n))
         {
             hit = false;
             if (nola::diag::enabled())
@@ -540,53 +552,6 @@ size_t g_mdKept = 0;
 
 bool scene_following();
 std::wstring scene_active_low();
-
-bool is_base_service_topic(const std::wstring &low)
-{
-    // Strip optional trailing _<digits> suffix (e.g. _hellotopic_1).
-    size_t end = low.size();
-    size_t us = low.rfind(L'_');
-    if (us != std::wstring::npos && us + 1 < end)
-    {
-        bool digits = true;
-        for (size_t i = us + 1; i < end; ++i)
-            if (low[i] < L'0' || low[i] > L'9')
-            {
-                digits = false;
-                break;
-            }
-        if (digits)
-            end = us;
-    }
-    static const wchar_t *kKeep[] = {L"_hellotopic", L"_tradetopic", L"_upgradetopic",
-                                     L"_healtopic",  L"_byetopic",   L"_busytopic"};
-    for (const wchar_t *suf : kKeep)
-    {
-        const size_t n = std::wcslen(suf);
-        if (end >= n && low.compare(end - n, n, suf) == 0)
-            return true;
-    }
-    return false;
-}
-
-bool is_vendor_dialog_sid(const std::wstring &low)
-{
-    if (is_base_service_topic(low))
-        return true;
-    if (low.find(L"setdialog") == std::wstring::npos)
-        return false;
-    static const wchar_t *kVendors[] = {
-        L"hoteev",    L"eremeev",    L"sidorovich", L"boroda",   L"guron",     L"garpia",   L"konder",  L"hors",
-        L"kardan",    L"batalov",    L"tihij",      L"bereza",   L"junker",    L"suska",    L"ponuryj", L"gera",
-        L"ganza",     L"gavaec",     L"poplavok",   L"pifagor",  L"spica",     L"nikolaic", L"foma",    L"kostoprav",
-        L"alenskij",  L"komissarov", L"lisajnik",   L"hana",     L"levafan",   L"doroznuk", L"orest",   L"hmaruk",
-        L"stepsel",   L"ivajlov",    L"banzaj",     L"medulin",  L"kovyraska", L"multik",   L"semenyc", L"burahovskij",
-        L"antonovic", L"trader",     L"technician", L"bartender"};
-    for (const wchar_t *tok : kVendors)
-        if (low.find(tok) != std::wstring::npos)
-            return true;
-    return false;
-}
 
 struct Sweep
 {
@@ -779,12 +744,13 @@ bool load_muted()
             else if (f[0] == "D")
             {
                 std::wstring lw = lower_w(f[1]);
-                if (is_vendor_dialog_sid(lw))
+                std::wstring w(f[1].begin(), f[1].end());
+                if (solo::is_vendor_dialog_sid(w))
                 {
                     ++g_mdKept;
                     continue;
                 }
-                g_md.push_back(std::wstring(f[1].begin(), f[1].end()));
+                g_md.push_back(std::move(w));
                 g_mdLow.push_back(lw);
                 g_mdSet.insert(std::move(lw));
             }
@@ -1144,7 +1110,10 @@ void scene_tick()
         InterlockedExchange(&g_scHostOpen, 0);
         scene_retry_clear();
         if (x0::peer().state != x0::Peer::up)
+        {
+            g_sc.seen = false;
             g_sc.t0 = now;
+        }
         else if (fresh && now - g_sc.t0 >= 3)
         {
             g_sc.seen = true;

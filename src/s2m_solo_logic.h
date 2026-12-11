@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cwctype>
 #include <string>
 #include <string_view>
 
@@ -297,5 +298,98 @@ inline bool is_npc_spawner_signal(std::string_view sid)
 inline bool is_playvideo_node(std::string_view sid)
 {
     return sid.find("PlayVideo") != std::string_view::npos || sid.find("playvideo") != std::string_view::npos;
+}
+
+// Base service topics: a `_<name>topic` line, optionally with a trailing `_<digits>` index.
+inline bool is_base_service_topic(std::wstring_view low)
+{
+    // Strip optional trailing _<digits> suffix (e.g. _hellotopic_1).
+    size_t end = low.size();
+    const size_t us = low.rfind(L'_');
+    if (us != std::wstring_view::npos && us + 1 < end)
+    {
+        bool digits = true;
+        for (size_t i = us + 1; i < end; ++i)
+            if (low[i] < L'0' || low[i] > L'9')
+            {
+                digits = false;
+                break;
+            }
+        if (digits)
+            end = us;
+    }
+    constexpr std::wstring_view kKeep[] = {L"_hellotopic", L"_tradetopic", L"_upgradetopic",
+                                           L"_healtopic",  L"_byetopic",   L"_busytopic"};
+    for (std::wstring_view suf : kKeep)
+        if (end >= suf.size() && low.substr(end - suf.size(), suf.size()) == suf)
+            return true;
+    return false;
+}
+
+inline bool is_ascii_upper_w(wchar_t c)
+{
+    return c >= L'A' && c <= L'Z';
+}
+
+inline bool is_ascii_lower_w(wchar_t c)
+{
+    return c >= L'a' && c <= L'z';
+}
+
+// A token begins at a lower-to-Upper edge, or at the last capital of an acronym before a lowercase run
+// (RMSPlayer -> RMS | Player).
+inline bool is_camel_break(std::wstring_view s, size_t j)
+{
+    const wchar_t prev = s[j - 1], cur = s[j];
+    if (is_ascii_upper_w(cur) && is_ascii_lower_w(prev))
+        return true;
+    return is_ascii_upper_w(cur) && is_ascii_upper_w(prev) && j + 1 < s.size() && is_ascii_lower_w(s[j + 1]);
+}
+
+// Vendor names as they appear at the start of a sid token: "hananasvili" matches "hana", but a name
+// buried inside a longer word ("beforestar") does not.
+inline bool is_vendor_token(std::wstring_view tok)
+{
+    constexpr std::wstring_view kVendors[] = {
+        L"hoteev",    L"eremeev",    L"sidorovich", L"boroda",   L"guron",     L"garpia",   L"konder",  L"hors",
+        L"kardan",    L"batalov",    L"tihij",      L"bereza",   L"junker",    L"suska",    L"ponuryj", L"gera",
+        L"ganza",     L"gavaec",     L"poplavok",   L"pifagor",  L"spica",     L"nikolaic", L"foma",    L"kostoprav",
+        L"alenskij",  L"komissarov", L"lisajnik",   L"hana",     L"levafan",   L"doroznuk", L"orest",   L"hmaruk",
+        L"stepsel",   L"ivajlov",    L"banzaj",     L"medulin",  L"kovyraska", L"multik",   L"semenyc", L"burahovskij",
+        L"antonovic", L"trader",     L"technician", L"bartender"};
+    for (std::wstring_view v : kVendors)
+        if (tok.starts_with(v))
+            return true;
+    return false;
+}
+
+// Dialog sid as the game spells it (case intact). Base service topics and vendor-named setdialog lines match.
+inline bool is_vendor_dialog_sid(std::wstring_view sid)
+{
+    std::wstring low(sid.size(), L'\0');
+    for (size_t i = 0; i < sid.size(); ++i)
+        low[i] = static_cast<wchar_t>(std::towlower(sid[i]));
+    if (is_base_service_topic(low))
+        return true;
+    if (low.find(L"setdialog") == std::wstring::npos)
+        return false;
+    const std::wstring_view lv(low);
+    const size_t n = sid.size();
+    size_t i = 0;
+    while (i < n)
+    {
+        if (!is_ascii_upper_w(sid[i]) && !is_ascii_lower_w(sid[i]))
+        {
+            ++i;
+            continue;
+        }
+        size_t j = i + 1;
+        while (j < n && (is_ascii_upper_w(sid[j]) || is_ascii_lower_w(sid[j])) && !is_camel_break(sid, j))
+            ++j;
+        if (is_vendor_token(lv.substr(i, j - i)))
+            return true;
+        i = j;
+    }
+    return false;
 }
 } // namespace solo

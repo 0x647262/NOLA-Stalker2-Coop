@@ -5,6 +5,7 @@
 #include "s2x_int.h"
 #include "s2x_istate_nat.h"
 #include "s2m_bodies.h"
+#include "s2m_cine_x0.h"
 #include "s2m_items.h"
 #include "s2m_lock.h"
 #include "s2m_lockbehind_api.h"
@@ -526,9 +527,7 @@ struct ProdEnv final : Env
         in.lead_dlg = s2m_lock::lead_dlg();
         in.host_dlg = s2m_lock::host_dlg_open();
         in.cine = x0::is_host() ? s2m_travel_cine_on() : s2m_travel_remote_cine();
-        x0::Ref pc = x0::first_of(L"PC");
-        bool cin = false;
-        in.pc_cine = pc && x0::prop(pc, "bInCinematicSequence", cin) && cin;
+        in.pc_cine = nola::x0_util::pc_cinematic_locked(x0::first_of(L"PC"));
         for (const x0::Ref &w : x0::all_of(L"W_DialogueView_C", 2))
             in.views.emplace_back(x0::call_b(w, L"IsInViewport", false), x0::call_b(w, L"IsVisible", false));
         return busy_of(in, why);
