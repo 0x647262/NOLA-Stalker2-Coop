@@ -15,6 +15,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 TOOLS = os.path.join(REPO, "tools")
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
+TESTS = os.path.join(REPO, "tests")
+if TESTS not in sys.path:
+    sys.path.insert(0, TESTS)
 
 import check_ci_data as cci
 import gen_b164
@@ -25,6 +28,7 @@ import mod_overlay as mo
 import refresh_gamedata as rg
 import s2cfg
 import sync_modpack as sm
+import test_build as tb
 
 
 class TestModOverlayAST(unittest.TestCase):
@@ -2154,6 +2158,69 @@ class TestModOverlayStrayEndSummary(unittest.TestCase):
         with contextlib.redirect_stderr(buf):
             list(mo.parse_cfg_text(self.CFG, source="mod.cfg", warn=False))
         self.assertEqual(buf.getvalue(), "")
+
+
+class TestBuildRegistry(unittest.TestCase):
+    """tests/test_build.py must resolve every target the suites name."""
+
+    @staticmethod
+    def _build_steps():
+        with open(os.path.join(TESTS, "suites.tsv"), encoding="utf-8") as f:
+            rows = [line.rstrip("\n").split("\t") for line in f][1:]
+        for row in rows:
+            for step in row[4].split(" ;; "):
+                parts = step.split()
+                if len(parts) >= 2 and parts[0] == "build":
+                    yield row[0], parts[1]
+
+    def test_every_suite_build_step_resolves(self):
+        steps = list(self._build_steps())
+        self.assertTrue(steps)
+        for suite, token in steps:
+            with self.subTest(suite=suite, target=token):
+                tb.lookup(token)
+
+    def test_build_inputs_exist_on_disk(self):
+        for suite, token in self._build_steps():
+            for rel in tb.inputs(token):
+                with self.subTest(suite=suite, target=token, path=rel):
+                    self.assertTrue(os.path.isfile(os.path.join(tb.REPO, rel)))
+
+    def test_aliases_resolve_to_their_targets(self):
+        self.assertTrue(tb.ALIASES)
+        for alias, target in tb.ALIASES.items():
+            with self.subTest(alias=alias):
+                self.assertEqual(tb.lookup(alias), tb.lookup(target))
+
+    def test_object_cache_key_follows_source_and_flags(self):
+        tdir = tb.REPO / "tests" / "bodies"
+
+        def obj(flags):
+            return tb._cc_edge("test_hold.cpp", tdir, flags, False)[1]
+
+        base = obj(["/O2", "/DX=1"])
+        self.assertEqual(base, obj(["/O2", "/DX=1"]))
+        for other in (
+            ["/O2", "/DX=2"],
+            ["/Od", "/DX=1"],
+            ["/O2", "/DX=1", "/fsanitize=address"],
+        ):
+            with self.subTest(flags=other):
+                self.assertNotEqual(base, obj(other))
+
+    def test_parallel_and_banner_flags_do_not_change_object_cache(self):
+        tdir = tb.REPO / "tests" / "bodies"
+
+        def obj(*extra):
+            products = {}
+            tb._cl_edges(
+                ["cl", "/nologo", *extra, "/c", "/O2", "test_hold.cpp"], tdir, products
+            )
+            return next(iter(products.values()))[0]
+
+        base = obj()
+        self.assertEqual(base, obj("/MP4"))
+        self.assertEqual(base, obj("/MP16"))
 
 
 if __name__ == "__main__":

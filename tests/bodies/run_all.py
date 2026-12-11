@@ -2,86 +2,76 @@ import concurrent.futures
 import os
 import subprocess
 import sys
+from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SKIP_RC = 77
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import test_build
 
+# (target, exe stem run here after the build). A None stem means test_build
+# either runs the binary itself or the target is compile-only with no run.
 JOBS = [
-    (["cmd.exe", "/c", "build_hold.bat"], [os.path.join(HERE, "out", "test_hold.exe")]),
-    (["cmd.exe", "/c", "build_views.bat"], None),
-    (["cmd.exe", "/c", "build_wdwatch.bat"], None),
-    (["cmd.exe", "/c", "build_yaw.bat"], [os.path.join(HERE, "out", "test_yaw.exe")]),
-    (["cmd.exe", "/c", "build_pend.bat"], [os.path.join(HERE, "out", "test_pend.exe")]),
-    (
-        ["cmd.exe", "/c", "build_wsock.bat"],
-        [os.path.join(HERE, "out", "test_wsock.exe")],
-    ),
-    (["cmd.exe", "/c", "build_ro.bat"], [os.path.join(HERE, "out", "test_ro.exe")]),
-    (
-        ["cmd.exe", "/c", "build_cgcmc.bat"],
-        [os.path.join(HERE, "out", "test_cgcmc.exe")],
-    ),
-    (
-        ["cmd.exe", "/c", "build_avbones.bat"],
-        [os.path.join(HERE, "out", "test_avbones.exe")],
-    ),
-    (
-        ["cmd.exe", "/c", "build_tgthb.bat"],
-        [os.path.join(HERE, "out", "test_tgthb.exe")],
-    ),
-    (["cmd.exe", "/c", "build_r7b.bat"], None),
-    (
-        ["cmd.exe", "/c", "build_modanim.bat"],
-        [os.path.join(HERE, "out", "test_modanim.exe")],
-    ),
-    (
-        ["cmd.exe", "/c", "build_pcmark.bat"],
-        [os.path.join(HERE, "out", "test_pcmark.exe")],
-    ),
-    (
-        ["cmd.exe", "/c", "build_t5vis.bat"],
-        [os.path.join(HERE, "out", "test_t5vis.exe")],
-    ),
+    ("bodies/build_hold", "test_hold"),
+    ("bodies/build_views", None),
+    ("bodies/build_wdwatch", None),
+    ("bodies/build_yaw", "test_yaw"),
+    ("bodies/build_pend", "test_pend"),
+    ("bodies/build_wsock", "test_wsock"),
+    ("bodies/build_ro", "test_ro"),
+    ("bodies/build_cgcmc", "test_cgcmc"),
+    ("bodies/build_avbones", "test_avbones"),
+    ("bodies/build_tgthb", "test_tgthb"),
+    ("bodies/build_r7b", None),
+    ("bodies/build_modanim", "test_modanim"),
+    ("bodies/build_pcmark", "test_pcmark"),
+    ("bodies/build_t5vis", "test_t5vis"),
 ]
+TARGETS = [name for name, _ in JOBS]
 
 
-def run_job(job):
-    build_cmd, exe_cmd = job
-    out = []
+def run_exe(stem, sink):
     r = subprocess.run(
-        build_cmd,
-        check=False,
+        [str(HERE / "out" / f"{stem}.exe")],
         cwd=HERE,
         capture_output=True,
+        text=True,
+        errors="replace",
         stdin=subprocess.DEVNULL,
+        check=False,
     )
-    out.append((r.stdout + b"\n" + r.stderr).decode("utf-8", "replace"))
-    if r.returncode == SKIP_RC:
-        return SKIP_RC, "\n".join(out)
-    if r.returncode != 0:
-        return r.returncode, "\n".join(out)
-    if exe_cmd:
-        r2 = subprocess.run(
-            exe_cmd,
-            check=False,
-            cwd=HERE,
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-        )
-        out.append((r2.stdout + b"\n" + r2.stderr).decode("utf-8", "replace"))
-        return r2.returncode, "\n".join(out)
-    return 0, "\n".join(out)
+    sink.append(r.stdout + "\n" + r.stderr)
+    return r.returncode
+
+
+def run_job(job, failures):
+    name, stem = job
+    sink: list[str] = []
+    try:
+        err = failures.get(test_build.plan_key(name, False, []))
+        if err is not None:
+            raise err
+        rc = test_build.run_target(name, sink=sink)
+        if rc == 0 and stem:
+            rc = run_exe(stem, sink)
+    except test_build.Skip as e:
+        sink.append(f"SKIP: {e}\n")
+        rc = test_build.SKIP_RC
+    except test_build.Fatal as e:
+        sink.append(f"ERROR: {e}\n")
+        rc = e.code
+    return rc, "".join(sink)
 
 
 def main():
+    failures = test_build.prebuild_batch([(t, False, ()) for t in TARGETS])
     workers = min(len(JOBS), os.cpu_count() or 4)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        results = list(ex.map(run_job, JOBS))
+        results = list(ex.map(lambda j: run_job(j, failures), JOBS))
     rc = 0
     for code, text in results:
         if text.strip():
             print(text.rstrip())
-        if code not in (0, SKIP_RC) and rc == 0:
+        if code not in (0, test_build.SKIP_RC) and rc == 0:
             rc = code
     return rc
 

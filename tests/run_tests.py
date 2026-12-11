@@ -16,6 +16,9 @@ BASELINE = os.path.join(HERE, "baseline.tsv")
 PY = [sys.executable, "-I"]
 SKIP_RC = 77
 SKIP_RE = re.compile(r"^\s*SKIP\b[:\s]*(.*)$")
+BUILD_FAILURES = {}
+sys.path.insert(0, HERE)  # python -I drops the script directory from sys.path
+import test_build
 
 FAIL_RE = re.compile(r"^\s*(?:EXPECT )?(?:FAIL|FAILED|not ok)\b[:\s]*(.*)$")
 FAIL_TAIL_RE = re.compile(r"^(\S+) (?:idempotence )?FAIL\b")
@@ -199,6 +202,7 @@ def select_changed(suites, files):
     pick = {}
     src_texts = None
     test_texts = {}
+    build_deps = {s["name"]: build_inputs(s) for s in suites}
 
     def add(name, why):
         pick.setdefault(name, [])
@@ -207,6 +211,10 @@ def select_changed(suites, files):
 
     for f in files:
         hit = False
+        for s in suites:
+            if f in build_deps[s["name"]]:
+                add(s["name"], f)
+                hit = True
         for s in suites:
             for g in s["globs"] + [f"tests/{d}/*" for d in s["dirs"]]:
                 if fnmatch.fnmatchcase(f, g) or (
@@ -271,10 +279,6 @@ def step_cmd(step):
     parts = expand(step).split(None, 1)
     kind, rest = parts[0], parts[1] if len(parts) > 1 else ""
     toks = rest.split()
-    if kind == "bat":
-        return ["cmd.exe", "/c", os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[
-            1:
-        ], os.path.dirname(os.path.join(HERE, toks[0]))
     if kind == "exe":
         return [os.path.join(HERE, toks[0].replace("/", "\\"))] + toks[
             1:
@@ -336,49 +340,65 @@ def parse(text):
     return fails, max(passes, best) + bools
 
 
-def bootstrap_vsenv(suites, opt, jobs=1):
-    env = os.environ.copy()
-    env.setdefault("NOLA_TEST_OPT", "/O2" if opt else "/Od")
+def parse_build(step):
+    """'build NAME[:MODE] [--no-run] [--if-missing] [ARG...]' -> (name, no_run, if_missing, extra)."""
+    name, *flags = step.split()[1:]
+    return (
+        name,
+        "--no-run" in flags,
+        "--if-missing" in flags,
+        [t for t in flags if not t.startswith("--")],
+    )
+
+
+def build_inputs(suite):
+    """Repo-relative files a suite's build steps read; bodies/run_all.py reads every bodies target."""
+    names = [parse_build(st)[0] for st in suite["steps"] if st.startswith("build ")]
+    if any("bodies/run_all.py" in st for st in suite["steps"]):
+        names += [n for n in test_build.TARGETS if n.startswith("bodies/build_")]
+    return {p for n in names for p in test_build.inputs(n)}
+
+
+def configure_build_env(suites, opt, jobs):
+    """Set the knobs test_build reads from os.environ before any target is planned."""
     if opt:
-        env["NOLA_TEST_OPT"] = "/O2"
+        os.environ["NOLA_TEST_OPT"] = "/O2"
+    os.environ.setdefault("NOLA_TEST_OPT", "/Od")
     par_count = len([s for s in suites if s["group"] != "excl"])
     active = max(1, min(jobs, par_count if par_count else len(suites)))
-    cl_mp = max(1, (os.cpu_count() or 4) // active)
-    env.setdefault("NOLA_CL_MP", f"/MP{cl_mp}")
-    if "VSCMD_VER" in env:
-        return env
-    needs_vs = any(
-        st.startswith("bat ") or "bodies/run_all.py" in st
-        for s in suites
-        for st in s["steps"]
-    )
-    if not needs_vs:
-        return env
-    vsenv = os.path.join(HERE, "_vsenv.cmd")
-    if not os.path.isfile(vsenv):
-        return env
-    r = subprocess.run(
-        ["cmd.exe", "/c", f'call "{vsenv}" && set'],
-        check=False,
-        capture_output=True,
-        stdin=subprocess.DEVNULL,
-        env=env,
-    )
-    if r.returncode != 0:
-        return env
-    out = {}
-    for line in r.stdout.decode("utf-8", "replace").splitlines():
-        if "=" in line and not line.startswith("="):
-            k, v = line.split("=", 1)
-            out[k] = v
-    if "VSCMD_VER" in out:
-        out["NOLA_TEST_OPT"] = env["NOLA_TEST_OPT"]
-        out["NOLA_CL_MP"] = env["NOLA_CL_MP"]
-        return out
-    return env
+    os.environ.setdefault("NOLA_CL_MP", f"/MP{max(1, (os.cpu_count() or 4) // active)}")
 
 
-def run_suite(s, timeout, base_env=None):
+def prebuild_all(suites, jobs):
+    """One ninja run for every build step; runs on the main thread before any suite."""
+    specs = []
+    for s in suites:
+        for st in s["steps"]:
+            if st.startswith("build "):
+                name, _, if_missing, extra = parse_build(st)
+                specs.append((name, if_missing, tuple(extra)))
+    return test_build.prebuild_batch(specs, jobs=jobs) if specs else {}
+
+
+def run_build(step):
+    """Run one build step in-process; its output is captured, never written to the console."""
+    name, no_run, if_missing, extra = parse_build(step)
+    sink = []
+    try:
+        failure = BUILD_FAILURES.get(test_build.plan_key(name, if_missing, extra))
+        if failure is not None:
+            raise failure
+        rc = test_build.run_target(name, no_run, if_missing, extra, sink)
+    except test_build.Skip as e:
+        sink.append(f"SKIP: {e}\n")
+        rc = SKIP_RC
+    except test_build.Fatal as e:
+        sink.append(f"ERROR: {e}\n")
+        rc = e.code
+    return rc, "".join(sink)
+
+
+def run_suite(s, timeout):
     t0 = time.time()
     res = {
         "name": s["name"],
@@ -396,23 +416,25 @@ def run_suite(s, timeout, base_env=None):
         return res
     log = []
     for step in s["steps"]:
-        cmd, cwd = step_cmd(step)
         log.append(">>> " + step)
-        try:
-            r = subprocess.run(
-                cmd,
-                cwd=cwd,
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                timeout=timeout,
-                env=base_env,
-                check=False,
-            )
-            text = (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
-            rc = r.returncode
-        except subprocess.TimeoutExpired:
-            text, rc = "", -999
-            res["crash"] = f"timeout {timeout}s in step: {step}"
+        if step.startswith("build "):
+            rc, text = run_build(step)
+        else:
+            cmd, cwd = step_cmd(step)
+            try:
+                r = subprocess.run(
+                    cmd,
+                    cwd=cwd,
+                    capture_output=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=timeout,
+                    check=False,
+                )
+                text = (r.stdout + b"\n" + r.stderr).decode("utf-8", "replace")
+                rc = r.returncode
+            except subprocess.TimeoutExpired:
+                text, rc = "", -999
+                res["crash"] = f"timeout {timeout}s in step: {step}"
         log.append(text)
         if rc == SKIP_RC:
             why = [
@@ -520,14 +542,15 @@ def main():
     )
     excl = [s for s in suites if s["group"] == "excl"]
     t0 = time.time()
-    base_env = bootstrap_vsenv(suites, args.opt, args.jobs)
+    configure_build_env(suites, args.opt, args.jobs)
+    BUILD_FAILURES.update(prebuild_all(suites, args.jobs))
     results = []
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as ex:
-        futs = [ex.submit(run_suite, s, args.timeout, base_env) for s in par]
+        futs = [ex.submit(run_suite, s, args.timeout) for s in par]
         for f in futs:
             results.append(f.result())
     for s in excl:
-        results.append(run_suite(s, args.timeout, base_env))
+        results.append(run_suite(s, args.timeout))
     wall = time.time() - t0
     order = {s["name"]: i for i, s in enumerate(load_suites())}
     results.sort(key=lambda r: order.get(r["name"], 999))

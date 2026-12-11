@@ -1,56 +1,56 @@
 suite	group	weight	needs	steps	globs
-strip	par	60	%NOLA_OFFLINE_DIR%\s1\port\oracle	bat strip/build_test.bat 30	
-strip_unit	par	30		bat strip/build_unit.bat	src/s2m_strip*;tests/strip/*
-steam	par	120		bat steam/build_test.bat core ;; exe steam/out/steam_test.exe	
-steam_glue	par	40	{repo}\cppbuild\Output\_deps\polyhook2-src	bat steam/build_test.bat glue ;; exe steam/out_glue/glue_steam_test.exe	src/s2r_steam*;src/s2r_x0*;tests/steam/*
-savefile	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	bat savefile/build_test.bat
-savefile_unit	par	30		bat savefile/build_qi.bat	src/s2m_savefile*;tests/savefile/*
-savefile_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_26123434	bat savefile/build_be.bat	src/s2m_savefile*;src/s2m_strip*;tests/savefile/*
-wsplice_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	bat wsplice/build_be.bat	src/s2m_wsplice*;src/s2m_savefile*;src/s2m_strip*;src/s2m_oodle*;tests/wsplice/*
-strip_be	par	60	%NOLA_OFFLINE_DIR%\testsave\be_26123434,%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	bat strip/build_be.bat	src/s2m_strip*;src/s2m_savefile*;src/s2m_wsplice*;tests/strip/*
-wsplice	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	bat wsplice/build_test.bat	
-wsplice_unit	par	40		bat wsplice/build_override_pos.bat ;; bat wsplice/build_cap.bat	src/s2m_wsplice*;src/s2m_strip*;src/s2m_savefile*;tests/wsplice/*
-net	par	60		bat net/build_test.bat core ;; bat net/build_sxreq.bat	src/s2r_net*;src/s2r_bin*;tests/net/*
-x0	par	45		bat x0/build_test.bat ;; exe x0/out/test_x0.exe	src/s2x_*;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/baseline.tsv;cppbuild/*
-modbus	par	10		bat modbus/build_test.bat	src/s2x_modbus*;include/nola_mod_api.h;tests/modbus/*
-lock	par	40		bat lock/build_test.bat ;; exe lock/out/test_lock.exe --self ;; py lock/run_mc.py ;; bat lock/build_prod_check.bat	src/s2m_lock*;src/s2m_pop*;tests/lock/*
-damage	par	30		bat damage/build_test.bat	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv
-items	par	40		bat items/build_test.bat ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py
-istate	par	10		bat istate/build_test.bat	
-quest	par	30		bat quest/build_test.bat ;; py quest/run_mc.py ;; py quest/qbranch_cov.py	data/s2u_q*;tools/gen_q*.py
-save	par	60		bat save/build_test.bat ;; bat save/build_join_api.bat ;; exe save/out/test_join_api.exe ;; py save/run_scen_cpp.py ;; bat save/build_vault_timeline.bat ;; py save/test_migrate_save.py	
-bodies	par	95		py bodies/run_all.py ;; bat bodies/build_adapter.bat	
-m5	par	30		bat m5/build.bat ;; py m5/compare.py ;; py m5/flags_check.py	
-menu	par	35		bat menu/build_test.bat	
-m11	par	30		bat m11/build_test.bat	
-pop	par	30		bat pop/build_test.bat ;; bat pop/build_adapter.bat	
-travel	par	20		bat travel/build.bat	
-ui	par	20		bat ui/build_test.bat	
-pid	par	15		bat pid/build_test.bat	
-lshold	par	15		bat lshold/build_test.bat	
-loadscreen	par	10		bat loadscreen/build_test.bat	
-title	par	10		bat title/build_test.bat	assets/*
-pcompass	par	10		bat pcompass/build_test.bat	src/s2m_pcompass*
-text	par	10		bat text/build_test.bat ;; py text/check.py	data/nola_texts.tsv;tools/gen_texts.py
-wpkg	par	15	{tests}\wpkg\fixtures\host_save.sav	bat wpkg/build_test.bat	
-nat	par	10		bat nat/build.bat	data/nat_classes.tsv;tools/gen_nat_classes.py;src/s2n_dsdrop.h
-net_udp_core	excl	70		bat net/build_test.bat core --if-missing ;; py net/hub_world.py out/hub_core ;; py net/udp_test.py out/udp_core --no-glue	src/s2r_net*;src/s2r_bin*;tests/net/*
-net_glue	excl	50	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat glue ;; py net/udp_test.py out_glue/udp --only-glue --glue-exe out_glue/glue_test.exe --port 28000	src/s2r_net*;src/s2r_x0*;tests/net/*
-strip_full	full	600	%NOLA_OFFLINE_DIR%\s1\port\oracle	bat strip/build_test.bat	
-natlayer	par	120	{repo}\cppbuild\Output\Game__Shipping__Win64\lib\Unreal.lib	bat natlayer/build_test.bat	
+strip	par	60	%NOLA_OFFLINE_DIR%\s1\port\oracle	build strip/build_test 30	
+strip_unit	par	30		build strip/build_unit	src/s2m_strip*;tests/strip/*
+steam	par	120		build steam/build_test:core ;; exe steam/out/steam_test.exe	
+steam_glue	par	40	{repo}\cppbuild\Output\_deps\polyhook2-src	build steam/build_test:glue ;; exe steam/out_glue/glue_steam_test.exe	src/s2r_steam*;src/s2r_x0*;tests/steam/*
+savefile	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	build savefile/build_test
+savefile_unit	par	30		build savefile/build_qi	src/s2m_savefile*;tests/savefile/*
+savefile_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_26123434	build savefile/build_be	src/s2m_savefile*;src/s2m_strip*;tests/savefile/*
+wsplice_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	build wsplice/build_be	src/s2m_wsplice*;src/s2m_savefile*;src/s2m_strip*;src/s2m_oodle*;tests/wsplice/*
+strip_be	par	60	%NOLA_OFFLINE_DIR%\testsave\be_26123434,%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	build strip/build_be	src/s2m_strip*;src/s2m_savefile*;src/s2m_wsplice*;tests/strip/*
+wsplice	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	build wsplice/build_test	
+wsplice_unit	par	40		build wsplice/build_override_pos ;; build wsplice/build_cap	src/s2m_wsplice*;src/s2m_strip*;src/s2m_savefile*;tests/wsplice/*
+net	par	60		build net/build_test:core ;; build net/build_sxreq	src/s2r_net*;src/s2r_bin*;tests/net/*
+x0	par	45		build x0/build_test ;; exe x0/out/test_x0.exe	src/s2x_*;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/test_build.py;tests/baseline.tsv;cppbuild/*
+modbus	par	10		build modbus/build_test	src/s2x_modbus*;include/nola_mod_api.h;tests/modbus/*
+lock	par	40		build lock/build_test ;; exe lock/out/test_lock.exe --self ;; py lock/run_mc.py ;; build lock/build_prod_check	src/s2m_lock*;src/s2m_pop*;tests/lock/*
+damage	par	30		build damage/build_test	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv
+items	par	40		build items/build_test ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py
+istate	par	10		build istate/build_test	
+quest	par	30		build quest/build_test ;; py quest/run_mc.py ;; py quest/qbranch_cov.py	data/s2u_q*;tools/gen_q*.py
+save	par	60		build save/build_test ;; build save/build_join_api ;; exe save/out/test_join_api.exe ;; py save/run_scen_cpp.py ;; build save/build_vault_timeline ;; py save/test_migrate_save.py	
+bodies	par	95		py bodies/run_all.py ;; build bodies/build_adapter	
+m5	par	30		build m5/build ;; py m5/compare.py ;; py m5/flags_check.py	
+menu	par	35		build menu/build_test	
+m11	par	30		build m11/build_test	
+pop	par	30		build pop/build_test ;; build pop/build_adapter	
+travel	par	20		build travel/build	
+ui	par	20		build ui/build_test	
+pid	par	15		build pid/build_test	
+lshold	par	15		build lshold/build_test	
+loadscreen	par	10		build loadscreen/build_test	
+title	par	10		build title/build_test	assets/*
+pcompass	par	10		build pcompass/build_test	src/s2m_pcompass*
+text	par	10		build text/build_test ;; py text/check.py	data/nola_texts.tsv;tools/gen_texts.py
+wpkg	par	15	{tests}\wpkg\fixtures\host_save.sav	build wpkg/build_test	
+nat	par	10		build nat/build	data/nat_classes.tsv;tools/gen_nat_classes.py;src/s2n_dsdrop.h
+net_udp_core	excl	70		build net/build_test:core --if-missing ;; py net/hub_world.py out/hub_core ;; py net/udp_test.py out/udp_core --no-glue	src/s2r_net*;src/s2r_bin*;tests/net/*
+net_glue	excl	50	{repo}\cppbuild\Output\_deps\polyhook2-src	build net/build_test:glue ;; py net/udp_test.py out_glue/udp --only-glue --glue-exe out_glue/glue_test.exe --port 28000	src/s2r_net*;src/s2r_x0*;tests/net/*
+strip_full	full	600	%NOLA_OFFLINE_DIR%\s1\port\oracle	build strip/build_test	
+natlayer	par	120	{repo}\cppbuild\Output\Game__Shipping__Win64\lib\Unreal.lib	build natlayer/build_test	
 paknodes	par	15	{repo}\.tools\paksrc	py paknodes/check.py	
-flight	par	20		bat flight/build_test.bat ;; exe flight/out/test_fr.exe wrap.frd ;; py flight/check_fr.py	
-census	par	15		bat census/build_test.bat ;; py census/worlddiff_test.py	
-fuzz	par	120		bat fuzz/build_test.bat	tests/fuzz/*;src/s2m_savefile*;src/s2m_strip*;src/s2m_wsplice*;src/s2m_wpkg*;src/s2r_bin*;src/s2r_net_*;src/s2x_overlay_logic.h;src/nola_parse*;src/s2m_equip_parse*;src/nola_tlv.h;src/s2m_vault_meta.h;src/nola_fastcdc.h
-nbot	par	10		bat nbot/build_test.bat	
-buildchk_self	par	15		bat buildchk/build_test.bat ;; exe buildchk/out/test_buildchk.exe self ;; py buildchk/test_pe_re.py	
-buildchk	excl	60	C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe	bat buildchk/build_test.bat ;; py buildchk/run.py	
-hot	par	10		bat hot/build_test.bat ;; py hot/coverage.py	src/*.cpp;src/*.h;src/*.inc;src/CMakeLists.txt
-orphans	par	40		bat orphans/build_test.bat console-only	src/s2m_wshot*;src/s2m_console*;src/s2m_aiwatch*;tests/orphans/*
-worn	par	10		bat worn/build_test.bat	
+flight	par	20		build flight/build_test ;; exe flight/out/test_fr.exe wrap.frd ;; py flight/check_fr.py	
+census	par	15		build census/build_test ;; py census/worlddiff_test.py	
+fuzz	par	120		build fuzz/build_test	tests/fuzz/*;src/s2m_savefile*;src/s2m_strip*;src/s2m_wsplice*;src/s2m_wpkg*;src/s2r_bin*;src/s2r_net_*;src/s2x_overlay_logic.h;src/nola_parse*;src/s2m_equip_parse*;src/nola_tlv.h;src/s2m_vault_meta.h;src/nola_fastcdc.h
+nbot	par	10		build nbot/build_test	
+buildchk_self	par	15		build buildchk/build_test ;; exe buildchk/out/test_buildchk.exe self ;; py buildchk/test_pe_re.py	
+buildchk	excl	60	C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe	build buildchk/build_test ;; py buildchk/run.py	
+hot	par	10		build hot/build_test ;; py hot/coverage.py	src/*.cpp;src/*.h;src/*.inc;src/CMakeLists.txt
+orphans	par	40		build orphans/build_test console-only	src/s2m_wshot*;src/s2m_console*;src/s2m_aiwatch*;tests/orphans/*
+worn	par	10		build worn/build_test	
 lockbehind	par	5		py lockbehind/test_gen_lockbehind.py	tools/gen_lockbehind.py;data/s2u_lockbehind.tsv;src/s2m_lockbehind*
-mod_overlay	par	15		py mod_overlay/test_mod_overlay.py ;; bat mod_overlay/build_test.bat	tools/mod_overlay.py;tests/mod_overlay/*
+mod_overlay	par	15		py mod_overlay/test_mod_overlay.py ;; build mod_overlay/build_test	tools/mod_overlay.py;tests/mod_overlay/*
 mod_patch	par	5		py mod_patch/test_gen_mod_patch.py	tools/gen_mod_patch.py;tests/mod_patch/*
-log	par	5		bat log/build_test.bat	src/s2x_log_sink.h;src/s2x_lua.cpp;src/s2x_fr.cpp;tests/log/*;tools/log_audit.py
-eos	par	10		bat eos/build_test.bat	src/s2r_eos*;tests/eos/*
-wshot	par	20		bat wshot/build_test.bat	src/s2m_wshot*;tests/wshot/*
+log	par	5		build log/build_test	src/s2x_log_sink.h;src/s2x_lua.cpp;src/s2x_fr.cpp;tests/log/*;tools/log_audit.py
+eos	par	10		build eos/build_test	src/s2r_eos*;tests/eos/*
+wshot	par	20		build wshot/build_test	src/s2m_wshot*;tests/wshot/*

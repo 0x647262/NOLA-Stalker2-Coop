@@ -12,7 +12,7 @@ EXPECT = HERE / "mc_expect"
 
 fails = 0
 if not EXE.exists():
-    print("test_lock.exe missing: run build_test.bat")
+    print("test_lock.exe missing: run tests/run_tests.py --only lock")
     sys.exit(2)
 
 for exp_path in sorted(EXPECT.glob("*.txt")):

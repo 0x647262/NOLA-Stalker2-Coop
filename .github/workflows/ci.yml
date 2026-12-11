@@ -95,6 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: astral-sh/setup-uv@v5
+
       - name: ASan replay of offline fuzz targets
-        shell: cmd
-        run: cmd /c tests\fuzz\build_asan_replay.bat
+        run: uv run --no-project python -I tests/test_build.py --asan-fuzz

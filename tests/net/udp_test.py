@@ -540,10 +540,10 @@ def test_glue():
 
 def main():
     if not ONLY_GLUE and not os.path.exists(TOOL):
-        print("net_tool.exe missing: run build_test.bat")
+        print("net_tool.exe missing: run tests/run_tests.py --only net")
         return 2
     if not NO_GLUE and not os.path.exists(GLUE):
-        print("glue_test.exe missing: run build_test.bat glue")
+        print("glue_test.exe missing: run tests/test_build.py --build net_glue")
         return 2
     os.makedirs(WORK, exist_ok=True)
     if ONLY_GLUE:
