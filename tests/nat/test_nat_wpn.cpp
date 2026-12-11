@@ -116,6 +116,33 @@ static void t_gate_reset_clears_cooldown()
     CHECK(p.act && p.eq == 0, "a cleared map starts with a fresh cooldown");
 }
 
+// A death strip only makes sense for a spawned copy the weapon sync equipped:
+// mutants have no main-hand slot, and a copy killed in its first frame never
+// received the item the client would have to holster.
+static void t_strip_policy()
+{
+    s2nwpn::StripGate g;
+    g.equipped = true;
+    g.age = 5.0;
+    CHECK(!s2nwpn::strip_needed(g), "a native actor is never stripped by the copy policy");
+    g.spawned = true;
+    g.mutant = true;
+    CHECK(!s2nwpn::strip_needed(g), "a mutant has no main-hand weapon to strip");
+    g.mutant = false;
+    g.age = 0.001;
+    CHECK(!s2nwpn::strip_needed(g), "a copy killed in its spawn frame is not stripped");
+    g.age = 0.249;
+    CHECK(!s2nwpn::strip_needed(g), "the fresh-copy window is exclusive");
+    g.age = 0.25;
+    CHECK(s2nwpn::strip_needed(g), "a copy past the fresh window is stripped");
+    g.equipped = false;
+    CHECK(!s2nwpn::strip_needed(g), "a spawned copy the sync never equipped has nothing to strip");
+    g.equipped = true;
+    g.age = 10.0;
+    CHECK(s2nwpn::strip_needed(g), "an equipped human copy that lived then died is stripped");
+    CHECK(s2nwpn::strip_needed(g, 0.0), "a zero fresh window only requires the sync evidence");
+}
+
 int main()
 {
     t_oscillation_holster_wins();
@@ -124,6 +151,7 @@ int main()
     t_unknown_and_agreement();
     t_gate_holds_unarmed_over_bounce();
     t_gate_reset_clears_cooldown();
+    t_strip_policy();
     if (g_fail)
     {
         std::printf("test_nat_wpn: %d failure(s)\n", g_fail);

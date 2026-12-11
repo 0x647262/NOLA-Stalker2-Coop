@@ -1,4 +1,5 @@
 #include "s2n_nat_internal.h"
+#include "s2n_wpn_logic.h"
 
 namespace s2nat_impl
 {
@@ -521,6 +522,20 @@ auto wpn_strip_on_death(UObject *a, int32_t luid, int32_t huid, double now) -> b
 {
     if (!a || !huid)
         return false;
+    auto it = g_wsCli.find(huid);
+    // The caller filters the mutant and fresh direct-to-dead cases it can see;
+    // the sync entry is the only proof this copy ever held a weapon the client
+    // created. Without it a holster request can only be a failed native call.
+    s2nwpn::StripGate gate;
+    gate.spawned = true;
+    gate.age = 1.0; // the caller already applied the fresh-copy window
+    gate.equipped = it != g_wsCli.end() && (!it->second.want.empty() || it->second.body != nullptr || it->second.made);
+    if (!s2nwpn::strip_needed(gate))
+    {
+        if (it != g_wsCli.end())
+            g_wsCli.erase(it);
+        return false;
+    }
     g_wsCli.erase(huid);
     bool ok = false;
     // ChangeMainHandWeapon is the engine writer, not the native equip path, so

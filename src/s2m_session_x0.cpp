@@ -5,6 +5,7 @@
 #include "s2x_int.h"
 #include "s2x_istate_nat.h"
 #include "s2m_session.h"
+#include "s2m_lshold_api.h"
 #include "s2m_mod_detail.h"
 #include "s2m_travel.h"
 #include "s2m_damage.h"
@@ -673,6 +674,10 @@ class XEnv : public Env
     {
         s2r::Stats st;
         return s2r::x0_stats(st) && st.sx_busy;
+    }
+    bool lsholdBusy() override
+    {
+        return s2m_lshold_busy();
     }
     int myPid() override
     {

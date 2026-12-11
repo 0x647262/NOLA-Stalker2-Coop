@@ -6897,8 +6897,23 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 // created; the native death handler would drop it as a real
                 // pickable rifle. Holster it before the kill so only the host's
                 // authoritative drops and the synced corpse loot exist here.
+                // Mutants have no main-hand weapon and a copy killed in the
+                // same frame it spawned was never equipped, so both only make
+                // the engine call fail.
                 if (a && s2nat::strip_weapon_before_kill(e.how == CopyHow::kSpawned))
-                    wpn_strip_on_death(a, e.luid, e.h.uid, now);
+                {
+                    auto wci = g_wsCli.find(e.h.uid);
+                    s2nwpn::StripGate gate;
+                    gate.spawned = true;
+                    gate.mutant = e.h.mut();
+                    gate.age = now - e.takeAt;
+                    gate.equipped = wci != g_wsCli.end() &&
+                                    (!wci->second.want.empty() || wci->second.body != nullptr || wci->second.made);
+                    if (s2nwpn::strip_needed(gate))
+                        wpn_strip_on_death(a, e.luid, e.h.uid, now);
+                    else if (wci != g_wsCli.end())
+                        g_wsCli.erase(e.h.uid);
+                }
                 // A mutant killed mid-lunge dies where the client copy still
                 // was, metres behind the host. Move the body to the host death
                 // coordinates first so the ragdoll settles there.

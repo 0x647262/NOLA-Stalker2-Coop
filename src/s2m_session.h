@@ -141,6 +141,12 @@ class SessionEnv
     {
         return false;
     }
+    // True while the loading-screen hold is splicing the join save. A host
+    // config that has not arrived yet is still in transit, not missing.
+    virtual bool lsholdBusy()
+    {
+        return false;
+    }
     virtual int myPid()
     {
         return host() ? 0 : 1;
@@ -500,6 +506,11 @@ class Session
         std::map<std::string, Val> own, ad;
         std::string sumKey, mdKey, noLog, lastAdopt;
         std::optional<double> noAt;
+        // First #HC ever received for the current peer. Once set, the missing
+        // config watchdog must not re-arm: a peer that already sent its config
+        // is only omitting unchanged keyframes, not failing to answer.
+        bool gotAny = false;
+        std::string gotId;
         std::string outS;
         double outAt = 0;
         bool hasOut = false;

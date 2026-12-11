@@ -202,6 +202,7 @@ struct Fake : Env
     }
     double rxAge = -1.0;
     bool sxBusyFlag = false;
+    bool lsholdFlag = false;
     double viewLastRxAge(int) override
     {
         return rxAge;
@@ -209,6 +210,10 @@ struct Fake : Env
     bool sxBusy() override
     {
         return sxBusyFlag;
+    }
+    bool lsholdBusy() override
+    {
+        return lsholdFlag;
     }
     std::string modManifest() override
     {
@@ -1641,12 +1646,81 @@ static void tHostcfg()
         run(c, sc, 2.5);
     }
     CHECK(!c.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+    // The first #HC is remembered for the peer: later keyframe omissions are
+    // steady state, so the watchdog must never warn for this peer again.
     for (int i = 0; i < 12; i++)
     {
         keepFresh(c, 500.0 + i);
         run(c, sc, 1);
     }
-    CHECK(c.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+    CHECK(!c.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+}
+
+// The missing-config watchdog: a join whose save splice holds the loading
+// screen far past the window is not a missing config, and one received #HC
+// permanently satisfies the peer.
+static void tHostcfgWatchdog()
+{
+    Fake a;
+    defaults(a);
+    a.setNum("qsync", 0);
+    Session sa(a);
+    run(a, sa, 1);
+    CHECK(a.has("session.peer_up pid=0 view=0 n=1"));
+
+    a.lsholdFlag = true;
+    for (int i = 0; i < 25; i++)
+    {
+        keepFresh(a, 2.0 + i);
+        run(a, sa, 1);
+    }
+    CHECK(!a.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+
+    a.lsholdFlag = false;
+    run(a, sa, 2);
+    a.x1["HC"] = "deadbeef;qsync=1";
+    run(a, sa, 1);
+    a.x1.erase("HC");
+    CHECK(!a.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+    CHECK(a.flags.count("qsync") && a.flags["qsync"].n == 1);
+    for (int i = 0; i < 15; i++)
+    {
+        keepFresh(a, 40.0 + i);
+        run(a, sa, 1);
+    }
+    CHECK(!a.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+
+    // Without any #HC the clock starts when the hold releases: nine seconds is
+    // still quiet, and the warning then fires exactly once.
+    Fake w;
+    defaults(w);
+    Session sw(w);
+    run(w, sw, 1);
+    w.lsholdFlag = true;
+    for (int i = 0; i < 25; i++)
+    {
+        keepFresh(w, 2.0 + i);
+        run(w, sw, 1);
+    }
+    CHECK(!w.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+    w.lsholdFlag = false;
+    for (int i = 0; i < 9; i++)
+    {
+        keepFresh(w, 40.0 + i);
+        run(w, sw, 1);
+    }
+    CHECK(!w.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+    for (int i = 9; i < 12; i++)
+    {
+        keepFresh(w, 40.0 + i);
+        run(w, sw, 1);
+    }
+    CHECK(w.has("session.hostcfg_missing ok=0 why=no_hc_10s"));
+    int warns = 0;
+    for (auto &l : w.lines)
+        if (l.find("session.hostcfg_missing") != std::string::npos)
+            ++warns;
+    CHECK(warns == 1);
 }
 
 static void tPeer()
@@ -2528,6 +2602,7 @@ int main()
     tSleepFollowerCancelAndExpire();
     tBeds();
     tHostcfg();
+    tHostcfgWatchdog();
     tNet2();
     tClock();
     tC7();

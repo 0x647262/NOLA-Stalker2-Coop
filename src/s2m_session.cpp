@@ -3119,6 +3119,15 @@ void Session::onHc(const std::string &payload)
 void Session::hcTick()
 {
     Hc &H = hc_;
+    // The receipt is per peer: a config received from the previous peer must
+    // not keep the watchdog quiet for a freshly joined one.
+    if (H.gotId != peer_.id)
+    {
+        H.gotId = peer_.id;
+        H.gotAny = false;
+        H.noLog.clear();
+        H.noAt.reset();
+    }
     if (F("hostcfg", 0) != 1)
     {
         if (!H.ad.empty())
@@ -3128,6 +3137,8 @@ void Session::hcTick()
         H.lastAdopt.clear();
         H.hasRx = false;
         H.rxBuf.clear();
+        H.gotAny = false;
+        H.noAt.reset();
         return;
     }
     if (peer_.state == "left")
@@ -3140,6 +3151,8 @@ void Session::hcTick()
         H.lastAdopt.clear();
         H.hasRx = false;
         H.rxBuf.clear();
+        H.gotAny = false;
+        H.noLog.clear();
         return;
     }
     double now = env_.clock();
@@ -3165,24 +3178,33 @@ void Session::hcTick()
     }
     if (!got)
     {
-        if (peer_.state == "up" && peer_.live == 1 && !peer_.loopback)
+        if (peer_.state == "up" && peer_.live == 1 && !peer_.loopback && !H.gotAny)
         {
-            if (!H.noAt)
-                H.noAt = now;
-            if (now - *H.noAt >= 10 && H.noLog != peer_.id)
+            // While the loading-screen hold splices the join save the client is
+            // still loading, so an unanswered config is expected. Pause the
+            // clock and let it start cleanly once gameplay resumes.
+            if (env_.lsholdBusy())
+                H.noAt.reset();
+            else
             {
-                H.noLog = peer_.id;
-                long long st = 0;
-                const std::string stS =
-                    sentinelLocal(env_.wallMs(), st) ? (" st=" + std::to_string(st)) : std::string();
-                env_.log(nola::LogLevel::Warn,
-                         "session.hostcfg_missing ok=0 why=no_hc_10s id=" + lfQuote(peer_.id) + stS);
-                nola::diag::note("C3|hc|" + peer_.id,
-                                 "no-hc/state=" + peer_.state + "/ad=" + std::to_string((int)H.ad.size()), now, [&] {
-                                     return "session.diag act=no_hc id=" + lfQuote(peer_.id) +
-                                            " wait_s=" + std::to_string(now - *H.noAt) + " state=" + peer_.state +
-                                            " adopted=" + std::to_string((int)H.ad.size()) + stS;
-                                 });
+                if (!H.noAt)
+                    H.noAt = now;
+                if (now - *H.noAt >= 10 && H.noLog != peer_.id)
+                {
+                    H.noLog = peer_.id;
+                    long long st = 0;
+                    const std::string stS =
+                        sentinelLocal(env_.wallMs(), st) ? (" st=" + std::to_string(st)) : std::string();
+                    env_.log(nola::LogLevel::Warn,
+                             "session.hostcfg_missing ok=0 why=no_hc_10s id=" + lfQuote(peer_.id) + stS);
+                    nola::diag::note("C3|hc|" + peer_.id,
+                                     "no-hc/state=" + peer_.state + "/ad=" + std::to_string((int)H.ad.size()), now,
+                                     [&] {
+                                         return "session.diag act=no_hc id=" + lfQuote(peer_.id) +
+                                                " wait_s=" + std::to_string(now - *H.noAt) + " state=" + peer_.state +
+                                                " adopted=" + std::to_string((int)H.ad.size()) + stS;
+                                     });
+                }
             }
         }
         else
@@ -3192,6 +3214,8 @@ void Session::hcTick()
     H.noAt.reset();
     if (peer_.loopback)
         return;
+    H.gotAny = true;
+    H.gotId = peer_.id;
     std::string rmd, rest;
     size_t p = sg.find(';');
     if (p == std::string::npos)

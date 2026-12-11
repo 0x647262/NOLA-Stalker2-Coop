@@ -71,4 +71,26 @@ inline EqPick eq_pick(EqGate &g, int hostEq, int copyEq, bool animHasW, bool hos
     r.act = true;
     return r;
 }
+
+// Whether the copy still owns a hand weapon when it dies. Only the weapon sync
+// ever gives a spawned copy an item to hold, so a copy the sync never equipped
+// has nothing to holster. Mutants have no main-hand slot at all, and a copy
+// killed in the same frame it appeared had no time to receive its item; asking
+// the engine to holster either one only produces a failed native call.
+struct StripGate
+{
+    bool spawned = false;
+    bool mutant = false;
+    double age = 0.0;
+    bool equipped = false;
+};
+
+inline bool strip_needed(const StripGate &g, double freshAge = 0.25)
+{
+    if (!g.spawned || g.mutant)
+        return false;
+    if (g.age < freshAge)
+        return false;
+    return g.equipped;
+}
 } // namespace s2nwpn
