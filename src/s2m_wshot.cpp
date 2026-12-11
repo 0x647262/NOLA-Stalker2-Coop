@@ -544,7 +544,7 @@ struct Ws
     std::map<std::string, std::string> mz;
     std::set<std::string> mzNone;
     std::map<std::string, Ref> ev;
-    std::set<std::string> evMiss;
+    wlogic::MissCache evMiss;
     std::map<std::string, double> vgap;
     int errT = 0;
     WsS s;
@@ -1314,13 +1314,15 @@ void ws_unroot_all_i()
     if (g_ws)
     {
         g_ws->preloadQ.reset();
+        g_ws->evMiss.clear();
         g_ws->preSkAt = -1;
         for (auto &sk : g_ws->lastPreloadSk)
             sk.clear();
     }
 }
 
-Ref ws_asset(Ws &W, const std::string &p, bool pin = false, bool needNiagara = false)
+Ref ws_asset(Ws &W, const std::string &p, bool pin = false, bool needNiagara = false,
+             double missMinAge = wlogic::kEvMissTtl, std::string_view sk = {})
 {
     const bool allowPin = pin && p.rfind("/Game/", 0) == 0 && p.find("VO_") == std::string::npos;
     auto it = W.ev.find(p);
@@ -1332,7 +1334,11 @@ Ref ws_asset(Ws &W, const std::string &p, bool pin = false, bool needNiagara = f
             ws_pin(it->second);
         return it->second;
     }
-    if (W.evMiss.count(p))
+    const double now = x0::now();
+    // A live shot may retry earlier than the preload pass: an asset that was
+    // missing during the join warm-up must not stay silent for the full
+    // preload window.
+    if (W.evMiss.is_cooling(p, now, missMinAge))
         return {};
     bool inFlight = false;
     Ref a = asset(p, &inFlight);
@@ -1341,18 +1347,20 @@ Ref ws_asset(Ws &W, const std::string &p, bool pin = false, bool needNiagara = f
         if (needNiagara && !x0::is_a(a, L"NiagaraSystem"))
         {
             W.ev.erase(p);
-            W.evMiss.insert(p);
+            W.evMiss.record(p, now, sk);
             return {};
         }
         W.ev[p] = a;
+        W.evMiss.erase(p);
         if (allowPin)
             ws_pin(a);
         return a;
     }
     W.ev.erase(p);
-    // In-flight async packages are transient; avoid caching them in evMiss so the next shot retries.
+    // In-flight async packages are transient; leave the cooldown untouched so
+    // the next step retries as soon as the load completes.
     if (!inFlight)
-        W.evMiss.insert(p);
+        W.evMiss.record(p, now, sk);
     return {};
 }
 
@@ -1426,6 +1434,7 @@ void preload_poll(Ws &W, double now)
     {
         W.preSkAt = -1;
         W.preSk.clear();
+        W.evMiss.clear();
         for (auto &sk : W.lastPreloadSk)
             sk.clear();
     }
@@ -1436,7 +1445,12 @@ void preload_poll(Ws &W, double now)
     W.preloadQ.add(wlogic::kSilTail, false);
     W.preloadQ.add(wlogic::kSilRtpc, false);
     std::string lp = pawn_sk(local_pawn());
-    pre_enqueue(W, lp, lp != W.preSk);
+    const bool lpFresh = lp != W.preSk;
+    // A fresh skeleton is a new observation of this weapon: whatever failed for
+    // it before says nothing about the assets now bound to it.
+    if (lpFresh)
+        W.evMiss.erase_sk(lp);
+    pre_enqueue(W, lp, lpFresh);
     W.preSk = std::move(lp);
     const int nv = std::min(x0::views(), (int)x0::kMaxClients);
     for (int v = 0; v < nv; ++v)
@@ -1444,7 +1458,10 @@ void preload_poll(Ws &W, double now)
         std::string psk = comp_sk(m01::puppet_weapon(v));
         if (psk == "-")
             psk = pawn_sk(m01::puppet(v));
-        pre_enqueue(W, psk, psk != W.lastPreloadSk[(size_t)v]);
+        const bool fresh = psk != W.lastPreloadSk[(size_t)v];
+        if (fresh)
+            W.evMiss.erase_sk(psk);
+        pre_enqueue(W, psk, fresh);
         W.lastPreloadSk[(size_t)v] = std::move(psk);
     }
 }
@@ -1466,7 +1483,7 @@ void preload_step(Ws &W, double now)
         ++n;
         if (!it.sk.empty())
             stepSk = it.sk;
-        Ref a = ws_asset(W, it.path, true, it.niagara);
+        Ref a = ws_asset(W, it.path, true, it.niagara, wlogic::kEvMissTtl, it.sk);
         if (valid(a))
         {
             W.s.preok++;
@@ -1474,9 +1491,10 @@ void preload_step(Ws &W, double now)
             continue;
         }
         W.s.premiss++;
-        // An in-flight async package is not a miss: drop the dedupe mark so
-        // the next poll retries it instead of waiting for the next epoch.
-        if (!W.evMiss.count(it.path))
+        // A recorded miss keeps the dedupe mark for its cooldown; once it
+        // expires (or the package is merely in flight) the mark is dropped so
+        // the next poll queues the path again.
+        if (!W.evMiss.is_cooling(it.path, now))
             W.preloadQ.forget(it.path);
     }
     W.preNextAt = now + wlogic::kPreloadGap;
@@ -1656,6 +1674,7 @@ void ws_retry_tick(Ws &W, double now)
         W.vfixBuilt = false;
         W.vfixEpoch = 0;
         W.npcSil.clear();
+        W.evMiss.clear();
     }
     if (ep)
         W.worldEpoch = ep;
@@ -1777,7 +1796,7 @@ std::string far_diag(const std::string &nm)
 
 bool ws_sil_sfx(Ws &W, const Ref &ak, const Ref &ev, const Vec3 &L, const Rot &R, const Ref &wc)
 {
-    Ref swSil = ws_asset(W, wlogic::kSilSwitch, true);
+    Ref swSil = ws_asset(W, wlogic::kSilSwitch, true, false, wlogic::kEvMissLiveAge);
     if (!valid(swSil))
         return false;
     Call sp(ak, L"SpawnAkComponentAtLocation");
@@ -1791,10 +1810,10 @@ bool ws_sil_sfx(Ws &W, const Ref &ak, const Ref &ev, const Vec3 &L, const Rot &R
     if (!valid(c))
         return false;
     Call(c, L"SetSwitch").o(L"SwitchValue", swSil).run();
-    Ref swTail = ws_asset(W, wlogic::kSilTail, true);
+    Ref swTail = ws_asset(W, wlogic::kSilTail, true, false, wlogic::kEvMissLiveAge);
     if (valid(swTail))
         Call(c, L"SetSwitch").o(L"SwitchValue", swTail).run();
-    Ref rtpc = ws_asset(W, wlogic::kSilRtpc, true);
+    Ref rtpc = ws_asset(W, wlogic::kSilRtpc, true, false, wlogic::kEvMissLiveAge);
     if (valid(rtpc))
         Call(c, L"SetRTPCValue").o(L"RTPCValue", rtpc).f(L"Value", 1.0f).i(L"InterpolationTimeMs", 0).run();
     W.vuid = W.vuid % 1000000 + 1;
@@ -1833,7 +1852,7 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
     W.bud++;
     const WsRow &row = shot_row(sk);
     auto fam = fam_of(row.fam);
-    Ref ev = ws_asset(W, PFX() + row.ev, true);
+    Ref ev = ws_asset(W, PFX() + row.ev, true, false, wlogic::kEvMissLiveAge, sk);
     Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
     if (valid(ev))
     {
@@ -1866,15 +1885,15 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
     if (sil)
     {
         ns = ws_asset(W, wlogic::sil_flash_small(row.fam) ? wlogic::kSilFlashSmall : wlogic::kSilFlashMedium, true,
-                      true);
+                      true, wlogic::kEvMissLiveAge, sk);
     }
     if (!valid(ns))
-        ns = ws_asset(W, wlogic::muzzle_path(fam.first), true, true);
+        ns = ws_asset(W, wlogic::muzzle_path(fam.first), true, true, wlogic::kEvMissLiveAge, sk);
     if (valid(ns))
         spawn_fx(nf, wc, ns, L, R);
     if (tr)
     {
-        Ref ts = ws_asset(W, wlogic::trace_path(fam.second), true, true);
+        Ref ts = ws_asset(W, wlogic::trace_path(fam.second), true, true, wlogic::kEvMissLiveAge, sk);
         if (valid(ts))
         {
             Rot TR = R;
@@ -2112,7 +2131,8 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
 
 bool wv_switch(Ws &W, const Ref &G, const Ref &ev, const std::string &vx, const Vec3 &L, const Ref &a)
 {
-    Ref sw = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Voiceover/Voice/Voice-" + vx + ".Voice-" + vx);
+    Ref sw = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Voiceover/Voice/Voice-" + vx + ".Voice-" + vx,
+                      false, false, wlogic::kEvMissLiveAge);
     if (!valid(sw))
         return false;
     Rot R;
@@ -2180,7 +2200,7 @@ void wv_play(Ws &W, const WsEnt &e, double now)
     std::string pl = (!e.pl.empty() && e.pl[0] == '/') ? e.pl : (PFX() + e.pl);
     if (!has_dot_leaf(pl))
         pl = pl + "." + last_seg(pl);
-    Ref ev = ws_asset(W, pl);
+    Ref ev = ws_asset(W, pl, false, false, wlogic::kEvMissLiveAge);
     if (!valid(ev))
     {
         W.s.noev++;

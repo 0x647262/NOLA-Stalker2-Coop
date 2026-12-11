@@ -404,22 +404,96 @@ bool bridge_on()
 }
 } // namespace x0
 
+namespace
+{
+// Blocking cold load of a cooked asset. `StaticFindObject` only sees objects
+// that are already resident and the AssetRegistry callable can answer empty
+// while the registry is still scanning during a join, so neither is enough for
+// an asset that has never been mounted. LoadAsset_Blocking runs the game's own
+// blocking LoadObject, which reads the package straight from the IoStore
+// containers and does not depend on the registry warm-up state.
+UObject *blocking_load(const wchar_t *path)
+{
+    // TSoftObjectPtr<UObject> parameter (UE5): FWeakObjectPtr at 0 followed by
+    // FSoftObjectPath at 8, whose top level asset path is the package FName at
+    // 8 and the asset FName at 0x10, with an empty sub path string. Writing the
+    // two names leaves the weak pointer and sub path zeroed.
+    static_assert(sizeof(FName) == 8, "the soft object path parameter follows the 8-byte FName layout");
+    // Only plain /package/path.Asset object paths: the soft path is built from
+    // the package and asset names split at the last '/' and first '.'.
+    const wchar_t *sl = wcsrchr(path, L'/');
+    const wchar_t *dot = sl ? wcschr(sl, L'.') : nullptr;
+    if (!sl || !dot || dot == sl + 1 || !dot[1] || wcschr(dot + 1, L'.') || wcschr(path, L':') || wcschr(path, L' '))
+        return nullptr;
+    // Never nest a blocking load inside a bulk asset scan; the scan already
+    // owns the package cache and will surface the object itself.
+    if (UAssetRegistry::AssetsAreLoading())
+        return nullptr;
+    // The engine can dispatch a FindObject callback while a load is in
+    // progress, and a second cold load on this thread is not reentrant.
+    static thread_local bool inLoad = false;
+    if (inLoad)
+        return nullptr;
+    x0::Ref lib = x0::find_path(L"/Script/Engine.Default__KismetSystemLibrary");
+    if (!lib)
+        return nullptr;
+    alignas(8) uint8_t soft[0x28] = {};
+    FName pkg(std::wstring(path, static_cast<size_t>(dot - path)).c_str(), FNAME_Add);
+    FName name(dot + 1, FNAME_Add);
+    std::memcpy(soft + 8, &pkg, sizeof pkg);
+    std::memcpy(soft + 8 + sizeof pkg, &name, sizeof name);
+    inLoad = true;
+    try
+    {
+        x0::Call c(lib, L"LoadAsset_Blocking");
+        c.raw(L"Asset", soft, static_cast<int>(sizeof soft));
+        x0::Ref r = c.ok() && c.run() ? c.ro() : x0::Ref{};
+        inLoad = false;
+        return r.get();
+    }
+    catch (...)
+    {
+        inLoad = false;
+        throw;
+    }
+}
+} // namespace
+
 extern "C" uint64_t s2x_load_asset(const wchar_t *path)
 {
     using namespace x0::in;
     try
     {
-        if (!path || !IsInGameThread())
+        if (!path || !*path || !IsInGameThread())
             return 0;
-        FName n(path, FNAME_Add);
-        auto *reg = static_cast<UAssetRegistry *>(UAssetRegistryHelpers::GetAssetRegistry().ObjectPointer);
-        if (!reg)
-            return 0;
-        FAssetData ad = reg->GetAssetByObjectPath(n);
-        if (!((Version::IsAtMost(5, 0) && ad.ObjectPath().GetComparisonIndex()) ||
-              ad.PackageName().GetComparisonIndex()))
-            return 0;
-        return reinterpret_cast<uint64_t>(UAssetRegistryHelpers::GetAsset(ad));
+        UObject *o = UObjectGlobals::StaticFindObject<UObject *>(nullptr, nullptr, path);
+        const char *via = "find";
+        if (!o)
+        {
+            via = "reg";
+            auto *reg = static_cast<UAssetRegistry *>(UAssetRegistryHelpers::GetAssetRegistry().ObjectPointer);
+            if (reg)
+            {
+                FAssetData ad = reg->GetAssetByObjectPath(FName(path, FNAME_Add));
+                if ((Version::IsAtMost(5, 0) && ad.ObjectPath().GetComparisonIndex()) ||
+                    ad.PackageName().GetComparisonIndex())
+                    o = UAssetRegistryHelpers::GetAsset(ad);
+            }
+        }
+        if (!o)
+        {
+            via = "static_load";
+            o = blocking_load(path);
+        }
+        if (!o)
+            via = "miss";
+        if (x0::log_enabled(x0::LogLevel::Debug))
+        {
+            const std::string u = w2u(path);
+            x0::log_every(x0::LogLevel::Debug, "ue.load_asset:" + u, 5.0,
+                          "ue.load_asset path=" + nola::lf_q(u) + " via=" + via + " ok=" + (o ? "1" : "0"));
+        }
+        return reinterpret_cast<uint64_t>(o);
     }
     catch (...)
     {

@@ -7,6 +7,8 @@
 // reflected work (asset lookup, root-set pinning, Wwise/Niagara warm-up).
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
@@ -98,6 +100,81 @@ struct PreloadQueue
 // Preloading must never starve live shot pinning of root-set slots.
 bool preload_headroom(std::size_t rooted, std::size_t maxRooted, std::size_t reserve = kRootReserve);
 bool preload_due(double now, double nextAt);
+
+// ---- asset miss cooldown ----------------------------------------------
+// A lookup that failed while the AssetRegistry or the IoStore was still
+// warming must not mute that asset for the rest of the world epoch: remember
+// the attempt for a bounded window and retry it afterwards.
+constexpr double kEvMissTtl = 10.0;
+// A live shot retries earlier than the preload pass, so a miss recorded during
+// the first preload steps cannot silence the session's opening shots.
+constexpr double kEvMissLiveAge = 2.0;
+constexpr std::size_t kEvMissCap = 256;
+
+// Bounded path -> last-miss map. `sk` records the weapon skeleton the path was
+// queued for so a fresh skeleton observation can invalidate exactly its own
+// misses. Eviction is oldest-first so a flood of one-off paths cannot push a
+// live weapon's cooldown out of the table.
+struct MissCache
+{
+    struct Ent
+    {
+        double at = 0.0;
+        std::uint64_t seq = 0;
+        std::string sk;
+    };
+    std::map<std::string, Ent, std::less<>> m;
+    std::uint64_t next = 1;
+
+    bool is_cooling(std::string_view path, double now, double minAge = kEvMissTtl) const
+    {
+        auto it = m.find(path);
+        return it != m.end() && now - it->second.at < minAge;
+    }
+    void record(std::string_view path, double now, std::string_view sk = {})
+    {
+        if (m.find(path) == m.end() && m.size() >= kEvMissCap)
+        {
+            auto old = m.begin();
+            for (auto it = m.begin(); it != m.end(); ++it)
+                if (it->second.seq < old->second.seq)
+                    old = it;
+            m.erase(old);
+        }
+        Ent &e = m[std::string(path)];
+        e.at = now;
+        e.seq = next++;
+        e.sk.assign(sk);
+    }
+    void erase(std::string_view path)
+    {
+        m.erase(std::string(path));
+    }
+    void erase_sk(std::string_view sk)
+    {
+        if (sk.empty())
+            return;
+        for (auto it = m.begin(); it != m.end();)
+        {
+            if (it->second.sk == sk)
+                it = m.erase(it);
+            else
+                ++it;
+        }
+    }
+    void clear()
+    {
+        m.clear();
+    }
+    std::size_t size() const
+    {
+        return m.size();
+    }
+    bool empty() const
+    {
+        return m.empty();
+    }
+};
 
 // ---- per-frame idle gate ----------------------------------------------
 struct ViewState

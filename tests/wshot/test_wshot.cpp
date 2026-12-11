@@ -132,6 +132,76 @@ void test_preload_queue()
     check(sq.pop(si) && si.sk.empty(), "a shared warm-up path carries no weapon skeleton");
 }
 
+void test_miss_cache()
+{
+    MissCache m;
+    check(!m.is_cooling("/Game/a.A", 1.0), "an unseen path is retried immediately");
+    m.record("/Game/a.A", 1.0, "SK_m86000");
+    check(m.is_cooling("/Game/a.A", 1.0), "a just-recorded miss is cooling");
+    check(m.is_cooling("/Game/a.A", 1.0 + kEvMissTtl - 0.001), "the preload cooldown holds for its window");
+    check(!m.is_cooling("/Game/a.A", 1.0 + kEvMissTtl), "the preload cooldown ends exactly at the TTL");
+
+    // A live shot retries earlier than a preload step, so a miss recorded while
+    // the registry was warming cannot silence the session's opening shots.
+    check(m.is_cooling("/Game/a.A", 1.0 + kEvMissLiveAge - 0.001, kEvMissLiveAge),
+          "a live retry waits its shorter window");
+    check(!m.is_cooling("/Game/a.A", 1.0 + kEvMissLiveAge, kEvMissLiveAge), "a live retry fires at the shorter window");
+    check(m.is_cooling("/Game/a.A", 1.0 + kEvMissLiveAge, kEvMissTtl), "the preload cooldown is still running then");
+
+    // Retry after expiry: a lookup that was cold during the window succeeds.
+    bool loaded = false;
+    for (double t = 1.0; t < 1.0 + kEvMissTtl + kEvMissLiveAge && !loaded; t += kEvMissLiveAge)
+    {
+        if (m.is_cooling("/Game/a.A", t, kEvMissLiveAge))
+            continue;
+        if (t >= 5.0)
+            loaded = true; // the registry finished warming
+        else
+            m.record("/Game/a.A", t, "SK_m86000");
+    }
+    check(loaded, "a cold miss is retried and can succeed after the cooldown");
+
+    // A hit erases the cooldown; erasing an unseen path is a no-op.
+    m.record("/Game/b.B", 2.0);
+    check(m.is_cooling("/Game/b.B", 2.1), "a recorded miss is cooling");
+    m.erase("/Game/b.B");
+    check(!m.is_cooling("/Game/b.B", 2.1), "a hit clears the cooldown");
+    m.erase("/Game/never");
+
+    // A fresh skeleton only invalidates the misses recorded for that weapon.
+    MissCache sk;
+    sk.record("/Game/ak.A", 1.0, "SK_AK74");
+    sk.record("/Game/m860.S", 1.0, "SK_m86000");
+    sk.erase_sk("");
+    check(sk.size() == 2, "an empty skeleton leaves every miss in place");
+    sk.erase_sk("SK_m86000");
+    check(!sk.is_cooling("/Game/m860.S", 1.2), "a fresh skeleton clears that weapon's miss");
+    check(sk.is_cooling("/Game/ak.A", 1.2), "other weapons keep their cooldown");
+
+    // A world epoch or shutdown reset empties the table.
+    sk.clear();
+    check(sk.size() == 0 && !sk.is_cooling("/Game/ak.A", 1.2), "an epoch reset empties the cache");
+
+    // Cap: oldest-first eviction keeps the table bounded.
+    MissCache cap;
+    for (int i = 0; i < (int)kEvMissCap; ++i)
+        cap.record("/Game/cap" + std::to_string(i), 100.0 + i * 0.001);
+    check(cap.size() == kEvMissCap, "the cache stops at its cap");
+    check(cap.is_cooling("/Game/cap0", 101.0), "the oldest entry is present at the cap");
+    for (int i = 0; i < 4; ++i)
+        cap.record("/Game/new" + std::to_string(i), 101.5 + i * 0.5);
+    check(cap.size() == kEvMissCap, "insertions past the cap do not grow it");
+    check(!cap.is_cooling("/Game/cap0", 105.0), "the oldest miss is evicted first");
+    check(!cap.is_cooling("/Game/cap3", 105.0), "the next oldest misses are evicted too");
+    check(cap.is_cooling("/Game/cap4", 105.0), "the remaining misses survive");
+    check(cap.is_cooling("/Game/new3", 105.0), "a fresh insertion is cached");
+
+    // Re-recording an existing path refreshes its age instead of growing.
+    const std::size_t before = cap.size();
+    cap.record("/Game/new3", 200.0);
+    check(cap.size() == before && cap.is_cooling("/Game/new3", 209.0), "a repeated miss refreshes its timestamp");
+}
+
 void test_preload_limits()
 {
     check(preload_headroom(0, 512), "an empty root set has headroom");
@@ -203,6 +273,7 @@ int main()
     test_flush();
     test_ply_names();
     test_preload_queue();
+    test_miss_cache();
     test_preload_limits();
     test_idle_skip();
     test_preload_paths();
