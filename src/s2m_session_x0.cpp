@@ -119,19 +119,6 @@ std::wstring ue4ss_dir(const std::wstring &root)
     return root + L"\\Binaries\\Win64\\ue4ss";
 }
 
-bool skip_name(const std::wstring &n, bool inNolaDlls = false)
-{
-    std::wstring l = lower_ws(n);
-    auto ends = [&](const wchar_t *e) {
-        size_t k = wcslen(e);
-        return l.size() >= k && l.compare(l.size() - k, k, e) == 0;
-    };
-    if (inNolaDlls && (l.find(L".prev") != std::wstring::npos || ends(L".new") || x0::hot::logic::is_copy_name(l)))
-        return true;
-    return l == L"thumbs.db" || l == L".ds_store" || ends(L".log") || ends(L".tmp") || ends(L".bak") ||
-           ends(L".disabled");
-}
-
 bool hash_path_buf(const std::wstring &path, std::vector<char> &buf, unsigned long long &size, uint64_t &digest,
                    const std::atomic<bool> *stopReq = nullptr)
 {
@@ -174,12 +161,13 @@ bool hash_path_buf(const std::wstring &path, std::vector<char> &buf, unsigned lo
 
 using nola::lf_q;
 
-void scan_dir(const std::wstring &dir, const std::wstring &relPrefix, std::vector<char> &buf,
-              std::vector<std::string> &lines, unsigned long long &unread, std::string &firstUnread,
-              unsigned long long &scannedBytes, int depth, const std::atomic<bool> *stopReq)
+void scan_dir(const std::wstring &dir, const std::wstring &relPrefix, const std::string &activePakSig,
+              std::vector<char> &buf, std::vector<std::string> &lines, unsigned long long &unread,
+              std::string &firstUnread, unsigned long long &scannedBytes, int depth, const std::atomic<bool> *stopReq)
 {
     if (depth > 16 || (stopReq && stopReq->load(std::memory_order_relaxed)))
         return;
+    const std::string relDirLow = u8(lower_ws(relPrefix));
     WIN32_FIND_DATAW fd{};
     std::wstring pat = long_path(dir + L"\\*");
     HANDLE h = FindFirstFileW(pat.c_str(), &fd);
@@ -194,15 +182,17 @@ void scan_dir(const std::wstring &dir, const std::wstring &relPrefix, std::vecto
             continue;
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
             continue;
+        const std::string nmLow = u8(lower_ws(nm));
         std::wstring full = dir + L"\\" + nm;
         std::wstring rel = relPrefix.empty() ? nm : (relPrefix + L"\\" + nm);
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
         {
-            scan_dir(full, rel, buf, lines, unread, firstUnread, scannedBytes, depth + 1, stopReq);
+            if (moddetail::skip_manifest_dir(relDirLow, nmLow, activePakSig))
+                continue;
+            scan_dir(full, rel, activePakSig, buf, lines, unread, firstUnread, scannedBytes, depth + 1, stopReq);
             continue;
         }
-        const bool inNolaDlls = lower_ws(relPrefix).rfind(L"ue4ss\\mods\\nolanative\\dlls", 0) == 0;
-        if (skip_name(nm, inNolaDlls))
+        if (moddetail::skip_manifest_file(relDirLow, nmLow))
             continue;
         unsigned long long sz = 0;
         uint64_t dg = 0;
@@ -355,17 +345,21 @@ std::shared_ptr<ManifestState> ensure_manifest()
                 m.rootEmpty = true;
             else
             {
+                // Active pak sig gates pack_data\<sig> in the manifest; captured once for the whole scan.
+                std::string activePakSig = x0::in::overlay_pak_sig();
+                std::transform(activePakSig.begin(), activePakSig.end(), activePakSig.begin(),
+                               [](unsigned char c) { return (char)std::tolower(c); });
                 std::vector<char> buf(1u << 20);
                 unsigned long long unread = 0;
-                scan_dir(root + L"\\Content\\Paks\\~mods", L"content\\paks\\~mods", buf, m.lines, unread, m.firstUnread,
-                         scannedBytes, 0, &st->stopReq);
-                scan_dir(root + L"\\Content\\Paks\\LogicMods", L"content\\paks\\logicmods", buf, m.lines, unread,
+                scan_dir(root + L"\\Content\\Paks\\~mods", L"content\\paks\\~mods", activePakSig, buf, m.lines, unread,
                          m.firstUnread, scannedBytes, 0, &st->stopReq);
+                scan_dir(root + L"\\Content\\Paks\\LogicMods", L"content\\paks\\logicmods", activePakSig, buf, m.lines,
+                         unread, m.firstUnread, scannedBytes, 0, &st->stopReq);
                 scan_win64_mods(root + L"\\Binaries\\Win64", buf, m.lines, m.binMods, unread, m.firstUnread,
                                 scannedBytes, &st->stopReq);
                 std::wstring udir = ue4ss_dir(root);
-                scan_dir(udir + L"\\Mods", L"ue4ss\\mods", buf, m.lines, unread, m.firstUnread, scannedBytes, 0,
-                         &st->stopReq);
+                scan_dir(udir + L"\\Mods", L"ue4ss\\mods", activePakSig, buf, m.lines, unread, m.firstUnread,
+                         scannedBytes, 0, &st->stopReq);
                 // ue4ss\Mods\mods.txt is already hashed by scan_dir(udir + L"\\Mods") above.
                 // Only hash legacy ue4ss\mods.txt when present so modern UE4SS layouts do not warn unread=1.
                 const std::wstring legacyModsTxt = udir + L"\\mods.txt";

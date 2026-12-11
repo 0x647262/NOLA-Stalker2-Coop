@@ -1996,6 +1996,36 @@ static void tModDetailVariants()
     CHECK(!sn.outManifestDetail().empty()); // new session re-bursts
 }
 
+static void tManifestSkip()
+{
+    const std::string_view dlls = "ue4ss\\mods\\nolanative\\dlls";
+    const std::string_view nola = "ue4ss\\mods\\nolanative";
+    const std::string_view packData = "ue4ss\\mods\\nolanative\\pack_data";
+    CHECK(moddetail::is_hot_copy_name("hot_12_3.dll"));
+    CHECK(!moddetail::is_hot_copy_name("hot_12.dll"));
+    CHECK(!moddetail::is_hot_copy_name("hot_a_1.dll"));
+    CHECK(!moddetail::is_hot_copy_name("hot__1.dll"));
+    CHECK(!moddetail::is_hot_copy_name("hot_1_2.exe"));
+    CHECK(moddetail::skip_manifest_file(dlls, "nolanative.dll.prev"));
+    CHECK(moddetail::skip_manifest_file(dlls, "nolanative.dll.new"));
+    CHECK(moddetail::skip_manifest_file(dlls, "hot_12_3.dll"));
+    CHECK(!moddetail::skip_manifest_file(dlls, "nolanative.dll"));
+    CHECK(!moddetail::skip_manifest_file(nola, "hot_12_3.dll"));
+    CHECK(moddetail::skip_manifest_file(nola, "mod_build_manifest.txt"));
+    CHECK(!moddetail::skip_manifest_file(dlls, "mod_build_manifest.txt"));
+    CHECK(moddetail::skip_manifest_file(nola, "thumbs.db"));
+    CHECK(moddetail::skip_manifest_file(nola, "debug.log"));
+    CHECK(moddetail::skip_manifest_file(nola, "x.tmp"));
+    CHECK(moddetail::skip_manifest_file(nola, "x.bak"));
+    CHECK(moddetail::skip_manifest_file(nola, "old.disabled"));
+    CHECK(!moddetail::skip_manifest_file(nola, "config.lua"));
+    CHECK(!moddetail::skip_manifest_dir(nola, "pack_data", "abc123"));
+    CHECK(!moddetail::skip_manifest_dir(packData, "abc123", "abc123"));
+    CHECK(moddetail::skip_manifest_dir(packData, "old999", "abc123"));
+    CHECK(moddetail::skip_manifest_dir(packData, "abc123", ""));
+    CHECK(moddetail::skip_manifest_dir(packData, "abc123", "vanilla"));
+}
+
 static void tPeerLocalEnd()
 {
     Fake f;
@@ -2576,6 +2606,7 @@ int main()
     tPeerLoadingAndIds();
     tManifest();
     tModDetailVariants();
+    tManifestSkip();
     tPeerLocalEnd();
     tEmission();
     tEmissionProtect();

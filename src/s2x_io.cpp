@@ -569,8 +569,11 @@ struct OverlaySnap
     bool nola_pak_found = false;
     bool legacy_npccopy_pak = false;
     overlay::PakMeta nola_meta;
+    bool mod_pak_found = false;
+    overlay::ModPakMeta mod_meta;
     bool pack_hit = false;
     std::wstring pack_dir;
+    std::string pack_manifest_quest_sha16;
     std::vector<PakNolaOverlay> pak_overlays;
     std::vector<overlay::DetCfgOv> det_cfgs;
     std::vector<std::pair<std::string, std::wstring>> mod_dirs;
@@ -1032,7 +1035,8 @@ bool read_pak_entry_payload(HANDLE fh, const PakInfoParsed &info, uint64_t entry
 }
 
 void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOverlay> &out,
-                            std::string *meta_out = nullptr, std::vector<overlay::DetCfgOv> *det_out = nullptr)
+                            std::string *meta_out = nullptr, std::vector<overlay::DetCfgOv> *det_out = nullptr,
+                            std::string *mod_meta_out = nullptr)
 {
     UniqueFileHandle f{CreateFileW(pak_path.c_str(), GENERIC_READ,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -1113,9 +1117,10 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                     full_entry.push_back('/');
                 full_entry += fname;
                 const bool meta_entry = overlay::is_nola_pak_meta_path(full_entry);
+                const bool mod_meta_entry = mod_meta_out != nullptr && overlay::is_nola_mod_pak_meta_path(full_entry);
                 const bool det_cfg = (det_out != nullptr) && overlay::is_item_proto_cfg_path(full_entry);
                 std::string mod_name, file_out;
-                if (!meta_entry && !det_cfg &&
+                if (!meta_entry && !mod_meta_entry && !det_cfg &&
                     !overlay::extract_pak_nola_target(mount_point, full_entry, mod_name, file_out))
                     continue;
                 if (enc_off < 0 || static_cast<size_t>(enc_off) >= enc_len)
@@ -1161,6 +1166,8 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                         if (meta_out)
                             *meta_out = std::move(text);
                     }
+                    else if (mod_meta_entry)
+                        *mod_meta_out = std::move(text);
                     else if (det_cfg)
                         overlay::det_cfg_apply(*det_out, text);
                     else
@@ -1212,9 +1219,10 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
             if ((flags & 3u) != 0 || entry_off < 0 || uncomp_sz <= 0)
                 continue;
             const bool meta_entry = overlay::is_nola_pak_meta_path(entry_path);
+            const bool mod_meta_entry = mod_meta_out != nullptr && overlay::is_nola_mod_pak_meta_path(entry_path);
             const bool det_cfg = (det_out != nullptr) && overlay::is_item_proto_cfg_path(entry_path);
             std::string mod_name, file_out;
-            if (!meta_entry && !det_cfg &&
+            if (!meta_entry && !mod_meta_entry && !det_cfg &&
                 !overlay::extract_pak_nola_target(mount_point, entry_path, mod_name, file_out))
                 continue;
             std::string text;
@@ -1227,6 +1235,8 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                     if (meta_out)
                         *meta_out = std::move(text);
                 }
+                else if (mod_meta_entry)
+                    *mod_meta_out = std::move(text);
                 else if (det_cfg)
                     overlay::det_cfg_apply(*det_out, text);
                 else
@@ -1348,6 +1358,15 @@ void check_nola_pak(const std::vector<ScannedPak> &scanned, OverlaySnap &snap)
                 snap.nola_meta = overlay::parse_nola_pak_meta(meta);
             continue;
         }
+        if (leaf == "zzzzzz_nola_zmod_p.pak")
+        {
+            snap.mod_pak_found = true;
+            std::vector<PakNolaOverlay> ignored;
+            std::string mod_meta;
+            extract_pak_nola_files(sp.full_path, ignored, nullptr, nullptr, &mod_meta);
+            snap.mod_meta = overlay::parse_nola_mod_pak_meta(mod_meta);
+            continue;
+        }
         if (leaf == "zzzzzzz_nolanpccopy_p.pak")
             snap.legacy_npccopy_pak = true;
     }
@@ -1370,6 +1389,19 @@ void log_nola_pak(const OverlaySnap &snap)
                  snap.nola_meta.node_count, snap.nola_meta.file_count, snap.nola_meta.static_sha16.c_str());
         if (snap.nola_meta.schema < kExpectedNolaPakSchema)
             x0::logf(LogLevel::Warn, "pak.outdated have=%d want=%d", snap.nola_meta.schema, kExpectedNolaPakSchema);
+    }
+    if (snap.mod_pak_found)
+    {
+        const char *why = overlay::mod_pak_stale_why(snap.mod_meta, snap.pak_sig, kExpectedNolaPakSchema,
+                                                     snap.pack_manifest_quest_sha16);
+        if (*why == '\0')
+            x0::logf("io.nola_mod_pak ok=1 schema=%d pak_sig=%s nodes=%lld factions=%lld sha16=%s",
+                     snap.mod_meta.schema, snap.pak_sig.c_str(), snap.mod_meta.delta_nodes,
+                     snap.mod_meta.delta_factions, snap.mod_meta.quest_input_sha16.c_str());
+        else
+            x0::logf(LogLevel::Warn, "io.nola_mod_pak ok=0 why=%s have_sig=%s want_sig=%s schema=%d", why,
+                     snap.mod_meta.pak_sig.empty() ? "none" : snap.mod_meta.pak_sig.c_str(),
+                     snap.pak_sig.empty() ? "none" : snap.pak_sig.c_str(), snap.mod_meta.schema);
     }
     x0::logf("io.nola_pak %s", pak_reason(snap).c_str());
 }
@@ -1426,6 +1458,12 @@ OverlaySnap overlay_snapshot()
                     s.pack_hit = true;
                     s.pack_dir = std::move(pd);
                 }
+            }
+            if (s.pack_hit && s.mod_pak_found)
+            {
+                std::string manifest_txt;
+                if (in::read_all(s.pack_dir + L"\\pack_manifest.txt", manifest_txt))
+                    s.pack_manifest_quest_sha16 = overlay::parse_pack_manifest_quest_sha16(manifest_txt);
             }
             if (!mod_dir.empty())
                 s.mod_dirs = scan_mod_data_dirs(mod_dir + L"\\mod_data");

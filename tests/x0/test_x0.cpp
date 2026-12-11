@@ -1534,6 +1534,41 @@ static void t_overlay(const std::wstring &dir)
                   is_nola_pak_meta_path("/Stalker2/Content/NOLA/pak_meta.txt") &&
                   !is_nola_pak_meta_path("Stalker2/Content/NOLA/flags.tsv"),
               "pak_meta path matcher normalizes mount prefix, slashes and case");
+        check(is_nola_self_pak("zzzzzz_nola_zmod_p.pak") && !is_nola_self_pak("zzzzzz_zmod.pak"),
+              "zMod pak is recognised as a self pak only with the zzzzzz_*nola prefix");
+        const ModPakMeta mz = parse_nola_mod_pak_meta("pak_schema=2\nmod_delta=1\npak_sig=ABC123\n"
+                                                      "quest_input_sha16=0123456789abcdef\ndelta_nodes=7\n"
+                                                      "delta_factions=3\n");
+        check(mz.schema == 2 && mz.mod_delta && mz.pak_sig == "ABC123" && mz.quest_input_sha16 == "0123456789abcdef" &&
+                  mz.delta_nodes == 7 && mz.delta_factions == 3,
+              "mod_pak_meta parses the full schema-2 contract");
+        check(std::string(mod_pak_stale_why(mz, "abc123")).empty(),
+              "mod_pak_meta matching pak sig (case-insensitive) is current");
+        check(std::string(mod_pak_stale_why(mz, "def456")) == "stale_pak_sig",
+              "mod_pak_meta pak sig mismatch -> stale_pak_sig");
+        check(std::string(mod_pak_stale_why(mz, "vanilla")) == "stale_pak_sig" &&
+                  std::string(mod_pak_stale_why(mz, "")) == "stale_pak_sig",
+              "mod_pak_meta vanilla or empty active sig -> stale_pak_sig");
+        check(std::string(mod_pak_stale_why(ModPakMeta{}, "abc123")) == "no_meta",
+              "mod_pak_meta missing meta -> no_meta");
+        const ModPakMeta older = parse_nola_mod_pak_meta("pak_schema=1\npak_sig=abc123\n");
+        check(std::string(mod_pak_stale_why(older, "abc123")) == "stale_schema",
+              "mod_pak_meta older schema -> stale_schema");
+        check(std::string(mod_pak_stale_why(mz, "def456", 2, "0123456789abcdef")).empty(),
+              "mod_pak_meta unrelated pak_sig change stays current when manifest quest sha matches");
+        check(std::string(mod_pak_stale_why(mz, "def456", 2, "fedcba9876543210")) == "stale_pak_sig",
+              "mod_pak_meta mismatched manifest quest sha -> stale_pak_sig");
+        check(std::string(mod_pak_stale_why(mz, "def456")) == "stale_pak_sig",
+              "mod_pak_meta empty manifest quest sha -> stale_pak_sig");
+        check(std::string(mod_pak_stale_why(mz, "vanilla", 2, "0123456789abcdef")) == "stale_pak_sig",
+              "mod_pak_meta vanilla stays stale even with matching manifest quest sha");
+        check(parse_pack_manifest_quest_sha16("pak_sig=def456\nquest_input_sha16=0123456789abcdef\n") ==
+                  "0123456789abcdef",
+              "pack_manifest parses quest_input_sha16");
+        check(is_nola_mod_pak_meta_path("Stalker2/Content/NOLA/mod_pak_meta.txt") &&
+                  is_nola_mod_pak_meta_path("../../../Stalker2\\Content\\NOLA\\MOD_PAK_META.TXT") &&
+                  !is_nola_mod_pak_meta_path("Stalker2/Content/NOLA/pak_meta.txt"),
+              "mod_pak_meta path matcher is distinct from pak_meta and normalizes case/separators");
     }
     check(schema_for("mod_meta.tsv").mode == Mode::KeyedTsv && schema_for("mod_meta.tsv").key_cols == 2 &&
               !schema_for("mod_meta.tsv").has_header,

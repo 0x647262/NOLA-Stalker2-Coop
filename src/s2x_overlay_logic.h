@@ -86,11 +86,9 @@ inline bool parse_sv_int(std::string_view v, long long &out)
     return true;
 }
 
-// Tolerant key=value parser: unknown keys, comments and malformed values are ignored, so an
-// older/newer pak can still report its schema instead of failing the whole boot check.
-inline PakMeta parse_nola_pak_meta(std::string_view text)
+// Splits text into trimmed key/value pairs. Blank, comment and separator-less lines are skipped.
+template <class F> inline void for_each_kv(std::string_view text, F &&fn)
 {
-    PakMeta m;
     size_t pos = 0;
     while (pos < text.size())
     {
@@ -103,8 +101,16 @@ inline PakMeta parse_nola_pak_meta(std::string_view text)
         size_t eq = line.find('=');
         if (eq == std::string_view::npos)
             continue;
-        std::string_view k = trim_view(line.substr(0, eq));
-        std::string_view v = trim_view(line.substr(eq + 1));
+        fn(trim_view(line.substr(0, eq)), trim_view(line.substr(eq + 1)));
+    }
+}
+
+// Tolerant key=value parser: unknown keys, comments and malformed values are ignored, so an
+// older/newer pak can still report its schema instead of failing the whole boot check.
+inline PakMeta parse_nola_pak_meta(std::string_view text)
+{
+    PakMeta m;
+    for_each_kv(text, [&](std::string_view k, std::string_view v) {
         long long n = 0;
         if (k == "pak_schema")
         {
@@ -127,7 +133,7 @@ inline PakMeta parse_nola_pak_meta(std::string_view text)
         }
         else if (k == "static_sha16")
             m.static_sha16.assign(v);
-    }
+    });
     return m;
 }
 
@@ -239,6 +245,85 @@ inline bool is_nola_pak_meta_path(std::string_view relpath)
 {
     std::string low = normalize_relpath(strip_rel_prefix(relpath));
     return low == "stalker2/content/nola/pak_meta.txt" || low == "content/nola/pak_meta.txt";
+}
+
+// Metadata of the mod-delta pak (zzzzzz_Nola_zMod_P.pak, entry stalker2/content/nola/mod_pak_meta.txt).
+struct ModPakMeta
+{
+    int schema = 0;
+    bool mod_delta = false;
+    std::string pak_sig;
+    std::string quest_input_sha16;
+    long long delta_nodes = 0;
+    long long delta_factions = 0;
+};
+
+inline ModPakMeta parse_nola_mod_pak_meta(std::string_view text)
+{
+    ModPakMeta m;
+    for_each_kv(text, [&](std::string_view k, std::string_view v) {
+        long long n = 0;
+        if (k == "pak_schema")
+        {
+            if (parse_sv_int(v, n))
+                m.schema = static_cast<int>(n);
+        }
+        else if (k == "mod_delta")
+            m.mod_delta = (v == "1" || v == "true");
+        else if (k == "pak_sig")
+            m.pak_sig.assign(v);
+        else if (k == "quest_input_sha16")
+            m.quest_input_sha16.assign(v);
+        else if (k == "delta_nodes")
+        {
+            if (parse_sv_int(v, n))
+                m.delta_nodes = n;
+        }
+        else if (k == "delta_factions")
+        {
+            if (parse_sv_int(v, n))
+                m.delta_factions = n;
+        }
+    });
+    return m;
+}
+
+// quest_input_sha16 written by sync_modpack.py into pack_data\<pak_sig>\pack_manifest.txt.
+inline std::string parse_pack_manifest_quest_sha16(std::string_view text)
+{
+    std::string sha;
+    for_each_kv(text, [&](std::string_view k, std::string_view v) {
+        if (k == "quest_input_sha16")
+            sha.assign(v);
+    });
+    return sha;
+}
+
+// Reason the zMod pak's metadata cannot be trusted for the active pak sig, or "" when it matches.
+// A pak_sig change from an unrelated non-quest pak is still current when the modpack manifest reports
+// the quest_input_sha16 the zMod pak was built from: sync_modpack.py then keeps the zMod bytes.
+inline const char *mod_pak_stale_why(const ModPakMeta &m, std::string_view active_pak_sig, int expected_schema = 2,
+                                     std::string_view manifest_quest_sha16 = "")
+{
+    if (m.schema <= 0)
+        return "no_meta";
+    if (m.schema < expected_schema)
+        return "stale_schema";
+    const std::string want = ascii_lower(active_pak_sig);
+    if (want.empty() || want == "vanilla")
+        return "stale_pak_sig";
+    if (ascii_lower(m.pak_sig) == want)
+        return "";
+    if (!m.quest_input_sha16.empty() && !manifest_quest_sha16.empty() &&
+        ascii_lower(m.quest_input_sha16) == ascii_lower(manifest_quest_sha16))
+        return "";
+    return "stale_pak_sig";
+}
+
+inline bool is_nola_mod_pak_meta_path(std::string_view relpath)
+{
+    std::string low = normalize_relpath(strip_rel_prefix(relpath));
+    return low == "stalker2/content/nola/mod_pak_meta.txt" || low == "content/nola/mod_pak_meta.txt";
 }
 
 inline bool extract_pak_nola_target(std::string_view mount_point, std::string_view entry_path, std::string &mod_out,

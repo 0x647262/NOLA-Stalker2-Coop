@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace s2m
@@ -186,5 +187,54 @@ inline std::string pick(const Variants &v, int budget)
         return v.shortv;
     return {};
 }
+
+// Manifest hygiene. Inputs are lowercase with backslash separators (scan_dir relPrefix and entry names after
+// lower_ws()). Pure STL: is_hot_copy_name mirrors x0::hot::logic::is_copy_name in s2x_hot_logic.h, which
+// includes Windows.h and therefore cannot be included here.
+inline bool ends_with_sv(std::string_view s, std::string_view e)
+{
+    return s.size() >= e.size() && s.compare(s.size() - e.size(), e.size(), e) == 0;
+}
+
+inline bool is_hot_copy_name(std::string_view n)
+{
+    if (n.size() < 11 || n.substr(0, 4) != "hot_" || !ends_with_sv(n, ".dll"))
+        return false;
+    std::string_view mid = n.substr(4, n.size() - 8);
+    size_t u = mid.find('_');
+    if (u == std::string_view::npos || u == 0 || u + 1 >= mid.size())
+        return false;
+    for (size_t k = 0; k < mid.size(); ++k)
+        if (k != u && (mid[k] < '0' || mid[k] > '9'))
+            return false;
+    return true;
+}
+
+inline bool skip_manifest_file(std::string_view rel_dir_low, std::string_view file_name_low)
+{
+    constexpr std::string_view kDlls = "ue4ss\\mods\\nolanative\\dlls";
+    constexpr std::string_view kNola = "ue4ss\\mods\\nolanative";
+    if (rel_dir_low == kDlls && (file_name_low.find(".prev") != std::string_view::npos ||
+                                 ends_with_sv(file_name_low, ".new") || is_hot_copy_name(file_name_low)))
+        return true;
+    if (rel_dir_low == kNola && file_name_low == "mod_build_manifest.txt")
+        return true;
+    return file_name_low == "thumbs.db" || file_name_low == ".ds_store" || ends_with_sv(file_name_low, ".log") ||
+           ends_with_sv(file_name_low, ".tmp") || ends_with_sv(file_name_low, ".bak") ||
+           ends_with_sv(file_name_low, ".disabled");
+}
+
+// Skips every pack_data\<sig> subtree except the active pak sig. An empty or "vanilla" active sig skips all.
+inline bool skip_manifest_dir(std::string_view rel_dir_low, std::string_view child_dir_low,
+                              std::string_view active_pak_sig_low)
+{
+    constexpr std::string_view kPackData = "ue4ss\\mods\\nolanative\\pack_data";
+    if (rel_dir_low != kPackData)
+        return false;
+    if (active_pak_sig_low.empty() || active_pak_sig_low == "vanilla")
+        return true;
+    return child_dir_low != active_pak_sig_low;
+}
+
 } // namespace moddetail
 } // namespace s2m
