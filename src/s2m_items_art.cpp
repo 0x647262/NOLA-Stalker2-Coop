@@ -41,6 +41,10 @@ bool apIsWeirdSid(const std::string &s)
 {
     return s.rfind("AArtifactWeird", 0) == 0;
 }
+// Artifact inventory count when a mirror was bound. A later increase means the local pickup
+// completed while the mirror actor itself was still alive, so the destroyed/parked actor check
+// alone would miss the claim and a later #AR could spawn a second, takeable mirror.
+static std::map<std::string, long long> mirrorInv0;
 struct Quat4
 {
     double x = 0, y = 0, z = 0, w = 1;
@@ -1015,6 +1019,7 @@ void apAuthClear(Ap &P, const char *why, bool restoreParked)
     P.authMirrors.clear();
     P.authMirrorObjs.clear();
     P.authClaimedKeys.clear();
+    mirrorInv0.clear();
     P.authRevSeen.clear();
     P.authLive.clear();
     P.authByActor.clear();
@@ -1512,6 +1517,12 @@ void apHostAuthTick()
                     continue;
                 }
             }
+            // Never flee out of a player's hands: once any peer is inside pickup/interact range the
+            // artifact is about to be taken, and a hop at that moment desyncs the client mirror
+            // into a second takeable copy. A pending claim for this hostKey wins for the same
+            // reason. Both cases reveal instead so the peer can take it.
+            const bool claimedKey = P.authWinners.count(a.hostKey) != 0;
+            const bool peerClose = apMinPlayerDist(ppv, hasPp, a.pos, now) <= 200.0;
             for (int v = 0; v < E().views(); ++v)
             {
                 double rx = 0, ry = 0, rz = 0, recv = -1;
@@ -1529,7 +1540,8 @@ void apHostAuthTick()
                 // only runs when !a.revealed, so gate flee strictly on dist <= showRad.
                 // A native hop that just moved the artifact must settle first: fleeing on top of
                 // it stacked two jumps and the client mirror snapped between them.
-                if (!a.weird && a.fleeLeft > 0 && dist <= showRad && now - a.natHopAt >= 1.5)
+                if (!a.weird && a.fleeLeft > 0 && !peerClose && !claimedKey && dist <= showRad &&
+                    now - a.natHopAt >= 1.5)
                 {
                     if (now - a.fleeAt >= 1.5)
                     {
@@ -1585,7 +1597,7 @@ void apHostAuthTick()
                         }
                     }
                 }
-                else if (dist <= showRad && (a.weird || a.fleeLeft <= 0))
+                else if (dist <= showRad && (a.weird || a.fleeLeft <= 0 || peerClose || claimedKey))
                 {
                     revealArt(v);
                     break;
@@ -1622,7 +1634,12 @@ void apHostAuthTick()
                 long long rm = 0;
                 bool ok = E().removeItem(pw, f[4], 1, rm);
                 if (ok)
+                {
                     P.authRevSeen[rkey] = now;
+                    // The Host explicitly denied this claim: only now may the key be rebound.
+                    P.authClaimedKeys.erase(f[3]);
+                    mirrorInv0.erase(f[3]);
+                }
                 LOG(sf("items.art_auth_revoke hostKey=%s sid=%s ok=%d rm=%lld", f[3].c_str(), f[4].c_str(), ok ? 1 : 0,
                        rm));
             }
@@ -1635,6 +1652,18 @@ void apHostAuthTick()
     }
 
     // 2. Detect mirror pickups before applying #AR:
+    // A local pickup has to be claimed as soon as it is observable, not on a later sweep: until the
+    // claim lands the Host keeps fleeing its own snapshot, and an #AR for that hostKey would spawn
+    // a second, takeable mirror the player could grab on top of the item already in hand.
+    auto claimMirror = [&](AuthMirror &M, const char *sid) {
+        itemSendI("AA", M.hostKey, sid, "1", true);
+        P.authClaimedKeys[M.hostKey] = now;
+        mirrorInv0.erase(M.hostKey);
+        E().ioUrgent("item_claim");
+        if (std::string(sid) == "AArtifactWeirdKettle")
+            E().disableMistTeleport();
+        LOG(sf("items.art_auth_claim hostKey=%s sid=%s", M.hostKey.c_str(), sid));
+    };
     for (auto it = P.authMirrors.begin(); it != P.authMirrors.end();)
     {
         AuthMirror &M = it->second;
@@ -1654,9 +1683,7 @@ void apHostAuthTick()
                 M.localObj = 0;
                 if (hasPp && M.hasLastLocalPos && dDist(ppv, M.lastLocalPos) <= F("artreach", 600))
                 {
-                    itemSendI("AA", M.hostKey, "AArtifactWeirdBolt", "1", true);
-                    P.authClaimedKeys[M.hostKey] = now;
-                    LOG(sf("items.art_auth_claim hostKey=%s sid=%s", M.hostKey.c_str(), M.sid.c_str()));
+                    claimMirror(M, "AArtifactWeirdBolt");
                     it = P.authMirrors.erase(it);
                     continue;
                 }
@@ -1666,6 +1693,22 @@ void apHostAuthTick()
         }
         V3 q;
         bool gone = !VAL(M.o) || (E().loc(M.o, q) && std::fabs(q.x) + std::fabs(q.y) < 1000);
+        if (!gone && M.takeableOn)
+        {
+            // The engine hides the container while the native [F] pickup animation runs. Our own
+            // stealth only ever hides the render target, never the actor, so a hidden takeable
+            // mirror is a completed local pickup.
+            bool hid = false;
+            if (E().hidden(M.o, hid) && hid)
+                gone = true;
+        }
+        if (!gone && M.takeableOn)
+        {
+            auto b0 = mirrorInv0.find(M.hostKey);
+            long long cnt = 0;
+            if (b0 != mirrorInv0.end() && E().invReadable(pw) && E().count(pw, M.sid, cnt) && cnt > b0->second)
+                gone = true;
+        }
         if (!gone)
         {
             ++it;
@@ -1676,21 +1719,15 @@ void apHostAuthTick()
         M.wait = false;
         if (hasPp && dDist(ppv, M.pos) <= F("artreach", 600))
         {
-            itemSendI("AA", M.hostKey, M.sid, "1", true);
-            P.authClaimedKeys[M.hostKey] = now;
-            if (M.sid == "AArtifactWeirdKettle")
-                E().disableMistTeleport();
-            LOG(sf("items.art_auth_claim hostKey=%s sid=%s", M.hostKey.c_str(), M.sid.c_str()));
+            claimMirror(M, M.sid.c_str());
             it = P.authMirrors.erase(it);
             continue;
         }
         ++it;
     }
-    for (auto it = P.authClaimedKeys.begin(); it != P.authClaimedKeys.end();)
-        if (now - it->second > 30.0)
-            it = P.authClaimedKeys.erase(it);
-        else
-            ++it;
+    // A claim stays latched until the Host explicitly denies it (targeted #AL revoke) or the auth
+    // state resets. Expiring it after a timeout re-armed a fresh mirror for a hostKey the peer had
+    // already taken.
 
     // 3. Reconcile #AR: snapshot from Host
     auto tryBindMirror = [&](AuthMirror &M) -> bool {
@@ -1749,6 +1786,13 @@ void apHostAuthTick()
         M.weird = M.weird || apIsWeirdSid(M.sid);
         M.revealed = M.weird || M.hostRev;
         P.authMirrorObjs.insert(found);
+        {
+            long long inv0 = 0;
+            if (E().invReadable(pw) && E().count(pw, M.sid, inv0))
+                mirrorInv0[M.hostKey] = inv0;
+            else
+                mirrorInv0.erase(M.hostKey);
+        }
         apApplyMirrorStealth(P, M, pw, ppv, hasPp, true, now);
         LOG(sf("items.art_auth_bind hostKey=%s sid=%s actor=%s rev=%d dist_cm=%.0f", M.hostKey.c_str(), M.sid.c_str(),
                E().name(found).c_str(), M.revealed ? 1 : 0, bd));

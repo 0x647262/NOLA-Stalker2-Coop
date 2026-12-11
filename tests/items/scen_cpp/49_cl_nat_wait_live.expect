@@ -7,6 +7,7 @@ STUB create A012A 801 30
 LOG loot.cl_nat_bind ok=1 hid=BP_AI_Human_C_7 uid=801 actor=BP_AI_Human_C_8 rm=0 add=30 list=A012A*30
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
+STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=A012A*30 want=A012A*30
 STUB inter BP_AI_Human_C_8 1
 STUB inter BP_AI_Human_C_8 1

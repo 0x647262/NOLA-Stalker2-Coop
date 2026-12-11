@@ -109,6 +109,12 @@ void dropRetireHidden(Obj o, double now)
     if (!isArtifactActor(o))
     {
         E().destroyActor(o);
+        // GSC item containers are Blueprint-managed and can ignore `K2_DestroyActor()`. Cancelling
+        // collision and interaction alone left their child meshes rendered on the floor: visible,
+        // uninteractable ghosts after the other player already took the item. Force the visuals
+        // off and park the survivor out of the scene.
+        if (VAL(o))
+            E().retireGroundActor(o);
         return;
     }
     std::string nm = E().name(o);

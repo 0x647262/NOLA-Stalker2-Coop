@@ -1018,6 +1018,28 @@ class XEnv : public Env
             return true;
         return x0::Call(a, L"SetLifeSpan").f(L"InLifespan", 0.01f).run();
     }
+    int hideChildPrims(Obj o) override
+    {
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return 0;
+        int n = 0;
+        for (const x0::Ref &c : compsX(a, L"/Script/Engine.PrimitiveComponent"))
+        {
+            if (!c.valid())
+                continue;
+            bool any = false;
+            if (x0::Call(c, L"SetVisibility").b(L"bNewVisibility", false).b(L"bPropagateToChildren", true).run())
+                any = true;
+            if (x0::Call(c, L"SetHiddenInGame").b(L"NewHidden", true).b(L"bPropagateToChildren", true).run())
+                any = true;
+            if (x0::Call(c, L"SetSimulatePhysics").b(L"bSimulate", false).run())
+                any = true;
+            if (any)
+                ++n;
+        }
+        return n;
+    }
     std::vector<x0::Ref> compsX(const x0::Ref &a, const wchar_t *path)
     {
         x0::Ref k = x0::find_path(path);

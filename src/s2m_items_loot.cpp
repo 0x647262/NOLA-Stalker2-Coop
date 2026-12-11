@@ -2572,6 +2572,12 @@ void clNatStep(Cl &C, const std::string &hid, ClB &B, double now)
     B.hstr = clEnc(B.gv);
     B.st = "live";
     C.s.live += 1;
+    // The proxy path arms the corpse's own dead-body interaction when it becomes lootable; the
+    // native path only hid interaction while it staged the list and never turned it back on, so
+    // the client could only loot by picking the body up and dropping it again. Arm it here for a
+    // corpse that still holds loot; an emptied corpse keeps its stale prompt off.
+    if (!B.gv.empty())
+        E().setInteractionDeadBody(o, true);
     if (FON("cllog"))
         LOG(sf("loot.cl_ready mode=native hid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(), B.nm.c_str(),
                B.hstr != B.wstr ? 1 : 0, lf_q(B.hstr).c_str(), lf_q(B.wstr).c_str()));

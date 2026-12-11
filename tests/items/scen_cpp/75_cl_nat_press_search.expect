@@ -6,6 +6,7 @@ LOG loot.cl_noequip ok=0 why=missing_or_empty file=s2u_equip.tsv
 LOG loot.cl_nat_bind ok=1 hid=BP_AI_Human_C_7 uid=801 actor=BP_AI_Human_C_8 rm=0 add=0 list=EcoMedkit*1
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
+STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=EcoMedkit*1 want=EcoMedkit*1
 STUB inter BP_AI_Human_C_8 1
 STUB inter BP_AI_Human_C_8 1
@@ -18,6 +19,7 @@ STUB create NegodaPDA 801 1
 LOG loot.cl_nat_sync hid=BP_AI_Human_C_7 rm=0 add=1 list=EcoMedkit*1.NegodaPDA*1
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
+STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=EcoMedkit*1.NegodaPDA*1 want=EcoMedkit*1.NegodaPDA*1
 STUB inter BP_AI_Human_C_8 1
 STUB inter BP_AI_Human_C_8 1

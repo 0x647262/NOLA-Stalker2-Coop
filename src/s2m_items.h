@@ -165,6 +165,29 @@ class Env
     {
         return setArtifactPhysics(o, on);
     }
+    // Some GSC item containers ignore `K2_DestroyActor()`. The actor would keep its child meshes
+    // rendered while collision and interaction are already off, i.e. a ghost that sits on the
+    // floor and cannot be picked up. Strip the visuals, stop the physics and park it far below
+    // the map so the engine's own culling takes it out of the scene.
+    virtual void retireGroundActor(Obj o)
+    {
+        if (!o)
+            return;
+        hideChildPrims(o);
+        setPhysSim(o, false);
+        V3 q{};
+        if (loc(o, q))
+        {
+            q.z -= 50000.0;
+            setLoc(o, q);
+        }
+    }
+    // Hide every child primitive a ground actor renders; returns the number of primitives touched.
+    virtual int hideChildPrims(Obj o)
+    {
+        (void)o;
+        return 0;
+    }
     virtual bool remoteDetector(int view, std::string &outSid)
     {
         (void)view;
