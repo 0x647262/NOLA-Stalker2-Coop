@@ -509,6 +509,9 @@ struct Bridge
     std::string make_body(const LocalIn &L, double now);
     std::string make_body(const LocalIn &L, double now, const Cfg &c);
     bool io_step(const LocalIn &L, double now);
+    // Frame-rate receive drain: only queued mailbox datagrams, never the disk
+    // bridge file and never the 30 Hz io_step timers or transmit path.
+    bool io_rx_drain_fast(double t);
     void run_producers_p0();
     std::string make_x1_p0(double now, const Cfg &c);
     std::string make_body_p0(const LocalIn &L, double now, const Cfg &c);

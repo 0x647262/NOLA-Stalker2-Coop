@@ -19,6 +19,7 @@
 #include "nola_time.h"
 #include "nola_utf.h"
 #include "s2m_wshot_fx_logic.h"
+#include "s2m_wshot_logic.h"
 
 #ifndef S2M_CONSOLE_PURE
 #include "s2m_lock.h"
@@ -500,6 +501,7 @@ struct WsS
         pdir = 0;
     int vok = 0, vfind = 0, vmiss = 0, vnorule = 0, vdup = 0, vlong = 0, vface = 0, vspk = 0, vsw = 0, vswf = 0;
     int pretry = 0, pfar = 0, pfarfx = 0, fxdup = 0, psil = 0;
+    int preok = 0, premiss = 0;
     uint64_t sq = 0; // diagnostic only: partner shot-FX attempt sequence
 };
 constexpr const char *PLY = "PLY";
@@ -596,6 +598,13 @@ struct Ws
     };
     std::unordered_map<SilKey, SilCacheEnt, SilKeyHash> npcSil;
     uint64_t worldEpoch = 0;
+    // Frame-rate flush bookkeeping, preload queue and last polled weapon
+    // skeletons. `qAt` throttles the out-queue prune independently of the
+    // flush gate so an empty tick never advances `flushAt`.
+    double qAt = -1e9, preSkAt = -1, preNextAt = 0;
+    wlogic::PreloadQueue preloadQ;
+    std::string preSk;
+    std::array<std::string, x0::kMaxClients> lastPreloadSk;
 };
 std::optional<Ws> g_ws;
 Ws &WS()
@@ -1204,9 +1213,37 @@ void wv_host(Ws &W, double now)
     }
 }
 
+// Out-queue liveness is independent of the flush gate: pruning a tick with
+// nothing to send must not advance `flushAt`, and the gate must not be what
+// expires already delivered lines.
+void ws_prune(Ws &W, double now)
+{
+    if (W.q.empty() || now - W.qAt < 0.03)
+        return;
+    W.qAt = now;
+    size_t w = 0;
+    for (size_t i = 0; i < W.q.size(); ++i)
+        if (now - W.q[i].t < 0.6)
+            W.q[w++] = std::move(W.q[i]);
+    W.q.resize(w);
+    if (W.q.size() > 30)
+        W.q.erase(W.q.begin(), W.q.end() - 30);
+}
+
+bool pend_ply(const Ws &W)
+{
+    for (const auto &kv : W.pend)
+        if (wlogic::pend_key_ply(kv.first))
+            return true;
+    return false;
+}
+
 void ws_flush(Ws &W, double now)
 {
-    if (now - W.flushAt < 0.03)
+    ws_prune(W, now);
+    const bool ply = pend_ply(W);
+    const wlogic::FlushPlan plan = wlogic::flush_plan(now, W.flushAt, !W.pend.empty(), ply);
+    if (!plan.emit)
         return;
     W.flushAt = now;
     bool pushed = false;
@@ -1223,21 +1260,23 @@ void ws_flush(Ws &W, double now)
         W.s.sent++;
         pushed = true;
     }
+    // A player shot bypasses the 30 ms batching gate and takes the priority
+    // lane, which is throttled at 16 ms by the scheduler instead.
     if (pushed)
-        x0::io_urgent("wshot");
+    {
+        if (plan.ply)
+            x0::io_urgent_p0("wshot");
+        else
+            x0::io_urgent("wshot");
+    }
     W.pend.clear();
     W.pdir.clear();
     W.psil.clear();
-    std::vector<WsQ> keep;
-    for (auto &x : W.q)
-        if (now - x.t < 0.6)
-            keep.push_back(x);
-    while (keep.size() > 30)
-        keep.erase(keep.begin());
-    W.q = keep;
 }
 
-constexpr size_t kMaxRooted = 256;
+// Root-set slots for shot FX plus preloaded weapon audio/Niagara. Preloading
+// keeps a reserve free so it can never starve live shot pinning.
+constexpr size_t kMaxRooted = 512;
 std::vector<Ref> g_rooted;
 
 void ws_pin(const Ref &a)
@@ -1272,6 +1311,13 @@ void ws_unroot_all_i()
     }
 #endif
     g_rooted.clear();
+    if (g_ws)
+    {
+        g_ws->preloadQ.reset();
+        g_ws->preSkAt = -1;
+        for (auto &sk : g_ws->lastPreloadSk)
+            sk.clear();
+    }
 }
 
 Ref ws_asset(Ws &W, const std::string &p, bool pin = false, bool needNiagara = false)
@@ -1308,6 +1354,111 @@ Ref ws_asset(Ws &W, const std::string &p, bool pin = false, bool needNiagara = f
     if (!inFlight)
         W.evMiss.insert(p);
     return {};
+}
+
+// Weapon skeleton of a pawn's hands mesh: the same key the shot table is
+// indexed by. "-" means "no weapon in hands" and never preloads anything.
+std::string pawn_sk(const Ref &pawn)
+{
+    std::string sk = "-";
+    Ref w = ocall(pawn, L"GetWeaponInHandsMeshComponent");
+    if (valid(w))
+    {
+        Ref m = ocall(w, L"GetSkeletalMeshAsset");
+        if (valid(m))
+            sk = x0::obj_name(m);
+    }
+    if (!ws_safe(sk))
+        sk = "-";
+    return sk;
+}
+
+// Queue the Wwise event, the suppressed switch set and the family Niagara
+// systems for one weapon so its first shot does not pay for the loads.
+// `fresh` is set when the skeleton differs from the last polled one: an
+// unmapped weapon is a real miss only once, not on every refresh.
+void pre_enqueue(Ws &W, const std::string &sk, bool fresh)
+{
+    if (sk.empty() || sk == "-")
+        return;
+    const WsTab &t = tab();
+    auto it = t.shot.find(sk);
+    if (it == t.shot.end())
+    {
+        if (fresh)
+            W.s.premiss++;
+        return;
+    }
+    const WsRow &row = it->second;
+    auto fam = fam_of(row.fam);
+    W.preloadQ.add(PFX() + row.ev, false);
+    W.preloadQ.add(wlogic::sil_flash_small(row.fam) ? wlogic::kSilFlashSmall : wlogic::kSilFlashMedium, true);
+    if (!fam.first.empty())
+        W.preloadQ.add(wlogic::muzzle_path(fam.first), true);
+    if (!fam.second.empty())
+        W.preloadQ.add(wlogic::trace_path(fam.second), true);
+}
+
+// Refresh the preload set once per second: the three shared silencer switches
+// first, then the local player's and every mirrored peer's equipped weapon.
+// Known weapons are re-offered every second so a transient in-flight load is
+// retried; only an actual skeleton change is counted as a new observation.
+void preload_poll(Ws &W, double now)
+{
+    if (W.preloadQ.epoch_begin(x0::local_world_epoch()))
+    {
+        W.preSkAt = -1;
+        W.preSk.clear();
+        for (auto &sk : W.lastPreloadSk)
+            sk.clear();
+    }
+    if (now - W.preSkAt < 1)
+        return;
+    W.preSkAt = now;
+    W.preloadQ.add(wlogic::kSilSwitch, false);
+    W.preloadQ.add(wlogic::kSilTail, false);
+    W.preloadQ.add(wlogic::kSilRtpc, false);
+    std::string lp = pawn_sk(local_pawn());
+    pre_enqueue(W, lp, lp != W.preSk);
+    W.preSk = std::move(lp);
+    const int nv = std::min(x0::views(), (int)x0::kMaxClients);
+    for (int v = 0; v < nv; ++v)
+    {
+        std::string sk = pawn_sk(m01::puppet(v));
+        pre_enqueue(W, sk, sk != W.lastPreloadSk[(size_t)v]);
+        W.lastPreloadSk[(size_t)v] = std::move(sk);
+    }
+}
+
+// Resolve at most a couple of queued assets every 100 ms. The root-set
+// reserve belongs to live shots: preloading waits instead of taking it.
+void preload_step(Ws &W, double now)
+{
+    if (W.preloadQ.size() == 0 || !wlogic::preload_due(now, W.preNextAt))
+        return;
+    if (!wlogic::preload_headroom(g_rooted.size(), kMaxRooted))
+        return;
+    wlogic::PreloadItem it;
+    int n = 0;
+    while (n < wlogic::kPreloadPerStep && W.preloadQ.pop(it))
+    {
+        ++n;
+        Ref a = ws_asset(W, it.path, true, it.niagara);
+        if (valid(a))
+        {
+            W.s.preok++;
+            continue;
+        }
+        W.s.premiss++;
+        // An in-flight async package is not a miss: drop the dedupe mark so
+        // the next poll retries it instead of waiting for the next epoch.
+        if (!W.evMiss.count(it.path))
+            W.preloadQ.forget(it.path);
+    }
+    W.preNextAt = now + wlogic::kPreloadGap;
+    x0::log(x0::LogLevel::Debug,
+            sf("wshot.preload ok=1 sk=%s n=%d q=%d", lf_quote(W.preSk.empty() ? std::string("-") : W.preSk).c_str(), n,
+               (int)W.preloadQ.size()));
 }
 
 bool target_i(const std::string &nm, Ref &a, Ref &w, Ref &b)
@@ -1600,8 +1751,7 @@ std::string far_diag(const std::string &nm)
 
 bool ws_sil_sfx(Ws &W, const Ref &ak, const Ref &ev, const Vec3 &L, const Rot &R, const Ref &wc)
 {
-    Ref swSil =
-        ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/Silencer/Silencer-True.Silencer-True", true);
+    Ref swSil = ws_asset(W, wlogic::kSilSwitch, true);
     if (!valid(swSil))
         return false;
     Call sp(ak, L"SpawnAkComponentAtLocation");
@@ -1615,12 +1765,10 @@ bool ws_sil_sfx(Ws &W, const Ref &ak, const Ref &ev, const Vec3 &L, const Rot &R
     if (!valid(c))
         return false;
     Call(c, L"SetSwitch").o(L"SwitchValue", swSil).run();
-    Ref swTail = ws_asset(
-        W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/TailType/TailType-Tail_Silenced.TailType-Tail_Silenced",
-        true);
+    Ref swTail = ws_asset(W, wlogic::kSilTail, true);
     if (valid(swTail))
         Call(c, L"SetSwitch").o(L"SwitchValue", swTail).run();
-    Ref rtpc = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Game_Parameters/Weapons/SilencerRTPC.SilencerRTPC", true);
+    Ref rtpc = ws_asset(W, wlogic::kSilRtpc, true);
     if (valid(rtpc))
         Call(c, L"SetRTPCValue").o(L"RTPCValue", rtpc).f(L"Value", 1.0f).i(L"InterpolationTimeMs", 0).run();
     W.vuid = W.vuid % 1000000 + 1;
@@ -1691,25 +1839,16 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
     Ref ns;
     if (sil)
     {
-        const bool small = row.fam == "H" || row.fam == "P";
         ns = ws_asset(
-            W,
-            small
-                ? "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Small.NS_MuzzleFlash_Silencer_Small"
-                : "/Game/_Stalker_2/VFX/Weapons/silencer/NS_MuzzleFlash_Silencer_Medium.NS_MuzzleFlash_Silencer_Medium",
-            true, true);
+            W, wlogic::sil_flash_small(row.fam) ? wlogic::kSilFlashSmall : wlogic::kSilFlashMedium, true, true);
     }
     if (!valid(ns))
-        ns = ws_asset(W, "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_" + fam.first + ".NS_MuzzleTP_" + fam.first,
-                      true, true);
+        ns = ws_asset(W, wlogic::muzzle_path(fam.first), true, true);
     if (valid(ns))
         spawn_fx(nf, wc, ns, L, R);
     if (tr)
     {
-        Ref ts = ws_asset(W,
-                          "/Game/_Stalker_2/VFX/Weapons/a_Trace/NS_Projectile_NPC_" + fam.second +
-                              ".NS_Projectile_NPC_" + fam.second,
-                          true, true);
+        Ref ts = ws_asset(W, wlogic::trace_path(fam.second), true, true);
         if (valid(ts))
         {
             Rot TR = R;
@@ -2187,9 +2326,15 @@ void ws_client(Ws &W, double now)
     }
 }
 
+// Mirrors of the module gates so the per-frame tick can bail out before it
+// touches flags. Refreshed on the 30 Hz tick.
+bool g_trOn = false, g_wsPlyOn = false;
+
 void ws_tick_i()
 {
-    if (WS_FI("wshot", 0) != 1 && WS_FI("wsfx", 0) < 1 && WS_FI("wvoice", 0) < 1 && WS_FI("wsply", 2) < 1)
+    g_trOn = WS_FI("wshot", 0) == 1 || WS_FI("wsfx", 0) >= 1 || WS_FI("wvoice", 0) >= 1 || WS_FI("wsply", 2) >= 1;
+    g_wsPlyOn = WS_FI("wsply", 2) >= 1;
+    if (!g_trOn)
         return;
     Ws &W = WS();
     double now = x0::now();
@@ -2204,29 +2349,20 @@ void ws_tick_i()
             ws_err(W, "voice", what(ex));
         }
     }
-    ws_flush(W, now);
+    // Out-queue liveness stays on this cadence; sending itself is frame-rate.
+    ws_prune(W, now);
     try
     {
-        ws_retry_tick(W, now);
+        preload_poll(W, now);
+        preload_step(W, now);
     }
     catch (const std::exception &ex)
     {
-        ws_err(W, "retry", what(ex));
+        ws_err(W, "preload", what(ex));
     }
     catch (...)
     {
-        ws_err(W, "retry", "exception");
-    }
-    if (!x0::is_host() || WS_FI("wsply", 2) >= 1)
-    {
-        try
-        {
-            ws_client(W, now);
-        }
-        catch (const std::exception &ex)
-        {
-            ws_err(W, "client", what(ex));
-        }
+        ws_err(W, "preload", "exception");
     }
     WsS &s = W.s;
     if (now - s.at >= 10)
@@ -2251,6 +2387,9 @@ void ws_tick_i()
         else if (s.rx + s.err > 0)
             LOG(sf("wshot.stat10_client rx=%d shots=%d voices=%d v_sw=%d v_swf=%d no_tgt=%d no_ev=%d cap=%d err=%d",
                    s.rx, s.play, s.vplay, s.vsw, s.vswf, s.notgt, s.noev, s.cap, s.err));
+        if (s.preok + s.premiss > 0)
+            LOG(sf("wshot.stat10_preload ok=%d miss=%d q=%d rooted=%d", s.preok, s.premiss, (int)W.preloadQ.size(),
+                   (int)g_rooted.size()));
         W.s = WsS{};
         W.s.at = now;
     }
@@ -2292,17 +2431,81 @@ void tick_ws()
     ws_tick_i();
 }
 
+// Pre-io frame tick: send queued shot lines as soon as they exist instead of
+// waiting for the next 30 Hz flush. Empty ticks cost one map probe.
+void tick_fast()
+{
+    if (!g_ws || g_ws->pend.empty())
+        return;
+    Ws &W = *g_ws;
+    double now = x0::now();
+    try
+    {
+        ws_flush(W, now);
+    }
+    catch (const std::exception &e)
+    {
+        ws_err(W, "flush", e.what());
+    }
+    catch (...)
+    {
+        ws_err(W, "flush", "exception");
+    }
+}
+
 void tick_tr()
 {
     if (!g_ws)
         return;
+    Ws &W = *g_ws;
     try
     {
-        tr_tick(*g_ws);
+        tr_tick(W);
     }
     catch (const std::exception &e)
     {
-        ws_err(*g_ws, "tracer", e.what());
+        ws_err(W, "tracer", e.what());
+    }
+    if (!g_trOn)
+        return;
+    double now = x0::now();
+    const bool host = x0::is_host();
+    const bool rxOn = !host || g_wsPlyOn;
+    // Nothing consumes snapshots when a host has the player relay off, so the
+    // frame pass is woken by queued retries and world epoch changes only.
+    const int nv = rxOn ? std::min(x0::views(), (int)x0::kMaxClients) : 0;
+    wlogic::ViewState cur[x0::kMaxClients]{}, was[x0::kMaxClients]{};
+    for (int v = 0; v < nv; ++v)
+    {
+        cur[v].snap = x0::remote(v).seq;
+        cur[v].sess = x0::peer(v).sessions;
+        was[v].snap = W.lastSnapSeq[(size_t)v];
+        was[v].sess = W.lastSess[(size_t)v];
+    }
+    if (wlogic::idle_skip(!W.fxq.empty(), x0::local_world_epoch() != W.worldEpoch, cur, was, nv))
+        return;
+    try
+    {
+        ws_retry_tick(W, now);
+    }
+    catch (const std::exception &ex)
+    {
+        ws_err(W, "retry", what(ex));
+    }
+    catch (...)
+    {
+        ws_err(W, "retry", "exception");
+    }
+    if (rxOn)
+    {
+        try
+        {
+            ws_client(W, now);
+        }
+        catch (const std::exception &ex)
+        {
+            ws_err(W, "client", what(ex));
+        }
     }
 }
 
@@ -2378,6 +2581,9 @@ void wshot_init()
     x0::hot::on_shutdown([] { s2m_wshot_unroot_all(); });
 #endif
     x0::own_tag(M, "WS", [] { return s2m_wshot::out_ws(); });
+    // Literal -10 runs before the io boundary drain, so a player shot lands in
+    // the same frame's priority-zero send.
+    x0::every(M, "wshotFast", x0::Rate::frame, [] { s2m_wshot::tick_fast(); }, -10);
     x0::every(M, "wshotWs", x0::Rate::t50, [] { s2m_wshot::tick_ws(); }, x0::ord::t100_wsTick);
     x0::every(M, "wshotTr", x0::Rate::frame, [] { s2m_wshot::tick_tr(); });
     x0::hook(M, L"/Script/Stalker2.ItemAppearanceComponent:OnShotSoundStart", false,

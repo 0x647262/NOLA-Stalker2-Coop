@@ -47,3 +47,4 @@ mod_overlay	par	15		py mod_overlay/test_mod_overlay.py ;; bat mod_overlay/build_
 mod_patch	par	5		py mod_patch/test_gen_mod_patch.py	tools/gen_mod_patch.py;tests/mod_patch/*
 log	par	5		bat log/build_test.bat	src/s2x_log_sink.h;src/s2x_lua.cpp;src/s2x_fr.cpp;tests/log/*;tools/log_audit.py
 eos	par	10		bat eos/build_test.bat	src/s2r_eos*;tests/eos/*
+wshot	par	20		bat wshot/build_test.bat	src/s2m_wshot*;tests/wshot/*

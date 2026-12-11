@@ -1,0 +1,205 @@
+// Offline checks for the pure shooting-audio decision logic: frame-rate flush
+// gating, the bounded per-epoch preload queue and the per-frame idle gate.
+#include "../../src/s2m_wshot_logic.h"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace s2m_wshot::wlogic;
+
+namespace
+{
+int g_fail = 0, g_ok = 0;
+void check(bool c, const char *what)
+{
+    if (c)
+        ++g_ok;
+    else
+    {
+        ++g_fail;
+        std::printf("FAIL %s\n", what);
+    }
+}
+
+// Mirrors the frame-tick caller: only a positive plan stamps the gate and
+// picks the lane.
+struct Flusher
+{
+    double flushAt = 0;
+    int emitted = 0, urgentP0 = 0, urgent = 0;
+};
+
+bool tick(Flusher &f, double now, bool pend, bool ply)
+{
+    const FlushPlan p = flush_plan(now, f.flushAt, pend, ply);
+    if (!p.emit)
+        return false;
+    f.flushAt = now;
+    ++f.emitted;
+    if (p.ply)
+        ++f.urgentP0;
+    else
+        ++f.urgent;
+    return true;
+}
+
+void test_flush()
+{
+    Flusher f;
+    check(!tick(f, 1.0, false, false), "empty tick does not emit");
+    check(f.flushAt == 0.0, "empty tick does not stamp the flush gate");
+    check(!tick(f, 1.029, false, false) && f.flushAt == 0.0, "repeated empty ticks never stamp the gate");
+
+    check(tick(f, 1.01, true, false), "a non-player line emits once the gate is open");
+    check(f.urgent == 1 && f.urgentP0 == 0, "a non-player line takes the shared urgent lane");
+    check(!tick(f, 1.02, true, false), "a non-player line inside 30 ms waits");
+    check(tick(f, 1.041, true, false), "a non-player line after 30 ms emits");
+    check(f.emitted == 2, "batched non-player ticks coalesce");
+
+    check(tick(f, 1.042, true, true), "a player shot bypasses the 30 ms gate");
+    check(f.urgentP0 == 1 && f.urgent == 2, "a player shot takes the priority-zero lane");
+    check(tick(f, 1.043, true, true), "consecutive player shots are never batched away");
+    check(f.urgentP0 == 2, "each player flush requests the priority-zero lane");
+
+    check(!flush_plan(5.0, 4.99, false, true).emit, "an empty set of lines never emits, even for a player key");
+    check(flush_plan(4.0 + kFlushGap, 4.0, true, false).emit, "the cooldown boundary is inclusive");
+    check(!flush_plan(4.0 + kFlushGap - 0.001, 4.0, true, false).emit, "just under the cooldown still waits");
+}
+
+void test_ply_names()
+{
+    check(is_ply_name("PLY"), "'PLY' is the host-side player key");
+    check(is_ply_name("PLY3"), "'PLY3' is a per-view player key");
+    check(is_ply_name("PLY1234"), "seven character player keys are accepted");
+    check(!is_ply_name("PLY12345"), "eight character names are not player keys");
+    check(!is_ply_name("PLX"), "a wrong prefix is not a player key");
+    check(!is_ply_name("PLY1x"), "a non-digit suffix is not a player key");
+    check(!is_ply_name("PL"), "a short name is not a player key");
+    check(!is_ply_name("npc_stalker"), "an NPC name is not a player key");
+
+    check(pend_key_ply("PLY,s,SK_AK74"), "player shot queue keys are detected");
+    check(pend_key_ply("PLY2,s,SK_AK74"), "relayed player shot queue keys are detected");
+    check(!pend_key_ply("npc_stalker_01,s,SK_AK74"), "NPC shot queue keys are not player keys");
+    check(pend_key_ply("PLY"), "a bare player key is detected");
+}
+
+void test_preload_queue()
+{
+    PreloadQueue q;
+    check(q.size() == 0 && !q.known("/Game/a"), "a fresh queue is empty");
+    check(q.add("/Game/a", false), "the first path is accepted");
+    check(!q.add("/Game/a", true), "a repeated path inside one epoch is deduplicated");
+    check(q.size() == 1, "deduplication does not grow the queue");
+    check(q.known("/Game/a"), "an accepted path is remembered");
+
+    for (int i = 0; i < (int)kPreloadCap + 4; ++i)
+        q.add("/Game/fill" + std::to_string(i), true);
+    check(q.size() == kPreloadCap, "the queue stops at its cap");
+    check(!q.known("/Game/fill" + std::to_string((int)kPreloadCap + 3)), "a dropped path keeps no dedupe mark");
+
+    PreloadItem it;
+    std::vector<std::string> order;
+    while (q.pop(it))
+        order.push_back(it.path);
+    check(order.size() == kPreloadCap, "every queued path pops");
+    check(!order.empty() && order.front() == "/Game/a", "the queue preserves insertion order");
+    check(!q.pop(it), "popping an empty queue reports nothing");
+
+    PreloadQueue ep;
+    ep.add("/Game/a");
+    check(!ep.epoch_begin(0), "the initial epoch is not a change");
+    check(ep.epoch_begin(7), "a new world epoch is reported");
+    check(ep.size() == 0 && !ep.known("/Game/a"), "a new epoch clears the queue and the dedupe set");
+    check(ep.add("/Game/a"), "paths queue again inside the new epoch");
+    check(!ep.epoch_begin(7), "the same epoch is reported once");
+
+    ep.reset();
+    check(ep.size() == 0 && ep.epoch == 0, "shutdown reset clears the queue and the epoch");
+    check(ep.add("/Game/b"), "the queue accepts work again after a reset");
+
+    PreloadQueue fq;
+    fq.add("/Game/a");
+    fq.forget("/Game/a");
+    check(!fq.known("/Game/a") && fq.size() == 1, "forget clears only the dedupe mark");
+    check(fq.add("/Game/a"), "a forgotten path can be retried");
+}
+
+void test_preload_limits()
+{
+    check(preload_headroom(0, 512), "an empty root set has headroom");
+    check(preload_headroom(479, 512), "one slot above the reserve still has headroom");
+    check(!preload_headroom(480, 512), "the reserve is never spent on preloading");
+    check(!preload_headroom(512, 512), "a full root set blocks preloading");
+    check(preload_headroom(223, 256), "the reserve scales with the configured cap");
+    check(!preload_headroom(224, 256), "a small cap keeps the same reserve");
+
+    check(preload_due(1.0, 0.5), "a due preload step runs");
+    check(!preload_due(1.0, 1.1), "a preload step waits for its slot");
+}
+
+void test_idle_skip()
+{
+    ViewState cur[4]{}, was[4]{};
+    cur[0].snap = 12;
+    was[0].snap = 12;
+    check(idle_skip(false, false, cur, was, 1), "an unchanged snapshot skips the frame pass");
+    check(!idle_skip(true, false, cur, was, 1), "a queued retry wakes the frame pass");
+    check(!idle_skip(false, true, cur, was, 1), "a world epoch change wakes the frame pass");
+
+    cur[0].snap = 13;
+    check(!idle_skip(false, false, cur, was, 1), "a new snapshot sequence wakes the frame pass");
+
+    cur[0].snap = 0;
+    was[0].snap = 0;
+    check(!idle_skip(false, false, cur, was, 1), "a view without a snapshot always runs the pass");
+
+    cur[0].snap = 12;
+    was[0].snap = 12;
+    cur[1].snap = 5;
+    was[1].snap = 4;
+    check(!idle_skip(false, false, cur, was, 2), "a second view with a new snapshot wakes the pass");
+
+    was[1].snap = 5;
+    cur[1].sess = 9;
+    was[1].sess = 8;
+    check(!idle_skip(false, false, cur, was, 2), "a peer session change wakes the pass");
+
+    was[1].sess = 9;
+    check(idle_skip(false, false, cur, was, 2), "two settled views skip the frame pass");
+    check(idle_skip(false, false, cur, was, 1), "inactive views are ignored");
+
+    cur[0].snap = 77;
+    check(idle_skip(false, false, cur, was, 0), "no received view still skips an unchanged frame pass");
+    check(!idle_skip(true, false, cur, was, 0), "a queued retry wakes a pass with no received view");
+    check(!idle_skip(false, true, cur, was, 0), "a world epoch change wakes a pass with no received view");
+}
+
+void test_preload_paths()
+{
+    check(muzzle_path("AssaultR") ==
+              "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_AssaultR.NS_MuzzleTP_AssaultR",
+          "the muzzle system path carries the object name twice");
+    check(trace_path("medium") ==
+              "/Game/_Stalker_2/VFX/Weapons/a_Trace/NS_Projectile_NPC_medium.NS_Projectile_NPC_medium",
+          "the tracer projectile path carries the object name twice");
+    check(std::string(kSilSwitch).find("/Switches/Weapons/Silencer/") != std::string::npos,
+          "the shared silencer switch is the Wwise switch asset");
+    check(std::string(kSilRtpc).find("/Game_Parameters/Weapons/") != std::string::npos,
+          "the silencer RTPC is the Wwise parameter asset");
+    check(sil_flash_small("H") && sil_flash_small("P"), "pistol and sidearm families use the small flash");
+    check(!sil_flash_small("A") && !sil_flash_small("S"), "rifles and shotguns use the medium flash");
+}
+} // namespace
+
+int main()
+{
+    test_flush();
+    test_ply_names();
+    test_preload_queue();
+    test_preload_limits();
+    test_idle_skip();
+    test_preload_paths();
+    std::printf("wshot: %d ok, %d failed\n", g_ok, g_fail);
+    return g_fail ? 1 : 0;
+}

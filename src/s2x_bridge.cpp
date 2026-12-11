@@ -2347,6 +2347,54 @@ bool Bridge::io_step(const LocalIn &L, double t)
     return changed;
 }
 
+// Frame-rate receive fast path. Only datagrams that are already queued are
+// drained: the disk bridge file, the idle keep-alive touch, the byte counters
+// and every transmit path stay on the 30 Hz io_step cadence.
+bool Bridge::io_rx_drain_fast(double t)
+{
+    if (!mbox.on || !mbox.get || !mbox.on())
+        return false;
+    constexpr int kPerView = 4;
+    const Cfg cfg = bridge_cfg();
+    bool any = false;
+    std::string text;
+    for (int i = 0; i < kPerView && mbox.get(text); ++i)
+    {
+        if (text.empty())
+        {
+            ++noin;
+            continue;
+        }
+        mb_last = text;
+        size_t z = mb_last.find('\x1a');
+        if (z != std::string::npos)
+            mb_last.resize(z);
+        bool changed = false;
+        take_in_view(0, mb_last, t, changed, cfg);
+        any = true;
+    }
+    const int nv = views_n();
+    if (nv > 1 && mbox.vget)
+        for (int v = 1; v < nv; ++v)
+        {
+            View &w = vw[(size_t)v];
+            std::string tv;
+            for (int i = 0; i < kPerView && mbox.vget(v, tv); ++i)
+            {
+                if (tv.empty())
+                    continue;
+                w.mb_last = tv;
+                size_t zv = w.mb_last.find('\x1a');
+                if (zv != std::string::npos)
+                    w.mb_last.resize(zv);
+                bool chv = false;
+                take_in_view(v, w.mb_last, t, chv, cfg);
+                any = true;
+            }
+        }
+    return any;
+}
+
 void Bridge::run_producers_p0()
 {
     std::lock_guard<std::recursive_mutex> g(mu);

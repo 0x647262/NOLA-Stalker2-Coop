@@ -1275,6 +1275,17 @@ void x0_tick_frame()
         inited = true;
         run_mod_inits();
         every(Mod::x0, "io", Rate::t50, [] { io_tick(); });
+        // Pre-io receive drain: consume datagrams already queued so the
+        // snapshot a frame carries is parsed on that same frame instead of
+        // waiting for the next 30 Hz tick.
+        every(
+            Mod::x0, "ioRxFast", Rate::frame,
+            [] {
+                if (!port(Mod::x0))
+                    return;
+                bridge().io_rx_drain_fast(now());
+            },
+            -5);
         every(Mod::x0, "state", Rate::t1000, [] { state_tick(); });
         every(Mod::x0, "status60", Rate::t1000, [] {
             static double at = now();
