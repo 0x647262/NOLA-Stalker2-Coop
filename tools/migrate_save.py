@@ -19,6 +19,7 @@ Safety invariants:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import ctypes.wintypes
 import datetime
@@ -179,10 +180,7 @@ def resolve_saved_dir(
 
     if local_appdata is None:
         env_val = os.environ.get("LOCALAPPDATA")
-        if env_val:
-            local_appdata = Path(env_val)
-        else:
-            local_appdata = Path.home() / "AppData" / "Local"
+        local_appdata = Path(env_val) if env_val else Path.home() / "AppData" / "Local"
 
     base = local_appdata / "Stalker2"
     if suffix is not None:
@@ -329,10 +327,8 @@ def copy_file_atomic(src: Path, dst: Path, overwrite: bool = True) -> bool:
         return True
     finally:
         if tmp.exists():
-            try:
+            with contextlib.suppress(OSError):
                 tmp.unlink()
-            except OSError:
-                pass
 
 
 def _unique_backup_dir(

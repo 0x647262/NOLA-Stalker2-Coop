@@ -1,3 +1,4 @@
+import contextlib
 import json
 import math
 import os
@@ -16,10 +17,8 @@ def load(path):
         for ln in f:
             ln = ln.strip()
             if ln:
-                try:
+                with contextlib.suppress(ValueError):
                     ev.append(json.loads(ln))
-                except ValueError:
-                    pass
     return ev
 
 

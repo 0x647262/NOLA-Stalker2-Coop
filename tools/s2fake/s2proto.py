@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import re
@@ -88,7 +89,9 @@ def hello(x1):
         return None
     f = h.split(",")
     return (
-        dict(zip(("role", "mod", "core", "diff", "nonce"), f)) if len(f) == 5 else None
+        dict(zip(("role", "mod", "core", "diff", "nonce"), f, strict=False))
+        if len(f) == 5
+        else None
     )
 
 
@@ -187,10 +190,8 @@ def udp(listen, bind="0.0.0.0"):
     s.bind((bind, listen))
     s.setblocking(False)
     if hasattr(socket, "SIO_UDP_CONNRESET"):
-        try:
+        with contextlib.suppress(OSError):
             s.ioctl(socket.SIO_UDP_CONNRESET, False)
-        except OSError:
-            pass
     return s
 
 

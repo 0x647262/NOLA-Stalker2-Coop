@@ -37,6 +37,7 @@ Scenario file: one step per line, "<seconds to wait before it> <command> [argume
 """
 
 import argparse
+import contextlib
 import os
 import re
 import sys
@@ -402,10 +403,10 @@ def read_scenario(path):
             p = ln.split(None, 2)
             try:
                 delay = float(p[0])
-            except ValueError:
+            except ValueError as err:
                 raise ValueError(
                     f"{path} line {i}: the line must start with the seconds to wait"
-                )
+                ) from err
             cmd, args = p[1], (p[2] if len(p) > 2 else "")
             if cmd == "log":
                 args = os.path.join(base, args)
@@ -509,12 +510,9 @@ class Transport:
             self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self.sock.bind(("0.0.0.0", a.listen))
             self.sock.setblocking(False)
-            try:
-                self.sock.ioctl(
-                    socket.SIO_UDP_CONNRESET, False
-                )  # Windows: ignore "port unreachable" from an absent peer
-            except (AttributeError, OSError):
-                pass
+            # Windows: ignore "port unreachable" from an absent peer
+            with contextlib.suppress(AttributeError, OSError):
+                self.sock.ioctl(socket.SIO_UDP_CONNRESET, False)
 
     def recv(self, now):
         if self.sock:

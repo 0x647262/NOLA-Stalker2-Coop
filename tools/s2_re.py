@@ -31,6 +31,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import contextlib
+
 import pe_util
 
 ROOT = os.path.dirname(HERE)
@@ -93,7 +95,7 @@ def read_table(path, cols):
         if cells[0] == cols[0]:
             continue
         cells += [""] * (len(cols) - len(cells))
-        rows.append(dict(zip(cols, cells)))
+        rows.append(dict(zip(cols, cells, strict=False)))
     return rows
 
 
@@ -109,10 +111,8 @@ def hook_symbols(path):
             continue
         out.setdefault(rva, row["name"])
         if row["at"]:
-            try:
+            with contextlib.suppress(ValueError):
                 out.setdefault(int(row["at"], 16), row["name"])
-            except ValueError:
-                pass
     return out
 
 
@@ -1233,7 +1233,7 @@ def cmd_export_symbols(a):
         "",
         " Start         Length     Name                   Class",
     ]
-    for i, (name, va, vsize, _raw, _rsize) in enumerate(secs):
+    for i, (name, _va, vsize, _raw, _rsize) in enumerate(secs):
         chars = pe.section_chars.get(name, 0)
         idx = f"{i + 1:04X}"
         chars_label = "CODE" if chars & 0x20 else "DATA"

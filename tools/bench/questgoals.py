@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import sys
@@ -77,10 +78,8 @@ def load_triggers(path):
         for ln in f:
             fld = ln.rstrip("\n").split("\t")
             if len(fld) >= 5:
-                try:
+                with contextlib.suppress(ValueError):
                     t[fld[0]] = (float(fld[2]), float(fld[3]), float(fld[4]))
-                except ValueError:
-                    pass
     return t
 
 

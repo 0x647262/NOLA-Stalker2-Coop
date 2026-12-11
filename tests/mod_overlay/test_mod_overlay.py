@@ -2267,5 +2267,48 @@ class TestCheckCiDataPragmasAndTags(unittest.TestCase):
         self.assertTrue(any("T1" in e and "broadcast own_tag" in e for e in errs), errs)
 
 
+class TestBuildParity(unittest.TestCase):
+    """tests/test_build.py: MSVC flag parity, opt-in coverage flags, clang ASan lookup."""
+
+    TDIR = tb.REPO / "tests" / "mod_overlay"
+
+    def _cl(self, cov, *args):
+        with mock.patch.dict(os.environ, {"NOLA_TEST_COV": cov}):
+            return tb.cl(*args).argv
+
+    def _compile_edges(self, argv):
+        edges, _ = tb._cl_edges(argv, self.TDIR, {})
+        return edges
+
+    def test_msvc_objects_compile_with_avx2(self):
+        argv = self._cl("0", *tb.BASE, "/c", "/Od", "/Fo:out\\", "test_det_cfg.cpp")
+        self.assertIn("/arch:AVX2", self._compile_edges(argv)[0].cmd.split())
+
+    def test_coverage_env_adds_debug_flags_and_separate_objects(self):
+        args = (*tb.BASE, "/O2", "/Fo:out\\", "/Fe:out\\t.exe", "test_det_cfg.cpp")
+        off = self._cl("0", *args)
+        on = self._cl("1", *args)
+        self.assertNotIn("/Zi", off)
+        self.assertNotIn("/DEBUG", off)
+        for flag in ("/Od", "/Zi", "/DEBUG"):
+            self.assertIn(flag, on)
+        self.assertNotIn("/O2", on)
+        self.assertNotEqual(
+            self._compile_edges(off)[0].outs, self._compile_edges(on)[0].outs
+        )
+
+    def test_asan_dll_is_found_in_any_clang_version_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for ver in ("9", "19"):
+                win = os.path.join(tmp, "lib", "clang", ver, "lib", "windows")
+                os.makedirs(win)
+                with open(os.path.join(win, "clang_rt.asan_dynamic-x86_64.dll"), "wb"):
+                    pass
+            with mock.patch.dict(os.environ, {"NOLA_LLVM": tmp}):
+                found = tb._find_clang_asan_dll(None)
+        self.assertIsNotNone(found)
+        self.assertEqual(found.parts[-4], "19")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

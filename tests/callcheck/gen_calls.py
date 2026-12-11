@@ -409,7 +409,7 @@ def ret_class(oc, fn):
     _q, f = find_fn(oc, fn)
     if not f:
         return None
-    for n, k, o, x in f["params"]:
+    for n, _k, _o, x in f["params"]:
         if n == "ReturnValue" and x in BYADDR:
             return sname(BYADDR[x])
     return None

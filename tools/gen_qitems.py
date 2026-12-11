@@ -8,6 +8,8 @@ import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import contextlib
+
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -128,7 +130,7 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
 
     # 3. Also scan DialogPrototypes for GiveItem/GetItem/ItemInInventory counts & refs
     if dp_paths:
-        for k, attrs, lines in s2cfg.iter_top_blocks(dp_paths):
+        for _k, attrs, lines in s2cfg.iter_top_blocks(dp_paths):
             if not any(
                 "ItemInInventory" in ln
                 or "GiveItem" in ln
@@ -214,7 +216,7 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
     found_pos_guids: set[str] = set()
     if sp_paths and target_sids:
         wanted = set(target_sids.keys())
-        for k, attrs, lines in s2cfg.iter_top_blocks(sp_paths):
+        for k, _attrs, lines in s2cfg.iter_top_blocks(sp_paths):
             ku = k.upper()
             if ku not in wanted:
                 continue
@@ -224,20 +226,14 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
                 if ln.startswith("SpawnType"):
                     st = ln.split("=", 1)[1].strip().split("::")[-1]
                 elif ln.startswith("PositionX"):
-                    try:
+                    with contextlib.suppress(ValueError):
                         px = float(ln.split("=", 1)[1].strip())
-                    except ValueError:
-                        pass
                 elif ln.startswith("PositionY"):
-                    try:
+                    with contextlib.suppress(ValueError):
                         py = float(ln.split("=", 1)[1].strip())
-                    except ValueError:
-                        pass
                 elif ln.startswith("PositionZ"):
-                    try:
+                    with contextlib.suppress(ValueError):
                         pz = float(ln.split("=", 1)[1].strip())
-                    except ValueError:
-                        pass
             if (
                 st in POS_SPAWN_TYPES
                 and px is not None

@@ -6,6 +6,8 @@ import sys
 ROOT = os.path.dirname(os.path.abspath(__file__))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+import contextlib
+
 import s2cfg
 
 PORT = os.path.normpath(os.path.join(ROOT, ".."))
@@ -142,20 +144,14 @@ def parse(path, cache):
             if b:
                 cur["bp"] = b.group(1)
         elif stack == ["VitalParams"] and k == "MaxHP":
-            try:
+            with contextlib.suppress(ValueError):
                 cur["hp"] = float(v.rstrip("fF"))
-            except ValueError:
-                pass
         elif stack == ["MovementParams"] and k in dict(SPEEDS):
-            try:
+            with contextlib.suppress(ValueError):
                 cur[dict(SPEEDS)[k]] = float(v.rstrip("fF"))
-            except ValueError:
-                pass
         elif stack == ["InvisibilityFeatureData"] and k in dict(INVIS):
-            try:
+            with contextlib.suppress(ValueError):
                 cur[dict(INVIS)[k]] = max(0.001, float(v.rstrip("fF")))
-            except ValueError:
-                pass
     return cache[path]
 
 
@@ -248,16 +244,16 @@ def main(argv=None):
     order = {k: i for i, k in enumerate(KINDS)}
     rows.sort(key=lambda r: (order[r[1]], r[0]))
     lines = ["k1\tk2\tt\tv"]
-    for name, kind, sid, hp, n, sp, iv in rows:
+    for name, kind, sid, hp, _n, sp, iv in rows:
         lines.append(f"s{name}\tskind\ts\t{kind}")
         if sid:
             lines.append(f"s{name}\tssid\ts\t{sid}")
         lines.append(f"s{name}\tshpmax\tf\t{hp:g}")
-        for (_, fld), v in zip(SPEEDS, sp):
+        for (_, fld), v in zip(SPEEDS, sp, strict=False):
             if v is not None:
                 lines.append(f"s{name}\ts{fld}\tf\t{v:g}")
         if iv[0] is not None:
-            for (_, fld), v in zip(INVIS, iv):
+            for (_, fld), v in zip(INVIS, iv, strict=False):
                 if v is not None:
                     lines.append(f"s{name}\ts{fld}\tf\t{v:g}")
     rendered = "\n".join(lines) + "\n"

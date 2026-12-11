@@ -31,6 +31,7 @@ Supported telemetry events:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import sys
@@ -190,7 +191,7 @@ def lint_lines(
 
 def lint_file(path: str) -> tuple[int, list[LintViolation]]:
     expect_mode = path.endswith(".expect")
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         return lint_lines(f, path=path, expect_mode=expect_mode)
 
 
@@ -302,10 +303,8 @@ def _parse_top_list(blob: str, dest: dict[str, float]) -> None:
             continue
         m = re.match(r"^([^\s:=]+)(?:[:=]|\s+)([\d.]+)", part)
         if m:
-            try:
+            with contextlib.suppress(ValueError):
                 dest[m.group(1)] += float(m.group(2))
-            except ValueError:
-                pass
 
 
 @dataclass
@@ -791,7 +790,7 @@ def parse_lines(lines: Iterable[str], path: str = "<memory>") -> PeerDigest:
 
 
 def parse_log(path: str) -> PeerDigest:
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         return parse_lines(f, path=path)
 
 

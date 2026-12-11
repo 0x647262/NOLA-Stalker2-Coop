@@ -8,6 +8,8 @@ import time
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import contextlib
+
 import s2proto as P
 
 
@@ -630,7 +632,7 @@ def main(argv=None):
     try:
         while a.seconds <= 0 or time.time() - t0 < a.seconds:
             now = time.time()
-            for data, src in P.drain(s):
+            for data, _src in P.drain(s):
                 fp.feed(data, now)
             if now >= nxt:
                 nxt = now + 1.0 / a.hz
@@ -644,10 +646,8 @@ def main(argv=None):
         pass
     if a.bye:
         for _ in range(3):
-            try:
+            with contextlib.suppress(OSError):
                 s.sendto(P.pack(P.T_BYE, {"sid": fp.sid}), dst)
-            except OSError:
-                pass
         log("BYE sent")
     sm = fp.summary()
     if fp.host is None:

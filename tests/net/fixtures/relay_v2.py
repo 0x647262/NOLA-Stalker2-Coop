@@ -20,6 +20,7 @@ Packet loss: HDR/NPC are state, the next one replaces a lost one; an NPC that di
   and the mod repeats each shot for 1.5 s. Reordered datagrams older than what is already known are dropped (sid + f)."""
 
 import argparse
+import contextlib
 import json
 import os
 import random
@@ -231,10 +232,8 @@ class SaveXfer:
             return
         os.replace(self.p("sx_in.part"), self.p("sx_in.pkg"))
         for x in ("sx_in.map",):
-            try:
+            with contextlib.suppress(OSError):
                 os.remove(self.p(x))
-            except OSError:
-                pass
         with open(self.p("sx_in.prog"), "w", encoding="utf-8") as f:
             f.write(f"{self.want_id} {self.n}/{self.n} done\n")
         self.stats["done"] += 1
@@ -499,10 +498,8 @@ def main(argv=None):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(("127.0.0.1" if host.startswith("127.") else "0.0.0.0", a.listen))
     s.setblocking(False)
-    try:
+    with contextlib.suppress(AttributeError, OSError):
         s.ioctl(socket.SIO_UDP_CONNRESET, False)
-    except (AttributeError, OSError):
-        pass
     out, inn = os.path.join(d, "out.json"), os.path.join(d, "in.json")
     snd, asm = Sender(), Assembler()
     sx = SaveXfer(d)

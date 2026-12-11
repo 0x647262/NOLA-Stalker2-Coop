@@ -125,8 +125,8 @@ def find_vs(generator_override: str | None = None) -> dict[str, str | None]:
             pass
 
     if vs_dir is None:
-        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        pf = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+        pf86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
         fallbacks = [
             Path(pf) / "Microsoft Visual Studio" / "18" / "Community",
             Path(pf) / "Microsoft Visual Studio" / "18" / "Professional",

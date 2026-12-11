@@ -54,7 +54,7 @@ def load():
         if c[0] in seen:
             raise SystemExit(f"nola_texts.tsv:{n}: duplicate id {c[0]}")
         seen.add(c[0])
-        for l, t in zip(LANGS, c[1:]):
+        for l, t in zip(LANGS, c[1:], strict=False):
             if not t.strip():
                 raise SystemExit(f"nola_texts.tsv:{n}: empty {l} text for {c[0]}")
             m = BAD_PCT.search(t)
@@ -63,7 +63,7 @@ def load():
                     f"nola_texts.tsv:{n}: printf specifier {m.group(0)!r} banned in {l} for {c[0]}"
                 )
         base = sorted(PH.findall(c[1]))
-        for l, t in zip(LANGS[1:], c[2:]):
+        for l, t in zip(LANGS[1:], c[2:], strict=False):
             if sorted(PH.findall(t)) != base:
                 raise SystemExit(
                     f"nola_texts.tsv:{n}: {l} placeholders differ from en for {c[0]}: {sorted(PH.findall(t))} vs {base}"

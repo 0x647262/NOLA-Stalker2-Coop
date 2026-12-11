@@ -1,0 +1,26 @@
+# Python lint and type policy for tools/ and tests/. CI runs
+# `ruff check` and `ruff format --check` against this file (no --isolated).
+
+[tool.ruff]
+# Matches the Python version CI runs (UV_PYTHON in .github/workflows/ci.yml).
+target-version = "py312"
+# line-length stays at the ruff default (88) so `ruff format` causes no churn.
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP", "SIM", "I"]
+ignore = [
+    # ruff format does not wrap string literals or comments; long lines stay as written.
+    "E501",
+    # sys.path bootstrap before sibling-module imports is the tests/tools idiom.
+    "E402",
+    # Existing short loop and local names such as `l` are out of this cleanup.
+    "E741",
+    # Two lambda assignments in tools/s2fake/test_s2fake.py are out of this cleanup.
+    "E731",
+]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.src]
+include = ["tools", "tests"]

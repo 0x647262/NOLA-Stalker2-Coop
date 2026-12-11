@@ -283,7 +283,7 @@ def check(nodes, data, fails, info):
     )
 
     obs = set()
-    for sid, n in nodes.items():
+    for _sid, n in nodes.items():
         w = (n["ConsoleCommand"] or "").split()
         if len(w) >= 3 and w[0] == "s2q" and w[1] in ("J", "G") and len(w) >= 6:
             obs.add(w[5])

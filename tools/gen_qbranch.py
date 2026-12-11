@@ -335,7 +335,7 @@ def main(argv=None):
             continue
         named = {p: frozenset(v) for p, v in succ[s].items() if p}
         if k == "D":
-            for fin, last, nxt in n["last"]:
+            for _fin, last, nxt in n["last"]:
                 named.setdefault(pin_name(last, nxt), frozenset())
         if k == "I":
             named.setdefault("True", frozenset())
@@ -376,9 +376,9 @@ def main(argv=None):
     fin_tok = defaultdict(set)
     edge_tok = defaultdict(lambda: defaultdict(set))
     nxt_of = defaultdict(set)
-    for ch, ss in by_chain.items():
+    for _ch, ss in by_chain.items():
         for s in ss:
-            for f, last, nxt in N[s]["last"]:
+            for _f, last, nxt in N[s]["last"]:
                 tok = f"pin:{s}:{pin_name(last, nxt)}"
                 if nxt:
                     edge_tok[last][nxt].add(tok)

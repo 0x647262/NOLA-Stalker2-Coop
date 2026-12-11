@@ -577,7 +577,7 @@ def generate_stage(
 
     counts = collections.Counter()
 
-    for sid, lines, props, launchers, conns in iter_quest_node_blocks(gamedata):
+    for sid, lines, props, launchers, _conns in iter_quest_node_blocks(gamedata):
         nt = props.get("NodeType", "")
         qsid = props.get("QuestSID", "").strip()
         if not qsid or not nt:

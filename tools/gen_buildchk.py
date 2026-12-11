@@ -64,7 +64,7 @@ def read_manifest(path):
         if cols[0] == "name":
             continue
         cols += [""] * (len(MAN_COLS) - len(cols))
-        r = dict(zip(MAN_COLS, cols))
+        r = dict(zip(MAN_COLS, cols, strict=False))
         r["line"] = ln
         rows.append(r)
     return meta, rows

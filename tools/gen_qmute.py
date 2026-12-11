@@ -133,7 +133,7 @@ def main(argv=None):
                 live.add(d["cq"])
                 stack.append(d["cq"])
     children = defaultdict(set)
-    for s, d in nodes.items():
+    for _s, d in nodes.items():
         if d["t"] in ("Container", "ScheduledContainer") and d["cq"]:
             children[d["q"]].add(d["cq"])
     quests = set(byq) | {c for cs in children.values() for c in cs}

@@ -11,6 +11,8 @@ modes use a colon (steam/build_test:glue); a bare name runs the first mode.
 Environment: NOLA_TEST_OPT replaces the default optimisation flag, NOLA_CL_MP replaces
 /MP, NOLA_BUILD_DIR and NOLA_UE4SS_CACHE locate PolyHook2 build output, NOLA_LLVM
 points at clang-cl, NOLA_OFFLINE_DIR and NOLA_OODLE_DLL feed the offline save tests.
+NOLA_TEST_COV=1 builds MSVC objects with /Od /Zi and links with /DEBUG for coverage;
+it is off by default and never set by CI.
 
 Exit codes: 0 pass, 1 build or run failure, 2 missing environment or bad arguments,
 77 skipped.
@@ -37,7 +39,8 @@ from typing import TextIO
 TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parent
 SKIP_RC = 77
-BASE = ("/nologo", "/utf-8", "/std:c++latest", "/EHsc")
+# /arch:AVX2 matches the Release and Shipping codegen in src/CMakeLists.txt.
+BASE = ("/nologo", "/utf-8", "/std:c++latest", "/EHsc", "/arch:AVX2")
 OUT_PREFIXES = ("/Fo:", "/Fe:", "/Fd:", "/Fo", "/Fe", "/Fd", "/OUT:", "/MAP:")
 SRC_SUFFIXES = (".cpp", ".c", ".h", ".hpp", ".rc", ".tsv", ".py")
 SRC = r"..\..\src"
@@ -60,6 +63,10 @@ class Step:
     argv: list[str] = dataclasses.field(default_factory=list)
     out: str | None = None  # redirect stdout into this file (tdir-relative)
     optional: bool = False  # failure or a missing source does not fail the target
+
+    def __post_init__(self) -> None:
+        if self.kind == "tool":
+            self.argv = _coverage_argv(self.argv)
 
 
 @dataclasses.dataclass
@@ -115,6 +122,25 @@ def env(name: str) -> str:
     return os.environ.get(name, "")
 
 
+def _coverage_argv(argv: list[str]) -> list[str]:
+    """NOLA_TEST_COV=1: cl and link get /Od /Zi and /DEBUG for coverage mapping."""
+    if not argv or argv[0] not in ("cl", "link"):
+        return argv
+    if os.environ.get("NOLA_TEST_COV") != "1":
+        return argv
+    if argv[0] == "link":
+        return [*argv, "/DEBUG"]
+    low = [a.lower() for a in argv]
+    cut = low.index("/link") if "/link" in low else len(argv)
+    head = [a for a in argv[1:cut] if not a.startswith("/O")]
+    if not any(a.lower() == "/zi" for a in head):
+        head.append("/Zi")
+    head.append("/Od")
+    if "/c" in low[:cut]:
+        return ["cl", *head, *argv[cut:]]
+    return ["cl", *head, "/link", *argv[cut + 1 :], "/DEBUG"]
+
+
 def src(*names: str) -> list[str]:
     return [f"{SRC}\\{n}" for n in names]
 
@@ -155,8 +181,8 @@ def find_on_path(name: str) -> Path | None:
 
 
 def find_vcvars() -> Path:
-    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    pf = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+    pf86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
     vswhere = Path(pf86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
     if vswhere.is_file():
         r = subprocess.run(
@@ -732,6 +758,46 @@ def fuzz_build_msvc(ctx: Ctx) -> list[Step]:
     return steps
 
 
+_ASAN_DLL = "clang_rt.asan_dynamic-x86_64.dll"
+
+
+def _find_clang_asan_dll(clang_exe: str | None) -> Path | None:
+    """clang's ASan runtime: the resource dir of clang_exe, else the newest NOLA_LLVM install."""
+    if clang_exe:
+        try:
+            done = subprocess.run(
+                [clang_exe, "--print-resource-dir"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            done = None
+        if done is not None:
+            cand = Path(done.stdout.strip()) / "lib" / "windows" / _ASAN_DLL
+            if cand.is_file():
+                return cand
+    if env("NOLA_LLVM"):
+        hits = glob.glob(
+            str(
+                Path(env("NOLA_LLVM"))
+                / "lib"
+                / "clang"
+                / "*"
+                / "lib"
+                / "windows"
+                / _ASAN_DLL
+            )
+        )
+        if hits:
+            return Path(max(hits, key=lambda p: _version_key(Path(p).parts[-4])))
+    return None
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", version))
+
+
 def fuzz_build_fuzz(ctx: Ctx) -> list[Step]:
     clang = None
     if env("NOLA_LLVM") and (Path(env("NOLA_LLVM")) / "bin" / "clang-cl.exe").is_file():
@@ -778,16 +844,8 @@ def fuzz_build_fuzz(ctx: Ctx) -> list[Step]:
         steps.append(
             Step("tool", [clang, *flags, f"/Feout\\fuzz_{mod}.exe", main, *mod_srcs])
         )
-    if env("NOLA_LLVM"):
-        dll = (
-            Path(env("NOLA_LLVM"))
-            / "lib"
-            / "clang"
-            / "23"
-            / "lib"
-            / "windows"
-            / "clang_rt.asan_dynamic-x86_64.dll"
-        )
+    dll = _find_clang_asan_dll(clang)
+    if dll is not None:
         steps.append(copy(str(dll), "out", optional=True))
     return steps
 
@@ -1131,6 +1189,7 @@ def natlayer_build_test(ctx: Ctx) -> list[Step]:
                 [
                     "cl",
                     "/c",
+                    "/arch:AVX2",
                     "@out\\cl.rsp",
                     ctx.opt,
                     f"/Foout\\{f}.tu.obj",
@@ -1144,6 +1203,7 @@ def natlayer_build_test(ctx: Ctx) -> list[Step]:
             [
                 "cl",
                 "/c",
+                "/arch:AVX2",
                 "@out\\cl.rsp",
                 ctx.mp,
                 ctx.opt,

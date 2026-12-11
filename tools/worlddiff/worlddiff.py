@@ -126,7 +126,11 @@ def read_tsv(path):
         return []
     head = [h.strip() for h in rows[0]]
     return [
-        dict(zip(head, [x.strip() for x in r] + [""] * (len(head) - len(r))))
+        dict(
+            zip(
+                head, [x.strip() for x in r] + [""] * (len(head) - len(r)), strict=False
+            )
+        )
         for r in rows[1:]
     ]
 
@@ -569,7 +573,7 @@ def cmd_logs(a):
         lines.append(f"{name}={cp} ({len(cli)} WH lines)")
         state = {}
         first = {}
-        for wall, role, t, fams in cli:
+        for wall, _role, _t, fams in cli:
             best = min(host, key=lambda h: abs(h[0] - wall))
             if abs(best[0] - wall) > a.window * 1000:
                 continue

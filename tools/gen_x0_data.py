@@ -18,7 +18,7 @@ def runtime_rows(data_dir):
         lines = f.read().split("\n")
     head = lines[0].rstrip("\r").split("\t")
     rows = [
-        dict(zip(head, l.rstrip("\r").split("\t") + [""] * len(head)))
+        dict(zip(head, l.rstrip("\r").split("\t") + [""] * len(head), strict=False))
         for l in lines[1:]
         if l.strip()
     ]

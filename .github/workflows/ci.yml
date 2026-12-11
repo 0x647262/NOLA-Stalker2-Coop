@@ -36,9 +36,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Ruff format
-        run: uv run --no-project --with ruff==0.17.7 ruff format --isolated --check tools tests
+        run: uv run --no-project --with ruff==0.17.7 ruff format --check tools tests
       - name: Ruff check
-        run: uv run --no-project --with ruff==0.17.7 ruff check --isolated tools tests
+        run: uv run --no-project --with ruff==0.17.7 ruff check tools tests
+      - name: ty (non-blocking; type coverage visible on CI)
+        continue-on-error: true
+        run: uv run --no-project --with ty ty check tools tests
 
   cpp-format:
     runs-on: ubuntu-latest

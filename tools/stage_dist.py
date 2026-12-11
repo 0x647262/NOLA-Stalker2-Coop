@@ -100,7 +100,7 @@ def verify_embedded_tables(dll_bytes, data_dir):
         lines = f.read().splitlines()
     head = lines[0].split("\t")
     rows = [
-        dict(zip(head, ln.split("\t") + [""] * len(head)))
+        dict(zip(head, ln.split("\t") + [""] * len(head), strict=False))
         for ln in lines[1:]
         if ln.strip()
     ]

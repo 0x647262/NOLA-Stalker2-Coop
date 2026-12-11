@@ -167,7 +167,7 @@ def dialog_gated(nodes, sid):
     for alt in nodes[sid]["alts"]:
         if alt["ex"]:
             continue
-        for c, pin in alt["c"]:
+        for c, _pin in alt["c"]:
             if c in nodes and nodes[c]["type"] in STOP:
                 return True
     return False
@@ -186,7 +186,7 @@ def walk(nodes, mile, sid):
     front = [sid]
     if forceable(nodes, sid, ""):
         levels.append([sid])
-    for depth in range(DEPTH):
+    for _depth in range(DEPTH):
         nxt, lev = [], []
         for s in front:
             for alt in nodes[s]["alts"]:

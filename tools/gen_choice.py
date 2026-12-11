@@ -8,6 +8,8 @@ import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import contextlib
+
 import s2cfg
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -266,15 +268,11 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
             elif fk == "SpawnedPrototypeSID":
                 proto = s2cfg.strip_comment(fv)
             elif fk == "PositionX":
-                try:
+                with contextlib.suppress(ValueError):
                     px = float(s2cfg.strip_comment(fv))
-                except ValueError:
-                    pass
             elif fk == "PositionY":
-                try:
+                with contextlib.suppress(ValueError):
                     py = float(s2cfg.strip_comment(fv))
-                except ValueError:
-                    pass
             elif fk == "LevelName":
                 level = s2cfg.strip_comment(fv)
 

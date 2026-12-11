@@ -1,0 +1,21 @@
+CompileFlags:
+  CompilationDatabase: cppbuild/OutFast
+  Remove:
+    - /utf-8
+    - /Gw
+    - /Ob*
+    - /MP*
+    - /external:*
+    - /w1*
+    - /WX
+    - /arch:AVX2
+    - /Zc:*
+    - /Yc*
+    - /Yu*
+    - /Fp*
+    - /FI*
+    - /FS
+    - /diagnostics:*
+  Add:
+    - -Wno-unknown-pragmas
+    - -Wno-microsoft-exception-spec
