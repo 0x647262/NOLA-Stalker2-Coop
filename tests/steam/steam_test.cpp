@@ -14,6 +14,7 @@
 
 #include "../../src/s2r_net.h"
 #include "../../src/s2r_steam.h"
+#include "../../src/s2r_x0.h"
 #include "../../src/s2m_steam_logic.h"
 #include "fake_world.h"
 
@@ -362,6 +363,21 @@ static void test_slots()
 
 #include "steam_multi.inc"
 
+static void test_hot_join_routing()
+{
+    const uint64_t lobby = 109775242804817685ULL;
+    const uint64_t other = 109775242804817686ULL;
+    check("hot join: same lobby with a world loaded repoints the live client peer",
+          s2r::join_route(2, lobby, lobby, true, true) == s2r::JoinRoute::repoint);
+    check("hot join: another lobby with a world loaded parks until the main menu",
+          s2r::join_route(2, lobby, other, true, true) == s2r::JoinRoute::park);
+    check("hot join: same lobby at the main menu connects through the normal join path",
+          s2r::join_route(2, lobby, lobby, false, true) == s2r::JoinRoute::connect);
+    check("hot join: leaving a lobby drops its cached loopback target",
+          s2r::stale_join_target(lobby, lobby, true) && s2r::stale_join_target(lobby, 0, true) &&
+              !s2r::stale_join_target(lobby, other, true) && !s2r::stale_join_target(lobby, lobby, false));
+}
+
 int main()
 {
     WSADATA wsa;
@@ -370,6 +386,7 @@ int main()
     test_layout();
     test_parse();
     test_slots();
+    test_hot_join_routing();
     test_texts();
 
     Logs la, lb, lf;

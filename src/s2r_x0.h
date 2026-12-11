@@ -29,6 +29,8 @@ bool x0_session(int mode, const std::string &peer, int port, std::string &why);
 void x0_stop_relay_keep_steam();
 int x0_session_mode();
 std::string x0_session_peer();
+uint64_t x0_active_lobby();
+bool x0_repoint_peer(const std::string &host, int port, uint64_t lobby);
 bool x0_dormant();
 bool x0_stats(Stats &out);
 void x0_world(const std::string &w);
@@ -41,4 +43,30 @@ void x0_set_sx_ram_builder(SxBuildFn fn);
 void x0_put_sx_pkg(std::string wid, std::string data, std::string base_hguid = {});
 void x0_set_sx_raw_want(std::string wid, std::string base_hguid, SxRecvFn on_done);
 void x0_clear_sx_raw_want();
+
+// A Steam relay binds a fresh ephemeral loopback socket on every link start, so a hot-restored
+// client has to follow the new port. The routing decision stays pure so it can be exercised
+// without a game process.
+enum class JoinRoute : uint8_t
+{
+    connect = 0,
+    repoint,
+    park
+};
+
+inline JoinRoute join_route(int session_mode, uint64_t active_lobby, uint64_t note_lobby, bool world, bool save_valid)
+{
+    constexpr int kSessionClient = 2;
+    if (world && session_mode == kSessionClient && note_lobby != 0 && note_lobby == active_lobby)
+        return JoinRoute::repoint;
+    if (world || !save_valid)
+        return JoinRoute::park;
+    return JoinRoute::connect;
+}
+
+// A left lobby can never be reached again through its old loopback port.
+inline bool stale_join_target(uint64_t target_lobby, uint64_t note_lobby, bool left)
+{
+    return left && (note_lobby == 0 || note_lobby == target_lobby);
+}
 } // namespace s2r

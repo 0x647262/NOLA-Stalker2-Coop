@@ -2175,6 +2175,13 @@ void steam_note(const s2r::SteamNote &n)
             for (int i = 0; i < 4; ++i)
                 g_steamPeers[i] = 0;
         }
+        // A left lobby can never be reached again through its old loopback socket, so a cached
+        // join target for it must not survive into the next Join click.
+        if (g_sjoinOn && s2r::stale_join_target(g_sjoin.lobby, n.lobby, true))
+        {
+            g_sjoinOn = false;
+            g_sjoin = {};
+        }
     }
     if (n.kind == K::wire_mismatch || (n.kind == K::join_fail && n.code == s2r::steam::ENTER_WIRE_MISMATCH))
     {
@@ -2194,11 +2201,16 @@ void steam_note(const s2r::SteamNote &n)
     std::string m = nola_steam::text(n, nola_text::cur(), x0::fi("steamdev", 0) == 1);
     x0::logf("menu.steam_note kind=%d name=%s lobby=%llu msg=%s", (int)n.kind, lf_q(n.name).c_str(),
              (unsigned long long)n.lobby, m.empty() ? "none" : lf_q(m).c_str());
+    if (n.kind == K::closed && !n.why.empty())
+        return; // our own lobby leave: the cached join target is dropped above, nothing to announce
     if (n.kind == K::host_left)
     {
         g_joinHostLeft = true;
-        if (g_sjoinOn && n.lobby == g_sjoin.lobby)
+        if (g_sjoinOn && s2r::stale_join_target(g_sjoin.lobby, n.lobby, true))
+        {
             g_sjoinOn = false;
+            g_sjoin = {};
+        }
     }
     if (n.kind == K::none || n.kind == K::unavailable)
     {
@@ -2240,13 +2252,46 @@ void steam_note(const s2r::SteamNote &n)
         if (g_sfind)
             g_busy = false;
         g_sfind = false;
-        if (g_mode == nola::Mode::join && s2r::x0_session_peer() == "127.0.0.1:" + std::to_string(n.port))
+        const std::string peer = "127.0.0.1:" + std::to_string(n.port);
+        if (s2r::x0_session_peer() == peer)
             return;
-        if (pawn() || !g_sv.valid())
+        const bool world = pawn();
+        const s2r::JoinRoute route =
+            s2r::join_route(s2r::x0_session_mode(), s2r::x0_active_lobby(), n.lobby, world, g_sv.valid());
+        if (route == s2r::JoinRoute::repoint)
+        {
+            // The Steam relay rebinds a fresh ephemeral loopback socket on every link start, so the
+            // restored session must follow the new port instead of parking until the main menu.
+            if (s2r::x0_repoint_peer("127.0.0.1", n.port, n.lobby))
+            {
+                g_mode = nola::Mode::join;
+                g_relay = true;
+                g_joinAt = x0::now();
+                g_peerSeen = world;
+                g_joinHostReady = n.host_ready;
+                g_joinFromSteam = true;
+                g_joinHostLeft = false;
+                g_joinWaitLogAt = -1e9;
+                s2r::Stats st;
+                g_full0 = s2r::x0_stats(st) ? st.full_rx : 0;
+                g_fullN = n.n;
+                g_fullMax = n.max;
+                if (g_sjoinOn && g_sjoin.lobby == n.lobby)
+                {
+                    g_sjoinOn = false;
+                    g_sjoin = {};
+                }
+            }
+            else
+                x0::logf(x0::LogLevel::Warn, "net.hot_repoint ok=0 why=rejected port=%d lobby=%llu", n.port,
+                         (unsigned long long)n.lobby);
+            return;
+        }
+        if (route == s2r::JoinRoute::park)
         {
             g_sjoin = n;
             g_sjoinOn = true;
-            if (pawn())
+            if (world)
                 say(nola_steam::fill(tx(nola_text::T::steam_quit_to_join), n), 10);
             x0::logf("menu.steam_wait name=%s lobby=%llu why=wait_main_menu", lf_q(n.name).c_str(),
                      (unsigned long long)n.lobby);
@@ -2293,7 +2338,18 @@ void steam_tick()
             start_join("");
     }
     if (g_sjoinOn && !pawn() && g_sv.valid())
+    {
+        if (g_sjoin.lobby != 0 && s2r::steam_lobby_id() != g_sjoin.lobby)
+        {
+            // The Steam link no longer sits in the cached lobby, so its loopback socket is dead;
+            // force a fresh Steam lobby join instead of dialing the old port.
+            x0::logf("menu.steam_wait act=drop why=lobby_gone lobby=%llu", (unsigned long long)g_sjoin.lobby);
+            g_sjoinOn = false;
+            g_sjoin = {};
+            return;
+        }
         steam_connect(g_sjoin);
+    }
 }
 
 void on_click(MenuBtn which)

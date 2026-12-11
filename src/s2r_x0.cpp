@@ -79,6 +79,7 @@ bool g_hooked = false;
 SessionMode g_mode = SessionMode::Off;
 std::string g_speer;
 int g_sport = 0;
+uint64_t g_lobby = 0;
 bool g_dormantLogged = false;
 size_t g_pidx = 0;
 double g_pstart = 0;
@@ -296,7 +297,10 @@ Config x0_config_role(bool host)
     return c;
 }
 
-bool x0_start()
+namespace
+{
+// A peer repoint must keep the handed-off coop state: only an explicit session change resets it.
+bool net_start(bool reset_coop)
 {
     bool was = false;
     {
@@ -305,7 +309,7 @@ bool x0_start()
         was = n.running();
         n.stop();
     }
-    if (was)
+    if (was && reset_coop)
         x0::coop_session_reset();
     std::lock_guard<std::mutex> g(g_mu);
     Net &n = net();
@@ -344,6 +348,12 @@ bool x0_start()
         x0::logf("net.hub ok=1 maxclients=%d relay_tags=%d listen=%d", c.maxclients, (int)c.relay_tags.size(),
                  c.listen);
     return ok;
+}
+} // namespace
+
+bool x0_start()
+{
+    return net_start(true);
 }
 
 void x0_stop()
@@ -519,11 +529,13 @@ bool x0_session(int mode, const std::string &peer, int port, std::string &why)
         S2FR(x0::fr::session_end("coop_end"));
         x0::logf("net.bye ok=%d mode=%s next=%s", ok ? 1 : 0, session_mode_name(was), session_mode_name(m));
     }
+    const uint64_t lb = m == SessionMode::Client ? steam_lobby_id() : 0;
     {
         std::lock_guard<std::mutex> g(g_mu);
         g_mode = m;
         g_speer = m == SessionMode::Client ? peer : std::string();
         g_sport = m == SessionMode::Client ? port : 0;
+        g_lobby = lb;
     }
     if (was != m)
     {
@@ -591,6 +603,7 @@ void x0_stop_relay_keep_steam()
         g_mode = SessionMode::Off;
         g_speer.clear();
         g_sport = 0;
+        g_lobby = 0;
         g_hotRetry = false;
     }
     steam_set_hot_retry(false);
@@ -624,6 +637,42 @@ std::string x0_session_peer()
 {
     std::lock_guard<std::mutex> g(g_mu);
     return g_mode == SessionMode::Client ? g_speer + ":" + std::to_string(g_sport) : std::string();
+}
+
+uint64_t x0_active_lobby()
+{
+    SessionMode m;
+    uint64_t tracked = 0;
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        m = g_mode;
+        tracked = g_lobby;
+    }
+    if (m != SessionMode::Client)
+        return 0;
+    const uint64_t live = steam_lobby_id();
+    return live != 0 ? live : tracked;
+}
+
+bool x0_repoint_peer(const std::string &host, int port, uint64_t lobby)
+{
+    int from_port = 0;
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        if (g_mode != SessionMode::Client || host.empty() || port < 1 || port > 65535)
+            return false;
+        if (g_speer == host && g_sport == port)
+            return false;
+        from_port = g_sport;
+        g_speer = host;
+        g_sport = port;
+        if (lobby != 0)
+            g_lobby = lobby;
+    }
+    x0::logf("net.hot_repoint from_port=%d to_port=%d lobby=%llu", from_port, port,
+             static_cast<unsigned long long>(lobby));
+    net_start(false);
+    return true;
 }
 
 bool x0_dormant()
@@ -795,6 +844,7 @@ void x0_init()
                                               : SessionMode::Off;
                 g_speer = g_mode == SessionMode::Client ? h.ip_peer : std::string();
                 g_sport = g_mode == SessionMode::Client ? h.ip_port : 0;
+                g_lobby = g_mode == SessionMode::Client ? h.steam_lobby : 0;
                 g_hotRetry = true;
             }
         }

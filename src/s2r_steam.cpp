@@ -1645,7 +1645,14 @@ struct Link::Impl
             st.store(State::ready);
         }
         if (lb)
+        {
             say(fmt("steam.leave why=%s lobby=%llu", why, (unsigned long long)lb));
+            Event e;
+            e.kind = Event::Kind::closed;
+            e.lobby = lb;
+            e.why = why;
+            emit(e);
+        }
     }
 
     void do_find(const FindOpts &o)

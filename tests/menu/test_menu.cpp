@@ -10,6 +10,7 @@
 #include "s2m_steam_logic.h"
 #include "s2m_text.h"
 #include "s2r_net.h"
+#include "s2r_x0.h"
 
 #include <atomic>
 #include <cstdio>
@@ -514,6 +515,32 @@ static void test_host_store_paths()
           "store_path: client coop store resolves to SaveGamesNOLA\\Client\\");
 }
 
+static void test_steam_hot_repoint()
+{
+    const uint64_t lobby = 109775242804817685ULL;
+    const uint64_t other = 109775242804817686ULL;
+    // A hot-restored client keeps its lobby but the Steam relay hands it a new ephemeral port.
+    check(s2r::join_route(2, lobby, lobby, true, true) == s2r::JoinRoute::repoint,
+          "join_route: hot-restored client repoints the live peer to the new loopback port");
+    check(s2r::join_route(2, lobby, other, true, true) == s2r::JoinRoute::park,
+          "join_route: joined event for another lobby parks while the world is live");
+    check(s2r::join_route(2, lobby, lobby, false, true) == s2r::JoinRoute::connect,
+          "join_route: same lobby at the main menu connects normally");
+    check(s2r::join_route(1, lobby, lobby, true, true) == s2r::JoinRoute::park,
+          "join_route: a hosting session never repoints from a joined event");
+    check(s2r::join_route(2, 0, lobby, true, true) == s2r::JoinRoute::park,
+          "join_route: no active lobby cannot repoint");
+    check(s2r::join_route(0, 0, lobby, true, true) == s2r::JoinRoute::park,
+          "join_route: off session parks a joined event while the world is live");
+    check(s2r::join_route(2, lobby, lobby, false, false) == s2r::JoinRoute::park,
+          "join_route: missing main-menu view still parks");
+    check(s2r::stale_join_target(lobby, lobby, true) && s2r::stale_join_target(lobby, 0, true),
+          "stale_join_target: leave notice drops the cached target for that lobby");
+    check(!s2r::stale_join_target(lobby, other, true),
+          "stale_join_target: another lobby's leave keeps the cached target");
+    check(!s2r::stale_join_target(lobby, lobby, false), "stale_join_target: non-leave notes keep the cached target");
+}
+
 int main()
 {
     test_peers();
@@ -521,6 +548,7 @@ int main()
     test_plan();
     test_both();
     test_host_store_paths();
+    test_steam_hot_repoint();
     test_texts();
     test_steam_texts();
     test_wire();
