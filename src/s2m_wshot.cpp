@@ -1373,6 +1373,23 @@ std::string pawn_sk(const Ref &pawn)
     return sk;
 }
 
+// Weapon skeleton of an already resolved component. A mirrored peer's synced
+// SK_* weapon mesh is attached straight to the puppet, so the generic weapon
+// in hands accessor never sees it. A non skeletal component (detector,
+// artifact, empty slot) answers with an invalid asset and stays "-".
+std::string comp_sk(const Ref &w)
+{
+    if (!valid(w))
+        return "-";
+    std::string sk = "-";
+    Ref m = ocall(w, L"GetSkeletalMeshAsset");
+    if (valid(m))
+        sk = x0::obj_name(m);
+    if (!ws_safe(sk))
+        sk = "-";
+    return sk;
+}
+
 // Queue the Wwise event, the suppressed switch set and the family Niagara
 // systems for one weapon so its first shot does not pay for the loads.
 // `fresh` is set when the skeleton differs from the last polled one: an
@@ -1391,12 +1408,12 @@ void pre_enqueue(Ws &W, const std::string &sk, bool fresh)
     }
     const WsRow &row = it->second;
     auto fam = fam_of(row.fam);
-    W.preloadQ.add(PFX() + row.ev, false);
-    W.preloadQ.add(wlogic::sil_flash_small(row.fam) ? wlogic::kSilFlashSmall : wlogic::kSilFlashMedium, true);
+    W.preloadQ.add(PFX() + row.ev, false, sk);
+    W.preloadQ.add(wlogic::sil_flash_small(row.fam) ? wlogic::kSilFlashSmall : wlogic::kSilFlashMedium, true, sk);
     if (!fam.first.empty())
-        W.preloadQ.add(wlogic::muzzle_path(fam.first), true);
+        W.preloadQ.add(wlogic::muzzle_path(fam.first), true, sk);
     if (!fam.second.empty())
-        W.preloadQ.add(wlogic::trace_path(fam.second), true);
+        W.preloadQ.add(wlogic::trace_path(fam.second), true, sk);
 }
 
 // Refresh the preload set once per second: the three shared silencer switches
@@ -1424,9 +1441,11 @@ void preload_poll(Ws &W, double now)
     const int nv = std::min(x0::views(), (int)x0::kMaxClients);
     for (int v = 0; v < nv; ++v)
     {
-        std::string sk = pawn_sk(m01::puppet(v));
-        pre_enqueue(W, sk, sk != W.lastPreloadSk[(size_t)v]);
-        W.lastPreloadSk[(size_t)v] = std::move(sk);
+        std::string psk = comp_sk(m01::puppet_weapon(v));
+        if (psk == "-")
+            psk = pawn_sk(m01::puppet(v));
+        pre_enqueue(W, psk, psk != W.lastPreloadSk[(size_t)v]);
+        W.lastPreloadSk[(size_t)v] = std::move(psk);
     }
 }
 
@@ -1440,13 +1459,18 @@ void preload_step(Ws &W, double now)
         return;
     wlogic::PreloadItem it;
     int n = 0;
+    int stepOk = 0;
+    std::string stepSk;
     while (n < wlogic::kPreloadPerStep && W.preloadQ.pop(it))
     {
         ++n;
+        if (!it.sk.empty())
+            stepSk = it.sk;
         Ref a = ws_asset(W, it.path, true, it.niagara);
         if (valid(a))
         {
             W.s.preok++;
+            ++stepOk;
             continue;
         }
         W.s.premiss++;
@@ -1456,9 +1480,11 @@ void preload_step(Ws &W, double now)
             W.preloadQ.forget(it.path);
     }
     W.preNextAt = now + wlogic::kPreloadGap;
+    if (stepSk.empty())
+        stepSk = W.preSk;
     x0::log(x0::LogLevel::Debug,
-            sf("wshot.preload ok=1 sk=%s n=%d q=%d", lf_quote(W.preSk.empty() ? std::string("-") : W.preSk).c_str(), n,
-               (int)W.preloadQ.size()));
+            sf("wshot.preload ok=%d sk=%s n=%d q=%d", stepOk > 0 ? 1 : 0,
+               lf_quote(stepSk.empty() ? std::string("-") : stepSk).c_str(), n, (int)W.preloadQ.size()));
 }
 
 bool target_i(const std::string &nm, Ref &a, Ref &w, Ref &b)

@@ -123,6 +123,13 @@ void test_preload_queue()
     fq.forget("/Game/a");
     check(!fq.known("/Game/a") && fq.size() == 1, "forget clears only the dedupe mark");
     check(fq.add("/Game/a"), "a forgotten path can be retried");
+
+    PreloadQueue sq;
+    PreloadItem si;
+    check(sq.add("/Game/sk", false, "AK74"), "a path queues with the weapon it was offered for");
+    check(sq.pop(si) && si.sk == "AK74", "the queued item keeps that weapon skeleton");
+    check(sq.add("/Game/plain", true), "a path without a weapon still queues");
+    check(sq.pop(si) && si.sk.empty(), "a shared warm-up path carries no weapon skeleton");
 }
 
 void test_preload_limits()

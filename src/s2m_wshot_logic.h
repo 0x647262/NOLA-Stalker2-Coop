@@ -62,10 +62,13 @@ std::string trace_path(std::string_view fam);
 std::string object_path(std::string_view pfx, std::string_view name);
 bool sil_flash_small(std::string_view fam);
 
+// `sk` is the weapon skeleton the path was queued for (empty for the shared
+// switch warm-up), so a step can report which weapon it actually served.
 struct PreloadItem
 {
     std::string path;
     bool niagara = false;
+    std::string sk;
 };
 
 // Bounded, order preserving and deduplicated per world epoch. A dropped item
@@ -77,7 +80,7 @@ struct PreloadQueue
     std::set<std::string> seen;
     std::uint64_t epoch = 0;
 
-    bool add(std::string_view path, bool niagara = false);
+    bool add(std::string_view path, bool niagara = false, std::string_view sk = {});
     bool pop(PreloadItem &out);
     void forget(std::string_view path);
     void reset();
@@ -170,7 +173,7 @@ inline bool sil_flash_small(std::string_view fam)
     return fam == "H" || fam == "P";
 }
 
-inline bool PreloadQueue::add(std::string_view path, bool niagara)
+inline bool PreloadQueue::add(std::string_view path, bool niagara, std::string_view sk)
 {
     if (path.empty())
         return false;
@@ -180,7 +183,7 @@ inline bool PreloadQueue::add(std::string_view path, bool niagara)
     if (q.size() >= kPreloadCap)
         return false;
     seen.insert(std::move(key));
-    q.push_back(PreloadItem{std::string(path), niagara});
+    q.push_back(PreloadItem{std::string(path), niagara, std::string(sk)});
     return true;
 }
 
