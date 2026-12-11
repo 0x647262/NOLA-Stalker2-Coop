@@ -12,6 +12,8 @@
 #include "nola_zlib.h"
 #include <Windows.h>
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -3545,6 +3547,32 @@ static void t_round11b(const std::wstring &dir)
     }
 }
 
+static void t_gt_assert()
+{
+    static std::atomic<int> calls{0};
+    calls = 0;
+    in::set_gt_assert_handler([](const char *, uint32_t, uint32_t) { ++calls; });
+    in::set_game_thread_for_test(GetCurrentThreadId());
+    assert_game_thread("t_on");
+    check(calls == 0, "gt_assert silent on the game thread");
+    std::thread([] { assert_game_thread("t_off"); }).join();
+    check(calls == 1, "gt_assert fires once off the game thread");
+    in::set_gt_assert_handler(nullptr);
+    in::set_game_thread_for_test(0);
+}
+
+static void t_bridge_nonrecursive_mu()
+{
+    Bridge b;
+    b.snapcbs.push_back({Mod::x0, [](const Snap &) {}, 0, false});
+    check(b.cb_size(b.snapcbs) == 1, "Bridge cb_size reads count under mu");
+    Bridge::SnapCb &first = b.cb_at(b.snapcbs, 0);
+    check(first.m == Mod::x0 && !first.off, "Bridge cb_at returns the registered entry");
+    b.snapcbs.push_back({Mod::x0, [](const Snap &) {}, 0, false});
+    check(b.cb_size(b.snapcbs) == 2 && &b.cb_at(b.snapcbs, 0) == &first,
+          "Bridge callback growth keeps earlier entries in place");
+}
+
 int main(int argc, char **argv)
 {
     std::wstring dir = tmpdir();
@@ -3581,6 +3609,8 @@ int main(int argc, char **argv)
     t_round11b(dir);
     t_csave();
     t_flag_atomics_and_reentry();
+    t_gt_assert();
+    t_bridge_nonrecursive_mu();
     t_io_atomic(dir);
     t_overlay(dir);
     t_modsub();

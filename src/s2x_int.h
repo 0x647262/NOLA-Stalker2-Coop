@@ -351,7 +351,21 @@ Cfg bridge_cfg();
 
 struct Bridge
 {
-    std::recursive_mutex mu;
+    // Lock order: mu, then slow_mu(), then the peer aux store mutex. Never held across a producer or consumer
+    // call: those re-enter the bridge through look_put, own_tag, on_tag and friends.
+    std::mutex mu;
+    // Callback lists only grow at the tail, and deque push_back keeps existing elements in place. Walkers read the
+    // size once, then fetch each entry by index under mu, so a callback may register new ones mid-walk.
+    template <class T> size_t cb_size(const std::deque<T> &dq)
+    {
+        std::lock_guard<std::mutex> g(mu);
+        return dq.size();
+    }
+    template <class T> T &cb_at(std::deque<T> &dq, size_t i)
+    {
+        std::lock_guard<std::mutex> g(mu);
+        return dq[i];
+    }
     struct View
     {
         struct X1Span
@@ -543,6 +557,9 @@ WorldEpochFn &world_epoch_fn();
 bool write_atomic(const std::wstring &path, std::string_view bytes);
 bool read_all(const std::wstring &path, std::string &out);
 bool off_game_thread();
+using GtAssertFn = void (*)(const char *site, uint32_t tid, uint32_t gt);
+void set_gt_assert_handler(GtAssertFn fn);
+void set_game_thread_for_test(uint32_t tid);
 bool data_res(std::string_view name, std::string &out);
 std::vector<std::string> data_res_names();
 std::string cmd_run(const std::string &line);

@@ -686,13 +686,22 @@ X0_MODULE(quest)
     s2m_quest::set_io_urgent(&x0::io_urgent);
     s2m_quest::set_allow_radio(&s2m_solo_allow_radio);
     x0::iface().is_quest_item = [](std::string_view sid) { return s2m_quest::is_quest_item(sid); };
-    x0::every(x0::Mod::quest, "questRb", x0::Rate::t250, [] { s2m_quest::tick100_rb(); }, x0::ord::t100_rbTick);
+    x0::every(
+        x0::Mod::quest, "questRb", x0::Rate::t250,
+        [] {
+            X0_ASSERT_GAME_THREAD();
+            s2m_quest::tick100_rb();
+        },
+        x0::ord::t100_rbTick);
     x0::every(x0::Mod::quest, "questTrig", x0::Rate::t100, [] { s2m_quest::tick100_trig(); }, x0::ord::t100_trigTick);
     x0::every(x0::Mod::quest, "questQp", x0::Rate::t100, [] { s2m_quest::tick100_qp(); }, x0::ord::t100_qpTick);
     x0::every(x0::Mod::quest, "questQi", x0::Rate::t100, [] { s2m_quest::tick100_qi(); }, x0::ord::t100_qiTick);
     x0::every(x0::Mod::quest, "questQb", x0::Rate::t250, [] { s2m_quest::tick100_qb(); });
     x0::every(x0::Mod::quest, "lockbehind", x0::Rate::t250, [] { s2m_lockbehind_tick(); });
-    x0::every(x0::Mod::quest, "quest1000", x0::Rate::t1000, [] { s2m_quest::tick1000(); });
+    x0::every(x0::Mod::quest, "quest1000", x0::Rate::t1000, [] {
+        X0_ASSERT_GAME_THREAD();
+        s2m_quest::tick1000();
+    });
     S2FR(x0::fr::track("QB"));
     x0::own_tag(x0::Mod::quest, "QN", [] { return s2m_quest::out_qn(); });
     x0::own_tag(x0::Mod::quest, "QNC", [] { return s2m_quest::out_qnc(); });

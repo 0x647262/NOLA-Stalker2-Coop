@@ -1337,7 +1337,7 @@ void Bridge::roster_step(double t)
     Roster r;
     if (!mbox.roster(r))
         r = Roster{};
-    std::lock_guard<std::recursive_mutex> g(mu);
+    std::lock_guard<std::mutex> g(mu);
     bool changed = r.on != ros.on || r.max != ros.max || r.you != ros.you || r.full != ros.full || r.seq != ros.seq;
     int was = views_n();
     ros = std::move(r);
@@ -1623,9 +1623,22 @@ size_t slow_map_size_for_test()
     return slow_map().size();
 }
 
+// Runs one producer or consumer with mu released. Callbacks re-enter the bridge (look_put, own_tag, on_tag), which
+// takes mu, so the lock must not be held across them. The lock is re-taken before returning.
+static bool guard_unlocked(std::unique_lock<std::mutex> &lk, const char *what, Mod m, int &errs, bool &off,
+                           const std::function<void()> &fn)
+{
+    lk.unlock();
+    const bool ok = sched().guard(what, m, errs, off, fn);
+    lk.lock();
+    return ok;
+}
+
 void Bridge::run_producers()
 {
-    std::lock_guard<std::recursive_mutex> g(mu);
+    std::unique_lock<std::mutex> g(mu);
+    const size_t nOwn = own.size();
+    const size_t nOwnV = ownv.size();
     top_prod_name.clear();
     top_prod_ms = 0;
     auto rec = [&](const std::string &tag, std::chrono::steady_clock::time_point t0) {
@@ -1649,10 +1662,10 @@ void Bridge::run_producers()
         }
         return allKey;
     };
-    std::vector<uint8_t> skip(own.size(), 0);
-    std::vector<double> ttls(own.size(), 0.0);
+    std::vector<uint8_t> skip(nOwn, 0);
+    std::vector<double> ttls(nOwn, 0.0);
     bool anySlow = false;
-    for (size_t idx = 0; idx < own.size(); ++idx)
+    for (size_t idx = 0; idx < nOwn; ++idx)
     {
         ttls[idx] = slow_prod_ttl(own[idx].tag);
         if (ttls[idx] > 0.0)
@@ -1663,7 +1676,7 @@ void Bridge::run_producers()
         const std::string &pk = getAllKey();
         std::lock_guard<std::mutex> lk(slow_mu());
         auto &sb = slow_bridge_locked(*this);
-        for (size_t idx = 0; idx < own.size(); ++idx)
+        for (size_t idx = 0; idx < nOwn; ++idx)
         {
             if (ttls[idx] <= 0.0)
                 continue;
@@ -1686,7 +1699,7 @@ void Bridge::run_producers()
         }
     }
     std::vector<size_t> ranSlow;
-    for (size_t idx = 0; idx < own.size(); ++idx)
+    for (size_t idx = 0; idx < nOwn; ++idx)
     {
         auto &o = own[idx];
         const bool slowCache = ttls[idx] > 0.0;
@@ -1710,7 +1723,7 @@ void Bridge::run_producers()
                     continue;
                 }
                 std::string r;
-                if (sched().guard(("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.pv(v); }))
+                if (guard_unlocked(g, ("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.pv(v); }))
                 {
                     if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                         r = "#" + o.tag + ":" + r;
@@ -1730,7 +1743,7 @@ void Bridge::run_producers()
         o.vhas.fill(false);
         std::string r;
         auto p0 = std::chrono::steady_clock::now();
-        if (sched().guard(("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(); }))
+        if (guard_unlocked(g, ("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(); }))
         {
             if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                 r = "#" + o.tag + ":" + r;
@@ -1759,8 +1772,9 @@ void Bridge::run_producers()
         }
     }
     int nv = hub_host() ? views_n() : 1;
-    for (auto &o : ownv)
+    for (size_t i = 0; i < nOwnV; ++i)
     {
+        auto &o = ownv[i];
         if (!port(o.m))
         {
             o.has.fill(false);
@@ -1775,7 +1789,7 @@ void Bridge::run_producers()
                 continue;
             }
             std::string r;
-            if (sched().guard(("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(v); }))
+            if (guard_unlocked(g, ("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(v); }))
             {
                 if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                     r = "#" + o.tag + ":" + r;
@@ -2118,7 +2132,7 @@ std::string Bridge::make_body(const LocalIn &L, double t)
 
 std::string Bridge::make_body(const LocalIn &L, double t, const Cfg &c)
 {
-    std::lock_guard<std::recursive_mutex> g(mu);
+    std::lock_guard<std::mutex> g(mu);
     if (sid.empty())
     {
         uint64_t r = (uint64_t)wall_ms() * 6364136223846793005ULL + 1442695040888963407ULL;
@@ -2201,7 +2215,7 @@ bool Bridge::io_step(const LocalIn &L, double t)
         return false;
     }
     {
-        std::lock_guard<std::recursive_mutex> g(mu);
+        std::lock_guard<std::mutex> g(mu);
         last_local = L;
     }
     roster_step(t);
@@ -2212,7 +2226,7 @@ bool Bridge::io_step(const LocalIn &L, double t)
         bool real = false;
         if (mbox.bye(bye_seen, bsid, real) && cfg.peerbye)
         {
-            std::lock_guard<std::recursive_mutex> g(mu);
+            std::lock_guard<std::mutex> g(mu);
             bool was = peer.p.left;
             peer.on_bye(t, bsid, real);
             if (!real)
@@ -2305,7 +2319,7 @@ bool Bridge::io_step(const LocalIn &L, double t)
             bool real = false;
             if (mbox.vbye(v, w.bye_seen, bsid, real))
             {
-                std::lock_guard<std::recursive_mutex> g(mu);
+                std::lock_guard<std::mutex> g(mu);
                 bool was = w.peer.p.left;
                 w.peer.on_bye(t, bsid, real);
                 if (!real)
@@ -2397,11 +2411,14 @@ bool Bridge::io_rx_drain_fast(double t)
 
 void Bridge::run_producers_p0()
 {
-    std::lock_guard<std::recursive_mutex> g(mu);
+    std::unique_lock<std::mutex> g(mu);
+    const size_t nOwn = own.size();
+    const size_t nOwnV = ownv.size();
     const bool hubv = hub_host();
     const int nvh = hubv ? views_n() : 1;
-    for (auto &o : own)
+    for (size_t idx = 0; idx < nOwn; ++idx)
     {
+        auto &o = own[idx];
         if (!is_lane0_tag(o.tag))
             continue;
         if (!port(o.m))
@@ -2420,7 +2437,7 @@ void Bridge::run_producers_p0()
                     continue;
                 }
                 std::string r;
-                if (sched().guard(("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.pv(v); }))
+                if (guard_unlocked(g, ("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.pv(v); }))
                 {
                     if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                         r = "#" + o.tag + ":" + r;
@@ -2436,7 +2453,7 @@ void Bridge::run_producers_p0()
         }
         o.vhas.fill(false);
         std::string r;
-        if (sched().guard(("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(); }))
+        if (guard_unlocked(g, ("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(); }))
         {
             if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                 r = "#" + o.tag + ":" + r;
@@ -2447,8 +2464,9 @@ void Bridge::run_producers_p0()
             o.has = false;
     }
     const int nv = hubv ? views_n() : 1;
-    for (auto &o : ownv)
+    for (size_t i = 0; i < nOwnV; ++i)
     {
+        auto &o = ownv[i];
         if (!is_lane0_tag(o.tag))
             continue;
         if (!port(o.m))
@@ -2464,7 +2482,7 @@ void Bridge::run_producers_p0()
                 continue;
             }
             std::string r;
-            if (sched().guard(("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(v); }))
+            if (guard_unlocked(g, ("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(v); }))
             {
                 if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                     r = "#" + o.tag + ":" + r;
@@ -2521,13 +2539,13 @@ static std::string build_x1_p0_views(const Bridge &b, std::vector<std::string> *
 
 std::string Bridge::make_x1_p0(double, const Cfg &)
 {
-    std::lock_guard<std::recursive_mutex> g(mu);
+    std::lock_guard<std::mutex> g(mu);
     return build_x1_p0_views(*this, nullptr);
 }
 
 std::string Bridge::make_body_p0(const LocalIn &L, double t, const Cfg &)
 {
-    std::lock_guard<std::recursive_mutex> g(mu);
+    std::lock_guard<std::mutex> g(mu);
     if (sid.empty())
     {
         uint64_t r = (uint64_t)wall_ms() * 6364136223846793005ULL + 1442695040888963407ULL;
@@ -2589,7 +2607,7 @@ bool Bridge::io_step_p0(double t)
 {
     LocalIn L;
     {
-        std::lock_guard<std::recursive_mutex> g(mu);
+        std::lock_guard<std::mutex> g(mu);
         if (!last_local.ok)
             return false;
         L = last_local;
@@ -2640,7 +2658,7 @@ void Bridge::touch_idle_locked(View &w, double t, const Cfg &c)
 
 bool Bridge::touch_idle_view(int v, double t, const Cfg &c)
 {
-    std::lock_guard<std::recursive_mutex> g(mu);
+    std::lock_guard<std::mutex> g(mu);
     if (v < 0 || v >= kMaxClients)
         return false;
     View &w = vw[(size_t)v];
@@ -2652,7 +2670,7 @@ bool Bridge::touch_idle_view(int v, double t, const Cfg &c)
 
 std::string Bridge::take_in_view(int v, const std::string &text, double t, bool &changed, const Cfg &c)
 {
-    std::lock_guard<std::recursive_mutex> g(mu);
+    std::lock_guard<std::mutex> g(mu);
     changed = false;
     if (v < 0 || v >= kMaxClients)
         return std::string();
@@ -2786,7 +2804,7 @@ void Bridge::dispatch_view(int v)
     Peer pp;
     bool ns = false;
     {
-        std::lock_guard<std::recursive_mutex> g(mu);
+        std::lock_guard<std::mutex> g(mu);
         View &w = vw[(size_t)v];
         ns = w.new_sess;
         w.new_sess = false;
@@ -2800,8 +2818,9 @@ void Bridge::dispatch_view(int v)
             pp = w.peer.p;
     }
     if (ns)
-        for (auto &sc : sesscbs)
+        for (size_t i = 0, n = cb_size(sesscbs); i < n; ++i)
         {
+            auto &sc = cb_at(sesscbs, i);
             if (!port(sc.m))
                 continue;
             sched().guard("on_view_session", sc.m, sc.errs, sc.off, [&] { sc.c(v, pp); });
@@ -2823,8 +2842,9 @@ void Bridge::dispatch_view(int v)
         }
         else if (fi("hostcfg", 0) != 1 && !port(Mod::session) && !flags().ad.empty())
             flags().hc_give_back("hostcfg=0", "", nullptr);
-        for (auto &cn : cons)
+        for (size_t i = 0, n = cb_size(cons); i < n; ++i)
         {
+            auto &cn = cb_at(cons, i);
             if (!port(cn.m))
                 continue;
             std::string_view val;
@@ -2847,8 +2867,9 @@ void Bridge::dispatch_view(int v)
                 top_con_name = std::string("tag/") + cn.tag;
             }
         }
-        for (auto &sc : snapcbs)
+        for (size_t i = 0, n = cb_size(snapcbs); i < n; ++i)
         {
+            auto &sc = cb_at(snapcbs, i);
             if (!port(sc.m))
                 continue;
             auto c0 = std::chrono::steady_clock::now();
@@ -2861,8 +2882,9 @@ void Bridge::dispatch_view(int v)
             }
         }
     }
-    for (auto &cn : consv)
+    for (size_t i = 0, n = cb_size(consv); i < n; ++i)
     {
+        auto &cn = cb_at(consv, i);
         if (!port(cn.m))
             continue;
         std::string_view val;
@@ -2885,8 +2907,9 @@ void Bridge::dispatch_view(int v)
             top_con_name = std::string("tagv/") + cn.tag;
         }
     }
-    for (auto &sc : snapcbsv)
+    for (size_t i = 0, n = cb_size(snapcbsv); i < n; ++i)
     {
+        auto &sc = cb_at(snapcbsv, i);
         if (!port(sc.m))
             continue;
         auto c0 = std::chrono::steady_clock::now();
@@ -2980,7 +3003,7 @@ void coop_session_reset()
     nola::diag::summary();
     nola::diag::reset();
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     double t = now();
     for (auto &w : B.vw)
     {
@@ -3032,7 +3055,7 @@ void coop_session_reset()
 void coop_session_begin()
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     for (auto &w : B.vw)
     {
         // coop_session_reset() ended the previous session with left=local=true; a new session must not inherit it.
@@ -3088,7 +3111,7 @@ void each_view(const std::function<void(int view, const Snap &s, const Peer &p)>
 bool own_tag_view(Mod m, std::string_view tag, ProducerV p)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     auto taken = [&](Mod by) {
         log(LogLevel::Warn, "bridge.tag_refused tag=" + std::string(tag) + " mod=" + mod_name(m) +
                                 " owner=" + mod_name(by) + " why=already_owned");
@@ -3107,7 +3130,7 @@ bool own_tag_view(Mod m, std::string_view tag, ProducerV p)
 bool own_tag_hub(Mod m, std::string_view tag, ProducerV p)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     for (auto &o : B.own)
         if (o.tag == tag)
         {
@@ -3126,19 +3149,19 @@ bool own_tag_hub(Mod m, std::string_view tag, ProducerV p)
 void on_tag_view(Mod m, std::string_view tag, ConsumerV c)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     B.consv.push_back({m, std::string(tag), std::move(c)});
 }
 void on_snap_view(Mod m, std::function<void(const Snap &s, int view)> c)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     B.snapcbsv.push_back({m, std::move(c)});
 }
 void on_view_session(Mod m, std::function<void(int view, const Peer &p)> c)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     B.sesscbs.push_back({m, std::move(c)});
 }
 const std::string &my_nonce()
@@ -3175,7 +3198,7 @@ int x1_budget()
 bool own_tag(Mod m, std::string_view tag, Producer p)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     for (auto &o : B.own)
         if (o.tag == tag)
         {
@@ -3196,19 +3219,19 @@ bool own_tag(Mod m, std::string_view tag, Producer p)
 void on_tag(Mod m, std::string_view tag, Consumer c)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     B.cons.push_back({m, std::string(tag), std::move(c)});
 }
 void on_snap(Mod m, std::function<void(const Snap &s)> c)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     B.snapcbs.push_back({m, std::move(c)});
 }
 std::string look_put(const std::string &text)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     double t = now();
     if (B.put_text != text || B.put_h.empty())
     {
@@ -3228,7 +3251,7 @@ std::string look_put(const std::string &text)
 bool look_get(const std::string &hash, std::string &text)
 {
     auto &B = in::bridge();
-    std::lock_guard<std::recursive_mutex> g(B.mu);
+    std::lock_guard<std::mutex> g(B.mu);
     auto it = B.rapps.find(hash);
     if (it != B.rapps.end())
     {
@@ -3301,7 +3324,7 @@ std::string state_json(bool in_world, const double *hp, const double *mx, const 
     auto &B = bridge();
     std::string tm, perr;
     {
-        std::lock_guard<std::recursive_mutex> g(B.mu);
+        std::lock_guard<std::mutex> g(B.mu);
         if (auto *o = B.pseudo("@time"))
             tm = o->cache;
         perr = B.proto_err;

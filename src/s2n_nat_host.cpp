@@ -2483,6 +2483,7 @@ auto tk_probe_disarm(const char *role) -> void
 
 auto host_api(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA) -> std::string
 {
+    X0_ASSERT_GAME_THREAD();
     (void)rz;
     if (mode != 1)
     {

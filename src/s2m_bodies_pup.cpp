@@ -2594,6 +2594,7 @@ void pw_snap(Body &P)
 
 void tick_frame()
 {
+    X0_ASSERT_GAME_THREAD();
     bool snap = FL("pwsnap", 0) == 2;
     bool own = owns_avatar();
     double now = x0::now();

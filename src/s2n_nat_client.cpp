@@ -8614,6 +8614,7 @@ int g_tcbLastTopIdx = -1;
 
 auto tick_cb() -> void
 {
+    X0_ASSERT_GAME_THREAD();
     g_gtid = GetCurrentThreadId();
     auto f0 = Clock::now();
     double topMs = 0;

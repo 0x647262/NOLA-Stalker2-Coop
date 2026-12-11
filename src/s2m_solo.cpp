@@ -1402,6 +1402,7 @@ std::string scene_out()
 
 void tick()
 {
+    X0_ASSERT_GAME_THREAD();
     if (!g.tried)
         install();
     scene_tick();

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cassert>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -21,6 +22,7 @@ const char *kNames[] = {"x0",  "bodies", "damage", "npc",  "items",  "world",
                         "pop", "quest",  "lock",   "save", "travel", "session"};
 using nola::lf_q;
 DWORD g_gameThread = 0;
+std::atomic<in::GtAssertFn> g_gtAssertFn{nullptr};
 double g_fStart = -1, g_prevMod = 0, g_prevTopMs = 0;
 std::string g_prevTop;
 double g_prevNat = 0, g_prevNatTopMs = 0;
@@ -133,6 +135,43 @@ double phase_offset(Mod m, std::string_view name, Rate r, int order);
 bool off_game_thread()
 {
     return g_gameThread != 0 && GetCurrentThreadId() != g_gameThread;
+}
+} // namespace in
+void assert_game_thread(const char *site)
+{
+    const DWORD gt = g_gameThread;
+    if (gt == 0)
+        return;
+    const DWORD tid = GetCurrentThreadId();
+    if (tid == gt)
+        return;
+    const char *where = site ? site : "?";
+    if (in::GtAssertFn fn = g_gtAssertFn.load(std::memory_order_acquire))
+    {
+        fn(where, tid, gt);
+        return;
+    }
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+    {
+        char b[192];
+        std::snprintf(b, sizeof b, "sched.gt_assert site=%s tid=%lu gt=%lu", where, (unsigned long)tid,
+                      (unsigned long)gt);
+        log(LogLevel::Error, b);
+    }
+#if !defined(NDEBUG) || defined(NOLA_GT_ASSERT_FATAL)
+    assert(false);
+#endif
+}
+namespace in
+{
+void set_gt_assert_handler(GtAssertFn fn)
+{
+    g_gtAssertFn.store(fn, std::memory_order_release);
+}
+void set_game_thread_for_test(uint32_t tid)
+{
+    g_gameThread = tid;
 }
 } // namespace in
 
@@ -731,7 +770,7 @@ std::string sys_line()
     auto &B = bridge();
     size_t nrP = 0, nrSeen = 0, lappsN = 0, rappsN = 0;
     {
-        std::lock_guard<std::recursive_mutex> g(B.mu);
+        std::lock_guard<std::mutex> g(B.mu);
         lappsN = B.lapps.size();
         rappsN = B.rapps.size();
         for (const auto &vw : B.vw)
@@ -801,7 +840,7 @@ std::string perf_report(std::string_view sub)
         auto &B = bridge();
         size_t nrP = 0, nrSeen = 0;
         {
-            std::lock_guard<std::recursive_mutex> g(B.mu);
+            std::lock_guard<std::mutex> g(B.mu);
             for (const auto &vw : B.vw)
             {
                 nrP += vw.nr.p.size();
@@ -1319,7 +1358,7 @@ void x0_tick_frame()
         auto &B = bridge();
         std::vector<std::string> l;
         {
-            std::lock_guard<std::recursive_mutex> g(B.mu);
+            std::lock_guard<std::mutex> g(B.mu);
             l.swap(B.logs);
         }
         for (auto &s : l)

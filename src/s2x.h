@@ -59,6 +59,10 @@ struct ModReg
 double now();
 int64_t wall_ms();
 bool on_game_thread();
+// Debug guard for GT-only entry points. Off the GT it reports via the handler (or logs and asserts). No-op until the GT
+// is known.
+void assert_game_thread(const char *site);
+#define X0_ASSERT_GAME_THREAD() ::x0::assert_game_thread(__func__)
 const std::string &role();
 bool is_host();
 bool is_client();

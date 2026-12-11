@@ -134,6 +134,9 @@ bool on_game_thread()
 {
     return x0_stub::state().game_thread;
 }
+void assert_game_thread(const char *)
+{
+}
 const std::string &role()
 {
     return x0_stub::state().role;
