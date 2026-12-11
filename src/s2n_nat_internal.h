@@ -377,11 +377,11 @@ struct Call
             bad = true;
             return *this;
         }
-        FName f(v, FNAME_Add);
-        std::memcpy(b + p->GetOffset_Internal(), &f, std::min<size_t>(sizeof f, (size_t)p->GetSize()));
+        FName fn(v, FNAME_Add);
+        std::memcpy(b + p->GetOffset_Internal(), &fn, std::min<size_t>(sizeof fn, (size_t)p->GetSize()));
         return *this;
     }
-    auto nm(const wchar_t *n, FName f) -> Call &
+    auto nm(const wchar_t *n, FName fname) -> Call &
     {
         FProperty *p = P(n);
         if (!p || p->GetSize() < 8)
@@ -389,7 +389,7 @@ struct Call
             bad = true;
             return *this;
         }
-        std::memcpy(b + p->GetOffset_Internal(), &f, std::min<size_t>(sizeof f, (size_t)p->GetSize()));
+        std::memcpy(b + p->GetOffset_Internal(), &fname, std::min<size_t>(sizeof fname, (size_t)p->GetSize()));
         return *this;
     }
     auto vec(const wchar_t *n, double x, double y, double z) -> Call &

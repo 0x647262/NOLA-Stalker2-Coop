@@ -1742,17 +1742,17 @@ struct Link::Impl
             if (host && host == me)
                 continue;
             const char *nm = api.GetLobbyData(mm, lb, KEY_NAME);
-            int mem = api.NumMembers(mm, lb), lim = api.GetMemberLimit(mm, lb);
-            if (lim > 0 && mem >= lim)
+            int nmem = api.NumMembers(mm, lb), lim = api.GetMemberLimit(mm, lb);
+            if (lim > 0 && nmem >= lim)
             {
                 ++full_seen;
                 say(fmt("steam.find_skip why=full lobby=%llu name=%s n=%d max=%d", (unsigned long long)lb,
-                        lf_quote(nm && *nm ? nm : "?").c_str(), mem, lim));
+                        lf_quote(nm && *nm ? nm : "?").c_str(), nmem, lim));
                 continue;
             }
             cands.push_back(lb);
             say(fmt("steam.find_hit lobby=%llu name=%s n=%d max=%d", (unsigned long long)lb,
-                    lf_quote(nm && *nm ? nm : "?").c_str(), mem, lim));
+                    lf_quote(nm && *nm ? nm : "?").c_str(), nmem, lim));
         }
         say(fmt("steam.find_done ok=%d count=%u", io ? 0 : 1, n));
         finish_find();

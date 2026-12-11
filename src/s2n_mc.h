@@ -890,7 +890,7 @@ inline std::string decode_nl_name(std::string_view hex)
     return out;
 }
 
-inline bool released_dead_visible(int how, bool dead)
+inline bool released_dead_visible([[maybe_unused]] int how, bool dead)
 {
     return !dead;
 }

@@ -1403,13 +1403,13 @@ uint64_t ab_leader_seh(uint64_t m)
         return 0;
     }
 }
-void ab_restore(AbCap &C)
+void ab_restore(AbCap &cap)
 {
-    if (!C.forced)
+    if (!cap.forced)
         return;
-    C.forced = false;
-    bool ok = valid(C.ref) && x0::prop_set<uint8_t>(C.ref, "VisibilityBasedAnimTickOption", C.vbt0);
-    LOG(fmt("body.avbones_restore ok=%d vbt=%d", ok ? 1 : 0, (int)C.vbt0));
+    cap.forced = false;
+    bool ok = valid(cap.ref) && x0::prop_set<uint8_t>(cap.ref, "VisibilityBasedAnimTickOption", cap.vbt0);
+    LOG(fmt("body.avbones_restore ok=%d vbt=%d", ok ? 1 : 0, (int)cap.vbt0));
 }
 
 std::string ab_str()
@@ -1449,28 +1449,28 @@ std::string ab_str()
         return "";
     std::string out;
     std::lock_guard<std::mutex> g(g_abm);
-    AbCap &C = g_abCap;
-    if (C.mesh != sm.address() || !valid(C.ref))
+    AbCap &cap = g_abCap;
+    if (cap.mesh != sm.address() || !valid(cap.ref))
     {
-        ab_restore(C);
-        C.mesh = sm.address();
-        C.ref = sm;
-        C.n = sk->n;
-        C.sel = sk->sel;
-        C.buf.assign((size_t)sk->n, ab::Tf{});
-        C.tmp.assign((size_t)sk->n, ab::Tf{});
-        C.at = C.hookAt = 0;
-        C.bindAt = now;
-        C.logAt = now - 8;
-        C.cnt = C.miss = C.direct = C.dchg = C.sent = 0;
+        ab_restore(cap);
+        cap.mesh = sm.address();
+        cap.ref = sm;
+        cap.n = sk->n;
+        cap.sel = sk->sel;
+        cap.buf.assign((size_t)sk->n, ab::Tf{});
+        cap.tmp.assign((size_t)sk->n, ab::Tf{});
+        cap.at = cap.hookAt = 0;
+        cap.bindAt = now;
+        cap.logAt = now - 8;
+        cap.cnt = cap.miss = cap.direct = cap.dchg = cap.sent = 0;
         g_abSrcCalls = 0;
-        g_abSrc = C.mesh;
+        g_abSrc = cap.mesh;
         uint8_t vbt = 255;
         x0::prop<uint8_t>(sm, "VisibilityBasedAnimTickOption", vbt);
         LOG(fmt("body.avbones_bind mesh=%s bones=%d vbt=%d leader=%d", nm(sm).c_str(), sk->n, (int)vbt,
-                ab_leader_seh(C.mesh) ? 1 : 0));
+                ab_leader_seh(cap.mesh) ? 1 : 0));
     }
-    if (now - C.hookAt > 1.0 && now - C.bindAt > 1.0)
+    if (now - cap.hookAt > 1.0 && now - cap.bindAt > 1.0)
     {
         if (FL("avbonesforce", 1) == 1)
         {
@@ -1478,39 +1478,39 @@ std::string ab_str()
             if (x0::prop<uint8_t>(sm, "VisibilityBasedAnimTickOption", vbt) && vbt != 0)
             {
                 bool ok = x0::prop_set<uint8_t>(sm, "VisibilityBasedAnimTickOption", (uint8_t)0);
-                if (!C.forced)
-                    C.vbt0 = vbt;
-                C.forced = C.forced || ok;
+                if (!cap.forced)
+                    cap.vbt0 = vbt;
+                cap.forced = cap.forced || ok;
                 LOG(fmt("body.avbones_force_vbt ok=%d from=%d to=0", ok ? 1 : 0, (int)vbt));
             }
         }
-        if (ab_cap_seh((uint8_t *)C.mesh, C.tmp.data(), C.n))
+        if (ab_cap_seh((uint8_t *)cap.mesh, cap.tmp.data(), cap.n))
         {
-            C.direct++;
-            if (std::memcmp(C.tmp.data(), C.buf.data(), sizeof(ab::Tf) * (size_t)C.n) != 0)
+            cap.direct++;
+            if (std::memcmp(cap.tmp.data(), cap.buf.data(), sizeof(ab::Tf) * (size_t)cap.n) != 0)
             {
-                C.dchg++;
-                C.buf.swap(C.tmp);
+                cap.dchg++;
+                cap.buf.swap(cap.tmp);
             }
-            C.at = now;
+            cap.at = now;
         }
         else
-            C.miss++;
+            cap.miss++;
     }
-    bool fresh = now - C.at <= 0.5;
+    bool fresh = now - cap.at <= 0.5;
     static uint8_t seq = 0;
     if (fresh)
-        out = ab::encode(C.sel, ++seq, C.buf.data(), C.n);
+        out = ab::encode(cap.sel, ++seq, cap.buf.data(), cap.n);
     if (!out.empty())
-        C.sent++;
-    if (now - C.logAt > 10)
+        cap.sent++;
+    if (now - cap.logAt > 10)
     {
-        C.logAt = now;
+        cap.logAt = now;
         LOG(fmt("body.avbones_src_stat10 fresh=%d calls=%llu captures=%llu misses=%llu direct=%llu changed=%llu "
                 "sent=%llu bones=%d b64_b=%d forced=%d",
-                fresh ? 1 : 0, (unsigned long long)g_abSrcCalls.load(), (unsigned long long)C.cnt,
-                (unsigned long long)C.miss, (unsigned long long)C.direct, (unsigned long long)C.dchg,
-                (unsigned long long)C.sent, (int)C.sel.idx.size(), (int)out.size(), C.forced ? 1 : 0));
+                fresh ? 1 : 0, (unsigned long long)g_abSrcCalls.load(), (unsigned long long)cap.cnt,
+                (unsigned long long)cap.miss, (unsigned long long)cap.direct, (unsigned long long)cap.dchg,
+                (unsigned long long)cap.sent, (int)cap.sel.idx.size(), (int)out.size(), cap.forced ? 1 : 0));
     }
     return out;
 }

@@ -177,7 +177,7 @@ auto legs_step(LegSt &L, UObject *a, double now, double &ratio, int &off) -> boo
     }
     L.ot = -1;
     UObject *mesh = prop_obj(a, STR("Mesh"));
-    double x, y, z, fx[2], fy[2];
+    double x = 0, y = 0, z = 0, fx[2] = {}, fy[2] = {};
     bool ok = mesh && loc_of(a, x, y, z);
     if (ok && L.sk < 0)
     {

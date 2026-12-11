@@ -245,10 +245,10 @@ auto set_scale(UObject *c, double x, double y, double z) -> bool
     f.vec(STR("NewScale3D"), x, y, z);
     return f.run();
 }
-auto wpn_restore(WpnHide &H, UObject *w) -> bool
+auto wpn_restore(WpnHide &wh, UObject *w) -> bool
 {
-    bool mine = H.root.get() == w && (H.sc[0] != 0 || H.sc[1] != 0 || H.sc[2] != 0);
-    return H.have && mine ? set_scale(w, H.sc[0], H.sc[1], H.sc[2]) : set_scale(w, 1, 1, 1);
+    bool mine = wh.root.get() == w && (wh.sc[0] != 0 || wh.sc[1] != 0 || wh.sc[2] != 0);
+    return wh.have && mine ? set_scale(w, wh.sc[0], wh.sc[1], wh.sc[2]) : set_scale(w, 1, 1, 1);
 }
 auto wpn_zero(UObject *w) -> bool
 {
@@ -271,16 +271,16 @@ auto wpn_unhide(UObject *a) -> void
 auto wpn_hide_w(UObject *a, UObject *w) -> bool
 {
     bool zero = wpn_zero(w);
-    WpnHide &H = g_wpnHide[reinterpret_cast<uintptr_t>(a)];
-    if (H.root.get() == w && zero)
+    WpnHide &wh = g_wpnHide[reinterpret_cast<uintptr_t>(a)];
+    if (wh.root.get() == w && zero)
         return false;
-    if (H.root.get() != w)
+    if (wh.root.get() != w)
     {
-        if (UObject *old = H.root.get(); old && H.have)
-            set_scale(old, H.sc[0], H.sc[1], H.sc[2]);
-        H.act.set(a);
-        H.have = prop_vec(w, STR("RelativeScale3D"), H.sc[0], H.sc[1], H.sc[2]);
-        H.root.set(w);
+        if (UObject *old = wh.root.get(); old && wh.have)
+            set_scale(old, wh.sc[0], wh.sc[1], wh.sc[2]);
+        wh.act.set(a);
+        wh.have = prop_vec(w, STR("RelativeScale3D"), wh.sc[0], wh.sc[1], wh.sc[2]);
+        wh.root.set(w);
     }
     bool ok = set_scale(w, 0, 0, 0);
     ++g_wpnHideN;
@@ -301,11 +301,11 @@ auto wpn_show_w(UObject *a, UObject *w) -> bool
     bool ok = false;
     if (had)
     {
-        auto &H = it->second;
-        if (UObject *old = H.root.get(); old && old != w && H.have && wpn_zero(old))
-            set_scale(old, H.sc[0], H.sc[1], H.sc[2]);
+        auto &wh = it->second;
+        if (UObject *old = wh.root.get(); old && old != w && wh.have && wpn_zero(old))
+            set_scale(old, wh.sc[0], wh.sc[1], wh.sc[2]);
         if (wpn_zero(w))
-            ok = wpn_restore(H, w);
+            ok = wpn_restore(wh, w);
         g_wpnHide.erase(it);
     }
     else
@@ -376,9 +376,9 @@ auto wpn_tick(double now, const std::unordered_set<UObject *> *fast = nullptr) -
     }
     for (auto it = g_wpnHide.begin(); it != g_wpnHide.end();)
     {
-        WpnHide &H = it->second;
-        UObject *a = H.act.get();
-        UObject *w = H.root.get();
+        WpnHide &wh = it->second;
+        UObject *a = wh.act.get();
+        UObject *w = wh.root.get();
         if (!a || !w)
         {
             it = g_wpnHide.erase(it);
@@ -386,7 +386,7 @@ auto wpn_tick(double now, const std::unordered_set<UObject *> *fast = nullptr) -
         }
         if (!prop_bool(a, STR("bHidden"), false))
         {
-            wpn_restore(H, w);
+            wpn_restore(wh, w);
             ++g_wpnShowN;
             ++g_wpnWinShow;
             it = g_wpnHide.erase(it);
@@ -1300,29 +1300,29 @@ auto parse_nn(std::string_view s, double now) -> void
                     Ent::CMon &cm = it->second.mon[kc == 'w' ? 1 : kc == 'o' ? 2 : 0];
                     if (cm.seq != sq || C.natmre)
                     {
-                        const char *s = e.c_str() + 1 + off;
+                        const char *pth = e.c_str() + 1 + off;
                         int rr = 0;
                         std::vector<int> xv;
-                        while (*s == 'r' || *s == 'x')
+                        while (*pth == 'r' || *pth == 'x')
                         {
-                            const char *c = strchr(s, ',');
+                            const char *c = strchr(pth, ',');
                             if (!c)
                                 break;
-                            if (*s == 'r')
-                                rr = atoi(s + 1);
+                            if (*pth == 'r')
+                                rr = atoi(pth + 1);
                             else
-                                for (const char *q = s + 1; q < c;)
+                                for (const char *q = pth + 1; q < c;)
                                 {
                                     xv.push_back(atoi(q));
                                     const char *d = static_cast<const char *>(memchr(q, '.', c - q));
                                     q = d ? d + 1 : c;
                                 }
-                            s = c + 1;
+                            pth = c + 1;
                         }
                         if (cm.seq == sq)
                             ++g_mRefresh;
                         cm.seq = sq;
-                        cm.path = s;
+                        cm.path = pth;
                         cm.pos = pm / 1000.0;
                         cm.recv = recv;
                         cm.rate = rr;

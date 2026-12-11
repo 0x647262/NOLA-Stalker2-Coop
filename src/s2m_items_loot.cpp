@@ -3820,7 +3820,7 @@ void clBodies(Cl &C, Obj lp, double now)
         }
     }
 }
-void clCopy(Cl &C, Obj lp, double now)
+void clCopy(Cl &C, Obj lp, [[maybe_unused]] double now)
 {
     std::vector<std::string> todo, tw0;
     for (auto &kv : C.R)

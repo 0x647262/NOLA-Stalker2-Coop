@@ -1517,25 +1517,25 @@ Scan scan_now(const std::string &forced)
         r.hosts = std::move(filt);
     }
     {
-        IpScanCache &c = ip_cache();
-        std::lock_guard<std::mutex> lk(c.mu);
-        c.port = r.port;
-        c.err = r.err;
+        IpScanCache &ipc = ip_cache();
+        std::lock_guard<std::mutex> lk(ipc.mu);
+        ipc.port = r.port;
+        ipc.err = r.err;
         if (forced.empty())
         {
-            c.hosts = r.hosts;
+            ipc.hosts = r.hosts;
         }
         else
         {
             for (const auto &h : r.hosts)
             {
                 const std::string addr = h.addr();
-                auto it = std::find_if(c.hosts.begin(), c.hosts.end(),
+                auto it = std::find_if(ipc.hosts.begin(), ipc.hosts.end(),
                                        [&](const s2r::disc::Host &cur) { return cur.addr() == addr; });
-                if (it != c.hosts.end())
+                if (it != ipc.hosts.end())
                     *it = h;
                 else
-                    c.hosts.push_back(h);
+                    ipc.hosts.push_back(h);
             }
         }
     }

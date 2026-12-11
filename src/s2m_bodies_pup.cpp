@@ -1755,7 +1755,7 @@ bool far_build(Far &F, const Vec3 &pos)
     far_build_step(F);
     return valid(F.actor);
 }
-void far_tick(Far &F, const lg::RSnap &r, const Vec3 &lp, double now, bool jgHold = false)
+void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, double now, bool jgHold = false)
 {
     St &g = S();
     Pl &s = V();

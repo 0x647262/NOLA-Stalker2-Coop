@@ -1717,8 +1717,8 @@ void groundTick()
             G.out.insert(G.out.begin(), GOut{e, now + 4});
             while (G.out.size() > 8)
                 G.out.pop_back();
-            for (auto it = G.takes.begin(); it != G.takes.end();)
-                it = it->e == e ? G.takes.erase(it) : std::next(it);
+            for (auto tk = G.takes.begin(); tk != G.takes.end();)
+                tk = tk->e == e ? G.takes.erase(tk) : std::next(tk);
             G.takes.insert(G.takes.begin(), GTake{e, now + 10});
             while (G.takes.size() > 8)
                 G.takes.pop_back();
@@ -3545,9 +3545,9 @@ void lockTick()
                     auto pn = isRead(pw, InvWhere::Pawn, ok);
                     if (ok)
                     {
-                        auto a = s2x_is::expand(*K.pinst, true), b = s2x_is::expand(pn, true);
-                        igain = s2x_is::minus(b, a);
-                        ilost = s2x_is::minus(a, b);
+                        auto oa = s2x_is::expand(*K.pinst, true), b = s2x_is::expand(pn, true);
+                        igain = s2x_is::minus(b, oa);
+                        ilost = s2x_is::minus(oa, b);
                     }
                 }
                 if (!items.empty())
