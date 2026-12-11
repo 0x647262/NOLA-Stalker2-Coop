@@ -8,6 +8,7 @@
 #include "nola_utf.h"
 #include "s2n_equip_raw.h"
 #include "s2m_items.h"
+#include "s2m_items_internal.h"
 #include "s2m_text.h"
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
@@ -985,21 +986,89 @@ class XEnv : public Env
             if (x0::prop<x0::Ref>(a, "NPCComponent", c) && c.valid())
                 list.push_back(c);
         }
-        int n = 0;
+        if (!allowDeadBody)
+        {
+            int n = 0;
+            for (const x0::Ref &c : list)
+            {
+                if (!c.valid())
+                    continue;
+                bool act = false;
+                bool has = x0::prop<bool>(c, "bIsInteractionActive", act);
+                bool owned = s2inter::stockOwned([&](const char *k) { return x0::is_a(c, W(k).c_str()); });
+                if (s2inter::flip(owned, has, act, on, allowDeadBody))
+                {
+                    if (x0::Call(c, L"SetInteractionActive").b(L"bActive", on).run())
+                        n += 1;
+                }
+            }
+            return n;
+        }
+        // A corpse has separate search and hold interaction components. Whichever one is
+        // activated first claims the first prompt slot, so a corpse that died without loot has
+        // the pickup hold in slot 0 and a later search would land below it. Enable the search
+        // first and cycle an already-active pickup hold off and back on so only holding the key
+        // picks the body up. Live NPC talk/trade components are never enabled on a corpse.
+        std::vector<x0::Ref> comps;
+        std::vector<std::string> classes;
+        std::vector<pure::InterRole> roles;
+        std::vector<bool> active;
         for (const x0::Ref &c : list)
         {
             if (!c.valid())
                 continue;
+            std::string cls = x0::class_name(c);
+            if (cls.empty())
+                cls = x0::obj_name(c);
             bool act = false;
-            bool has = x0::prop<bool>(c, "bIsInteractionActive", act);
-            bool owned = s2inter::stockOwned([&](const char *k) { return x0::is_a(c, W(k).c_str()); });
-            if (s2inter::flip(owned, has, act, on, allowDeadBody))
+            x0::prop<bool>(c, "bIsInteractionActive", act);
+            pure::InterRole role = pure::interRole(cls);
+            if (role == pure::InterRole::Other)
             {
-                if (x0::Call(c, L"SetInteractionActive").b(L"bActive", on).run())
-                    n += 1;
+                // Blueprint subclasses may not carry the native class token in their name; fall
+                // back to the verified interaction class hierarchy.
+                if (x0::is_a(c, L"DeadBody"))
+                    role = pure::InterRole::Search;
+                else if (x0::is_a(c, L"HoldComponent"))
+                    role = pure::InterRole::Drag;
+                else if (x0::is_a(c, L"NPCComponent"))
+                    role = pure::InterRole::LiveNpc;
             }
+            comps.push_back(c);
+            classes.push_back(cls.empty() ? std::string("-") : cls);
+            roles.push_back(role);
+            active.push_back(act);
         }
-        return n;
+        int ok = 0;
+        std::string order;
+        for (const pure::InterOp &op : pure::interPlan(roles, active, on))
+        {
+            if (op.slot < 0 || op.slot >= (int)comps.size())
+                continue;
+            if (x0::Call(comps[op.slot], L"SetInteractionActive").b(L"bActive", op.on).run())
+                ok += 1;
+            if (!order.empty())
+                order += ",";
+            order += classes[op.slot];
+            order += op.on ? ":1" : ":0";
+        }
+        if (!comps.empty() && x0::log_enabled(x0::LogLevel::Debug))
+        {
+            std::string desc;
+            for (size_t i = 0; i < comps.size(); ++i)
+            {
+                if (!desc.empty())
+                    desc += ",";
+                desc += classes[i];
+                desc += ":";
+                desc += pure::interRoleName(roles[i]);
+                desc += active[i] ? ":1" : ":0";
+            }
+            x0::log_everyf(x0::LogLevel::Debug, "loot.inter_dead", 5.0, "loot.inter_dead ok=%d n=%d order=%s comps=%s",
+                           ok, (int)comps.size(), lf_q(order.empty() ? std::string("-") : order).c_str(),
+                           lf_q(desc).c_str());
+        }
+        return ok;
     }
     int setInteraction(Obj o, bool on) override
     {

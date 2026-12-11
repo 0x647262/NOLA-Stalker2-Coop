@@ -66,6 +66,112 @@ void ssOps(Counts &led, const std::string &ops);
 std::string ssText(const Counts &led);
 std::vector<std::string> nodeBits(const std::string &prefix, const std::string &sid, long long n);
 std::vector<std::string> ylChunks(std::string txt);
+
+// A corpse carries several interaction components at once. The single-click search prompt
+// (UDeadBody) competes with the hold prompt that picks the body up (UDeadBodyHoldComponent) for
+// the first interaction slot: whichever component became active first owns the tap, so the search
+// has to be activated before the hold prompt is (re-)activated.
+enum class InterRole : int
+{
+    Other = 0,
+    Search = 1,
+    Drag = 2,
+    LiveNpc = 3,
+};
+
+// MaxHP window clTick uses to recognize a freshly spawned proxy corpse. ObjPrototype
+// VitalParams::MaxHP for the proxy has to stay inside it or the spawn times out; the sweep
+// recognizes its own corpses by the exact sentinel.
+inline constexpr double kProxyHp = 5000.0;
+inline constexpr double kProxyHpMin = 4000.0;
+inline constexpr double kProxyHpMax = 6000.0;
+
+inline bool interHas(const std::string &s, const char *part)
+{
+    return s.find(part) != std::string::npos;
+}
+
+inline InterRole interRole(const std::string &cls)
+{
+    if (interHas(cls, "NPCComponent") || interHas(cls, "DialogComponent"))
+        return InterRole::LiveNpc;
+    if (interHas(cls, "DeadBodyHold") || interHas(cls, "DragDeadBody"))
+        return InterRole::Drag;
+    if (interHas(cls, "DeadBody"))
+        return InterRole::Search;
+    return InterRole::Other;
+}
+
+constexpr const char *interRoleName(InterRole r)
+{
+    switch (r)
+    {
+    case InterRole::Search:
+        return "search";
+    case InterRole::Drag:
+        return "drag";
+    case InterRole::LiveNpc:
+        return "npc";
+    case InterRole::Other:
+        break;
+    }
+    return "other";
+}
+
+struct InterOp
+{
+    int slot = 0;
+    bool on = true;
+};
+
+// Ordered activation plan for a corpse's interaction components. Search components are enabled
+// first; an already-active hold/drag component is cycled off and back on only when a search
+// component still had to be enabled, so it settles below the search; live NPC talk/trade
+// components are never enabled on a dead body.
+inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const std::vector<bool> &active, bool on)
+{
+    std::vector<InterOp> ops;
+    const size_t n = roles.size();
+    if (!on)
+    {
+        for (size_t i = 0; i < n; ++i)
+        {
+            const bool act = i < active.size() && active[i];
+            if (roles[i] != InterRole::Search && act)
+                ops.push_back({(int)i, false});
+        }
+        return ops;
+    }
+    bool needSearch = false;
+    for (size_t i = 0; i < n; ++i)
+        if (roles[i] == InterRole::Search && !(i < active.size() && active[i]))
+            needSearch = true;
+    // An active pickup hold already owns the first prompt slot: switch it off before the search
+    // is enabled so the search registers ahead of it, then bring the hold back below the search.
+    if (needSearch)
+        for (size_t i = 0; i < n; ++i)
+            if (roles[i] == InterRole::Drag && i < active.size() && active[i])
+                ops.push_back({(int)i, false});
+    for (size_t i = 0; i < n; ++i)
+    {
+        const bool act = i < active.size() && active[i];
+        if (roles[i] == InterRole::Search && !act)
+            ops.push_back({(int)i, true});
+    }
+    for (size_t i = 0; i < n; ++i)
+    {
+        const bool act = i < active.size() && active[i];
+        if (roles[i] == InterRole::Drag && (!act || needSearch))
+            ops.push_back({(int)i, true});
+    }
+    for (size_t i = 0; i < n; ++i)
+    {
+        const bool act = i < active.size() && active[i];
+        if (roles[i] == InterRole::Other && !act)
+            ops.push_back({(int)i, true});
+    }
+    return ops;
+}
 } // namespace pure
 
 namespace detail

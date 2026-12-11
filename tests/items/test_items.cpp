@@ -1,6 +1,7 @@
 #include "../../src/s2m_items.h"
 #include "../../src/s2m_inter.h"
 #include "../../src/s2m_items_a4_logic.h"
+#include "../../src/s2m_items_internal.h"
 
 extern "C" void s2m_items_before_save();
 
@@ -5661,6 +5662,149 @@ static int round13Fixes()
     return fails - before;
 }
 
+static int corpseInteractionFixes()
+{
+    int before = fails;
+    using namespace pure;
+
+    check(interRole("DeadBody") == InterRole::Search, "corpse: DeadBody classified as search");
+    check(interRole("DeadBodyHoldComponent") == InterRole::Drag,
+          "corpse: DeadBodyHoldComponent classified as pickup hold");
+    check(interRole("NPCComponent") == InterRole::LiveNpc, "corpse: NPCComponent classified as live npc");
+    check(interRole("PlayerInteractionComponent") == InterRole::Other, "corpse: unrelated component left alone");
+
+    {
+        // Spawned copy order: pickup hold active first, search inactive, live npc present.
+        std::vector<InterRole> roles{InterRole::Drag, InterRole::Search, InterRole::LiveNpc};
+        std::vector<bool> active{true, false, false};
+        const auto ops = interPlan(roles, active, true);
+        check(ops.size() == 3 && ops[0].slot == 0 && !ops[0].on, "corpse: active pickup hold dropped before search");
+        check(ops.size() == 3 && ops[1].slot == 1 && ops[1].on, "corpse: search enabled ahead of pickup hold");
+        check(ops.size() == 3 && ops[2].slot == 0 && ops[2].on, "corpse: pickup hold returned below search");
+        bool live = false;
+        for (const auto &op : ops)
+            live = live || op.slot == 2;
+        check(!live, "corpse: live npc component never enabled");
+    }
+    {
+        // Fresh corpse with both prompts off: search claims the first slot, then the hold follows.
+        const auto ops = interPlan({InterRole::Drag, InterRole::Search}, {false, false}, true);
+        check(ops.size() == 2 && ops[0].slot == 1 && ops[0].on && ops[1].slot == 0 && ops[1].on,
+              "corpse: search activated first when both prompts start off");
+    }
+    {
+        // Already-ordered corpse: no re-activation churn on every loot tick.
+        const auto ops = interPlan({InterRole::Drag, InterRole::Search}, {true, true}, true);
+        check(ops.empty(), "corpse: already-ordered interactions left untouched");
+    }
+    {
+        // Live talk/trade must never be re-enabled on a dead body; disabling still turns it off.
+        const auto keep = interPlan({InterRole::LiveNpc}, {false}, true);
+        check(keep.empty(), "corpse: inactive live npc component stays off");
+        const auto off = interPlan({InterRole::LiveNpc, InterRole::Search}, {true, true}, false);
+        check(off.size() == 1 && off[0].slot == 0 && !off[0].on, "corpse: disabling turns talk off and keeps search");
+    }
+
+    // ObjPrototype MaxHP of the spawned proxy has to sit inside clTick's adoption window.
+    {
+        auto fileText = [](const char *rel) {
+            for (const char *root : {"", "../../"})
+            {
+                std::ifstream in(std::string(root) + rel, std::ios::binary);
+                if (in)
+                {
+                    std::stringstream ss;
+                    ss << in.rdbuf();
+                    return ss.str();
+                }
+            }
+            return std::string();
+        };
+        auto field = [](const std::string &txt, const char *sid, const char *key) -> std::string {
+            const size_t hash = txt.find(std::string(sid) + " : struct.begin");
+            if (hash == std::string::npos)
+                return std::string();
+            const std::string want = std::string(key) + " = ";
+            size_t p = txt.find('\n', hash);
+            while (p != std::string::npos)
+            {
+                const size_t nl = txt.find('\n', p + 1);
+                std::string line = txt.substr(p + 1, nl == std::string::npos ? std::string::npos : nl - p - 1);
+                if (!line.empty() && line.back() == '\r')
+                    line.pop_back();
+                if (line.find(" : struct.begin") != std::string::npos && !line.empty() && line[0] != ' ')
+                    return std::string();
+                const size_t q = line.find(want);
+                if (q != std::string::npos)
+                    return line.substr(q + want.size());
+                if (nl == std::string::npos)
+                    break;
+                p = nl;
+            }
+            return std::string();
+        };
+        const std::string npc = fileText("paksrc/static/NPCPrototypes/zzzzzz_NolaAvatar.cfg");
+        const std::string obj = fileText("paksrc/static/ObjPrototypes/zzzzzz_NolaAvatar.cfg");
+        check(!npc.empty() && !obj.empty(), "corpse: prototype configs readable");
+        check(field(npc, "Nola_NpcCopyProto", "NameTextKey") == "sid_character_stalker_0",
+              "corpse: Nola_NpcCopyProto has a name text key");
+        check(field(npc, "Nola_NpcCopyProto", "UseGeneratedName") == "true",
+              "corpse: Nola_NpcCopyProto keeps generated names");
+        const std::string hp = field(obj, "Nola_LootBody", "MaxHP");
+        const double mh = hp.empty() ? 0.0 : std::atof(hp.c_str());
+        check(mh >= kProxyHpMin && mh <= kProxyHpMax, "corpse: Nola_LootBody MaxHP inside proxy adoption window");
+        check(std::fabs(mh - kProxyHp) < 0.5, "corpse: Nola_LootBody MaxHP matches the proxy sentinel");
+    }
+
+    // A spawned proxy corpse with the configured MaxHP is adopted on the first scan and killed
+    // cleanly instead of timing out.
+    {
+        struct ProxyWorld : public GroundWorld
+        {
+            std::vector<std::string> logs;
+            void log(const std::string &line) override
+            {
+                logs.push_back(line);
+                GroundWorld::log(line);
+            }
+            bool hasLog(const std::string &sub) const
+            {
+                for (const auto &l : logs)
+                    if (l.find(sub) != std::string::npos)
+                        return true;
+                return false;
+            }
+            bool dataText(const std::string &n, std::string &out) override
+            {
+                if (n == "loot_sids.tsv")
+                {
+                    out = "k1\tt\tv\ni1\ts\tBread\n";
+                    return true;
+                }
+                return GroundWorld::dataText(n, out);
+            }
+        } w;
+        w.isHost = false;
+        w.fakeSp = true;
+        w.fl["loot"] = FlagV{true, 1, ""};
+        w.fl["cloot"] = FlagV{true, 1, ""};
+        w.fl["clnat"] = FlagV{true, 1, ""};
+        w.fl["cllog"] = FlagV{true, 1, ""};
+        w.acts[0].pos = {5000, 100, 0};
+        w.parts["CL"] = "BP_AI_Human_C_r17,5100,100,0,2999,1,0,Bread*1";
+        w.step(1.0);
+        w.step(2.0);
+        check(w.acts.size() == 2, "corpse: client spawns a proxy for an unreachable corpse");
+        w.step(3.0);
+        w.step(8.0);
+        check(!w.hasLog("loot.cl_spawn_timeout"), "corpse: Nola_LootBody adopted without spawn timeout");
+        check(w.hasLog("loot.cl_ready mode=proxy"), "corpse: proxy corpse reaches the lootable state");
+    }
+
+    std::printf("spawned corpse interaction fixes: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
 static int detectorChaseFixes()
 {
     int before = fails;
@@ -6670,5 +6814,6 @@ int main(int argc, char **argv)
     int r13 = round13Fixes();
     int dc = detectorChaseFixes();
     int ld = lootDropArtifactFixes();
-    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld ? 1 : 0;
+    int ci = corpseInteractionFixes();
+    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci ? 1 : 0;
 }

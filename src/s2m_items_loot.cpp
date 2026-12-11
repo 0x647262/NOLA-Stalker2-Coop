@@ -2853,7 +2853,7 @@ void clStep(Cl &C, Obj lp, double now)
             if (P.before.count(addrKey(E().addr(o), E().name(o), "|")))
                 continue;
             double mh = 0;
-            if (!E().maxHp(o, mh) || mh < 4000 || mh > 6000)
+            if (!E().maxHp(o, mh) || mh < kProxyHpMin || mh > kProxyHpMax)
                 continue;
             V3 q;
             if (!E().loc(o, q))
@@ -3975,7 +3975,7 @@ void clSweep(Cl &C)
         if (!E().alive(o, al) || al)
             continue;
         double mh = 0;
-        if (!E().maxHp(o, mh) || std::fabs(mh - 5000) > 0.5)
+        if (!E().maxHp(o, mh) || std::fabs(mh - kProxyHp) > 0.5)
             continue;
         uint64_t ad = E().addr(o);
         std::string nm = E().name(o);
@@ -4027,7 +4027,7 @@ void clLate(Cl &C, double now)
         if (clGuard(C, ad))
             continue;
         double mh = 0;
-        if (!E().maxHp(o, mh) || mh < 4000 || mh > 6000)
+        if (!E().maxHp(o, mh) || mh < kProxyHpMin || mh > kProxyHpMax)
             continue;
         std::string k = addrKey(ad, nm, "|");
         V3 q;
