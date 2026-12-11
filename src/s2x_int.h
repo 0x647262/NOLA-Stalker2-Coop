@@ -197,6 +197,35 @@ struct PeerMirror
     void on_local_end(double now);
 };
 
+// Re-arm state for a row or bridge callback taken off by errmax. Each automatic re-arm waits kRearmBackoff[rearms]
+// seconds; after kMaxRearms re-arms the next trip is permanent until x0::rearm_all() clears it.
+inline constexpr double kRearmBackoff[3] = {5.0, 15.0, 60.0};
+inline constexpr int kMaxRearms = 3;
+struct Rearm
+{
+    bool perm = false;
+    int rearms = 0;
+    double offAt = 0;
+    double nextRearmAt = 0;
+    double cleanSince = 0; // 0 = not in a clean window
+};
+
+// Empty, "all" or null matches every module.
+inline bool rearm_match(Mod m, const char *modFilter)
+{
+    const std::string_view f = modFilter ? modFilter : "";
+    return f.empty() || f == "all" || f == mod_name(m);
+}
+// Clears trip and re-arm history of one entry; returns whether it was off.
+inline bool rearm_clear(bool &off, int &errs, Rearm &ra)
+{
+    const bool was = off;
+    off = false;
+    errs = 0;
+    ra = Rearm{};
+    return was;
+}
+
 struct Row
 {
     Mod m;
@@ -212,6 +241,7 @@ struct Row
     double dms = 0, dmx = 0;
     int dover = 0;
     bool off = false;
+    Rearm rs;
 };
 struct Sched
 {
@@ -250,8 +280,9 @@ struct Sched
             topName = name;
         }
     }
+    double sehDrainAt = -1e9;
     void tick(double now);
-    bool guard(const char *what, Mod m, int &errs, bool &off, const std::function<void()> &fn);
+    bool guard(const char *what, Mod m, int &errs, bool &off, const std::function<void()> &fn, Rearm *ra = nullptr);
 };
 Sched &sched();
 
@@ -408,6 +439,7 @@ struct Bridge
         bool has = false;
         int errs = 0;
         bool off = false;
+        Rearm rs;
         ProducerV pv;
         std::array<std::string, kMaxClients> vcache;
         std::array<bool, kMaxClients> vhas{};
@@ -422,6 +454,7 @@ struct Bridge
         std::array<bool, kMaxClients> has{};
         int errs = 0;
         bool off = false;
+        Rearm rs;
     };
     std::deque<OwnV> ownv;
     struct Con
@@ -431,6 +464,7 @@ struct Bridge
         Consumer c;
         int errs = 0;
         bool off = false;
+        Rearm rs;
     };
     std::deque<Con> cons;
     struct ConV
@@ -440,6 +474,7 @@ struct Bridge
         ConsumerV c;
         int errs = 0;
         bool off = false;
+        Rearm rs;
     };
     std::deque<ConV> consv;
     struct SnapCb
@@ -448,6 +483,7 @@ struct Bridge
         std::function<void(const Snap &)> c;
         int errs = 0;
         bool off = false;
+        Rearm rs;
     };
     std::deque<SnapCb> snapcbs;
     struct SessCb
@@ -456,6 +492,7 @@ struct Bridge
         std::function<void(int, const Peer &)> c;
         int errs = 0;
         bool off = false;
+        Rearm rs;
     };
     std::deque<SessCb> sesscbs;
     struct LApp
@@ -528,6 +565,7 @@ struct Bridge
     bool touch_idle_view(int v, double now, const Cfg &c);
     void touch_idle_locked(View &w, double now, const Cfg &c);
     void run_producers();
+    int rearm(const char *modFilter);
     void dispatch();
     void dispatch_view(int v);
     std::string needs_out(double now);

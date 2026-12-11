@@ -1625,11 +1625,11 @@ size_t slow_map_size_for_test()
 
 // Runs one producer or consumer with mu released. Callbacks re-enter the bridge (look_put, own_tag, on_tag), which
 // takes mu, so the lock must not be held across them. The lock is re-taken before returning.
-static bool guard_unlocked(std::unique_lock<std::mutex> &lk, const char *what, Mod m, int &errs, bool &off,
+static bool guard_unlocked(std::unique_lock<std::mutex> &lk, const char *what, Mod m, int &errs, bool &off, Rearm &ra,
                            const std::function<void()> &fn)
 {
     lk.unlock();
-    const bool ok = sched().guard(what, m, errs, off, fn);
+    const bool ok = sched().guard(what, m, errs, off, fn, &ra);
     lk.lock();
     return ok;
 }
@@ -1724,7 +1724,7 @@ void Bridge::run_producers()
                     continue;
                 }
                 std::string r;
-                if (guard_unlocked(g, ("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.pv(v); }))
+                if (guard_unlocked(g, ("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, o.rs, [&] { r = o.pv(v); }))
                 {
                     if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                         r = "#" + o.tag + ":" + r;
@@ -1744,7 +1744,7 @@ void Bridge::run_producers()
         o.vhas.fill(false);
         std::string r;
         auto p0 = std::chrono::steady_clock::now();
-        if (guard_unlocked(g, ("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(); }))
+        if (guard_unlocked(g, ("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, o.rs, [&] { r = o.p(); }))
         {
             if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                 r = "#" + o.tag + ":" + r;
@@ -1790,7 +1790,7 @@ void Bridge::run_producers()
                 continue;
             }
             std::string r;
-            if (guard_unlocked(g, ("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(v); }))
+            if (guard_unlocked(g, ("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, o.rs, [&] { r = o.p(v); }))
             {
                 if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                     r = "#" + o.tag + ":" + r;
@@ -2439,7 +2439,7 @@ void Bridge::run_producers_p0()
                     continue;
                 }
                 std::string r;
-                if (guard_unlocked(g, ("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.pv(v); }))
+                if (guard_unlocked(g, ("own_tag_hub " + o.tag).c_str(), o.m, o.errs, o.off, o.rs, [&] { r = o.pv(v); }))
                 {
                     if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                         r = "#" + o.tag + ":" + r;
@@ -2455,7 +2455,7 @@ void Bridge::run_producers_p0()
         }
         o.vhas.fill(false);
         std::string r;
-        if (guard_unlocked(g, ("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(); }))
+        if (guard_unlocked(g, ("own_tag " + o.tag).c_str(), o.m, o.errs, o.off, o.rs, [&] { r = o.p(); }))
         {
             if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                 r = "#" + o.tag + ":" + r;
@@ -2484,7 +2484,7 @@ void Bridge::run_producers_p0()
                 continue;
             }
             std::string r;
-            if (guard_unlocked(g, ("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, [&] { r = o.p(v); }))
+            if (guard_unlocked(g, ("own_tag_view " + o.tag).c_str(), o.m, o.errs, o.off, o.rs, [&] { r = o.p(v); }))
             {
                 if (!r.empty() && !o.tag.empty() && o.tag[0] != '@' && r[0] != '#')
                     r = "#" + o.tag + ":" + r;
@@ -2826,7 +2826,7 @@ void Bridge::dispatch_view(int v)
             auto &sc = cb_at(sesscbs, i);
             if (!port(sc.m))
                 continue;
-            sched().guard("on_view_session", sc.m, sc.errs, sc.off, [&] { sc.c(v, pp); });
+            sched().guard("on_view_session", sc.m, sc.errs, sc.off, [&] { sc.c(v, pp); }, &sc.rs);
         }
     if (!s.ok)
         return;
@@ -2862,7 +2862,7 @@ void Bridge::dispatch_view(int v)
             if (!has)
                 continue;
             auto c0 = std::chrono::steady_clock::now();
-            sched().guard(("on_tag " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s); });
+            sched().guard(("on_tag " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s); }, &cn.rs);
             double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
             if (cms > top_con_ms)
             {
@@ -2876,7 +2876,7 @@ void Bridge::dispatch_view(int v)
             if (!port(sc.m))
                 continue;
             auto c0 = std::chrono::steady_clock::now();
-            sched().guard("on_snap", sc.m, sc.errs, sc.off, [&] { sc.c(s); });
+            sched().guard("on_snap", sc.m, sc.errs, sc.off, [&] { sc.c(s); }, &sc.rs);
             double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
             if (cms > top_con_ms)
             {
@@ -2902,7 +2902,7 @@ void Bridge::dispatch_view(int v)
         if (!has)
             continue;
         auto c0 = std::chrono::steady_clock::now();
-        sched().guard(("on_tag_view " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s, v); });
+        sched().guard(("on_tag_view " + cn.tag).c_str(), cn.m, cn.errs, cn.off, [&] { cn.c(val, s, v); }, &cn.rs);
         double cms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
         if (cms > top_con_ms)
         {
@@ -2910,6 +2910,24 @@ void Bridge::dispatch_view(int v)
             top_con_name = std::string("tagv/") + cn.tag;
         }
     }
+}
+
+int Bridge::rearm(const char *modFilter)
+{
+    std::lock_guard<std::mutex> g(mu);
+    int n = 0;
+    auto clear = [&](auto &cbs) {
+        for (auto &e : cbs)
+            if (rearm_match(e.m, modFilter) && rearm_clear(e.off, e.errs, e.rs))
+                ++n;
+    };
+    clear(own);
+    clear(ownv);
+    clear(cons);
+    clear(consv);
+    clear(snapcbs);
+    clear(sesscbs);
+    return n;
 }
 } // namespace x0::in
 
@@ -3044,6 +3062,7 @@ void coop_session_reset()
 }
 void coop_session_begin()
 {
+    rearm_all(nullptr);
     auto &B = in::bridge();
     std::lock_guard<std::mutex> g(B.mu);
     for (auto &w : B.vw)

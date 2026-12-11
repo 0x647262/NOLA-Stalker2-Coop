@@ -41,6 +41,7 @@ namespace s2m_console
 std::string config_command(std::string_view full);
 std::string peers_command(const std::vector<std::string> &parts);
 std::string debug_command(const std::vector<std::string> &parts);
+std::string rearm_command(const std::vector<std::string> &parts);
 std::string status_command(const std::vector<std::string> &parts);
 std::string perf_command(std::string_view action);
 void log_console_cmd(const char *canonicalSub, std::string_view full);
@@ -431,6 +432,9 @@ bool handle(std::string_view full, std::string *reply = nullptr)
         return true;
     case Verb::emresume:
         say(s2m_console::debug_command({"nola", "debug", "unstick", "emission"}));
+        return true;
+    case Verb::rearm:
+        say(s2m_console::rearm_command(parts));
         return true;
     case Verb::help:
     case Verb::log:
@@ -2385,6 +2389,19 @@ std::string status_command(const std::vector<std::string> &parts)
     return out;
 }
 
+std::string rearm_command(const std::vector<std::string> &parts)
+{
+    const std::string mod = parts.size() >= 3 ? lower(parts[2]) : std::string();
+    if (!mod.empty() && mod != "all")
+    {
+        x0::Mod m{};
+        if (!x0::mod_from_name(mod, m))
+            return "NOLA rearm: unknown module '" + mod + "'";
+    }
+    const int n = x0::rearm_all(mod.c_str());
+    return "NOLA rearm: re-armed " + std::to_string(n) + " row(s)/callback(s)" + (mod.empty() ? "" : " for " + mod);
+}
+
 std::string debug_command(const std::vector<std::string> &parts)
 {
     if (parts.size() < 3)
@@ -2393,6 +2410,25 @@ std::string debug_command(const std::vector<std::string> &parts)
     const std::string act = lower(rawAct);
     if (act == "help")
         return nola_help("debug");
+    if (act == "seh")
+    {
+        nola::seh::FaultRec recs[16];
+        const size_t n = nola::seh::recent(recs, 16);
+        char b[256];
+        std::snprintf(b, sizeof b, "NOLA debug seh: total=%llu shown=%zu",
+                      (unsigned long long)nola::seh::total_faults(), n);
+        std::string out = b;
+        for (size_t i = 0; i < n; ++i)
+        {
+            const nola::seh::FaultRec &f = recs[i];
+            std::snprintf(b, sizeof b,
+                          "\n  seq=%llu site=%s code=0x%08lx where=%s rip=0x%llx caller=0x%llx addr=0x%llx",
+                          (unsigned long long)f.seq, f.site, (unsigned long)f.code, nola::seh::where_name(f.where),
+                          (unsigned long long)f.rip, (unsigned long long)f.caller, (unsigned long long)f.addr);
+            out += b;
+        }
+        return out;
+    }
 
     auto local_pawn = []() -> x0::Ref { return local_pawn_ref(); };
 

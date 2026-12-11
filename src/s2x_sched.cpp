@@ -4,6 +4,7 @@
 #include "nola_perf.h"
 #include "nola_time.h"
 #include "nola_watchdog.h"
+#include "nola_seh.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -443,13 +444,36 @@ Sched &sched()
     return s;
 }
 
-bool Sched::guard(const char *what, Mod m, int &errs, bool &off, const std::function<void()> &fn)
+bool Sched::guard(const char *what, Mod m, int &errs, bool &off, const std::function<void()> &fn, Rearm *ra)
 {
+    auto at = [this] { return this->clock ? this->clock() : now(); };
     if (off)
-        return false;
+    {
+        if (!ra || ra->perm)
+            return false;
+        const double t = at();
+        if (t < ra->nextRearmAt)
+            return false;
+        off = false;
+        errs = 0;
+        ++ra->rearms;
+        ra->cleanSince = t;
+        logf(LogLevel::Warn, "sched.row_rearm mod=%s row=%s attempt=%d", mod_name(m), lf_q(what).c_str(), ra->rearms);
+    }
     try
     {
         fn();
+        if (ra && ra->rearms > 0)
+        {
+            const double t = at();
+            if (ra->cleanSince <= 0)
+                ra->cleanSince = t;
+            else if (t - ra->cleanSince >= 60.0)
+            {
+                ra->rearms = 0;
+                ra->cleanSince = 0;
+            }
+        }
         return true;
     }
     catch (const std::exception &e)
@@ -466,16 +490,48 @@ bool Sched::guard(const char *what, Mod m, int &errs, bool &off, const std::func
             logf(LogLevel::Error, "sched.err mod=%s row=%s count=%d err=unknown_exception", mod_name(m),
                  lf_q(what).c_str(), errs);
     }
+    if (ra)
+        ra->cleanSince = 0;
     if (errs >= errmax)
     {
         off = true;
-        logf(LogLevel::Error, "sched.row_off mod=%s row=%s errs=%d", mod_name(m), lf_q(what).c_str(), errs);
+        if (ra)
+        {
+            const double t = at();
+            ra->offAt = t;
+            if (ra->rearms < kMaxRearms)
+                ra->nextRearmAt = t + kRearmBackoff[ra->rearms];
+            else
+            {
+                ra->perm = true;
+                ra->nextRearmAt = 0;
+            }
+        }
+        logf(LogLevel::Error, "sched.row_off mod=%s row=%s errs=%d perm=%d", mod_name(m), lf_q(what).c_str(), errs,
+             ra && ra->perm ? 1 : 0);
     }
     return false;
 }
 
 void Sched::tick(double t)
 {
+    static std::once_flag sehInit;
+    std::call_once(sehInit, [] { nola::seh::init_module_bounds(); });
+    if (t - sehDrainAt >= 1.0)
+    {
+        sehDrainAt = t;
+        nola::seh::FaultRec faults[4];
+        const size_t n = nola::seh::drain(faults, 4);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const nola::seh::FaultRec &f = faults[i];
+            logf(LogLevel::Warn,
+                 "seh.fault seq=%llu site=%s code=0x%08lx where=%s rip=0x%llx caller=0x%llx addr=0x%llx total=%llu",
+                 (unsigned long long)f.seq, lf_q(f.site).c_str(), (unsigned long)f.code, nola::seh::where_name(f.where),
+                 (unsigned long long)f.rip, (unsigned long long)f.caller, (unsigned long long)f.addr,
+                 (unsigned long long)nola::seh::total_faults());
+        }
+    }
     if (last < 0)
         last = t;
     double dt = t - last;
@@ -646,7 +702,7 @@ void Sched::tick(double t)
         if (!ioBoundaryDone && rows[i].order >= 0)
             drain_io_boundary();
         Row &r = rows[i];
-        if (r.off)
+        if (r.off && (r.rs.perm || t < r.rs.nextRearmAt))
             continue;
         const bool isIoRow = (r.m == Mod::x0 && r.name == "io");
         if (isIoRow)
@@ -671,7 +727,7 @@ void Sched::tick(double t)
             continue;
         nola::watchdog::Watchdog::get().set_row(r.name.c_str());
         auto c0 = std::chrono::steady_clock::now();
-        guard(r.name.c_str(), r.m, r.errs, r.off, r.fn);
+        guard(r.name.c_str(), r.m, r.errs, r.off, r.fn, &r.rs);
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
         Row &rr = rows[i];
         std::string rlbl = std::string(mod_name(rr.m)) + "/" + rr.name;
@@ -721,7 +777,8 @@ std::string status_text(std::string_view mod)
             continue;
         char b[240];
         std::snprintf(b, sizeof b, "%s/%s n=%lld ms=%.1f(d%.1f) max=%.2f(d%.2f) over8=%d errs=%d%s", mod_name(r.m),
-                      r.name.c_str(), (long long)r.n, r.ms, r.dms, r.mx, r.dmx, r.over, r.errs, r.off ? " OFF" : "");
+                      r.name.c_str(), (long long)r.n, r.ms, r.dms, r.mx, r.dmx, r.over, r.errs,
+                      r.off ? (r.rs.perm ? " OFF(perm)" : " OFF(rearm)") : "");
         if (!o.empty())
             o += '\n';
         o += b;
@@ -1450,5 +1507,14 @@ namespace x0
 void suppress_stall_frame()
 {
     in::g_suppressStall.store(true, std::memory_order_release);
+}
+
+int rearm_all(const char *modFilter)
+{
+    int n = 0;
+    for (auto &r : in::sched().rows)
+        if (in::rearm_match(r.m, modFilter) && in::rearm_clear(r.off, r.errs, r.rs))
+            ++n;
+    return n + in::bridge().rearm(modFilter);
 }
 } // namespace x0

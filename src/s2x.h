@@ -366,6 +366,9 @@ enum class CoopMode : uint8_t
 CoopMode coop_mode();
 void coop_session_reset();
 void coop_session_begin();
+// Clears the off/perm state and re-arm history of scheduler rows and bridge callbacks for `modFilter` (null, empty or
+// "all" = every module). Returns how many entries were off and are now re-armed.
+int rearm_all(const char *modFilter = nullptr);
 
 constexpr int kMaxClients = 4;
 struct RosterEnt

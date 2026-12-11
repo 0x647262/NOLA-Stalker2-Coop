@@ -12,6 +12,7 @@
 #include "nola_parse.h"
 #include "nola_tlv.h"
 #include "nola_zlib.h"
+#include "nola_seh.h"
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
@@ -378,6 +379,14 @@ static void t_role(const std::wstring &dir)
     flags_poll(42, true);
 }
 
+// Removes rows a test registered, so later ticks and rearm_all() cannot revive them.
+static void drop_rows_from(size_t base)
+{
+    auto &S = sched();
+    S.rows.erase(S.rows.begin() + static_cast<std::ptrdiff_t>(base), S.rows.end());
+    S.run.clear();
+}
+
 static void t_sched()
 {
     auto &S = sched();
@@ -416,11 +425,17 @@ static void t_sched()
     S.ioUrgentP0 = false;
     S.ioUrgentP0At = -1e9;
     double t = 100;
+    double tc = t;
+    S.clock = [&] { return tc; };
+    tc = t;
     S.tick(t);
     seq.clear();
     n50 = nio = n100 = n250 = n500 = n1000 = nframe = 0;
     for (int i = 1; i <= 600; ++i)
-        S.tick(t + i / 60.0);
+    {
+        tc = t + i / 60.0;
+        S.tick(tc);
+    }
     check(nframe == 600, "frame rows every tick");
     int want50 = (int)(10 * std::clamp<int64_t>(fi("iohz", 30), 10, 60));
     check(n50 >= want50 - 1 && n50 <= want50 + 1, "t50 cadence " + std::to_string(n50));
@@ -432,9 +447,10 @@ static void t_sched()
     int beforeUrg = n50;
     int beforeIo = nio;
     io_urgent("test_kill");
-    S.tick(t + 10.02);
+    tc = t + 10.02;
+    S.tick(tc);
     check(nio == beforeIo + 1 && n50 == beforeUrg, "io_urgent fires decoupled x0/io without firing t50");
-    check(nthrow == 5, "thrower off after x0errmax " + std::to_string(nthrow));
+    check(nthrow == 10, "thrower off after x0errmax, re-armed once at +5 s, off again " + std::to_string(nthrow));
     check(gated == 0, "inactive module rows skipped");
     check(
         seq.size() >= 6 && seq[0] == "join" && seq[1] == "rb" && seq[2] == "qin" && seq[3] == "cu" && seq[4] == "kit" &&
@@ -451,11 +467,129 @@ static void t_sched()
     bool posted = false, aft = false;
     post([&] { posted = true; });
     after(Mod::x0, -1, [&] { aft = true; });
-    S.tick(t + 11);
+    tc = t + 11;
+    S.tick(tc);
     check(posted && aft, "post and after run");
-    for (size_t i = base; i < S.rows.size(); ++i)
-        S.rows[i].off = true;
+    drop_rows_from(base);
     S.active = nullptr;
+    S.clock = nullptr;
+}
+
+static void t_sched_rearm()
+{
+    auto &S = sched();
+    const size_t base = S.rows.size();
+    double tc = 500;
+    S.clock = [&] { return tc; };
+    S.active = [](Mod m) { return m == Mod::items || m == Mod::quest; };
+    S.last = -1;
+    bool failI = true, failQ = true;
+    int runsI = 0;
+    const int idxI = every(Mod::items, "rearmI", Rate::frame, [&] {
+        ++runsI;
+        if (failI)
+            throw std::runtime_error("items");
+    });
+    const int idxQ = every(Mod::quest, "rearmQ", Rate::frame, [&] {
+        if (failQ)
+            throw std::runtime_error("quest");
+    });
+    auto row = [&](int idx) -> in::Row & { return S.rows[static_cast<size_t>(idx)]; };
+    auto tick_at = [&](double at) {
+        tc = at;
+        S.tick(at);
+    };
+    // Ticks forward from the current time until the row trips off (errmax consecutive throws).
+    auto trip = [&](int idx) {
+        const double t0 = tc;
+        for (int k = 1; k <= 20 && !row(idx).off; ++k)
+            tick_at(t0 + k / 60.0);
+    };
+
+    trip(idxI);
+    trip(idxQ);
+    const double tripT = tc;
+    check(row(idxI).off && !row(idxI).rs.perm && std::fabs(row(idxI).rs.nextRearmAt - (tripT + 5.0)) < 1e-9,
+          "rearm: errmax throws take the row off with a 5 s backoff");
+    const int beforeI = runsI;
+    tick_at(tripT + 4.9);
+    check(runsI == beforeI && row(idxI).off, "rearm: row stays skipped before the backoff expires");
+    tick_at(tripT + 5.0);
+    check(runsI == beforeI + 1 && row(idxI).rs.rearms == 1 && !row(idxI).off,
+          "rearm: row re-arms at +5 s and runs again");
+
+    // Two more backoffs (15 s, then 60 s); the fourth trip is permanent.
+    const double waits[] = {15.0, 60.0};
+    for (int c = 0; c < 2; ++c)
+    {
+        trip(idxI);
+        const double due = row(idxI).rs.nextRearmAt;
+        check(row(idxI).off && !row(idxI).rs.perm && std::fabs(due - (tc + waits[c])) < 1e-9,
+              "rearm: later trips back off 15 s, then 60 s");
+        const int before = runsI;
+        tick_at(due - 0.5);
+        check(runsI == before && row(idxI).off, "rearm: row stays skipped until the longer backoff expires");
+        tick_at(due);
+        check(runsI == before + 1 && row(idxI).rs.rearms == c + 2 && !row(idxI).off,
+              "rearm: row re-arms after the longer backoff");
+    }
+    trip(idxI);
+    check(row(idxI).off && row(idxI).rs.perm, "rearm: after three re-arms the next trip is permanent");
+    const int beforePerm = runsI;
+    tick_at(tc + 1000.0);
+    check(runsI == beforePerm && row(idxI).off, "rearm: permanently off row never re-arms on its own");
+
+    // rearm_all() clears only the named module.
+    check(row(idxQ).off && row(idxQ).rs.perm, "rearm: quest row is permanently off before rearm_all");
+    const int n1 = rearm_all("items");
+    check(n1 >= 1 && !row(idxI).off && !row(idxI).rs.perm && row(idxI).rs.rearms == 0,
+          "rearm: rearm_all(items) re-arms the items row");
+    check(row(idxQ).off && row(idxQ).rs.perm, "rearm: rearm_all(items) leaves the quest row off");
+    failI = false;
+    check(rearm_all(nullptr) >= 1 && !row(idxQ).off && !row(idxQ).rs.perm,
+          "rearm: rearm_all(nullptr) re-arms every module");
+
+    // After a re-arm, 60 s of clean running clears the re-arm count.
+    trip(idxQ);
+    const double dueQ = row(idxQ).rs.nextRearmAt;
+    failQ = false;
+    tick_at(dueQ);
+    check(row(idxQ).rs.rearms == 1 && !row(idxQ).off, "rearm: quest re-arms at +5 s");
+    tick_at(dueQ + 30.0);
+    check(row(idxQ).rs.rearms == 1, "rearm: re-arm count holds inside the 60 s clean window");
+    tick_at(dueQ + 61.0);
+    check(row(idxQ).rs.rearms == 0 && row(idxQ).rs.cleanSince == 0, "rearm: 60 s clean run resets the re-arm count");
+
+    Bridge b;
+    b.snapcbs.push_back({Mod::items, [](const Snap &) {}, 5, true});
+    check(b.rearm("quest") == 0 && b.snapcbs[0].off, "rearm: Bridge::rearm ignores other modules");
+    check(b.rearm("items") == 1 && !b.snapcbs[0].off && b.snapcbs[0].errs == 0,
+          "rearm: Bridge::rearm re-arms the matching callback");
+
+    drop_rows_from(base);
+    S.clock = nullptr;
+    S.active = nullptr;
+}
+
+static void t_seh_fault_ring()
+{
+    nola::seh::reset_for_test();
+    nola::seh::init_module_bounds();
+    int tmp = 0;
+    check(!nola::seh::rd_val(static_cast<const int *>(nullptr), tmp), "seh: null read is caught and returns false");
+    check(nola::seh::total_faults() == 1, "seh: null read recorded once");
+    nola::seh::FaultRec recs[4];
+    const size_t n = nola::seh::drain(recs, 4);
+    check(n == 1 && recs[0].code == EXCEPTION_ACCESS_VIOLATION && std::string(recs[0].site) == "rd_val" &&
+              recs[0].rip != 0 && recs[0].caller != 0,
+          "seh: drain yields the access violation with site rd_val, rip and caller");
+    EXCEPTION_RECORD er{};
+    er.ExceptionCode = STATUS_STACK_OVERFLOW;
+    EXCEPTION_POINTERS ep{&er, nullptr};
+    check(nola::seh::filter(&ep, "test", nullptr) == EXCEPTION_CONTINUE_SEARCH,
+          "seh: stack overflow continues the search");
+    check(nola::seh::total_faults() == 1, "seh: stack overflow is not recorded");
+    nola::seh::reset_for_test();
 }
 
 static void t_ref()
@@ -2666,8 +2800,7 @@ static void t_round10b()
             if (ordLog[i] != 1 || ordLog[i + 1] != 2)
                 ordOk = false;
         check(ordOk, "10B sched: explicit ord:: group kept synchronous and ordered");
-        for (size_t i = base; i < S.rows.size(); ++i)
-            S.rows[i].off = true;
+        drop_rows_from(base);
     }
 
     // 2. Decoupled io_urgent_p0: no a50 reset, emits "p0_only":1, ignores non-slane-0 producers, respects uiurgentp0.
@@ -2739,8 +2872,7 @@ static void t_round10b()
         S.ioUrgent = false;
         fset("uiurgentp0", Val::I(1), "test");
 
-        for (size_t i = base; i < S.rows.size(); ++i)
-            S.rows[i].off = true;
+        drop_rows_from(base);
         coop_session_reset();
         B.own.clear();
         B.mbox = Bridge::Mbox{};
@@ -2902,8 +3034,14 @@ static void t_round10b()
         in::console_handle_fn() = nullptr;
         check(rRec == "echo:nola hello|rec:error: recursive nola command",
               "10B console_handle_fn + in_nola recursion guard (" + rRec + ")");
-        std::string stAll = in::status_text("all");
-        check(stAll.find('\n') != std::string::npos, "10B status_text formats multi-line output");
+        const size_t rowBase = sched().rows.size();
+        every(Mod::x0, "stProbeA", Rate::frame, [] {});
+        every(Mod::x0, "stProbeB", Rate::frame, [] {});
+        const std::string stAll = in::status_text("all");
+        check(stAll.find('\n') != std::string::npos && stAll.find("x0/stProbeA") != std::string::npos &&
+                  stAll.find("x0/stProbeB") != std::string::npos,
+              "10B status_text formats multi-line output");
+        drop_rows_from(rowBase);
     }
 
     // 8. s2x_bridge_set_lanes_probe disables slow_should_emit_locked per-view while keeping slow_prod_ttl.
@@ -3416,8 +3554,7 @@ static void t_round11b(const std::wstring &dir)
                   puts[0].find("\"p0_only\":1") != std::string::npos,
               "11B order=-10 pre-io row triggers same-frame io_step_p0 before order>=0 rows");
         check(std::abs(S.a50 - 0.005) < 1e-6, "11B pre-io io_urgent_p0 leaves a50 untouched");
-        for (size_t i = base; i < S.rows.size(); ++i)
-            S.rows[i].off = true;
+        drop_rows_from(base);
         coop_session_reset();
         B.own.clear();
         B.mbox = Bridge::Mbox{};
@@ -3734,6 +3871,8 @@ int main(int argc, char **argv)
     t_bye_and_reset();
     t_w43_parser_and_idx();
     t_sched();
+    t_sched_rearm();
+    t_seh_fault_ring();
     t_ref();
     t_data();
     t_bridge(dir);
