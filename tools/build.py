@@ -208,9 +208,6 @@ def find_re_ue4ss(cli_override: str | None, repo_root: Path) -> tuple[str | None
     sibling = repo_root.parent / "RE-UE4SS"
     if (sibling / "CMakeLists.txt").is_file():
         return str(sibling), True
-    legacy = Path("D:/modding/cpp/RE-UE4SS")
-    if (legacy / "CMakeLists.txt").is_file():
-        return str(legacy), True
     return str(sibling), False
 
 
@@ -221,9 +218,6 @@ def find_sccache(env: dict[str, str]) -> str | None:
     found = shutil.which("sccache", path=env.get("PATH"))
     if found:
         return found
-    legacy = Path(r"D:\modding\tools\sccache\sccache.exe")
-    if legacy.is_file():
-        return str(legacy)
     return None
 
 
@@ -239,11 +233,6 @@ def find_lld_link(vs_info: dict[str, str | None], env: dict[str, str]) -> str | 
         cand = Path(vs_dir) / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "lld-link.exe"
         if cand.is_file():
             return str(cand)
-    legacy = Path(
-        r"D:\modding\tools\llvm\clang+llvm-23.1.3-x86_64-pc-windows-msvc\bin\lld-link.exe"
-    )
-    if legacy.is_file():
-        return str(legacy)
     return None
 
 

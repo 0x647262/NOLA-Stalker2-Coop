@@ -336,7 +336,13 @@ std::string Val::str() const
 
 bool Val::operator==(const Val &o) const
 {
-    return k == o.k && str() == o.str();
+    if (k == nil || o.k == nil)
+        return k == o.k;
+    if (k == s || o.k == s)
+        return k == o.k && sv == o.sv;
+    if (k == i && o.k == i)
+        return iv == o.iv;
+    return num() == o.num();
 }
 
 Val flag(std::string_view key)

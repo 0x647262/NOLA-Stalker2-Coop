@@ -13,6 +13,7 @@ TOOLS = os.path.join(REPO, "tools")
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
 
+import check_ci_data as cci
 import gen_b164
 import gen_equip
 import gen_loot_sids
@@ -1160,6 +1161,60 @@ class TestRound11ModSdkPhase1(unittest.TestCase):
             self.assertEqual(
                 anom["BP_FireBallAnomaly_C"], (3, 100, "FireBallAnomaly", 100)
             )
+
+    def test_artspawn_seed_is_append_only_when_game_dump_drops_rows(self):
+        import gen_world_data as gwd
+
+        sid_a = "AAAA0000AAAA0000AAAA0000AAAA0000"
+        sid_b = "BBBB1111BBBB1111BBBB1111BBBB1111"
+        sid_c = "CCCC2222CCCC2222CCCC2222CCCC2222"
+        sid_d = "DDDD3333DDDD3333DDDD3333DDDD3333"
+        seed_rows = [
+            (sid_a, "ProtoA", "1", "2", "3", "true"),
+            (sid_b, "ProtoB", "4", "5", "6", "true"),
+            (sid_c, "ProtoC", "7", "8", "9", "true"),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            seed_tsv = os.path.join(td, "seed_artspawn.tsv")
+            with open(seed_tsv, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("sid\tproto\tx\ty\tz\tonstart\n")
+                fh.writelines("\t".join(row) + "\n" for row in seed_rows)
+            gd = os.path.join(td, "GameData")
+            sp_dir = os.path.join(gd, "SpawnActorPrototypes")
+            os.makedirs(sp_dir)
+            # The dump lacks seeded row B and adds D; A and C keep their seeded index.
+            with open(os.path.join(sp_dir, "Art.cfg"), "w", encoding="utf-8") as fh:
+                fh.writelines(
+                    f"{sid} : struct.begin\n"
+                    "   SpawnType = ESpawnType::ArtifactSpawner\n"
+                    "   SpawnedPrototypeSID = UniversalArtifactSpawner\n"
+                    "   PositionX = 9\n"
+                    "   PositionY = 9\n"
+                    "   PositionZ = 9\n"
+                    "   SpawnOnStart = true\n"
+                    "   LevelName = WorldMap_WP\n"
+                    "struct.end\n"
+                    for sid in (sid_a, sid_c, sid_d)
+                )
+            rows = gwd.build_artspawn(gd, seed_path=seed_tsv)
+        self.assertEqual([r[0] for r in rows], [sid_a, sid_b, sid_c, sid_d])
+        self.assertEqual(rows[1], seed_rows[1])
+
+    def test_artspawn_prefix_check_rejects_removed_or_reordered_rows(self):
+        header = "sid\tproto\tx\ty\tz\tonstart\n"
+        old = (
+            header
+            + "AAA\tP\t1\t2\t3\ttrue\nBBB\tP\t4\t5\t6\ttrue\nCCC\tP\t7\t8\t9\ttrue\n"
+        )
+        appended = old + "DDD\tP\t0\t0\t0\ttrue\n"
+        removed = header + "AAA\tP\t1\t2\t3\ttrue\nCCC\tP\t7\t8\t9\ttrue\n"
+        reordered = (
+            header
+            + "AAA\tP\t1\t2\t3\ttrue\nCCC\tP\t7\t8\t9\ttrue\nBBB\tP\t4\t5\t6\ttrue\n"
+        )
+        self.assertEqual(cci.check_artspawn_prefix(old, appended, "t"), [])
+        self.assertTrue(cci.check_artspawn_prefix(old, removed, "t"))
+        self.assertTrue(cci.check_artspawn_prefix(old, reordered, "t"))
 
     def test_inpak_mod_meta_discovery_and_layer_precedence(self):
         # 1. Path extraction parity with src/s2x_overlay_logic.h extract_pak_nola_target

@@ -117,19 +117,18 @@ def build_destruct(gd: str) -> dict[str, dict[str, str]]:
     return out
 
 
-def _load_artspawn_seed(path: str) -> dict[str, int]:
-    order: dict[str, int] = {}
+def _load_artspawn_seed(path: str) -> list[tuple[str, str, str, str, str, str]]:
+    rows: list[tuple[str, str, str, str, str, str]] = []
     if not os.path.isfile(path):
-        return order
+        return rows
     with open(path, encoding="utf-8", errors="replace") as f:
         for idx, raw in enumerate(f):
-            ln = raw.strip()
-            if idx == 0 or not ln:
+            ln = raw.rstrip("\n")
+            if idx == 0 or not ln.strip():
                 continue
-            sid = ln.split("\t", 1)[0].strip()
-            if sid and sid not in order:
-                order[sid] = len(order)
-    return order
+            sid, proto, x, y, z, onstart = ln.split("\t")
+            rows.append((sid, proto, x, y, z, onstart))
+    return rows
 
 
 def build_artspawn(
@@ -137,8 +136,7 @@ def build_artspawn(
 ) -> list[tuple[str, str, str, str, str, str]]:
     if seed_path is None:
         seed_path = os.path.join(ROOT, "data", "s2u_artspawn.tsv")
-    seed_order = _load_artspawn_seed(seed_path)
-    rows: list[tuple[str, str, str, str, str, str]] = []
+    fresh: dict[str, tuple[str, str, str, str, str, str]] = {}
     for key, _attrs, lines in s2cfg.iter_top_blocks(
         s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
     ):
@@ -159,12 +157,13 @@ def build_artspawn(
             elif ln.startswith("LevelName ="):
                 level = ln.split("=", 1)[1].strip()
         if stype == "ESpawnType::ArtifactSpawner" and level.startswith("WorldMap_WP"):
-            rows.append((key, psid, px, py, pz, ons))
-    rows.sort(
-        key=lambda r: (
-            (0, seed_order[r[0]], r[0]) if r[0] in seed_order else (1, 0, r[0])
-        )
-    )
+            fresh[key] = (key, psid, px, py, pz, ons)
+    # The seed file is append-only: a seeded row keeps its 1-based index even when the game dump no longer
+    # has it (the old row is kept verbatim). Rows new to the dump are appended in SID order.
+    rows: list[tuple[str, str, str, str, str, str]] = []
+    for seed_row in _load_artspawn_seed(seed_path):
+        rows.append(fresh.pop(seed_row[0], seed_row))
+    rows.extend(fresh[sid] for sid in sorted(fresh))
     return rows
 
 

@@ -44,12 +44,6 @@ if(NOLA_MODS_DIR)
             string(APPEND NOLA_PAKS_SIG "${mp}|${mp_sz}|${mp_ts}\n")
         endif()
     endforeach()
-    set(NOLA_WORLD_TSV "${NOLA_REPO_ROOT}/data/s2u_world.tsv")
-    if(EXISTS "${NOLA_WORLD_TSV}")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NOLA_WORLD_TSV}")
-        file(SHA256 "${NOLA_WORLD_TSV}" world_sha)
-        string(APPEND NOLA_PAKS_SIG "world:${world_sha}\n")
-    endif()
     string(SHA256 NOLA_PAKS_STAMP "${NOLA_PAKS_SIG}")
 
     # Hash other repo data/ tables separately so edits to flags.tsv/nola_runtime.tsv don't re-run mod_overlay + .cfg generators.
@@ -59,10 +53,8 @@ if(NOLA_MODS_DIR)
     set(NOLA_DATA_SIG "")
     foreach(df ${NOLA_REPO_DATA})
         get_filename_component(df_name "${df}" NAME)
-        if(NOT df_name STREQUAL "s2u_world.tsv")
-            file(SHA256 "${df}" df_sha)
-            string(APPEND NOLA_DATA_SIG "data:${df}|${df_sha}\n")
-        endif()
+        file(SHA256 "${df}" df_sha)
+        string(APPEND NOLA_DATA_SIG "data:${df}|${df_sha}\n")
     endforeach()
     string(SHA256 NOLA_DATA_STAMP "${NOLA_DATA_SIG}")
 
@@ -110,6 +102,7 @@ if(NOLA_MODS_DIR)
             s2u_triggers.tsv s2u_lockbehind.tsv
             s2u_qitems.tsv s2u_questitems.txt s2u_qevent.tsv s2u_qbranch.tsv s2u_qbranch_cov.tsv
             s2u_qcatch.tsv s2u_qobj.tsv qmute_client.txt s2u_b164.tsv
+            s2u_artspawn.tsv s2u_anomaly.tsv s2u_destruct.tsv nat_classes.tsv
         )
         foreach(df ${NOLA_REPO_DATA})
             get_filename_component(df_name "${df}" NAME)

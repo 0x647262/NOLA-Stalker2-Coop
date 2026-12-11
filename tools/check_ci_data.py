@@ -135,8 +135,56 @@ def check_artspawn_tsv(path):
                 errs.append(f"{path}:{lineno} invalid float {axis}={val!r} for {sid}")
         if onstart not in ("true", "false"):
             errs.append(f"{path}:{lineno} invalid onstart {onstart!r} for {sid}")
+    cwd = os.path.dirname(os.path.abspath(path))
+    name = os.path.basename(path)
+    for rev in _artspawn_base_revs(cwd):
+        old_raw = _git_out(["show", f"{rev}:./{name}"], cwd)
+        if old_raw is not None:
+            errs.extend(check_artspawn_prefix(old_raw, raw, f"{name} vs {rev[:12]}"))
     if not errs:
         print(f"PASS s2u_artspawn.tsv: {len(lines) - 1} unique valid rows")
+    return errs
+
+
+def _git_out(args, cwd):
+    try:
+        res = subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, encoding="utf-8", check=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return res.stdout
+
+
+def _artspawn_base_revs(cwd):
+    revs = ["HEAD"]
+    base = os.environ.get("GITHUB_BASE_REF", "").strip()
+    if base:
+        mb = _git_out(["merge-base", f"origin/{base}", "HEAD"], cwd)
+        if mb:
+            revs.append(mb.strip())
+    return revs
+
+
+def _artspawn_sids(raw):
+    lines = [l.rstrip("\r") for l in raw.split("\n") if l.strip()]
+    return [l.split("\t", 1)[0] for l in lines[1:]]
+
+
+def check_artspawn_prefix(old_raw, new_raw, label):
+    """s2u_artspawn.tsv is append-only: every old row keeps its 1-based index in new_raw."""
+    old = _artspawn_sids(old_raw)
+    new = _artspawn_sids(new_raw)
+    errs = []
+    for idx, sid in enumerate(old, 1):
+        if idx > len(new):
+            errs.append(
+                f"{label}: row {idx} ({sid}) removed; artspawn rows are append-only"
+            )
+        elif new[idx - 1] != sid:
+            errs.append(
+                f"{label}: row {idx} is {new[idx - 1]}, expected {sid}; artspawn rows are append-only"
+            )
     return errs
 
 

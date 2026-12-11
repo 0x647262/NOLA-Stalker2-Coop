@@ -39,21 +39,14 @@ def default_gamedata() -> str:
             gd = normalize_gamedata(v)
             if os.path.isdir(gd) or env == "NOLA_GAMEDATA_DIR":
                 return gd
-    candidates = [
-        os.path.join(
-            tempfile.gettempdir(),
-            "nola_cfg_full",
-            "Stalker2",
-            "Content",
-            "GameLite",
-            "GameData",
-        ),
-        r"D:\modding\zk_keep\Stalker2\Content\GameLite\GameData",
-    ]
-    for c in candidates:
-        if os.path.isdir(c):
-            return c
-    return candidates[0]
+    return os.path.join(
+        tempfile.gettempdir(),
+        "nola_cfg_full",
+        "Stalker2",
+        "Content",
+        "GameLite",
+        "GameData",
+    )
 
 
 def default_paksrc(subdir: str = "") -> str:
