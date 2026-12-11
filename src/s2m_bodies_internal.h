@@ -183,6 +183,16 @@ struct Body
     bool tgtPoseOk = false;
     Ref tgtMon; // clip mirrored onto the hit proxy's own AnimInstance
     uint64_t tgtMonAI = 0;
+    // Every active upper-body/action overlay slot the puppet drives, replayed on the proxy's own
+    // AnimInstance so the arms follow the same ContextualSlot/FullBody pose while holding a weapon.
+    struct TgtOv
+    {
+        std::string key;
+        Ref mon;
+        uint64_t ai = 0;
+        int bad = 0;
+    };
+    std::map<std::string, TgtOv> tgtOv;
     double tgtPosePosAt = 0, tgtBoneAt = 0;
     std::vector<uint64_t> tgtHbFor;
     std::optional<double> spawnAt;
@@ -961,7 +971,7 @@ void tgt_pose_leader(Body &T, const Ref &tm, const Ref &pm, double now);
 // it keeps its own AnimInstance and replays the same montage the puppet plays: both components pose
 // the same skeleton from the same asset, so head, hips, arms and legs land where the shooter sees them,
 // while the proxy still owns kinematic PhysicsAsset bodies.
-void tgt_pose_sync(Body &T, Body &P, double now);
+void tgt_pose_sync(Body &T, Body &P, double now, bool moving);
 
 // ACharacter::Crouch() cannot move a pawn whose CharacterMovement is deactivated, so the crouch is
 // written straight onto the capsule/mesh: half-height shrinks by `drop`, the mesh lifts by the same

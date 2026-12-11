@@ -285,11 +285,40 @@ int main()
 
     // 9D-#5: synthetic UID ranges vs non-synthetic HubLeader (30) markers
     check(kHubLeader == 30 && marker_type(30) == 30, "kHubLeader is 30 and marker_type(30) keeps 30");
-    check(!is_any_synthetic(0x1234u) && !is_any_synthetic(0x0BA00000u) && !is_any_synthetic(0x0BB00004u) &&
+    check(!is_any_synthetic(0x1234u) && !is_any_synthetic(0x0BA00000u) && !is_any_synthetic(0x0BB00008u) &&
               !is_any_synthetic(0x0BB40000u),
           "non-synthetic and out-of-range 0x0BB UIDs are not is_any_synthetic");
     check((0x0BB00004u & 0xFFF00000u) == 0x0BB00000u && (0x1234u & 0xFFF00000u) != 0x0BB00000u,
           "0x0BB prefix isolates orphaned synthetic UIDs without touching stock HubLeader UIDs");
+
+    // 2-parity party-marker UIDs: both 0xbb00000 and 0xbb00001 belong to view 0 and must resolve
+    // through the same synthetic classifier used by the orphan purge and tooltip scan.
+    for (int v = 0; v < kViews; ++v)
+    {
+        for (int p = 0; p < kMarkParities; ++p)
+        {
+            int32_t u = mark_uid(static_cast<int32_t>(kUidBase), v, p);
+            check(mark_synthetic(u, static_cast<int32_t>(kUidBase), kViews), "parity uid is synthetic");
+            check(mark_view_of(u, static_cast<int32_t>(kUidBase), kViews) == v, "parity uid maps to its view");
+            check(mark_parity_of(u, static_cast<int32_t>(kUidBase), kViews) == p, "parity uid keeps its parity");
+            check(is_any_synthetic(static_cast<uint32_t>(u)), "is_any_synthetic sees both parities");
+        }
+    }
+    check(mark_view_of(0x0BB00001, static_cast<int32_t>(kUidBase), kViews) == 0 &&
+              mark_view_of(0x0BB00000, static_cast<int32_t>(kUidBase), kViews) == 0 && is_any_synthetic(0x0BB00001u),
+          "0xbb00000 and 0xbb00001 resolve to view 0");
+
+    // Rebucket deferral while the World Map page is open, flushed on the first closed tick.
+    RebucketGate rg = rebucket_gate(true, true, false, true);
+    check(rg.pend && !rg.run, "rebucket: an open map parks the recreate");
+    rg = rebucket_gate(true, false, false, true);
+    check(!rg.pend && !rg.run, "rebucket: open map without a needed recreate stays idle");
+    rg = rebucket_gate(false, true, true, false);
+    check(!rg.pend && rg.run, "rebucket: pending recreate flushes immediately when the map closes");
+    rg = rebucket_gate(false, true, false, false);
+    check(!rg.pend && !rg.run, "rebucket: closed map waits out the rebuild delay");
+    rg = rebucket_gate(false, true, false, true);
+    check(!rg.pend && rg.run, "rebucket: closed map runs once the rebuild delay elapsed");
 
     if (fails == 0)
         std::printf("ok test_pcompass\n");

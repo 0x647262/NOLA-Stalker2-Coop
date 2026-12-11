@@ -41,15 +41,21 @@ void tg_back()
 
 void tgt_pose_clear(Body &T, const char *why)
 {
-    const bool hadMirror = valid(T.tgtMon);
-    if (hadMirror)
+    Ref ai = pm_ai(T);
+    const bool hadMirror = valid(T.tgtMon) || !T.tgtOv.empty();
+    if (valid(T.tgtMon))
     {
-        Ref ai = pm_ai(T);
         if (valid(ai))
             Call(ai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", T.tgtMon).run();
         T.tgtMon.reset();
         T.tgtMonAI = 0;
     }
+    for (auto &kv : T.tgtOv)
+    {
+        if (valid(ai) && valid(kv.second.mon))
+            Call(ai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", kv.second.mon).run();
+    }
+    T.tgtOv.clear();
     const bool hadLeader = T.tgtPoseFor.valid();
     if (hadLeader)
     {
@@ -521,7 +527,7 @@ void tgt_pose_leader(Body &T, const Ref &tm, const Ref &pm, double now)
 // it keeps its own AnimInstance and replays the same montage the puppet plays: both components pose
 // the same skeleton from the same asset, so head, hips, arms and legs land where the shooter sees them,
 // while the proxy still owns kinematic PhysicsAsset bodies.
-void tgt_pose_sync(Body &T, Body &P, double now)
+void tgt_pose_sync(Body &T, Body &P, double now, bool moving)
 {
     const lg::TgtPoseMode mode = lg::tgt_pose_mode((int)FL("tgtpose", 1));
     Ref tm = pref(T.pawn, "Mesh");
@@ -541,7 +547,7 @@ void tgt_pose_sync(Body &T, Body &P, double now)
     }
     if (mode == lg::TgtPoseMode::leader)
     {
-        if (valid(T.tgtMon))
+        if (valid(T.tgtMon) || !T.tgtOv.empty())
             tgt_pose_clear(T, "leader_mode");
         tgt_pose_leader(T, tm, pm, now);
         return;
@@ -617,19 +623,92 @@ void tgt_pose_sync(Body &T, Body &P, double now)
         // `pose` means "our clip drives the proxy right now": the crouch mesh lift is only correct
         // when a mirrored crouch clip is actually folding the skeleton.
         T.tgtPoseOk = valid(T.tgtMon);
-    // A long clip drifts when one instance drops frames; resync from the puppet's own position so the
-    // hit bodies stay on the pose the shooter sees instead of sliding behind it.
-    if (valid(T.tgtMon) && now >= T.tgtPosePosAt)
+    // The puppet's weapon stance, detector pose and upper-body action clips live on their own overlay
+    // slots, not on the base locomotion montage. Leaving them out folds the proxy's arms into a bare
+    // pose while the visual puppet holds a rifle, which is exactly the 17-20 cm forearm gap a shot
+    // aimed at the visual arm falls through. Replay each active slot montage on the proxy's own
+    // AnimInstance; `bStopAllMontages=false` keeps the base and overlay slots blended like the puppet.
+    // The only AnimInstance property the puppet animation code writes is RootMotionMode (the mesh-level
+    // URO flags are not pose state), and tgt_still() already forces the proxy to NoRootMotion.
+    std::vector<lg::OvWant> want;
+    want.reserve(P.pm.ov.size());
+    for (const auto &kv : P.pm.ov)
+        want.push_back({kv.first, kv.second.key});
+    std::map<std::string, lg::OvCur> cur;
+    for (const auto &kv : T.tgtOv)
+        cur[kv.first] = {kv.second.key, kv.second.ai == tai.address() && valid(kv.second.mon), kv.second.bad};
+    for (const lg::OvStep &st : lg::tgt_ov_plan(want, cur))
     {
-        T.tgtPosePosAt = now + 0.25;
-        Call(tai, L"Montage_SetPlayRate").o(L"Montage", T.tgtMon).f(L"NewPlayRate", (float)src.rate).run();
-        Ref pai = ocall(pm, L"GetAnimInstance");
-        if (valid(pai))
+        auto cit = T.tgtOv.find(st.slot);
+        if (st.act == lg::OvAct::stop)
         {
-            Call gp(pai, L"Montage_GetPosition");
-            gp.o(L"Montage", T.tgtMon);
-            if (gp.run())
-                Call(tai, L"Montage_SetPosition").o(L"Montage", T.tgtMon).f(L"NewPosition", gp.rf()).run();
+            if (cit != T.tgtOv.end())
+            {
+                if (valid(cit->second.mon))
+                    Call(tai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", cit->second.mon).run();
+                T.tgtOv.erase(cit);
+            }
+            continue;
+        }
+        if (st.act == lg::OvAct::keep)
+            continue;
+        auto pit = P.pm.ov.find(st.slot);
+        if (pit == P.pm.ov.end() || !valid(pit->second.mon) || !x0::is_a(pit->second.mon, L"AnimMontage"))
+            continue; // the slot clip is still being created; the next pose sync retries
+        const int badPrev = cit != T.tgtOv.end() ? cit->second.bad : 0;
+        if (cit != T.tgtOv.end())
+        {
+            if (valid(cit->second.mon))
+                Call(tai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", cit->second.mon).run();
+            T.tgtOv.erase(cit);
+        }
+        Call ovp(tai, L"Montage_Play");
+        ovp.o(L"MontageToPlay", pit->second.mon)
+            .f(L"InPlayRate", 1.0f)
+            .i(L"ReturnValueType", 0)
+            .f(L"InTimeToStartMontageAt", 0.0f)
+            .b(L"bStopAllMontages", false);
+        const bool ovOk = ovp.run() && ovp.rf() > 0.0f;
+        T.tgtOv[st.slot] = Body::TgtOv{st.key, ovOk ? pit->second.mon : Ref{}, tai.address(), ovOk ? 0 : badPrev + 1};
+        if (T.tgtPoseN <= 5)
+        {
+            const std::string rel = pit->second.key.substr(0, pit->second.key.find('|'));
+            LOG(fmt("body.target_pose_ov ok=%d act=play slot=%s clip=%s", ovOk ? 1 : 0, st.slot.c_str(),
+                    lf_quote(lg::leaf_of(rel, '/')).c_str()));
+        }
+    }
+    // A long clip drifts when one instance drops frames; resync from the puppet's own position so the
+    // hit bodies stay on the pose the shooter sees instead of sliding behind it. An action frame or a
+    // moving pawn needs the tight window; an idle body without overlays keeps the slow correction.
+    const bool action = P.acSt.has_value() || P.ovAcSt.has_value() || !P.pm.ov.empty() || !T.tgtOv.empty();
+    const double gap = lg::tgt_resync_gap(moving, action);
+    if ((valid(T.tgtMon) || !T.tgtOv.empty()) && now >= T.tgtPosePosAt)
+    {
+        T.tgtPosePosAt = now + gap;
+        Ref pai = ocall(pm, L"GetAnimInstance");
+        if (valid(T.tgtMon))
+        {
+            Call(tai, L"Montage_SetPlayRate").o(L"Montage", T.tgtMon).f(L"NewPlayRate", (float)src.rate).run();
+            if (valid(pai))
+            {
+                Call gp(pai, L"Montage_GetPosition");
+                gp.o(L"Montage", T.tgtMon);
+                if (gp.run())
+                    Call(tai, L"Montage_SetPosition").o(L"Montage", T.tgtMon).f(L"NewPosition", gp.rf()).run();
+            }
+        }
+        for (auto &kv : T.tgtOv)
+        {
+            if (!valid(kv.second.mon))
+                continue;
+            Call(tai, L"Montage_SetPlayRate").o(L"Montage", kv.second.mon).f(L"NewPlayRate", 1.0f).run();
+            auto pit = P.pm.ov.find(kv.first);
+            if (!(valid(pai) && pit != P.pm.ov.end() && valid(pit->second.mon)))
+                continue;
+            Call gpv(pai, L"Montage_GetPosition");
+            gpv.o(L"Montage", pit->second.mon);
+            if (gpv.run())
+                Call(tai, L"Montage_SetPosition").o(L"Montage", kv.second.mon).f(L"NewPosition", gpv.rf()).run();
         }
     }
 }
@@ -723,8 +802,17 @@ void tgt_bones(Body &T, Body &P, double now)
             return;
         d[i] = rd_dist(a, b);
     }
-    LOG(fmt("body.target_bones d_head_cm=%.1f d_hand_cm=%.1f d_thigh_cm=%.1f pose=%d clip=%s", d[0], d[1], d[2],
-            T.tgtPoseOk ? 1 : 0, lf_quote(lg::leaf_of(P.pm.clip.value_or(std::string()), '/')).c_str()));
+    // The forearm capsules are what a shot aimed at the visual arm is expected to hit; report both
+    // sides so a friendly-fire miss proves whether the proxy's arm bones followed the pose.
+    double faL = -1, faR = -1;
+    Vec3 la, lb, ra, rb;
+    if (rd_sock(tm, "jnt_l_fore_arm", la) && rd_sock(pm, "jnt_l_fore_arm", lb))
+        faL = rd_dist(la, lb);
+    if (rd_sock(tm, "jnt_r_fore_arm", ra) && rd_sock(pm, "jnt_r_fore_arm", rb))
+        faR = rd_dist(ra, rb);
+    const double fa = (faL < 0 && faR < 0) ? -1.0 : lg::tgt_fa_cm(faL, faR);
+    LOG(fmt("body.target_bones d_head_cm=%.1f d_hand_cm=%.1f d_thigh_cm=%.1f d_fa_cm=%.1f pose=%d clip=%s", d[0], d[1],
+            d[2], fa, T.tgtPoseOk ? 1 : 0, lf_quote(lg::leaf_of(P.pm.clip.value_or(std::string()), '/')).c_str()));
 }
 
 void tgt_tick()
@@ -744,6 +832,7 @@ void tgt_tick()
     if (!(hr && hl))
         return;
     double now = x0::now();
+    const bool moving = std::hypot(r.vx, r.vy) >= 10.0;
     if (s.far.on && !x0::is_host())
     {
         tg_park("far");
@@ -827,7 +916,7 @@ void tgt_tick()
         smTick = hb.tick;
         T.tgtHitParts = hb.parts;
         T.tgtHitAt = now;
-        tgt_pose_sync(T, P, now);
+        tgt_pose_sync(T, P, now, moving);
         {
             Ref mesh = pref(T.pawn, "Mesh");
             // Actor collision has to be restored before the read-back: while the actor flag is off the
@@ -877,7 +966,7 @@ void tgt_tick()
         if (!fresh && now - T.tgtPoseAt >= poseSecs)
         {
             T.tgtPoseAt = now;
-            tgt_pose_sync(T, P, now);
+            tgt_pose_sync(T, P, now, moving);
         }
     }
     tgt_bones(T, P, now);
@@ -999,6 +1088,12 @@ void tgt_fast()
         return;
     double now = x0::now();
     lg::PupPos pos = (s.far.on || !body_ok(P)) ? lg::PupPos{} : P.pos;
+    // The puppet's smoothed position lags its own live actor during a run; the hit proxy has to sit on
+    // the actor the shooter sees, not on the receiver-side interpolation one frame behind it.
+    Vec3 live{};
+    if (!s.far.on && body_ok(P) && loc(P.pawn, live) && std::isfinite(live.x) && std::isfinite(live.y) &&
+        std::isfinite(live.z))
+        pos = lg::PupPos{true, live.x, live.y, live.z};
     if (!pos.has)
     {
         pos.x = r.x;
@@ -1008,7 +1103,13 @@ void tgt_fast()
     if (!set_loc(T.pawn, Vec3{pos.x, pos.y, pos.z}))
         return;
     T.tgtMoved = true;
-    if (const auto yw = (!s.far.on && body_ok(P) && P.yaw) ? P.yaw : r.yaw)
+    std::optional<double> yw = P.yaw;
+    Rot liveRot;
+    if (!s.far.on && body_ok(P) && rot(P.pawn, liveRot) && std::isfinite(liveRot.yaw))
+        yw = liveRot.yaw;
+    if (!yw)
+        yw = r.yaw;
+    if (yw)
         set_yaw(T.pawn, *yw);
     float hpf = 0;
     if (!fcall(T.pawn, L"GetHP", hpf))

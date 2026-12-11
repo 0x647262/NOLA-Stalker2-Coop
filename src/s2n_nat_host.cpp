@@ -10,6 +10,28 @@
 
 namespace s2nat_impl
 {
+// Read-only Burer/Poltergeist telekinesis probe state. Zero cost unless H.sel tracks a mutant
+// within 60 m; the cache holds resting heights for nearby physics actors while armed.
+namespace
+{
+struct TkEnt
+{
+    double hz = 0;
+    bool logged = false;
+};
+struct TkState
+{
+    double at = -100;
+    int n = 0;
+    int armed = 0;
+    std::unordered_map<UObject *, TkEnt> cache;
+};
+TkState g_tk;
+} // namespace
+auto tk_reset() -> void
+{
+    g_tk = TkState{};
+}
 struct MmRd
 {
     int n = -1;
@@ -2131,6 +2153,7 @@ auto host_clear_sel() -> void
     H.fdHas = false;
     H.listAt = -100;
     ++H.joinWakeEpoch;
+    tk_reset();
 }
 auto host_view_reset(int v) -> void
 {
@@ -2169,9 +2192,207 @@ auto host_world_reset(UObject *me, uintptr_t meU) -> void
     H.vend.clear();
     g_wsHost.clear();
     H.listAt = -100;
+    tk_reset();
     clear_refl_caches();
 }
 auto host_stats(double now, double t0, size_t bytes) -> void;
+namespace
+{
+auto tk_ci_has(const std::string &s, const char *needle) -> bool
+{
+    const size_t n = std::strlen(needle);
+    if (n == 0 || s.size() < n)
+        return false;
+    for (size_t i = 0; i + n <= s.size(); ++i)
+    {
+        size_t j = 0;
+        for (; j < n; ++j)
+        {
+            char a = s[i + j], b = needle[j];
+            if (a >= 'A' && a <= 'Z')
+                a = static_cast<char>(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z')
+                b = static_cast<char>(b - 'A' + 'a');
+            if (a != b)
+                break;
+        }
+        if (j == n)
+            return true;
+    }
+    return false;
+}
+auto tk_class(UObject *o) -> std::string
+{
+    if (!o)
+        return std::string();
+    UClass *c = o->GetClassPrivate();
+    return c ? w2u(c->GetName()) : std::string();
+}
+auto tk_name(UObject *o) -> std::string
+{
+    return o ? w2u(o->GetName()) : std::string("none");
+}
+auto tk_within(UObject *a, double mx, double my, double mz, double r) -> bool
+{
+    double x = 0, y = 0, z = 0;
+    if (!loc_of(a, x, y, z))
+        return false;
+    return std::hypot(x - mx, y - my) <= r && std::fabs(z - mz) <= 3000.0;
+}
+} // namespace
+
+// Burer/Poltergeist telekinesis leaves no actor class or component name in the existing #NB stream,
+// so a full sync cannot be written without guessing the hierarchy. This probe only observes: while a
+// tracked mutant is within 60 m it snapshots the resting height of nearby physics actors and logs the
+// first lift/velocity/shield event per actor. It never writes an actor, never sends wire data.
+auto tk_probe(UObject *me, double now) -> void
+{
+    static bool reg = false;
+    if (!reg)
+    {
+        reg = true;
+        x0::hot::on_shutdown([] { tk_reset(); });
+    }
+    if (now - g_tk.at < 0.5)
+        return;
+    g_tk.at = now;
+    if (g_tk.n >= 25)
+        return;
+    if (!H.sel.empty())
+    {
+        UObject *mut = nullptr;
+        std::string mcls;
+        double mx = 0, my = 0, mz = 0;
+        for (auto &kv : H.sel)
+        {
+            HSel &s = kv.second;
+            UObject *o = s.r.get();
+            if (!o || s.dead || !s.mut)
+                continue;
+            std::string c = tk_class(o);
+            if (!(tk_ci_has(c, "burer") || tk_ci_has(c, "poltergeist")))
+                continue;
+            double x = 0, y = 0, z = 0;
+            if (!loc_of(o, x, y, z))
+                continue;
+            double hx = 0, hy = 0, hz = 0;
+            if (!me || !loc_of(me, hx, hy, hz))
+                break;
+            if (std::hypot(x - hx, y - hy) > 6000.0 || std::fabs(z - hz) > 3000.0)
+                continue;
+            mut = o;
+            mcls = std::move(c);
+            mx = x;
+            my = y;
+            mz = z;
+            break;
+        }
+        if (!mut)
+        {
+            if (g_tk.armed)
+            {
+                g_tk.armed = 0;
+                g_tk.cache.clear();
+                logl(x0::LogLevel::Debug, "nat.tk_probe act=disarm");
+            }
+            return;
+        }
+        g_tk.armed = 1;
+        const std::string mutName = tk_name(mut);
+        auto emit = [&](UObject *a, double dz, double spd, UObject *mesh, int pc, int sim) {
+            if (g_tk.n >= 25)
+                return;
+            ++g_tk.n;
+            char b[512];
+            snprintf(b, sizeof b, "nat.tk_probe mut=%s cls=%s name=%s mesh=%s phys_comp=%d sim=%d dz_cm=%.0f spd=%.0f",
+                     lf_q(mcls).c_str(), lf_q(tk_class(a)).c_str(), lf_q(tk_name(a)).c_str(),
+                     lf_q(tk_name(mesh)).c_str(), pc, sim, dz, spd);
+            logl(x0::LogLevel::Debug, std::string(b));
+            nola::diag::note("NAT|tk_probe|" + mutName, "probe", now, [&] { return std::string(b); });
+        };
+        auto candidate = [&](UObject *a) {
+            if (!a || g_tk.n >= 25 || !tk_within(a, mx, my, mz, 3500.0))
+                return;
+            auto &e = g_tk.cache[a];
+            if (e.logged)
+                return;
+            double x = 0, y = 0, z = 0;
+            if (!loc_of(a, x, y, z))
+                return;
+            if (e.hz == 0)
+                e.hz = z;
+            UObject *mesh = prop_obj(a, STR("Mesh"));
+            if (!mesh)
+                mesh = obj_at(a, STR("Mesh"));
+            double vx = 0, vy = 0, vz = 0;
+            double spd = 0;
+            if (mesh)
+            {
+                Call v(mesh, STR("GetPhysicsLinearVelocity"));
+                if (v.run() && v.rv(vx, vy, vz))
+                    spd = std::sqrt(vx * vx + vy * vy + vz * vz);
+            }
+            const double dz = z - e.hz;
+            if (dz < 25.0 && spd < 80.0)
+                return;
+            std::vector<UObject *> ps;
+            props_of(a, ps);
+            int pc = 0;
+            for (UObject *p : ps)
+                if (tk_ci_has(tk_class(p), "PhysicsInteractionComponent"))
+                    ++pc;
+            bool sim = false;
+            if (mesh)
+            {
+                Call sp(mesh, STR("IsSimulatingPhysics"));
+                sp.nm(STR("BoneName"), FName());
+                sim = sp.run() && sp.rb();
+            }
+            e.logged = true;
+            emit(a, dz, spd, mesh, pc, sim ? 1 : 0);
+        };
+        for (const wchar_t *cls : {L"DestructibleObject", L"ItemContainer", L"BP_StaticItemContainer_C"})
+            for (const x0::Ref &r : x0::all_of(cls, 0.5))
+                if (g_tk.n < 25)
+                    candidate(r.get());
+        for (const x0::Ref &r : x0::all_of(L"PhysicsInteractionComponent", 0.5))
+            if (g_tk.n < 25)
+                candidate(c_obj(r.get(), STR("GetOwner")));
+        for (const x0::Ref &r : x0::all_of(L"TelekineticShield", 0.5))
+        {
+            if (g_tk.n >= 25)
+                break;
+            UObject *sh = r.get();
+            if (!sh || !tk_within(sh, mx, my, mz, 6000.0))
+                continue;
+            auto &e = g_tk.cache[sh];
+            if (e.logged)
+                continue;
+            double x = 0, y = 0, z = 0;
+            if (!loc_of(sh, x, y, z))
+                continue;
+            e.logged = true;
+            e.hz = z;
+            emit(sh, 0.0, 0.0, sh, 0, 0);
+        }
+        if (g_tk.cache.size() > 192)
+        {
+            std::unordered_map<UObject *, TkEnt> keep;
+            for (auto &kv : g_tk.cache)
+                if (kv.second.logged)
+                    keep.emplace(kv.first, kv.second);
+            g_tk.cache.swap(keep);
+        }
+        return;
+    }
+    if (g_tk.armed)
+    {
+        g_tk.armed = 0;
+        g_tk.cache.clear();
+        logl(x0::LogLevel::Debug, "nat.tk_probe act=disarm");
+    }
+}
+
 auto host_api(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA) -> std::string
 {
     (void)rz;
@@ -2202,6 +2423,7 @@ auto host_api(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t 
         }
         out = host_snapshot(now, me, pup, tgt);
     }
+    tk_probe(me, now);
     host_stats(now, t0, out.size());
     return out;
 }
@@ -2277,6 +2499,7 @@ auto host_mc_api(uint64_t meA, const std::vector<s2nat::Player> &in) -> void
     {
         host_clear_sel();
     }
+    tk_probe(me, now);
     host_stats(now, t0, bytes);
 }
 auto host_api_bin(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA,
@@ -2311,6 +2534,7 @@ auto host_api_bin(int mode, uint64_t meA, double rx, double ry, double rz, uint6
         }
         out = host_snapshot_bin(now, me, pup, tgt, bin_out);
     }
+    tk_probe(me, now);
     host_stats(now, t0, out.size() + bin_out.size());
     return out;
 }
@@ -2385,6 +2609,7 @@ auto host_mc_api_bin(uint64_t meA, const std::vector<s2nat::Player> &in, std::st
     {
         host_clear_sel();
     }
+    tk_probe(me, now);
     host_stats(now, t0, nd.size() + bin_out.size());
     return nd;
 }

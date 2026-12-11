@@ -362,8 +362,10 @@ int main()
     check(lg::ac_of(C, "revive") == std::optional<std::string>("hi"), "AN3 revive start -> hi");
     check(lg::ac_of(C, "MG_fp_pills_common_use") == std::optional<std::string>("hl"), "AN3 pills -> hl");
     check(lg::ac_ent("achi", "ar") &&
-              std::string(lg::ac_ent("achi", "ar")->rel).find("wounded_give_heal") != std::string::npos,
-          "AN3 hi clip is the kneel inject");
+              std::string(lg::ac_ent("achi", "ar")->rel).find("wounded_give_heal") == std::string::npos &&
+              std::string(lg::ac_ent("achi", "ar")->rel).find("AS_tp_quest_bh_unique_drinkpills_new") !=
+                  std::string::npos,
+          "AN3 hi clip is a standing self-heal, not the kneeling revive");
     check(lg::ac_ent("achf", "bh") &&
               std::string(lg::ac_ent("achf", "bh")->rel).find("stand/tp_bh_ca_bread/") != std::string::npos,
           "HE2 hf clip is the standing eat clip");

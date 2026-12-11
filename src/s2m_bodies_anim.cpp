@@ -942,8 +942,8 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     if (shNew && FL("pashoot", 1) == 1)
     {
         const lg::WshEnt *se = lg::wsh_pick(C, P.wskel, fam);
-        if (se && FL("pashcancel", 1) == 1 && !lad && (!isAc || *P.acSt == "acrl") &&
-            (now < P.wrlUntil || (P.acSt && *P.acSt == "acrl")))
+        if (se && FL("pashcancel", 1) == 1 && !lad && (!isAc || lg::ac_shoot_cancelable(*P.acSt)) &&
+            (now < P.wrlUntil || (P.acSt && lg::ac_shoot_cancelable(*P.acSt))))
         {
             P.wrlUntil = 0;
             P.wrlAdd = false;
@@ -958,7 +958,7 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
                 Call(ai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", P.wrlMon).run();
                 P.wrlMon.reset();
             }
-            if (P.acSt && *P.acSt == "acrl")
+            if (P.acSt && lg::ac_shoot_cancelable(*P.acSt))
             {
                 P.acSt.reset();
                 P.acTok.reset();

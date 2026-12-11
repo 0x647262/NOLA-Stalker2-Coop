@@ -776,7 +776,7 @@ inline const PaEnt kPaAct[] = {
     {"acml", "ar", "ar/Melee/Sequence/AS_tp_ar_melee_action_01", 0.0, false},
     {"acml", "any", "ar/Melee/Sequence/AS_tp_pt_melee_attack_01", 0.0, false},
     {"achl", "any", "bh/dialog/idle/stand/unique/AS_tp_quest_bh_unique_drinkpills_new", 0.0, false},
-    {"achi", "any", "ar/common/knock/AS_tp_bh_ca_wounded_give_heal", 0.0, false},
+    {"achi", "any", "bh/dialog/idle/stand/unique/AS_tp_quest_bh_unique_drinkpills_new", 0.0, false},
     {"achf", "any", "bh/Contextual/stand/tp_bh_ca_bread/AS_tp_bh_ca_bread_action_a", 0.0, false},
     {"achd", "any", "bh/Contextual/stand/tp_bh_ca_drink_vodka/AS_tp_bh_ca_drink_vodka_action_a", 0.0, false},
     {"acia", "any", "ar/relax/weapon/Melee/AS_tp_ar_relax_ca_open_door", 0.0, false},
@@ -1223,6 +1223,13 @@ inline bool ac_is_hold(const std::string &id)
 inline bool ac_is_upper(const std::string &id)
 {
     return anim_ov().upperIds.count(id) != 0;
+}
+// A real shot preempts an action clip that is not driving the downed/revive pose: waiting out a
+// door, flinch or pickup clip leaves the third-person gunfire animation unplayed (src=busy).
+// Downed (`acdn`) and revive (`acrv`) states stay unpreempted so a shot cannot break the rescue pose.
+inline bool ac_shoot_cancelable(std::string_view st)
+{
+    return st == "acrl" || st == "acia" || st == "acgf" || st == "acpk";
 }
 inline std::optional<std::string> ac_of(const Ctx &C, const std::string &mont)
 {
@@ -2512,6 +2519,74 @@ inline TgtPoseSrc tgt_pose_src(bool sleepAnim, bool sleepMonValid, bool clipVali
     o.ok = clipValid;
     o.rate = clipRate.value_or(1.0);
     return o;
+}
+
+// The proxy mirrors the puppet's own montage positions on a timer. A long clip drifts behind the
+// shooter's pose when one instance drops frames, so an active locomotion/action frame is resynced
+// often; an idle body with no action clip only needs the slow correction.
+inline constexpr double kTgtResyncActive = 0.05;
+inline constexpr double kTgtResyncIdle = 0.25;
+
+inline double tgt_resync_gap(bool moving, bool action)
+{
+    return (moving || action) ? kTgtResyncActive : kTgtResyncIdle;
+}
+
+// Forearm telemetry: the larger of the two forearm-bone deltas is the one that decides whether a
+// bullet aimed at the visual arm can still find the proxy's physics capsule.
+inline double tgt_fa_cm(double dl, double dr)
+{
+    return std::max(dl, dr);
+}
+
+// One overlay slot the puppet is currently driving (detector pose, rifle-stance blend, a mod's
+// ContextualSlot action). The key is the asset/profile identity; a changed key means the slot clip
+// was replaced and the proxy must restart it.
+struct OvWant
+{
+    std::string slot;
+    std::string key;
+};
+
+struct OvCur
+{
+    std::string key;
+    bool monOk = false;
+    int bad = 0;
+};
+
+enum class OvAct : uint8_t
+{
+    keep,
+    play,
+    stop
+};
+
+struct OvStep
+{
+    std::string slot;
+    std::string key;
+    OvAct act;
+};
+
+// Decide per overlay slot whether the proxy should start the slot montage, leave it alone, or stop a
+// slot the puppet no longer drives. `monOk` is false when the proxy's own montage vanished (clip
+// interrupt), which replays the slot instead of leaving the pose frozen on the last frame.
+inline std::vector<OvStep> tgt_ov_plan(const std::vector<OvWant> &want, const std::map<std::string, OvCur> &cur)
+{
+    std::vector<OvStep> out;
+    std::set<std::string> keep;
+    for (const OvWant &w : want)
+    {
+        keep.insert(w.slot);
+        auto it = cur.find(w.slot);
+        const bool same = it != cur.end() && it->second.key == w.key && (it->second.bad >= 5 || it->second.monOk);
+        out.push_back({w.slot, w.key, same ? OvAct::keep : OvAct::play});
+    }
+    for (const auto &kv : cur)
+        if (!keep.count(kv.first))
+            out.push_back({kv.first, kv.second.key, OvAct::stop});
+    return out;
 }
 
 // The third-person weapon, its attachments and a held detector hang off the puppet's mesh sockets, so
@@ -4063,43 +4138,3 @@ inline NullMeshAct null_mesh_step(std::optional<double> &nullAt, bool hasAsset, 
     return NullMeshAct::ok;
 }
 } // namespace m01::lg
-
-// The compass HUD binds each marker widget to its UID for a whole UI tick, so removing and re-adding
-// the same UID inside one frame can leave the widget drawing the pre-rebucket position. Every view
-// therefore owns two UIDs and each recreate alternates them, which guarantees the add never aliases
-// the delete that just happened in that same tick.
-namespace pcomp
-{
-constexpr int kMarkParities = 2;
-
-inline int32_t mark_uid(int32_t base, int view, int parity)
-{
-    return static_cast<int32_t>(static_cast<uint32_t>(base) +
-                                static_cast<uint32_t>(view * kMarkParities + (parity & 1)));
-}
-
-inline bool mark_synthetic(int32_t uid, int32_t base, int views)
-{
-    uint32_t d = static_cast<uint32_t>(uid) - static_cast<uint32_t>(base);
-    return d < static_cast<uint32_t>(views * kMarkParities);
-}
-
-inline int mark_view_of(int32_t uid, int32_t base, int views)
-{
-    if (!mark_synthetic(uid, base, views))
-        return -1;
-    return static_cast<int>((static_cast<uint32_t>(uid) - static_cast<uint32_t>(base)) / kMarkParities);
-}
-
-inline int mark_parity_of(int32_t uid, int32_t base, int views)
-{
-    if (!mark_synthetic(uid, base, views))
-        return -1;
-    return static_cast<int>((static_cast<uint32_t>(uid) - static_cast<uint32_t>(base)) % kMarkParities);
-}
-
-inline int mark_parity_next(int parity)
-{
-    return parity ^ 1;
-}
-} // namespace pcomp

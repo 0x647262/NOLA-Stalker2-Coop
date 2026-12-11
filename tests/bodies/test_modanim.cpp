@@ -294,6 +294,58 @@ static void test_pa_ov_custom()
     check(hv.size() == 1 && hv[0].loop == 100000, "hold overlay loops");
 }
 
+static void test_tgt_mirror_plan()
+{
+    using namespace lg;
+    check(tgt_resync_gap(true, false) == kTgtResyncActive && tgt_resync_gap(false, true) == kTgtResyncActive,
+          "pose resync: moving or an active action tightens the window");
+    check(tgt_resync_gap(false, false) == kTgtResyncIdle, "pose resync: idle keeps the slow correction");
+    check(tgt_fa_cm(3.5, 1.0) == 3.5 && tgt_fa_cm(1.0, 4.25) == 4.25, "forearm delta reports the worse side");
+    check(tgt_fa_cm(-1.0, -1.0) < 0, "forearm delta stays negative when both bones are missing");
+
+    std::vector<OvWant> want{{"ContextualSlot", "det|right_hand|x"}};
+    std::map<std::string, OvCur> cur;
+    auto steps = tgt_ov_plan(want, cur);
+    check(steps.size() == 1 && steps[0].act == OvAct::play && steps[0].slot == "ContextualSlot",
+          "overlay plan: a new slot clip starts");
+    cur["ContextualSlot"] = {"det|right_hand|x", true, 0};
+    steps = tgt_ov_plan(want, cur);
+    check(steps.size() == 1 && steps[0].act == OvAct::keep, "overlay plan: same clip and live montage keeps");
+    cur["ContextualSlot"].monOk = false;
+    steps = tgt_ov_plan(want, cur);
+    check(steps.size() == 1 && steps[0].act == OvAct::play, "overlay plan: a vanished montage replays");
+    cur["ContextualSlot"] = {"det|right_hand|x", false, 5};
+    steps = tgt_ov_plan(want, cur);
+    check(steps.size() == 1 && steps[0].act == OvAct::keep,
+          "overlay plan: a slot that failed five times stops retrying");
+    want = {{"FullBody", "act|full|y"}};
+    cur.clear();
+    cur["ContextualSlot"] = {"det|right_hand|x", true, 0};
+    steps = tgt_ov_plan(want, cur);
+    bool played = false, stopped = false;
+    for (const auto &s : steps)
+    {
+        played = played || (s.slot == "FullBody" && s.act == OvAct::play);
+        stopped = stopped || (s.slot == "ContextualSlot" && s.act == OvAct::stop);
+    }
+    check(played && stopped, "overlay plan: a replaced slot plays while the old slot stops");
+
+    check(ac_ent("achi", "any") &&
+              std::string(ac_ent("achi", "any")->rel).find("wounded_give_heal") == std::string::npos,
+          "self-heal no longer reuses the kneeling revive clip");
+}
+
+static void test_shoot_cancel()
+{
+    using namespace lg;
+    check(ac_shoot_cancelable("acrl") && ac_shoot_cancelable("acia") && ac_shoot_cancelable("acgf") &&
+              ac_shoot_cancelable("acpk"),
+          "shoot cancel: reload/door/flinch/pickup are preempted");
+    check(!ac_shoot_cancelable("acdn") && !ac_shoot_cancelable("acrv") && !ac_shoot_cancelable("acml") &&
+              !ac_shoot_cancelable(""),
+          "shoot cancel: downed/revive and other actions keep their pose");
+}
+
 int main()
 {
     test_hash_ids();
@@ -302,6 +354,8 @@ int main()
     test_cust_hold_rx();
     test_hold_release();
     test_pa_ov_custom();
+    test_tgt_mirror_plan();
+    test_shoot_cancel();
     std::printf("modanim: %s\n", fails ? "FAIL" : "ok");
     return fails ? 1 : 0;
 }

@@ -109,10 +109,48 @@ inline int wp_view_of(int32_t uid)
     return is_wp_synthetic(u) ? static_cast<int>(u - kWpUidBase) : -1;
 }
 
+// The compass HUD binds each marker widget to its UID for a whole UI tick, so removing and re-adding
+// the same UID inside one frame can leave the widget drawing the pre-rebucket position. Every view
+// therefore owns two UIDs and each recreate alternates them, which guarantees the add never aliases
+// the delete that just happened in that same tick.
+constexpr int kMarkParities = 2;
+
+inline int32_t mark_uid(int32_t base, int view, int parity)
+{
+    return static_cast<int32_t>(static_cast<uint32_t>(base) +
+                                static_cast<uint32_t>(view * kMarkParities + (parity & 1)));
+}
+
+inline bool mark_synthetic(int32_t uid, int32_t base, int views)
+{
+    uint32_t d = static_cast<uint32_t>(uid) - static_cast<uint32_t>(base);
+    return d < static_cast<uint32_t>(views * kMarkParities);
+}
+
+inline int mark_view_of(int32_t uid, int32_t base, int views)
+{
+    if (!mark_synthetic(uid, base, views))
+        return -1;
+    return static_cast<int>((static_cast<uint32_t>(uid) - static_cast<uint32_t>(base)) / kMarkParities);
+}
+
+inline int mark_parity_of(int32_t uid, int32_t base, int views)
+{
+    if (!mark_synthetic(uid, base, views))
+        return -1;
+    return static_cast<int>((static_cast<uint32_t>(uid) - static_cast<uint32_t>(base)) % kMarkParities);
+}
+
+inline int mark_parity_next(int parity)
+{
+    return parity ^ 1;
+}
+
 inline bool is_any_synthetic(uint32_t uid)
 {
     int32_t s = static_cast<int32_t>(uid);
-    return synthetic(s) || is_dead_synthetic(s) || is_map_synthetic(uid) || is_wp_synthetic(uid);
+    return synthetic(s) || mark_synthetic(s, static_cast<int32_t>(kUidBase), kViews) || is_dead_synthetic(s) ||
+           is_map_synthetic(uid) || is_wp_synthetic(uid);
 }
 
 inline bool is_player_landmark(uint8_t mark)
@@ -156,6 +194,23 @@ inline bool cell_crossed_hyst(uint32_t curCell, double x, double y, double hystC
         return v <= lo - hystCm || v >= hi + hystCm;
     };
     return (nx != cx && axis_past(cx, x)) || (ny != cy && axis_past(cy, y));
+}
+
+// While the World Map page is open the game tears down the removed marker widget immediately but does
+// not spawn a widget for the recreated UID until the page is closed and reopened, so the peer icon
+// vanishes from the open map. A needed recreate is parked (`pend`) and flushed on the first tick after
+// the page closes, bypassing the one-second rebuild wait so the icon reappears promptly.
+struct RebucketGate
+{
+    bool pend = false;
+    bool run = false;
+};
+
+inline RebucketGate rebucket_gate(bool mapOpen, bool needRecreate, bool pend, bool waited)
+{
+    if (mapOpen)
+        return {needRecreate, false};
+    return {false, needRecreate && (pend || waited)};
 }
 
 inline uint8_t marker_type(int v)

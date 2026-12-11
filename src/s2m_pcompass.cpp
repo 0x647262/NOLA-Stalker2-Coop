@@ -86,6 +86,8 @@ struct ViewPos
     uint32_t cell = pcomp::kNoCell;
     double recreateAt = -1e9;
     bool needRecreate = false;
+    // A recreate the open World Map page postponed; flushed on the first tick after it closes.
+    bool rebucketPend = false;
     // Which of the two stable UIDs this view currently uses. Recreating the marker alternates the
     // parity so the compass HUD never sees a delete and an add for the same UID in one frame.
     uint8_t parity = 0;
@@ -144,6 +146,8 @@ struct St
     x0::Ref wmPage;
     double wmPollAt = -1e9;
     double tipAt = -1e9;
+    double tipDiagAt = -1e9;
+    uint64_t tipLastHover = 0;
     uint64_t tipLastMarker = 0;
     int32_t tipLastUid = 0;
     bool tipHadKeep = false;
@@ -1348,62 +1352,79 @@ void reset_tip_cache()
     g.tipHadKeep = false;
 }
 
+// The map page can be opened directly with [M], where IsUsingPDA on the character stays false while
+// the World Map widget and its markers are fully visible. Everything the tooltip override needs is on
+// that page, so it is polled independently of the PDA state.
+x0::Ref wm_page(double now)
+{
+    if (!g.wmPage.valid())
+    {
+        if (now - g.wmPollAt < 1.0)
+            return x0::Ref{};
+        g.wmPollAt = now;
+        g.wmPage = x0::first_of(L"WorldMapPage");
+    }
+    return g.wmPage;
+}
+
+bool map_open(double now)
+{
+    x0::Ref page = wm_page(now);
+    return page.valid() && x0::call_b(page, L"IsVisible", false);
+}
+
 void tick_tooltip(uint64_t m, double now)
 {
     if (now - g.tipAt < 0.05)
         return;
     g.tipAt = now;
-    if (!g.lp.valid())
+    if (!g.lp.valid() && now - g.lpPollAt >= 0.5)
     {
-        if (now - g.lpPollAt < 0.5)
-        {
-            reset_tip_cache();
-            return;
-        }
         g.lpPollAt = now;
         g.lp = x0::first_of(L"BP_Stalker2Character_C");
     }
     static x0::FastCall fcPda;
     bool pdaOpen = false;
-    if (!g.lp.valid() || !fcPda.call_b(g.lp, L"IsUsingPDA", pdaOpen) || !pdaOpen)
+    if (g.lp.valid() && !fcPda.call_b(g.lp, L"IsUsingPDA", pdaOpen))
+        pdaOpen = false;
+    x0::Ref page = wm_page(now);
+    const bool pageOpen = page.valid() && x0::call_b(page, L"IsVisible", false);
+    if (!pdaOpen && !pageOpen)
     {
         reset_tip_cache();
         return;
     }
-    if (!g.wmPage.valid())
-    {
-        if (now - g.wmPollAt < 1.0)
+    auto note = [&](int tip, uint64_t hoverAddr, int nc, int32_t uid) {
+        if (!(now - g.tipDiagAt >= 5.0 || (hoverAddr && hoverAddr != g.tipLastHover)))
             return;
-        g.wmPollAt = now;
-        g.wmPage = x0::first_of(L"WorldMapPage");
-        if (!g.wmPage.valid())
-        {
-            reset_tip_cache();
-            return;
-        }
-    }
+        g.tipDiagAt = now;
+        g.tipLastHover = hoverAddr;
+        x0::logf(x0::LogLevel::Debug, "pcompass.tip_diag pda=%d page=%d tip=%d hover=%d cands=%d uid=0x%x",
+                 pdaOpen ? 1 : 0, pageOpen ? 1 : 0, tip, hoverAddr ? 1 : 0, nc, static_cast<uint32_t>(uid));
+    };
     x0::Ref tooltip;
-    if (!x0::prop<x0::Ref>(g.wmPage, "WorldMapTooltip", tooltip) || !tooltip.valid() ||
+    if (!page.valid() || !x0::prop<x0::Ref>(page, "WorldMapTooltip", tooltip) || !tooltip.valid() ||
         !x0::call_b(tooltip, L"IsVisible", false))
     {
+        note(0, 0, 0, 0);
         reset_tip_cache();
         return;
     }
     x0::Ref wm, hover;
-    if (x0::prop<x0::Ref>(g.wmPage, "WorldMap", wm) && wm.valid())
+    if (x0::prop<x0::Ref>(page, "WorldMap", wm) && wm.valid())
         x0::prop<x0::Ref>(wm, "CurrHoverMarker", hover);
     if (!hover.valid())
-        x0::prop<x0::Ref>(g.wmPage, "CachedHoveredMarker", hover);
+        x0::prop<x0::Ref>(page, "CachedHoveredMarker", hover);
     if (!hover.valid())
     {
+        note(1, 0, 0, 0);
         reset_tip_cache();
         return;
     }
     SynTipCand cands[pcomp::kViews * 3]{};
     int nc = collect_syn_cands_seh(m, cands, pcomp::kViews * 3);
-    if (nc <= 0)
-        return;
-    int32_t uid = match_hover_marker_seh(reinterpret_cast<const uint8_t *>(hover.get()), cands, nc);
+    int32_t uid = nc > 0 ? match_hover_marker_seh(reinterpret_cast<const uint8_t *>(hover.get()), cands, nc) : 0;
+    note(1, hover.address(), nc, uid);
     if (!uid)
         return;
     x0::Ref titleTb, subTb;
@@ -1468,6 +1489,8 @@ void tick()
         g.activeMapMark = 0;
         g.lp.reset();
         g.wmPage.reset();
+        g.tipDiagAt = -1e9;
+        g.tipLastHover = 0;
         reset_tip_cache();
         if (m != g.mgr)
         {
@@ -1561,6 +1584,7 @@ void tick()
             for (int v = 0; v < pcomp::kViews; ++v)
                 present[v] = recs[v] != 0;
             std::vector<pcomp::Op> ops = pcomp::plan(present, want, on);
+            const bool mapNow = map_open(now);
             bool ok = true;
             for (const pcomp::Op &op : ops)
             {
@@ -1642,6 +1666,7 @@ void tick()
                 {
                     vp.recreateAt = now;
                     vp.needRecreate = false;
+                    vp.rebucketPend = false;
                     vp.cell = pcomp::cell(pos[op.view][0], pos[op.view][1]);
                     x0::logf("pcompass.create view=%d uid=0x%x mark=%u state_from=%d state_to=%d x=%.0f y=%.0f z=%.0f "
                              "cell=%u",
@@ -1654,8 +1679,20 @@ void tick()
                         pcomp::cell_crossed_hyst(vp.cell, pos[op.view][0], pos[op.view][1], pcomp::kCellHystCm);
                     if (bigJump || crossedHyst)
                         vp.needRecreate = true;
-                    if (vp.needRecreate && (now - vp.recreateAt >= 1.0))
+                    const bool wasPend = vp.rebucketPend;
+                    const pcomp::RebucketGate rg =
+                        pcomp::rebucket_gate(mapNow, vp.needRecreate, vp.rebucketPend, now - vp.recreateAt >= 1.0);
+                    vp.rebucketPend = rg.pend;
+                    if (rg.pend && !wasPend && g.moveLog < 40)
                     {
+                        ++g.moveLog;
+                        x0::logf("pcompass.rebucket_defer view=%d uid=0x%x cell=%u x=%.0f y=%.0f", op.view,
+                                 static_cast<uint32_t>(vp.uid ? vp.uid : mark_uid(op.view, vp.parity)), vp.cell,
+                                 pos[op.view][0], pos[op.view][1]);
+                    }
+                    if (rg.run)
+                    {
+                        vp.rebucketPend = false;
                         // Rotate the UID before the delete+add pair: the removed widget keeps its old
                         // identity, so the HUD spawns a genuinely new marker at the new cell instead of
                         // reusing the widget it is still tearing down this frame.
