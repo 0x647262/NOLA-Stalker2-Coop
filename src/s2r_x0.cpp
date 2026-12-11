@@ -75,6 +75,7 @@ Net *g_net = nullptr;
 uint64_t g_seq = 0;
 uint64_t g_peek_seq = 0;
 std::string g_peek_cache;
+uint64_t g_peekOverwrites = 0;
 uint64_t g_vseq[proto::MAXV] = {};
 bool g_hooked = false;
 SessionMode g_mode = SessionMode::Off;
@@ -354,6 +355,7 @@ bool net_start(bool reset_coop)
         g_seq = 0;
         g_peek_seq = 0;
         g_peek_cache.clear();
+        g_peekOverwrites = 0;
         for (auto &q : g_vseq)
             q = 0;
         static const x0::Flag f_cpp_net{"cpp_net"};
@@ -438,6 +440,8 @@ bool x0_in(std::string &text)
     if (g_peek_seq < g_seq)
     {
         g_peek_seq = g_seq;
+        if (!g_peek_cache.empty())
+            ++g_peekOverwrites;
         g_peek_cache = text;
     }
     return true;
@@ -520,6 +524,7 @@ std::string x0_status()
                   (unsigned long long)s.stale, (unsigned long long)s.apps, (unsigned long long)s.npcs,
                   s.last_rx < 0 ? -1.0 : now - s.last_rx);
     std::string o = std::string(b) + " bye_tx=" + std::to_string(s.byes_tx) + " bye_rx=" + std::to_string(s.byes_rx);
+    o += " peek_ov=" + std::to_string(g_peekOverwrites);
     if (g_net->hub())
         o += " hub clients=" + std::to_string(s.conns) + "/" + std::to_string(c.maxclients) +
              " peer_tx=" + std::to_string(s.peer_tx) + " roster_tx=" + std::to_string(s.roster_tx) +

@@ -279,9 +279,18 @@ inline bool encode_delta(const WorldIndex &target, const WorldIndex *base, const
     return true;
 }
 
+struct DecodeStats
+{
+    uint32_t chunks = 0;
+    uint32_t hits = 0;
+    uint64_t litBytes = 0;
+    bool baseHit = false;
+};
+
 inline bool decode_delta(std::span<const uint8_t> frame, std::span<const uint8_t> baseRaw,
                          std::string_view haveBaseHguid, const Codec *codec, std::vector<uint8_t> &outRaw,
-                         std::string *err = nullptr, std::string *wantBaseOut = nullptr)
+                         std::string *err = nullptr, std::string *wantBaseOut = nullptr,
+                         DecodeStats *statsOut = nullptr)
 {
     outRaw.clear();
     std::span<const uint8_t> body;
@@ -389,6 +398,7 @@ inline bool decode_delta(std::span<const uint8_t> frame, std::span<const uint8_t
                (static_cast<uint32_t>(p[3]) << 24);
     };
     const size_t nOps = ops.size() / 16u;
+    uint32_t hits = 0;
     for (size_t i = 0; i < nOps; ++i)
     {
         const uint8_t *e = ops.data() + i * 16u;
@@ -402,6 +412,7 @@ inline bool decode_delta(std::span<const uint8_t> frame, std::span<const uint8_t
         }
         if (baseOff != UINT32_MAX)
         {
+            ++hits;
             if (static_cast<size_t>(baseOff) + clen > baseRaw.size())
             {
                 if (err)
@@ -435,6 +446,13 @@ inline bool decode_delta(std::span<const uint8_t> frame, std::span<const uint8_t
         if (err)
             *err = "reconstructed_hash_mismatch";
         return false;
+    }
+    if (statsOut)
+    {
+        statsOut->chunks = static_cast<uint32_t>(nOps);
+        statsOut->hits = hits;
+        statsOut->litBytes = litOff;
+        statsOut->baseHit = hits > 0;
     }
     return true;
 }

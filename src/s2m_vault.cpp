@@ -4853,14 +4853,15 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
     size_t baseSz = 0;
     std::string baseCid;
     bool decoded = false;
+    nola::cdc::DecodeStats cdcSt;
     {
         std::lock_guard<std::mutex> lk(g_cdcClientMu);
         if (!g_cdcClientRaw.empty() && g_cdcClientHguid.empty())
             g_cdcClientHguid = nola::cdc::content_id(g_cdcClientRaw);
         baseSz = g_cdcClientRaw.size();
         baseCid = g_cdcClientHguid;
-        decoded =
-            nola::cdc::decode_delta(deltaSpan, g_cdcClientRaw, g_cdcClientHguid, &cdcCodec, outVec, &err, &wantCid);
+        decoded = nola::cdc::decode_delta(deltaSpan, g_cdcClientRaw, g_cdcClientHguid, &cdcCodec, outVec, &err,
+                                          &wantCid, &cdcSt);
         if (decoded)
         {
             g_cdcClientHguid = nola::cdc::content_id(outVec);
@@ -4929,10 +4930,11 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
         (void)write_binary_atomic(bdir + L"wp_raw_cache.bin", outVec);
     }
     x0::logf("vault.cdc_recv ok=1 save=%s base_sz=%zu base_cid=%s want_cid=%s delta_sz=%zu out_sz=%zu wire_b=%zu "
-             "raw_b=%zu has_env=%d act=apply",
+             "raw_b=%zu chunks=%u hits=%u lit_b=%llu base_hit=%d has_env=%d act=apply",
              sub8(hguidOut).c_str(), baseSz, lf_q(baseCid.empty() ? std::string("-") : baseCid).c_str(),
              lf_q(wantCid.empty() ? std::string("-") : wantCid).c_str(), deltaSpan.size(), outVec.size(), pkg.size(),
-             outRaw.size(), C.prefetchedEnv.has_value() ? 1 : 0);
+             outRaw.size(), cdcSt.chunks, cdcSt.hits, (unsigned long long)cdcSt.litBytes, cdcSt.baseHit ? 1 : 0,
+             C.prefetchedEnv.has_value() ? 1 : 0);
     return true;
 }
 

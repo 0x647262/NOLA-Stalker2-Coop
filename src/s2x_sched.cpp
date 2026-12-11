@@ -956,6 +956,8 @@ std::string perf_report(std::string_view sub)
         std::snprintf(b, sizeof b, "  bridge: out=%lld in=%lld netrel_pending=%zu netrel_seen=%zu", (long long)B.outs,
                       (long long)B.ins, nrP, nrSeen);
         o += b;
+        const std::string tops = B.wire_top_tags(now(), 5);
+        o += "\n  wire: top_tags=" + (tops.empty() ? std::string("none") : tops);
         return o;
     }
     bool showAll = (sub == "all");
@@ -1441,7 +1443,10 @@ void x0_tick_frame()
             std::snprintf(b, sizeof b, "x0.stat60 out=%lld in=%lld peer=%d live=%d nonce=%s", (long long)B.outs,
                           (long long)B.ins, (int)B.peer.p.state, (int)B.peer.p.live, B.nonce.c_str());
             std::string st = status_text("");
-            log(st.empty() ? std::string(b) : (std::string(b) + " rows=" + lf_q(st)));
+            const std::string tops = B.wire_top_tags(now(), 5);
+            B.wire_window_rotate(now());
+            const std::string line = std::string(b) + " top_tags=" + lf_q(tops.empty() ? std::string("none") : tops);
+            log(st.empty() ? line : (line + " rows=" + lf_q(st)));
             log(perf_window_line(true));
             log(sys_line());
             log(threads_line());

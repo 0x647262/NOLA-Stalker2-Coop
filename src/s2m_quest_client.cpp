@@ -880,6 +880,13 @@ void qbTick()
         }
     }
     std::vector<std::string> gone;
+    auto noteDefer = [&](const char *site) {
+        if (!nola::diag::enabled() || t - B.deferLogAt < 10.0)
+            return;
+        B.deferLogAt = t;
+        log(nola::LogLevel::Debug,
+            F("qbranch.defer site=%s why=%s", site, lf_q(B.busy.empty() ? "busy" : B.busy).c_str()));
+    };
     for (auto &[k, h] : B.held)
     {
         auto it = B.tab.find(h.node);
@@ -897,6 +904,7 @@ void qbTick()
             // holdLim.
             if (B.busy == "dialog" || holdLim <= 0 || t - h.at < holdLim)
             {
+                noteDefer("held");
                 h.defer += 1;
                 continue;
             }
@@ -953,7 +961,10 @@ void qbTick()
         if (B.used.count(r.key))
             continue;
         if (qbBusy(B))
+        {
+            noteDefer("todo");
             return;
+        }
         const QbNode &N = B.tab[r.node];
         std::string pin = qbPinS(N, r.pin), e;
         auto &tr = B.tries[r.key];

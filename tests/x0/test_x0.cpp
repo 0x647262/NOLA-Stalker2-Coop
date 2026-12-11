@@ -741,6 +741,30 @@ static void t_bridge(const std::wstring &dir)
     fset("netrel", Val::I(1), "test");
 }
 
+static void t_wire_bytes()
+{
+    fset("netrel", Val::I(0), "test");
+    Bridge H;
+    H.sid = "1700000000-45";
+    H.own.push_back({Mod::x0, "H", nullptr, "#H:host,v37", true});
+    H.own.push_back({Mod::x0, "J", nullptr, "#J:e1|e2", true});
+    Bridge::LocalIn L;
+    L.ok = true;
+    const uint64_t hLen = std::string("#H:host,v37").size();
+    const uint64_t jLen = std::string("#J:e1|e2").size();
+    H.make_body(L, 1.5);
+    check(H.own[0].wireBytes == hLen && H.own[1].wireBytes == jLen, "wire bytes per tag after one body");
+    H.make_body(L, 1.6);
+    check(H.own[0].wireBytes == 2 * hLen && H.own[1].wireBytes == 2 * jLen, "wire bytes accumulate per tag");
+    H.wire_window_rotate(10.0);
+    check(H.wire_top_tags(11.0, 5).empty(), "wire window rotation clears rates");
+    H.make_body(L, 11.5);
+    const std::string top = H.wire_top_tags(12.0, 5);
+    check(top.rfind("H:", 0) == 0 && top.find("J:") != std::string::npos, "wire top tags ranked by rate: " + top);
+    check(H.wire_top_tags(12.0, 1).find(',') == std::string::npos, "wire top tags honor top_n");
+    fset("netrel", Val::I(1), "test");
+}
+
 static void t_fake_pair()
 {
     fset("netrel", Val::I(1), "test");
@@ -3876,6 +3900,7 @@ int main(int argc, char **argv)
     t_ref();
     t_data();
     t_bridge(dir);
+    t_wire_bytes();
     t_state(dir);
     t_fake_pair();
     t_views();

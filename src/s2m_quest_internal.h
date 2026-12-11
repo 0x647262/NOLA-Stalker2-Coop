@@ -518,6 +518,7 @@ struct Qb
     std::map<std::string, double> refAt;
     std::map<std::string, QbSpam> spam;
     double noteAt = -1e9;
+    double deferLogAt = -1e9;
     std::string forcing, mirror, busy;
     std::string lastRaw;
     int lastSess = -1;

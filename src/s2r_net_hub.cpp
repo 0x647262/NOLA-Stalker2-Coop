@@ -1397,7 +1397,7 @@ void Net::Impl::run()
                          frx_drop = st.frag_rx_drop;
                 uint64_t hdr_lost_w = asmb.hdr_lost;
                 uint64_t rx_max_b_w = hub ? 0 : rxmax_peer;
-                double iat_max_w = asmb.hdr_iat_max_ms, jit_w = asmb.hdr_jitter_ms;
+                double iat_max_w = asmb.hdr_iat_max_ms, jit_w = asmb.hdr_jitter_ms, txgap_w = asmb.hdr_tx_gap_max_ms;
                 if (!hub)
                     asmb.reset_win_metrics();
                 if (hub)
@@ -1406,6 +1406,7 @@ void Net::Impl::run()
                     ftx_msg = ftx_dg = 0;
                     hdr_lost_w = 0;
                     iat_max_w = 0;
+                    txgap_w = 0;
                     jit_w = 0;
                     frx_ok = hub->pre_frag_rx_ok;
                     frx_drop = hub->pre_frag_rx_drop;
@@ -1424,6 +1425,8 @@ void Net::Impl::run()
                                 rx_max_b_w = k.rx_max;
                             if (k.asmb.hdr_iat_max_ms > iat_max_w)
                                 iat_max_w = k.asmb.hdr_iat_max_ms;
+                            if (k.asmb.hdr_tx_gap_max_ms > txgap_w)
+                                txgap_w = k.asmb.hdr_tx_gap_max_ms;
                             if (k.asmb.hdr_jitter_ms > jit_w)
                                 jit_w = k.asmb.hdr_jitter_ms;
                             k.asmb.reset_win_metrics();
@@ -1445,10 +1448,12 @@ void Net::Impl::run()
                 last_hdr_lost = hdr_lost_w;
                 last_out_coalesce = coal_w;
                 last_hdr_iat_max_ms = iat_max_w;
+                last_hdr_tx_gap_max_ms = txgap_w;
                 last_hdr_jitter_ms = jit_w;
                 st.hdr_lost = hdr_lost_w;
                 st.out_coalesce = coal_w;
                 st.hdr_iat_max_ms = iat_max_w;
+                st.hdr_tx_gap_max_ms = txgap_w;
                 st.hdr_jitter_ms = jit_w;
                 uint64_t zin = proto::g_zInBytes.exchange(0, std::memory_order_relaxed);
                 uint64_t zout = proto::g_zOutBytes.exchange(0, std::memory_order_relaxed);
@@ -1466,13 +1471,14 @@ void Net::Impl::run()
                 st.rtt_ms = rtt_out;
                 std::string r10 =
                     fmt("net.relay10 tx=%llu tx_b=%llu tx_kbps=%.1f max_b=%llu rx=%llu rx_b=%llu rx_kbps=%.1f "
-                        "rx_max_b=%llu rtt_ms=%.1f loss_pct=%.1f iat_max_ms=%.0f jit_ms=%.1f loop_max_ms=%.1f "
+                        "rx_max_b=%llu rtt_ms=%.1f loss_pct=%.1f iat_max_ms=%.0f tx_gap_max_ms=%.1f jit_ms=%.1f "
+                        "loop_max_ms=%.1f "
                         "z_ms=%.1f z_pct=%.0f stale=%llu in_writes=%llu apps=%llu npcs=%llu",
                         (unsigned long long)st.sent, (unsigned long long)st.bytes, tx_kbps,
                         (unsigned long long)st.maxlen, (unsigned long long)st.recv, (unsigned long long)st.rx_bytes,
-                        rx_kbps, (unsigned long long)rx_max_b_w, rtt_out, loss_pct, iat_max_w, jit_w, loop_max_ms, zms,
-                        zpct, (unsigned long long)stale, (unsigned long long)st.written, (unsigned long long)apps_n,
-                        (unsigned long long)npcs_n);
+                        rx_kbps, (unsigned long long)rx_max_b_w, rtt_out, loss_pct, iat_max_w, txgap_w, jit_w,
+                        loop_max_ms, zms, zpct, (unsigned long long)stale, (unsigned long long)st.written,
+                        (unsigned long long)apps_n, (unsigned long long)npcs_n);
                 if (st.big)
                     r10 += fmt(" over_mtu=%llu", (unsigned long long)st.big);
                 if (st.last_drop)
@@ -1620,6 +1626,7 @@ void Net::Impl::run()
                 pub.hdr_lost = last_hdr_lost;
                 pub.out_coalesce = last_out_coalesce;
                 pub.hdr_iat_max_ms = last_hdr_iat_max_ms;
+                pub.hdr_tx_gap_max_ms = last_hdr_tx_gap_max_ms;
                 pub.hdr_jitter_ms = last_hdr_jitter_ms;
                 pub.stale = asmb.stale;
                 pub.apps = asmb.apps.size();

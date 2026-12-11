@@ -1372,6 +1372,38 @@ std::string Bridge::personal(int v) const
     return o;
 }
 
+std::string Bridge::wire_top_tags(double t, size_t n)
+{
+    std::lock_guard<std::mutex> g(mu);
+    const double dt = std::max(t - wireWinAt, 1.0);
+    std::vector<std::pair<double, std::string>> rows;
+    for (const auto &o : own)
+        if (o.wireBytes > o.wireBytesWin)
+            rows.emplace_back((double)(o.wireBytes - o.wireBytesWin) / dt, o.tag);
+    for (const auto &p : ownv)
+        if (p.wireBytes > p.wireBytesWin)
+            rows.emplace_back((double)(p.wireBytes - p.wireBytesWin) / dt, p.tag);
+    std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    std::string out;
+    for (size_t i = 0; i < rows.size() && i < n; ++i)
+    {
+        char b[96];
+        std::snprintf(b, sizeof b, "%s%s:%.0fB/s", i ? "," : "", rows[i].second.c_str(), rows[i].first);
+        out += b;
+    }
+    return out;
+}
+
+void Bridge::wire_window_rotate(double t)
+{
+    std::lock_guard<std::mutex> g(mu);
+    for (auto &o : own)
+        o.wireBytesWin = o.wireBytes;
+    for (auto &p : ownv)
+        p.wireBytesWin = p.wireBytes;
+    wireWinAt = t;
+}
+
 namespace
 {
 constexpr double kSlowKeyGap = 5.0; // 5.0 s keyframe interval (matching HC)
@@ -1970,9 +2002,12 @@ const std::string &Bridge::make_x1(double t, const Cfg &c)
     auto append_personal = [&](int v, std::string &dst) {
         if (v < 0 || v >= kMaxClients)
             return;
-        for (const auto &p : ownv)
+        for (auto &p : ownv)
             if (p.has[(size_t)v] && port(p.m))
+            {
                 dst.append(p.cache[(size_t)v]);
+                p.wireBytes += p.cache[(size_t)v].size();
+            }
     };
     bool has_slow_omit = false;
     for (const auto &o : own)
@@ -2038,12 +2073,15 @@ const std::string &Bridge::make_x1(double t, const Cfg &c)
             nx.reserve(est);
             if (lead)
                 nx.append(lead->cache);
-            for (const auto &o : own)
+            for (auto &o : own)
             {
                 if (o.tag.empty() || o.tag[0] == '@' || !o.has || !port(o.m))
                     continue;
                 if (emit_tag(o.tag, 0, o.cache, pkeys[0]))
+                {
                     nx.append(o.cache);
+                    o.wireBytes += o.cache.size() * (uint64_t)nv;
+                }
             }
             extract_nonce(nx);
         }
@@ -2069,17 +2107,23 @@ const std::string &Bridge::make_x1(double t, const Cfg &c)
                 xv.reserve(est);
                 if (lead)
                     xv.append(lead->cache);
-                for (const auto &o : own)
+                for (auto &o : own)
                 {
                     if (o.tag.empty() || o.tag[0] == '@' || !port(o.m))
                         continue;
                     if (hubv && o.pv)
                     {
                         if (o.vhas[(size_t)v] && emit_tag(o.tag, v, o.vcache[(size_t)v], pkey))
+                        {
                             xv.append(o.vcache[(size_t)v]);
+                            o.wireBytes += o.vcache[(size_t)v].size();
+                        }
                     }
                     else if (o.has && emit_tag(o.tag, v, o.cache, pkey))
+                    {
                         xv.append(o.cache);
+                        o.wireBytes += o.cache.size();
+                    }
                 }
                 if (v == 0)
                     extract_nonce(xv);
@@ -2497,7 +2541,7 @@ void Bridge::run_producers_p0()
     }
 }
 
-static std::string build_x1_p0_views(const Bridge &b, std::vector<std::string> *vx1_out)
+static std::string build_x1_p0_views(Bridge &b, std::vector<std::string> *vx1_out)
 {
     const bool is_hub = b.hub_host();
     const int nv = is_hub ? b.views_n() : 1;
@@ -2514,22 +2558,31 @@ static std::string build_x1_p0_views(const Bridge &b, std::vector<std::string> *
         std::string xv;
         if (lead)
             xv.append(lead->cache);
-        for (const auto &o : b.own)
+        for (auto &o : b.own)
         {
             if (o.tag.empty() || o.tag[0] == '@' || !port(o.m) || !is_lane0_tag(o.tag))
                 continue;
             if (is_hub && o.pv)
             {
                 if (o.vhas[(size_t)v])
+                {
                     xv.append(o.vcache[(size_t)v]);
+                    o.wireBytes += o.vcache[(size_t)v].size();
+                }
             }
             else if (o.has)
+            {
                 xv.append(o.cache);
+                o.wireBytes += o.cache.size();
+            }
         }
-        for (const auto &p : b.ownv)
+        for (auto &p : b.ownv)
         {
             if (p.has[(size_t)v] && port(p.m) && is_lane0_tag(p.tag))
+            {
                 xv.append(p.cache[(size_t)v]);
+                p.wireBytes += p.cache[(size_t)v].size();
+            }
         }
         if (v == 0)
             x0_out = std::move(xv);

@@ -2170,7 +2170,7 @@ struct Net::Impl
     bool out_new = false;
     uint64_t out_coalesce = 0;
     uint64_t last_hdr_lost = 0, last_out_coalesce = 0;
-    double last_hdr_iat_max_ms = 0, last_hdr_jitter_ms = 0;
+    double last_hdr_iat_max_ms = 0, last_hdr_jitter_ms = 0, last_hdr_tx_gap_max_ms = 0;
     std::string world_out;
     std::mutex mi;
     std::string in_text;

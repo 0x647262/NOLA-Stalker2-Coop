@@ -508,11 +508,13 @@ class Assembler
     uint64_t hdr_n = 0;
     uint64_t hdr_lost = 0;
     double hdr_iat_max_ms = 0;
+    double hdr_tx_gap_max_ms = 0;
     double hdr_jitter_ms = 0;
     void reset_win_metrics()
     {
         hdr_lost = 0;
         hdr_iat_max_ms = 0;
+        hdr_tx_gap_max_ms = 0;
     }
 
   private:
@@ -527,6 +529,8 @@ class Assembler
     bool has_hdr_ = false;
     bool has_ws_ = false;
     int64_t last_ws_ = 0;
+    bool has_hdr_t_ = false;
+    double last_hdr_t_ = 0.0;
     double last_hdr_at_ = -1;
     double last_iat_ms_ = 0;
     js::V hdr_;
@@ -744,7 +748,7 @@ struct Stats
     uint64_t sent = 0, bytes = 0, rx_bytes = 0, big = 0, maxlen = 0, recv = 0, lost = 0, senderr = 0, badlocal = 0,
              badpeer = 0, written = 0;
     uint64_t hdr_lost = 0, out_coalesce = 0;
-    double hdr_iat_max_ms = 0, hdr_jitter_ms = 0, rtt_ms = -1.0;
+    double hdr_iat_max_ms = 0, hdr_tx_gap_max_ms = 0, hdr_jitter_ms = 0, rtt_ms = -1.0;
     uint64_t stale = 0, apps = 0, npcs = 0;
     uint64_t tot_sent = 0, tot_recv = 0, tot_written = 0;
     uint64_t byes_rx = 0, byes_tx = 0;

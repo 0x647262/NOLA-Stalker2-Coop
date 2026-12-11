@@ -443,6 +443,7 @@ struct Bridge
         ProducerV pv;
         std::array<std::string, kMaxClients> vcache;
         std::array<bool, kMaxClients> vhas{};
+        uint64_t wireBytes = 0, wireBytesWin = 0;
     };
     std::deque<Own> own;
     struct OwnV
@@ -455,8 +456,10 @@ struct Bridge
         int errs = 0;
         bool off = false;
         Rearm rs;
+        uint64_t wireBytes = 0, wireBytesWin = 0;
     };
     std::deque<OwnV> ownv;
+    double wireWinAt = 0.0;
     struct Con
     {
         Mod m;
@@ -549,6 +552,8 @@ struct Bridge
     const Own *pseudo(std::string_view tag) const;
     const std::string &make_x1(double now);
     const std::string &make_x1(double now, const Cfg &c);
+    std::string wire_top_tags(double now, size_t n);
+    void wire_window_rotate(double now);
     std::string make_body(const LocalIn &L, double now);
     std::string make_body(const LocalIn &L, double now, const Cfg &c);
     bool io_step(const LocalIn &L, double now);

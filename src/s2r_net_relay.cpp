@@ -2934,20 +2934,32 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
                 bin_reset_pending_ = true;
                 reset_lanes();
                 has_ws_ = false;
+                has_hdr_t_ = false;
                 last_hdr_at_ = -1;
                 last_iat_ms_ = 0;
             }
             else
             {
+                const V *tv = obj.get("t");
+                const bool tOk = tv && tv->is_num();
+                const double tSend = tOk ? tv->num() : 0.0;
                 if (const V *wsv = obj.get("ws"); wsv && wsv->is_num())
                 {
                     int64_t ws = (int64_t)wsv->num();
                     if (has_ws_ && ws > last_ws_ + 1)
                         hdr_lost += (uint64_t)(ws - last_ws_ - 1);
+                    if (has_ws_ && ws == last_ws_ + 1 && has_hdr_t_ && tOk && tSend >= last_hdr_t_)
+                    {
+                        double txGap = (tSend - last_hdr_t_) * 1000.0;
+                        if (txGap > hdr_tx_gap_max_ms)
+                            hdr_tx_gap_max_ms = txGap;
+                    }
                     if (!has_ws_ || ws > last_ws_)
                     {
                         last_ws_ = ws;
                         has_ws_ = true;
+                        last_hdr_t_ = tSend;
+                        has_hdr_t_ = tOk;
                     }
                 }
                 if (last_hdr_at_ > 0 && now >= last_hdr_at_)
@@ -2968,8 +2980,12 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
         {
             if (const V *wsv = obj.get("ws"); wsv && wsv->is_num())
             {
+                const V *tv = obj.get("t");
+                const bool tOk = tv && tv->is_num();
                 last_ws_ = (int64_t)wsv->num();
                 has_ws_ = true;
+                last_hdr_t_ = tOk ? tv->num() : 0.0;
+                has_hdr_t_ = tOk;
             }
         }
         last_hdr_at_ = now;

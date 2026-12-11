@@ -59,10 +59,7 @@ def relay(kind, listen, peer, d, log, seconds, extra=()):
         "--seconds",
         str(seconds),
     ] + list(extra)
-    if kind == "py":
-        cmd = [sys.executable, "-I", RELAY] + args
-    else:
-        cmd = [TOOL, "run"] + args
+    cmd = [sys.executable, "-I", RELAY] + args if kind == "py" else [TOOL, "run"] + args
     return subprocess.Popen(cmd, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
 
@@ -337,7 +334,7 @@ def test_stats_format():
     with open(os.path.join(WORK, "loss_cpp", "B", "..", "b.log")) as f:
         b = f.read()
     rx = re.compile(
-        r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ iat_max_ms=[\d.]+ jit_ms=[\d.]+ (?:loop_max_ms=[\d.]+ z_ms=[\d.]+ z_pct=[\d.]+ )?stale=\d+ in_writes=\d+ apps=\d+ npcs=\d+(?: .+)?$",
+        r"^net\.relay10 tx=\d+ tx_b=\d+ tx_kbps=[\d.]+ max_b=\d+ rx=\d+ rx_b=\d+ rx_kbps=[\d.]+ rx_max_b=\d+ rtt_ms=-?[\d.]+ loss_pct=[\d.]+ iat_max_ms=[\d.]+ (?:tx_gap_max_ms=[\d.]+ )?jit_ms=[\d.]+ (?:loop_max_ms=[\d.]+ z_ms=[\d.]+ z_pct=[\d.]+ )?stale=\d+ in_writes=\d+ apps=\d+ npcs=\d+(?: .+)?$",
         re.MULTILINE,
     )
     ma, mb = rx.search(a), rx.search(b)

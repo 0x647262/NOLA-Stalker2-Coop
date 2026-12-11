@@ -120,6 +120,7 @@ struct Hold
     Arr raw{};
     std::string id;
     double t0 = 0, waitBase = 0, logAt = 0, rxAt = 0, pollAt = 0;
+    double sxAt = -1.0, stripMs = 0, spliceT0 = 0, spliceMs = 0, spliceReadyAt = 0;
     uint64_t rx = 0;
     lsx::Hw host = lsx::Hw::none;
     bool hostSeenWorld = false;
@@ -332,7 +333,11 @@ void resume(Arr a, const char *how)
     g_h.on = false;
     g_h.del = Del{};
     g_h.raw = Arr{};
-    x0::logf("lshold.release seq=%d how=%s held_s=%.1f raw_b=%d", g_n, how, held, a.num);
+    const double sxS = g_h.sxAt >= 0.0 ? g_h.sxAt - g_h.t0 : -1.0;
+    const double hostWait = g_h.spliceReadyAt > 0.0 ? x0::now() - g_h.spliceReadyAt : 0.0;
+    x0::logf(
+        "lshold.release seq=%d how=%s held_s=%.1f raw_b=%d sx_s=%.2f strip_ms=%.1f splice_ms=%.1f host_wait_s=%.2f",
+        g_n, how, held, a.num, sxS, g_h.stripMs, g_h.spliceMs, hostWait);
     const auto deserT0 = std::chrono::steady_clock::now();
     g_pass = true;
     // Synchronous UE5 save deserialization (~25 MB at join) runs here on the GameThread and cannot be
@@ -358,7 +363,11 @@ void release_stock(const std::string &why)
     std::string none;
     s2n_join_api_want(&br, &none);
     if (F_ldstrip.on() && g_h.raw.data && g_h.raw.num > 0)
+    {
+        const double s0 = x0::now();
         strip_load(&g_h.raw);
+        g_h.stripMs += (x0::now() - s0) * 1000.0;
+    }
     g_last = "stock: " + why;
     x0::logf("lshold.fallback why=%s", lf_q(why).c_str());
     resume(g_h.raw, "own_save");
@@ -573,6 +582,8 @@ void work_raw_ram(uint64_t myGen, std::string rw, bool strip, lsh::SpawnPosInput
 
 void take_pkg_from_blob(std::string blob, bool fromRam)
 {
+    if (g_h.on && g_h.sxAt < 0.0)
+        g_h.sxAt = x0::now();
     std::wstring br = x0::bridge_dir();
     std::string e;
     if (blob.rfind("NOLA_CDC1", 0) == 0)
@@ -630,6 +641,7 @@ void take_pkg_from_blob(std::string blob, bool fromRam)
                     t.join();
             });
         g_h.splicing = true;
+        g_h.spliceT0 = x0::now();
         const x0::Snap &sn = x0::remote(0);
         const double now = x0::now();
         const double xyMax = x0::fd("kzxy", 5000000.0);
@@ -788,6 +800,7 @@ void take_pkg_from_blob(std::string blob, bool fromRam)
                 t.join();
         });
     g_h.splicing = true;
+    g_h.spliceT0 = x0::now();
     const bool hostProgressed = k.kh > a.n;
     const bool ownPos = x0::fi("wspos", 1) == 1 && !hostProgressed;
     const bool keepQ = x0::fi("wskeepqi", 1) == 1;
@@ -903,8 +916,10 @@ void tick()
         if (doneTh.joinable())
             doneTh.join();
         g_h.splicing = false;
+        g_h.spliceMs = (t - g_h.spliceT0) * 1000.0;
         if (done == lsh::Kind::spliceReady)
         {
+            g_h.spliceReadyAt = t;
             apply_splice(raw, d, installed);
             if (g_wf.active())
                 x0::log(g_wf.finish("splice_apply"));
@@ -1107,6 +1122,8 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
     raw->num = 0;
     raw->max = 0;
     g_h.t0 = now;
+    if (prefetched)
+        g_h.sxAt = now;
     g_h.waitBase = now;
     {
         s2r::Roster r;
