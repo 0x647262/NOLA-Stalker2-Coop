@@ -21,7 +21,7 @@ THREADS = {
 }
 
 PATCHES = {
-    "s2n_nat.cpp": "aggrop stub patches restored by x0::hot::on_shutdown via restore_one",
+    "s2n_nat_hooks.cpp": "aggrop stub patches restored by x0::hot::on_shutdown via restore_one",
     "s2r_steam.cpp": "Steam interface vtable slot swap, restored by restore_slot in s2r::steam_stop_exit()",
 }
 

@@ -6,18 +6,19 @@
 static uint8_t *g_fake = nullptr;
 static uint8_t g_fake_dd[16];
 
-static HMODULE fake_module(const wchar_t *name)
+// The NAT layer resolves the game image through s2nat_impl::base_module(), so the tests
+// point it at a synthetic image instead of rewriting GetModuleHandleW.
+static HMODULE fake_module()
 {
-    if (name)
-        return ::GetModuleHandleW(name);
     return reinterpret_cast<HMODULE>(g_fake);
 }
 
-#define GetModuleHandleW fake_module
-#include "../../src/s2n_nat.cpp"
+#include "../../src/s2n_nat_hooks.cpp"
+#include "../../src/s2n_nat_look.cpp"
+#include "../../src/s2n_nat_host.cpp"
+#include "../../src/s2n_nat_client.cpp"
 #include "../../src/s2n_wpn.cpp"
 #include "../../src/s2n_b164.cpp"
-#undef GetModuleHandleW
 
 static int g_ndSent = 0;
 static int g_ndApplied = 0;
@@ -226,6 +227,7 @@ static void test_pushout_math()
 
 int main()
 {
+    s2nat_impl::set_base_module_for_test(&fake_module);
     test_cfg_api();
     test_feed();
     test_clown();

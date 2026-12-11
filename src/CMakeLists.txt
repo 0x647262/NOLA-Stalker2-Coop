@@ -132,7 +132,7 @@ if(NOLA_MODS_DIR)
     endif()
 endif()
 
-set(S2N_SOURCES "dllmain.cpp" "s2n_ai.cpp" "s2n_nat.cpp" "s2n_wpn.cpp" "s2n_b164.cpp" "s2n_ag.cpp" "s2n_save.cpp" "s2n_join.cpp")
+set(S2N_SOURCES "dllmain.cpp" "s2n_ai.cpp" "s2n_nat_hooks.cpp" "s2n_nat_look.cpp" "s2n_nat_host.cpp" "s2n_nat_client.cpp" "s2n_wpn.cpp" "s2n_b164.cpp" "s2n_ag.cpp" "s2n_save.cpp" "s2n_join.cpp")
 set(S2X_SOURCES "s2x_flags.cpp" "s2x_io.cpp" "s2x_bridge.cpp" "s2x_sched.cpp" "s2x_ref.cpp" "s2x_lua.cpp" "s2x_ue.cpp" "s2x_nat.cpp" "s2x_istate.cpp" "s2x_istate_nat.cpp" "s2x_ui.cpp" "s2x_tut.cpp" "s2x_uiq.cpp" "s2x_buildchk.cpp" "s2x_fr.cpp" "s2x_hot.cpp" "s2x_modsub.cpp" "s2x_modbus.cpp" "${S2X_DATA_RC}")
 set(S2M_SOURCES "s2m_bodies.cpp" "s2m_audio.cpp" "s2m_damage.cpp" "s2m_life_x0.cpp" "s2m_items.cpp" "s2m_items_drop.cpp" "s2m_items_qg.cpp" "s2m_items_x0.cpp" "s2m_world.cpp" "s2m_world_x0.cpp" "s2m_pop.cpp" "s2m_pop_x0.cpp"
     "s2m_quest.cpp" "s2m_quest_x0.cpp" "s2m_lock.cpp" "s2m_save.cpp" "s2m_save_x0.cpp" "s2m_vault.cpp" "s2m_travel.cpp" "s2m_travel_x0.cpp" "s2m_session.cpp" "s2m_session_x0.cpp"
