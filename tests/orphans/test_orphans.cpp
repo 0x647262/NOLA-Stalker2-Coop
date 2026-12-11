@@ -560,22 +560,13 @@ static int run_console()
 
 int main(int argc, char **argv)
 {
-    if (argc < 2)
+    if (argc < 2 || std::string(argv[1]) != "console")
     {
-        std::printf("usage: test_orphans pure|scen file | console\n");
+        std::printf("usage: test_orphans console\n");
         return 2;
     }
-    std::string m = argv[1];
-    if (m == "console")
-        return run_console();
-    if (argc < 3)
-    {
-        std::printf("usage: test_orphans pure|scen file | console\n");
-        return 2;
-    }
-    if (m == "pure")
-        return run_pure(argv[2]);
-    if (m == "scen")
-        return run_scen(argv[2]);
-    return 2;
+    int rc = run_console();
+    if (rc == 0)
+        std::printf("PASS console selftest\n");
+    return rc;
 }

@@ -13,14 +13,15 @@ fails = 0
 for sp in sorted((here / "scen_cpp").glob("*.txt")):
     if only and sp.stem not in only:
         continue
-    root = Path(tempfile.mkdtemp(prefix="s2items_"))
-    r = subprocess.run(
-        [str(exe), str(sp), str(root) + "\\", str(loot), str(qtsv)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    out = (root / "run.log").read_text(encoding="utf-8").replace("\r\n", "\n")
+    with tempfile.TemporaryDirectory(prefix="s2items_") as td:
+        root = Path(td)
+        r = subprocess.run(
+            [str(exe), str(sp), str(root) + "\\", str(loot), str(qtsv)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        out = (root / "run.log").read_text(encoding="utf-8").replace("\r\n", "\n")
     ep = sp.with_suffix(".expect")
     if bless:
         ep.write_text(out, encoding="utf-8")

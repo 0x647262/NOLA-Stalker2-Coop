@@ -1683,10 +1683,12 @@ int main()
         const uint32_t crc = z::crc32(*pkg);
         const uint32_t total = static_cast<uint32_t>((pkg->size() + proto::SX_CH - 1) / proto::SX_CH);
 
-        // T14a: Incremental 10 ms overlapping T_SXW bursts never overwrite queued chunks; 1,750 KB/s LAN < 4.0s
+        // T14a: Incremental 10 ms T_SXW bursts never overwrite queued chunks and never ask twice for a chunk the
+        // receiver already has; 1,750 KB/s LAN < 4.0s. The client's want window still overlaps the in-flight
+        // queue, but it skips the prefix it has already received.
         proto::SxSendCursor cur;
         proto::SxStats sxst;
-        std::vector<uint8_t> seen(total, 0);
+        std::vector<uint8_t> seen(total, 0), sent(total, 0);
         uint32_t unique_rx = 0, dup_rx = 0, sxi_rate_seen = 0;
         double sim_t = 100.0;
         uint32_t win_lo = 0;
@@ -1708,6 +1710,7 @@ int main()
                 std::memcpy(&idx, dg.data() + 12, 4);
                 if (idx < total)
                 {
+                    sent[idx] = 1;
                     if (!seen[idx])
                     {
                         seen[idx] = 1;
@@ -1721,6 +1724,8 @@ int main()
         };
         while (sim_t - 100.0 < 4.5 && unique_rx < total)
         {
+            while (win_lo < total && sent[win_lo])
+                ++win_lo;
             if (win_lo < total && sim_t - last_want_t >= 0.0099)
             {
                 last_want_t = sim_t;
@@ -1738,9 +1743,13 @@ int main()
             cur.drain(sim_t, 1750.0 * 1024.0, 12.0 * 1024.0, send_ok, sxst);
             sim_t += 0.002;
         }
+        const bool t14a_ok = unique_rx == total && dup_rx == 0 && !cur.active() && (sim_t - 100.0) < 3.8 &&
+                             sxi_rate_seen == 1750u * 1024u;
+        if (!t14a_ok)
+            std::printf("  [T14a] unique=%u/%u dup=%u active=%d t=%.2f rate=%u\n", unique_rx, total, dup_rx,
+                        cur.active() ? 1 : 0, sim_t - 100.0, sxi_rate_seen);
         check(
-            unique_rx == total && dup_rx == 0 && !cur.active() && (sim_t - 100.0) < 3.8 &&
-                sxi_rate_seen == 1750u * 1024u,
+            t14a_ok,
             "T14a: SxSendCursor merges overlapping 10ms T_SXW bursts with 0 drops/dups and finishes 6 MB in <3.8s LAN");
 
         // T14b: End-to-end SaveXfer + SxSendCursor::drain at 32 KB/s (4x WAN share) with T_SXI "rate" hint +

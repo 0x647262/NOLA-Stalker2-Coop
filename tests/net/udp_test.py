@@ -15,7 +15,9 @@ TOOL = os.path.join(HERE, "out", "net_tool.exe")
 RELAY = os.path.join(HERE, "fixtures", "relay_v2.py")
 BASE_A = os.path.join(HERE, "fixtures", "A_out.json")
 BASE_B = os.path.join(HERE, "fixtures", "B_out.json")
-WORK = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "out", "udp")
+POSITIONAL = [a for a in sys.argv[1:] if not a.startswith("--")]
+WORK = POSITIONAL[0] if POSITIONAL else os.path.join(HERE, "out", "udp")
+NO_GLUE = "--no-glue" in sys.argv[1:]
 PORT0 = 27900
 fails = []
 REF = {}
@@ -528,7 +530,8 @@ def main():
         return 2
     os.makedirs(WORK, exist_ok=True)
     test_pairings()
-    test_glue()
+    if not NO_GLUE:
+        test_glue()
     test_loss_reorder()
     test_stats_format()
     test_sx()

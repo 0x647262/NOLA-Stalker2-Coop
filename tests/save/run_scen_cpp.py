@@ -12,16 +12,17 @@ fails = 0
 for sp in sorted((here / "scen_cpp").glob("*.txt")):
     if only and sp.stem not in only:
         continue
-    root = Path(tempfile.mkdtemp(prefix="s2scen_"))
-    (root / "B").mkdir()
-    (root / "saved" / "STEAM" / "SaveGames" / "Data").mkdir(parents=True)
-    r = subprocess.run(
-        [str(exe), str(sp), str(root), str(loot)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    out = (root / "run.log").read_text(encoding="utf-8").replace("\r\n", "\n")
+    with tempfile.TemporaryDirectory(prefix="s2scen_") as td:
+        root = Path(td)
+        (root / "B").mkdir()
+        (root / "saved" / "STEAM" / "SaveGames" / "Data").mkdir(parents=True)
+        r = subprocess.run(
+            [str(exe), str(sp), str(root), str(loot)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        out = (root / "run.log").read_text(encoding="utf-8").replace("\r\n", "\n")
     ep = sp.with_suffix(".expect")
     if bless:
         ep.write_text(out, encoding="utf-8")
@@ -41,5 +42,4 @@ for sp in sorted((here / "scen_cpp").glob("*.txt")):
                     break
     else:
         print("PASS", sp.stem)
-    print("   log:", root / "run.log")
 sys.exit(1 if fails else 0)

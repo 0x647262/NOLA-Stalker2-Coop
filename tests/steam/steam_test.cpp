@@ -59,6 +59,27 @@ template <class F> static bool wait_for(F f, double secs)
     return f();
 }
 
+static void rm_tree(const wchar_t *p)
+{
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((std::wstring(p) + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0)
+                continue;
+            std::wstring q = std::wstring(p) + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                rm_tree(q.c_str());
+            else
+                DeleteFileW(q.c_str());
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(p);
+}
+
 struct Logs
 {
     std::mutex mu;
@@ -382,6 +403,7 @@ int main()
 {
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
+    rm_tree(L"e2e");
     const uint64_t A_ID = 76561198000000001ULL, B_ID = 76561198000000002ULL, S_ID = 76561198000000099ULL;
     test_layout();
     test_parse();
@@ -1009,6 +1031,7 @@ int main()
     }
     pa.stop();
     pb.stop();
+    rm_tree(L"e2e");
     std::printf("STEAM TEST %s: %d passed, %d failed\n", g_fail ? "FAIL" : "OK", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

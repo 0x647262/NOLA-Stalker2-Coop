@@ -24,6 +24,23 @@ SUMMARY_FAIL_RE = re.compile(
     r"^(?:\d+(?:/\d+)?\s*(?:\(|failed|failure|fail|FAIL)|\(\d+ fail|RESULT)"
 )
 PASS_RE = re.compile(r"^\s*(?:ok|OK|PASS)\s+(?!\d+(?:/\d+)?\s*(?:$|\())\S")
+SUMMARY_COUNT_RES = (
+    re.compile(r"\b(\d+)\s+pass(?:ed)?\b(?=\s*(?:,|$|\())", re.IGNORECASE),
+    re.compile(r"\b(\d+)\s+ok\b(?=\s*(?:,|$|\())", re.IGNORECASE),
+    re.compile(r"\b(\d+)\s+checks?\b(?=\s*(?:,|$|\())", re.IGNORECASE),
+    re.compile(r"\bpass=(\d+)\b", re.IGNORECASE),
+    re.compile(r"\bok=(\d+)\b", re.IGNORECASE),
+    re.compile(r"\bRan\s+(\d+)\s+tests?\b", re.IGNORECASE),
+    re.compile(r"\bOK\s*\(\s*(\d+)", re.IGNORECASE),
+    re.compile(r"\bPASS:\s*(\d+)\b", re.IGNORECASE),
+    re.compile(r"\bPASS\s+(\d+)\s*/\s*\d+\b", re.IGNORECASE),
+    re.compile(r"\b(\d+)\s*/\s*(\d+)\b[^\n]*\bpass(?:ed)?\b", re.IGNORECASE),
+)
+SUMMARY_BOOL_RES = (
+    re.compile(r"\bALL PASS\b", re.IGNORECASE),
+    re.compile(r"\bTEST OK\b", re.IGNORECASE),
+    re.compile(r":\s*(?:all\s+)?ok\s*$", re.IGNORECASE),
+)
 
 
 def read_tsv(path):
@@ -269,8 +286,23 @@ def step_cmd(step):
     raise SystemExit("bad step " + step)
 
 
+def summary_pass(line):
+    best = 0
+    for rx in SUMMARY_COUNT_RES:
+        for m in rx.finditer(line):
+            try:
+                n = int(m.group(1))
+            except (IndexError, TypeError, ValueError):
+                continue
+            best = max(best, n)
+    if best:
+        return best, False
+    return 0, any(rx.search(line) for rx in SUMMARY_BOOL_RES)
+
+
 def parse(text):
     fails, passes = [], 0
+    best, bools = 0, 0
     for raw in text.splitlines():
         line = raw.rstrip()
         m = FAIL_RE.match(line)
@@ -295,7 +327,13 @@ def parse(text):
             continue
         if PASS_RE.match(line):
             passes += 1
-    return fails, passes
+            continue
+        n, b = summary_pass(line)
+        if n > best:
+            best = n
+        elif b:
+            bools += 1
+    return fails, max(passes, best) + bools
 
 
 def bootstrap_vsenv(suites, opt, jobs=1):
@@ -350,6 +388,7 @@ def run_suite(s, timeout, base_env=None):
         "secs": 0.0,
         "crash": "",
         "skipsteps": [],
+        "ran": 0,
     }
     missing = [expand(n) for n in s["needs"] if not os.path.exists(expand(n))]
     if missing:
@@ -385,6 +424,7 @@ def run_suite(s, timeout, base_env=None):
                 )
             )
             continue
+        res["ran"] += 1
         f, p = parse(text)
         res["fails"] += f
         res["passes"] += p
@@ -512,19 +552,22 @@ def main():
                 seen_base.add((b["suite"], b["case"]))
             else:
                 nf.append("(suite) " + r["crash"])
-        if r["skipsteps"] and not nf:
-            r["skipped"] = "; ".join(
-                ["skipped step " + x for x in r["skipsteps"]]
-                + ([r["skipped"]] if r["skipped"] else [])
-            )
+        skipnote = "; ".join(
+            ["skipped step " + x for x in r["skipsteps"]]
+            + ([r["skipped"]] if r["skipped"] else [])
+        )
         if r["skipped"]:
             status = "SKIP"
         elif nf:
             status = "FAIL"
+        elif r["skipsteps"]:
+            status = "PARTIAL" if r["ran"] else "SKIP"
         elif kn:
             status = "KNOWN"
         else:
             status = "PASS"
+        if skipnote:
+            r["skipped"] = skipnote
         new_fail += len(nf)
         known += len(kn)
         lines.append(
@@ -542,17 +585,19 @@ def main():
         )
     print()
     print(
-        "{:<12} {:<6} {:>6} {:>6} {:>6} {:>8}".format(
+        "{:<12} {:<8} {:>6} {:>6} {:>6} {:>8}".format(
             "suite", "status", "pass", "new", "known", "secs"
         )
     )
-    print("-" * 52)
+    print("-" * 54)
     for n, st, p, nf, kn, secs, sk, nfl, knl in lines:
         print(
-            "{:<12} {:<6} {:>6} {:>6} {:>6} {:>8.1f}{}".format(
+            "{:<12} {:<8} {:>6} {:>6} {:>6} {:>8.1f}{}".format(
                 n, st, p, nf, kn, secs, ("  " + sk) if sk else ""
             )
         )
+        if st == "PASS" and p == 0:
+            print("    note  no check or summary line detected")
         for c in nfl:
             print("    NEW   " + c)
         for c in knl:

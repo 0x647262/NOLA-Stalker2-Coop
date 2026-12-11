@@ -8,11 +8,9 @@ namespace lg = m01::lg;
 static int fails = 0;
 static void check(bool ok, const char *what)
 {
+    std::printf("%s %s\n", ok ? "PASS" : "FAIL", what);
     if (!ok)
-    {
         ++fails;
-        std::printf("FAIL %s\n", what);
-    }
 }
 
 int main()

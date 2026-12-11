@@ -7,7 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKIP_RC = 77
 
 JOBS = [
-    (["cmd.exe", "/c", "build_test.bat"], None),
+    (["cmd.exe", "/c", "build_hold.bat"], [os.path.join(HERE, "out", "test_hold.exe")]),
     (["cmd.exe", "/c", "build_views.bat"], None),
     (["cmd.exe", "/c", "build_wdwatch.bat"], None),
     (["cmd.exe", "/c", "build_yaw.bat"], [os.path.join(HERE, "out", "test_yaw.exe")]),

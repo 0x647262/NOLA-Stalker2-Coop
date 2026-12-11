@@ -13,6 +13,7 @@ cl /nologo /utf-8 /std:c++latest /EHsc %_MP% %_OPT% /W3 /MD /LD /Foout\ /Feout\s
 for %%n in (b c d e) do copy /y out\steam_api64.dll out\fake_%%n.dll >nul || exit /b 1
 cl /nologo /c /utf-8 /std:c++latest /EHsc %_MP% %_OPT% /W3 /MD /I..\..\src /Foout\shared\ ..\..\src\s2r_steam.cpp ..\..\src\s2r_net_relay.cpp ..\..\src\s2r_net_hub.cpp ..\..\src\s2r_net_bridge.cpp || exit /b 1
 cl /nologo /utf-8 /std:c++latest /EHsc %_MP% %_OPT% /W3 /MD /I..\..\src /Foout\ /Feout\steam_test.exe steam_test.cpp out\shared\s2r_steam.obj out\shared\s2r_net_relay.obj out\shared\s2r_net_hub.obj out\shared\s2r_net_bridge.obj /link out\steam_api64.lib delayimp.lib /DELAYLOAD:steam_api64.dll ws2_32.lib || exit /b 1
+if /i "%~1"=="core" exit /b 0
 set "_BD="
 if defined NOLA_BUILD_DIR if exist "%NOLA_BUILD_DIR%\_deps\polyhook2-src" set "_BD=%NOLA_BUILD_DIR%"
 if not defined _BD if exist "..\..\cppbuild\Output\_deps\polyhook2-src" set "_BD=..\..\cppbuild\Output"

@@ -1,20 +1,25 @@
 suite	group	weight	needs	steps	globs
 strip	par	60	%NOLA_OFFLINE_DIR%\s1\port\oracle	bat strip/build_test.bat 30	
-steam	par	120	{repo}\cppbuild\Output\_deps\polyhook2-src	bat steam/build_test.bat ;; exe steam/out/steam_test.exe ;; exe steam/out/glue_steam_test.exe	
+strip_unit	par	30		bat strip/build_unit.bat	src/s2m_strip*;tests/strip/*
+steam	par	120		bat steam/build_test.bat core ;; exe steam/out/steam_test.exe	
+steam_glue	par	40	{repo}\cppbuild\Output\_deps\polyhook2-src	bat steam/build_test.bat ;; exe steam/out/glue_steam_test.exe	src/s2r_steam*;src/s2r_x0*;tests/steam/*
 savefile	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	bat savefile/build_test.bat
+savefile_unit	par	30		bat savefile/build_qi.bat	src/s2m_savefile*;tests/savefile/*
 savefile_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_26123434	bat savefile/build_be.bat	src/s2m_savefile*;src/s2m_strip*;tests/savefile/*
 wsplice_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	bat wsplice/build_be.bat	src/s2m_wsplice*;src/s2m_savefile*;src/s2m_strip*;src/s2m_oodle*;tests/wsplice/*
 strip_be	par	60	%NOLA_OFFLINE_DIR%\testsave\be_26123434,%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	bat strip/build_be.bat	src/s2m_strip*;src/s2m_savefile*;src/s2m_wsplice*;tests/strip/*
 wsplice	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	bat wsplice/build_test.bat	
-net	par	60	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat ;; bat net/build_sxreq.bat	
+wsplice_unit	par	40		bat wsplice/build_override_pos.bat ;; bat wsplice/build_cap.bat	src/s2m_wsplice*;src/s2m_strip*;src/s2m_savefile*;tests/wsplice/*
+net	par	60		bat net/build_test.bat core ;; bat net/build_sxreq.bat ;; py net/hub_world.py out/hub_core ;; py net/udp_test.py out/udp_core --no-glue	src/s2r_net*;src/s2r_bin*;tests/net/*
+net_glue	par	40	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat	src/s2r_net*;src/s2r_x0*;tests/net/*	
 x0	par	45		bat x0/build_test.bat ;; exe x0/out/test_x0.exe	src/s2x_*;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/baseline.tsv;cppbuild/*
 modbus	par	10		bat modbus/build_test.bat	src/s2x_modbus*;include/nola_mod_api.h;tests/modbus/*
-lock	par	40		bat lock/build_test.bat ;; bat lock/build_prod_check.bat	
+lock	par	40		bat lock/build_test.bat ;; exe lock/out/test_lock.exe --self ;; py lock/run_mc.py ;; bat lock/build_prod_check.bat	src/s2m_lock*;src/s2m_pop*;tests/lock/*
 damage	par	30		bat damage/build_test.bat	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv
 items	par	40		bat items/build_test.bat ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py
 istate	par	10		bat istate/build_test.bat	
 quest	par	30		bat quest/build_test.bat ;; py quest/run_mc.py ;; py quest/qbranch_cov.py	data/s2u_q*;tools/gen_q*.py
-save	par	60		bat save/build_test.bat ;; bat save/build_join_api.bat ;; exe save/out/test_join_api.exe ;; py save/run_scen_cpp.py	
+save	par	60		bat save/build_test.bat ;; bat save/build_join_api.bat ;; exe save/out/test_join_api.exe ;; py save/run_scen_cpp.py ;; bat save/build_vault_timeline.bat ;; py save/test_migrate_save.py	
 bodies	par	95		py bodies/run_all.py	
 m5	par	30		bat m5/build.bat ;; py m5/compare.py ;; py m5/flags_check.py	
 menu	par	35		bat menu/build_test.bat	
@@ -30,7 +35,7 @@ pcompass	par	10		bat pcompass/build_test.bat	src/s2m_pcompass*
 text	par	10		bat text/build_test.bat ;; py text/check.py	data/nola_texts.tsv;tools/gen_texts.py
 wpkg	par	15	{tests}\wpkg\fixtures\host_save.sav	bat wpkg/build_test.bat	
 nat	par	10		bat nat/build.bat	data/nat_classes.tsv;tools/gen_nat_classes.py;src/s2n_dsdrop.h
-net_udp	excl	130	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat --if-missing ;; py net/udp_test.py ;; py net/hub_world.py	
+net_udp	excl	130	{repo}\cppbuild\Output\_deps\polyhook2-src	bat net/build_test.bat --if-missing ;; py net/udp_test.py out/udp ;; py net/hub_world.py out/hub	
 strip_full	full	600	%NOLA_OFFLINE_DIR%\s1\port\oracle	bat strip/build_test.bat	
 natlayer	par	120	{repo}\cppbuild\Output\Game__Shipping__Win64\lib\Unreal.lib	bat natlayer/build_test.bat	
 paknodes	par	15	{repo}\.tools\paksrc	py paknodes/check.py	
@@ -38,7 +43,7 @@ flight	par	20		bat flight/build_test.bat ;; exe flight/out/test_fr.exe wrap.frd 
 census	par	15		bat census/build_test.bat ;; py census/worlddiff_test.py	
 fuzz	par	65		bat fuzz/build_test.bat	
 nbot	par	10		bat nbot/build_test.bat	
-buildchk_self	par	15		bat buildchk/build_test.bat ;; exe buildchk/out/test_buildchk.exe self	
+buildchk_self	par	15		bat buildchk/build_test.bat ;; exe buildchk/out/test_buildchk.exe self ;; py buildchk/test_pe_re.py	
 buildchk	excl	60	C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe	bat buildchk/build_test.bat ;; py buildchk/run.py	
 hot	par	10		bat hot/build_test.bat ;; py hot/coverage.py	src/*.cpp;src/*.h;src/*.inc;src/CMakeLists.txt
 orphans	par	40		bat orphans/build_test.bat console-only	src/s2m_wshot*;src/s2m_console*;src/s2m_aiwatch*;tests/orphans/*
