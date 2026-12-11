@@ -69,6 +69,8 @@ GLUED_END_RE = re.compile(r"^(\s*)struct\.end(\S.*)$")
 
 PAK_SCHEMA = 2
 NOLA_META_REL = os.path.join("Stalker2", "Content", "NOLA", "pak_meta.txt")
+MOD_META_REL = os.path.join("Stalker2", "Content", "NOLA", "mod_pak_meta.txt")
+DELTA_RELATION_NAME = "zzzzzz_zMod_Rel.cfg"
 
 
 def strip_comment(ln):
@@ -528,6 +530,7 @@ def generate_stage(
     vanilla_quest_sids=None,
     allow_mod_quests=None,
     split_files=False,
+    only_sids=None,
 ):
     gd_out = os.path.join(stage_root, GAMEDATA_REL)
     qnp_out = os.path.join(gd_out, "QuestNodePrototypes")
@@ -540,25 +543,28 @@ def generate_stage(
 
     # 1. Copy static NOLA prototypes (avatar, npccopy, puppet threat, downed, relation seed)
     static_count = 0
-    if not os.path.isdir(STATIC_DIR):
-        sys.exit("ERROR: static paksrc dir missing: " + STATIC_DIR)
-    for r, _, fs in os.walk(STATIC_DIR):
-        for f in sorted(fs):
-            if not f.lower().endswith(".cfg"):
-                continue
-            src = os.path.join(r, f)
-            rel = os.path.relpath(src, STATIC_DIR)
-            dst = os.path.join(gd_out, rel)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(src, dst)
-            static_count += 1
+    if only_sids is None:
+        if not os.path.isdir(STATIC_DIR):
+            sys.exit("ERROR: static paksrc dir missing: " + STATIC_DIR)
+        for r, _, fs in os.walk(STATIC_DIR):
+            for f in sorted(fs):
+                if not f.lower().endswith(".cfg"):
+                    continue
+                src = os.path.join(r, f)
+                rel = os.path.relpath(src, STATIC_DIR)
+                dst = os.path.join(gd_out, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+                static_count += 1
 
-    # 1b. Regenerate the Default relation prototype from the live faction table (keeps explicit values)
-    rel_seed = os.path.join(STATIC_DIR, "RelationPrototypes", "zzzzzz_NolaPuppet.cfg")
-    write_text(
-        os.path.join(gd_out, "RelationPrototypes", "zzzzzz_NolaPuppet.cfg"),
-        relation_proto_text(rel_seed, faction_sids(relation_paths(gamedata))),
-    )
+        # 1b. Regenerate the Default relation prototype from the live faction table (keeps explicit values)
+        rel_seed = os.path.join(
+            STATIC_DIR, "RelationPrototypes", "zzzzzz_NolaPuppet.cfg"
+        )
+        write_text(
+            os.path.join(gd_out, "RelationPrototypes", "zzzzzz_NolaPuppet.cfg"),
+            relation_proto_text(rel_seed, faction_sids(relation_paths(gamedata))),
+        )
 
     # 2. Scan all decoded stock QuestNodePrototypes
     by_q_s2q = collections.defaultdict(list)
@@ -575,6 +581,8 @@ def generate_stage(
         nt = props.get("NodeType", "")
         qsid = props.get("QuestSID", "").strip()
         if not qsid or not nt:
+            continue
+        if only_sids is not None and sid not in only_sids:
             continue
         if (
             vanilla_quest_sids is not None
@@ -629,20 +637,22 @@ def generate_stage(
             by_q_s2xc[qsid].append(strip_for_replay(sid, lines))
             counts["s2xq"] += 1
 
+    ftag = "zMod_" if only_sids is not None else ""
+
     def emit_family(mapping, prefix, hdr):
         """One merged .cfg per family (default) or one .cfg per key (--split-files)."""
         if split_files:
             for key, blocks in sorted(mapping.items()):
                 safe = re.sub(r"[^A-Za-z0-9_.\-]", "_", key)
                 write_text(
-                    os.path.join(qnp_out, f"zzzzzz_{prefix}_{safe}.cfg"),
+                    os.path.join(qnp_out, f"zzzzzz_{ftag}{prefix}_{safe}.cfg"),
                     f"// {hdr} ({key})\n" + "\n".join(blocks) + "\n",
                 )
             return
         blocks = [b for key in sorted(mapping) for b in mapping[key]]
         if blocks:
             write_text(
-                os.path.join(qnp_out, f"zzzzzz_{prefix}.cfg"),
+                os.path.join(qnp_out, f"zzzzzz_{ftag}{prefix}.cfg"),
                 f"// {hdr}\n" + "\n".join(blocks) + "\n",
             )
 
@@ -652,6 +662,21 @@ def generate_stage(
     emit_family(by_q_s2sc, "S2SC_scene", "NOLA scene replay (gen_pak.py)")
     emit_family(by_q_s2xq, "S2XQ_world", "NOLA world observer (gen_pak.py)")
     emit_family(by_q_s2xc, "S2XC_world", "NOLA world replay (gen_pak.py)")
+
+    if only_sids is not None:
+        nodes = sum(
+            len(blocks)
+            for mapping in (
+                by_q_s2q,
+                by_q_s2c,
+                by_q_s2sq,
+                by_q_s2sc,
+                by_q_s2xq,
+                by_q_s2xc,
+            )
+            for blocks in mapping.values()
+        )
+        return 0, counts, {"nodes": nodes, "files": 0, "static_sha16": ""}
 
     # 3. S2E from data/s2u_qevent.tsv
     by_q_s2e = collections.defaultdict(list)
@@ -1046,6 +1071,133 @@ def prepare_effective_data_dir(data_dir, work_dir):
     return merged_data
 
 
+def pack_stage(repak, stage, out):
+    """Pack a staged GameLite tree into a V3/Zlib pak at `out` and print its hash."""
+    r = subprocess.run(
+        [
+            repak,
+            "pack",
+            "-q",
+            "--version",
+            "V3",
+            "--compression",
+            "Zlib",
+            "--mount-point",
+            "../../../",
+            stage,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if r.returncode != 0:
+        sys.exit("ERROR: repak pack failed:\n" + r.stderr + r.stdout)
+    out_path = os.path.abspath(out)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    shutil.copy2(stage + ".pak", out_path)
+    print(
+        f"pak    {out_path} ({os.path.getsize(out_path)} bytes, sha256 {sha256_file(out_path)})"
+    )
+
+
+def base_gamedata(repak, game_dir):
+    """Cached vanilla GameData decode; unpacks it from game_dir when absent."""
+    cached = os.path.join(
+        REPO, ".tools", "gamedata", "cfg", "Stalker2", "Content", "GameLite", "GameData"
+    )
+    if os.path.isdir(cached):
+        return cached
+    import refresh_gamedata
+
+    return refresh_gamedata.unpack_and_decode(
+        repak, game_dir, os.path.join(REPO, ".tools", "gamedata")
+    )
+
+
+def changed_quest_sids(gamedata, vanilla_gamedata):
+    """SIDs of quest nodes that are new in, or differ from, the vanilla GameData."""
+    vanilla = {
+        sid: lines for sid, lines, *_ in iter_quest_node_blocks(vanilla_gamedata)
+    }
+    return {
+        sid
+        for sid, lines, *_ in iter_quest_node_blocks(gamedata)
+        if vanilla.get(sid) != lines
+    }
+
+
+def new_relation_factions(gamedata, vanilla_gamedata):
+    """Faction SIDs declared by the merged relation tables but absent from vanilla."""
+    return faction_sids(relation_paths(gamedata)) - faction_sids(
+        relation_paths(vanilla_gamedata)
+    )
+
+
+def relation_delta_text(factions):
+    """Relation patch for mod factions: NolaPuppet and NolaCopy stay at 0 against each."""
+    rows = [
+        f"      {own}<->{f} = 0"
+        for f in sorted(factions)
+        for own in ("NolaPuppet", "NolaCopy")
+    ]
+    lines = [
+        "Default : struct.begin {bpatch}",
+        "   SID = Default",
+        "   Relations : struct.begin {bpatch}",
+        *rows,
+        "   struct.end",
+        "struct.end",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def delta_meta_text(pak_sig, quest_input_sha16, nodes, factions):
+    """Stalker2/Content/NOLA/mod_pak_meta.txt payload for the mod delta pak (sync skip key)."""
+    return (
+        f"pak_schema={PAK_SCHEMA}\n"
+        "mod_delta=1\n"
+        f"pak_sig={pak_sig}\n"
+        f"quest_input_sha16={quest_input_sha16}\n"
+        f"delta_nodes={nodes}\n"
+        f"delta_factions={factions}\n"
+    )
+
+
+def generate_delta_stage(
+    gamedata,
+    vanilla_gamedata,
+    stage_root,
+    vanilla_quest_sids=None,
+    allow_mod_quests=None,
+    pak_sig="",
+    quest_input_sha16="",
+):
+    """Stage only what vanilla lacks: changed or new quest nodes and new faction relations."""
+    _, _, stats = generate_stage(
+        gamedata,
+        "",
+        stage_root,
+        vanilla_quest_sids=vanilla_quest_sids,
+        allow_mod_quests=allow_mod_quests,
+        only_sids=changed_quest_sids(gamedata, vanilla_gamedata),
+    )
+    nodes = stats["nodes"]
+    factions = new_relation_factions(gamedata, vanilla_gamedata)
+    if factions:
+        write_text(
+            os.path.join(
+                stage_root, GAMEDATA_REL, "RelationPrototypes", DELTA_RELATION_NAME
+            ),
+            relation_delta_text(factions),
+        )
+    if nodes or factions:
+        write_text(
+            os.path.join(stage_root, MOD_META_REL),
+            delta_meta_text(pak_sig, quest_input_sha16, nodes, len(factions)),
+        )
+    return nodes, len(factions)
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Generate zzzzzz_Nola_P.pak from GameData configs + data/*.tsv + paksrc/static."
@@ -1088,6 +1240,26 @@ def main():
         action="store_true",
         help="Emit one .cfg per quest/region instead of one merged .cfg per node family",
     )
+    ap.add_argument(
+        "--delta-out",
+        default="",
+        help="Write the mod delta pak (quest nodes and faction relations absent from vanilla) to this path; no file is written when the delta is empty",
+    )
+    ap.add_argument(
+        "--vanilla-gamedata",
+        default="",
+        help="Vanilla decoded GameData to diff against (defaults to the cached base decode)",
+    )
+    ap.add_argument(
+        "--pak-sig",
+        default="",
+        help="Mod pak-set signature stamped into mod_pak_meta.txt",
+    )
+    ap.add_argument(
+        "--quest-input-sha16",
+        default="",
+        help="Delta input hash stamped into mod_pak_meta.txt",
+    )
     a = ap.parse_args()
 
     sys.path.insert(0, TOOLS)
@@ -1115,22 +1287,11 @@ def main():
     if a.mods_dir:
         merged_gd = os.path.join(REPO, ".tools", "gamedata", "merged", "GameData")
         if not gd:
-            base_gd = os.path.join(
-                REPO,
-                ".tools",
-                "gamedata",
-                "cfg",
-                "Stalker2",
-                "Content",
-                "GameLite",
-                "GameData",
+            base_gd = (
+                os.path.abspath(a.vanilla_gamedata)
+                if a.vanilla_gamedata
+                else base_gamedata(repak, a.game_dir)
             )
-            if not os.path.isdir(base_gd):
-                import refresh_gamedata
-
-                base_gd = refresh_gamedata.unpack_and_decode(
-                    repak, a.game_dir, os.path.join(REPO, ".tools", "gamedata")
-                )
             import mod_overlay
 
             mod_overlay.merge_mods_into_gamedata(
@@ -1172,6 +1333,32 @@ def main():
 
     work = tempfile.mkdtemp(prefix="nola_pak_")
     try:
+        if a.delta_out:
+            vanilla_gd = (
+                os.path.abspath(a.vanilla_gamedata)
+                if a.vanilla_gamedata
+                else base_gamedata(repak, a.game_dir)
+            )
+            stage = os.path.join(work, "zzzzzz_Nola_zMod_P")
+            os.makedirs(stage)
+            nodes, factions = generate_delta_stage(
+                gd,
+                vanilla_gd,
+                stage,
+                vanilla_quest_sids=vanilla_q_sids,
+                allow_mod_quests=allow_mod_quests,
+                pak_sig=a.pak_sig,
+                quest_input_sha16=a.quest_input_sha16,
+            )
+            out_path = os.path.abspath(a.delta_out)
+            if not nodes and not factions:
+                if os.path.isfile(out_path):
+                    os.remove(out_path)
+                print("delta  0 quest node(s), 0 faction(s): no pak written")
+                return
+            print(f"Staged delta: {nodes} quest node(s), {factions} faction(s)")
+            pack_stage(repak, stage, out_path)
+            return
         eff_data = prepare_effective_data_dir(a.data, work)
         stage = os.path.join(work, "zzzzzz_Nola_P")
         os.makedirs(stage)
@@ -1202,33 +1389,7 @@ def main():
                 sys.exit(f"ERROR: check_pak_nodes failed ({len(fails)} failures)")
             print(f"PASS: check_pak_nodes ({len(nodes)} total nodes verified)")
 
-        r = subprocess.run(
-            [
-                repak,
-                "pack",
-                "-q",
-                "--version",
-                "V3",
-                "--compression",
-                "Zlib",
-                "--mount-point",
-                "../../../",
-                stage,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if r.returncode != 0:
-            sys.exit("ERROR: repak pack failed:\n" + r.stderr + r.stdout)
-
-        built = stage + ".pak"
-        out_path = os.path.abspath(a.out)
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        shutil.copy2(built, out_path)
-        print(
-            f"pak    {out_path} ({os.path.getsize(out_path)} bytes, sha256 {sha256_file(out_path)})"
-        )
+        pack_stage(repak, stage, a.out)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

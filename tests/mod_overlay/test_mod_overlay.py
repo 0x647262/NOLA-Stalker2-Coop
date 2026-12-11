@@ -634,11 +634,15 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
                 list_pak_fn=lambda p: [
                     "Stalker2/Content/GameLite/GameData/QuestNodePrototypes/E01_MQ01.cfg"
                 ],
+                read_pak_file_fn=lambda p, e: "x",
             )
             self.assertTrue(res_q["quest_pak_rebuilt"])
             self.assertEqual(len(calls), 2)
             self.assertIn("refresh_gamedata.py", os.path.basename(calls[0][2]))
             self.assertIn("gen_pak.py", os.path.basename(calls[1][2]))
+            self.assertIn("--delta-out", calls[1])
+            self.assertNotIn("--out", calls[1])
+            self.assertTrue(res_q["quest_input_sha16"])
 
             # 4. mod_quests.txt under <mod_dir>/mod_data/<mod>/ triggers gen_pak.py with --mod-data-dir
             os.makedirs(
@@ -660,6 +664,7 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
                 list_pak_fn=lambda p: [
                     "Stalker2/Content/GameLite/GameData/ItemPrototypes/Weapons.cfg"
                 ],
+                read_pak_file_fn=lambda p, e: "x",
             )
             self.assertTrue(res_mq["quest_pak_rebuilt"])
             self.assertEqual(len(calls), 2)
@@ -1505,6 +1510,398 @@ class TestPakGenerator(unittest.TestCase):
                     fn()
                 self.assertIn(label, buf.getvalue())
                 self.assertIn("unclosed block", buf.getvalue())
+
+
+class TestModDeltaPakSync(unittest.TestCase):
+    QUEST = "Stalker2/Content/GameLite/GameData/QuestNodePrototypes/E01_MQ01.cfg"
+    WEAPON = "Stalker2/Content/GameLite/GameData/ItemPrototypes/Weapons.cfg"
+    DELTA = "zzzzzz_Nola_zMod_P.pak"
+    STOCK = "zzzzzz_Nola_P.pak"
+
+    def _setup(self, td):
+        game_dir = os.path.join(td, "Stalker2")
+        mods_dir = os.path.join(game_dir, "Content", "Paks", "~mods")
+        mod_dir = os.path.join(
+            game_dir, "Binaries", "Win64", "ue4ss", "Mods", "NolaNative"
+        )
+        os.makedirs(mods_dir)
+        os.makedirs(mod_dir)
+        with open(os.path.join(mods_dir, "a_pack_P.pak"), "wb") as fh:
+            fh.write(b"x" * 1024)
+        return game_dir, mods_dir, mod_dir
+
+    @staticmethod
+    def _runner(calls):
+        def run(cmd, cwd):
+            calls.append(cmd)
+            return (
+                0,
+                "subtables_touched=QuestNodePrototypes\nchanged_tables=QuestNodePrototypes.cfg\n",
+            )
+
+        return run
+
+    def test_quest_input_sha16_ignores_non_quest_churn(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, mods_dir, mod_dir = self._setup(td)
+
+            def digest(files):
+                return sm.quest_input_sha16(
+                    mods_dir, mod_dir, lambda p: list(files), lambda p, e: files[e]
+                )
+
+            base = digest({self.QUEST: "A", self.WEAPON: "w1"})
+            self.assertEqual(base, digest({self.QUEST: "A", self.WEAPON: "w2"}))
+            self.assertNotEqual(base, digest({self.QUEST: "B", self.WEAPON: "w1"}))
+
+    def test_delta_pak_is_current_requires_matching_key(self):
+        meta = {
+            "pak_schema": str(gen_pak.PAK_SCHEMA),
+            "mod_delta": "1",
+            "quest_input_sha16": "ABCD",
+        }
+        self.assertTrue(sm.delta_pak_is_current(meta, "ABCD"))
+        self.assertFalse(sm.delta_pak_is_current(meta, "EEEE"))
+        self.assertFalse(sm.delta_pak_is_current({**meta, "mod_delta": "0"}, "ABCD"))
+        self.assertFalse(sm.delta_pak_is_current({}, "ABCD"))
+
+    def test_unchanged_quest_inputs_skip_delta_rebuild_unless_forced(self):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            files = {self.QUEST: "A"}
+
+            def list_fn(p):
+                return list(files)
+
+            def read_fn(p, e):
+                if e == sm.MOD_META_ENTRY:
+                    return (
+                        f"pak_schema={gen_pak.PAK_SCHEMA}\nmod_delta=1\n"
+                        f"quest_input_sha16={sha}\n"
+                    )
+                return files.get(e, "")
+
+            sha = sm.quest_input_sha16(mods_dir, mod_dir, list_fn, read_fn)
+            delta = os.path.join(mods_dir, self.DELTA)
+            with open(delta, "wb") as fh:
+                fh.write(b"DELTA")
+            stock = os.path.join(mods_dir, self.STOCK)
+            with open(stock, "wb") as fh:
+                fh.write(b"STOCK")
+
+            calls = []
+            res = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=self._runner(calls),
+                list_pak_fn=list_fn,
+                read_pak_file_fn=read_fn,
+            )
+            self.assertEqual(res["quest_input_sha16"], sha)
+            self.assertFalse(res["quest_pak_rebuilt"])
+            self.assertEqual(len(calls), 1)
+
+            calls.clear()
+            res_f = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=self._runner(calls),
+                list_pak_fn=list_fn,
+                read_pak_file_fn=read_fn,
+                force_pak=True,
+            )
+            self.assertTrue(res_f["quest_pak_rebuilt"])
+            self.assertEqual(len(calls), 2)
+            self.assertIn(delta, calls[1])
+            self.assertNotIn("--out", calls[1])
+            with open(stock, "rb") as fh:
+                self.assertEqual(fh.read(), b"STOCK")
+
+    def test_return_to_vanilla_removes_stale_delta(self):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            os.remove(os.path.join(mods_dir, "a_pack_P.pak"))
+            stock = os.path.join(mods_dir, self.STOCK)
+            with open(stock, "wb") as fh:
+                fh.write(b"STOCK")
+            delta = os.path.join(mods_dir, self.DELTA)
+            with open(delta, "wb") as fh:
+                fh.write(b"DELTA")
+
+            calls = []
+            res = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=self._runner(calls),
+                list_pak_fn=lambda p: [],
+                read_pak_file_fn=lambda p, e: "",
+            )
+            self.assertEqual(res["pak_sig"], "vanilla")
+            self.assertTrue(res["mod_pak_removed"])
+            self.assertFalse(os.path.exists(delta))
+            self.assertEqual(calls, [])
+            with open(stock, "rb") as fh:
+                self.assertEqual(fh.read(), b"STOCK")
+
+    def test_no_pak_keeps_delta_and_skips_build(self):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            files = {self.QUEST: "A"}
+            delta = os.path.join(mods_dir, self.DELTA)
+            with open(delta, "wb") as fh:
+                fh.write(b"KEEP")
+
+            calls = []
+            res = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=self._runner(calls),
+                list_pak_fn=lambda p: list(files),
+                read_pak_file_fn=lambda p, e: files.get(e, ""),
+                no_pak=True,
+            )
+            self.assertFalse(res["quest_pak_rebuilt"])
+            self.assertEqual(len(calls), 1)
+            with open(delta, "rb") as fh:
+                self.assertEqual(fh.read(), b"KEEP")
+
+    def test_no_pak_conflicts_with_force_pak(self):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            with self.assertRaises(ValueError):
+                sm.sync_modpack(
+                    game_dir=game_dir,
+                    mods_dir=mods_dir,
+                    mod_dir=mod_dir,
+                    runner=self._runner([]),
+                    list_pak_fn=lambda p: [],
+                    read_pak_file_fn=lambda p, e: "",
+                    no_pak=True,
+                    force_pak=True,
+                )
+
+    def test_relation_only_mod_triggers_delta_build(self):
+        rel = "Stalker2/Content/GameLite/GameData/RelationPrototypes/E01_Rel.cfg"
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            calls = []
+
+            def run(cmd, cwd):
+                calls.append(cmd)
+                return (
+                    0,
+                    "subtables_touched=RelationPrototypes\nchanged_tables=RelationPrototypes.cfg\n",
+                )
+
+            res = sm.sync_modpack(
+                game_dir=game_dir,
+                mods_dir=mods_dir,
+                mod_dir=mod_dir,
+                runner=run,
+                list_pak_fn=lambda p: [rel],
+                read_pak_file_fn=lambda p, e: "",
+            )
+            self.assertTrue(res["quest_pak_rebuilt"])
+            self.assertIn("--delta-out", calls[1])
+            self.assertTrue(res["quest_input_sha16"])
+            manifest = os.path.join(
+                mod_dir, "pack_data", res["pak_sig"], "pack_manifest.txt"
+            )
+            with open(manifest, encoding="utf-8") as fh:
+                self.assertIn(
+                    f"quest_input_sha16={res['quest_input_sha16']}\n", fh.read()
+                )
+
+    def test_relation_pak_override_triggers_without_touched_list(self):
+        rel = "Stalker2/Content/GameLite/GameData/RelationPrototypes/E01_Rel.cfg"
+        with tempfile.TemporaryDirectory() as td:
+            _, mods_dir, mod_dir = self._setup(td)
+            should, reasons, _ = sm.decide_quest_pak_rebuild(
+                mods_dir,
+                mod_dir,
+                touched_subtables=None,
+                quest_vanilla_mutated=None,
+                list_pak_fn=lambda p: [rel],
+                read_pak_file_fn=lambda p, e: "",
+            )
+            self.assertTrue(should)
+            self.assertTrue(
+                any(r.startswith("RelationPrototypes overridden in:") for r in reasons)
+            )
+
+
+class TestModDeltaStage(unittest.TestCase):
+    """gen_pak.generate_delta_stage: only changed quest nodes and new faction relations."""
+
+    VANILLA_QUEST = (
+        "N1 : struct.begin\n"
+        "   SID = N1\n"
+        "   QuestSID = SQ01\n"
+        "   NodeType = EQuestNodeType::SetJournal\n"
+        "   JournalQuestSID = SQ01\n"
+        "   JournalQuestStageSID = SQ01_Stage1\n"
+        "   JournalAction = EJournalAction::Start\n"
+        "struct.end\n"
+        "rootgraph_OnTickEvent_5 : struct.begin\n"
+        "   SID = rootgraph_OnTickEvent_5\n"
+        "   QuestSID = SQ02\n"
+        "   NodeType = EQuestNodeType::SendSignal\n"
+        "struct.end\n"
+    )
+    MOD_QUEST = VANILLA_QUEST.replace("SQ01_Stage1", "SQ01_Stage2") + (
+        "N2 : struct.begin\n"
+        "   SID = N2\n"
+        "   QuestSID = SQ03\n"
+        "   NodeType = EQuestNodeType::SendSignal\n"
+        "struct.end\n"
+    )
+    RELATION = (
+        "Default : struct.begin\n"
+        "   SID = Default\n"
+        "   Factions : struct.begin\n"
+        "      Humanoid =\n"
+        "      Player =\n"
+        "   struct.end\n"
+        "struct.end\n"
+    )
+    MOD_RELATION = RELATION.replace(
+        "      Player =\n", "      Player =\n      NewFaction =\n"
+    )
+
+    @staticmethod
+    def _gamedata(root, quest, relation):
+        qnp = os.path.join(root, "QuestNodePrototypes")
+        os.makedirs(qnp)
+        with open(
+            os.path.join(qnp, "a.cfg"), "w", encoding="utf-8", newline="\n"
+        ) as fh:
+            fh.write(quest)
+        with open(
+            os.path.join(root, "RelationPrototypes.cfg"),
+            "w",
+            encoding="utf-8",
+            newline="\n",
+        ) as fh:
+            fh.write(relation)
+        return root
+
+    @staticmethod
+    def _staged_files(stage):
+        out = []
+        for root, _dirs, files in os.walk(stage):
+            out += [os.path.relpath(os.path.join(root, f), stage) for f in files]
+        return out
+
+    def test_delta_stage_holds_only_changed_nodes_and_new_factions(self):
+        with tempfile.TemporaryDirectory() as td:
+            vanilla = self._gamedata(
+                os.path.join(td, "vanilla"), self.VANILLA_QUEST, self.RELATION
+            )
+            mod = self._gamedata(
+                os.path.join(td, "mod"), self.MOD_QUEST, self.MOD_RELATION
+            )
+            stage = os.path.join(td, "stage")
+            os.makedirs(stage)
+            nodes, factions = gen_pak.generate_delta_stage(
+                mod, vanilla, stage, pak_sig="abc123", quest_input_sha16="ffff"
+            )
+            # Each changed node emits one observer and one replay block.
+            self.assertEqual((nodes, factions), (4, 1))
+
+            staged = self._staged_files(stage)
+            meta_rel = os.path.normpath(gen_pak.MOD_META_REL)
+            for rel in staged:
+                self.assertTrue(
+                    os.path.basename(rel).startswith("zzzzzz_zMod_") or rel == meta_rel,
+                    rel,
+                )
+            sids = set()
+            for rel in staged:
+                if "QuestNodePrototypes" in rel:
+                    with open(os.path.join(stage, rel), encoding="utf-8") as fh:
+                        sids |= {
+                            ln.split("=", 1)[1].strip()
+                            for ln in fh
+                            if ln.strip().startswith("SID =")
+                        }
+            self.assertEqual({s.split("_", 1)[0] for s in sids}, {"N1", "N2"})
+            self.assertFalse(any("rootgraph" in s for s in sids))
+
+            rel_path = os.path.join(
+                stage,
+                gen_pak.GAMEDATA_REL,
+                "RelationPrototypes",
+                gen_pak.DELTA_RELATION_NAME,
+            )
+            with open(rel_path, encoding="utf-8") as fh:
+                rel_text = fh.read()
+            self.assertIn("NolaPuppet<->NewFaction = 0", rel_text)
+            self.assertNotIn("Humanoid", rel_text)
+
+            with open(
+                os.path.join(stage, gen_pak.MOD_META_REL), encoding="utf-8"
+            ) as fh:
+                meta = fh.read()
+            for line in (
+                "mod_delta=1\n",
+                "pak_sig=abc123\n",
+                "quest_input_sha16=ffff\n",
+                "delta_nodes=4\n",
+                "delta_factions=1\n",
+            ):
+                self.assertIn(line, meta)
+
+    def test_unchanged_gamedata_stages_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            vanilla = self._gamedata(
+                os.path.join(td, "vanilla"), self.VANILLA_QUEST, self.RELATION
+            )
+            mod = self._gamedata(
+                os.path.join(td, "mod"), self.VANILLA_QUEST, self.RELATION
+            )
+            stage = os.path.join(td, "stage")
+            os.makedirs(stage)
+            self.assertEqual(gen_pak.generate_delta_stage(mod, vanilla, stage), (0, 0))
+            self.assertEqual(self._staged_files(stage), [])
+
+
+class TestModOverlayStrayEndSummary(unittest.TestCase):
+    CFG = (
+        "A : struct.begin\n"
+        "  SID = A\n"
+        "struct.end\n"
+        "struct.end\n"
+        "struct.end\n"
+        "B : struct.begin\n"
+        "  SID = B\n"
+        "struct.end\n"
+    )
+
+    def test_stray_struct_end_collapses_to_one_summary(self):
+        import contextlib
+        import io
+
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            blocks = list(mo.parse_cfg_text(self.CFG, source="mod.cfg"))
+        out = buf.getvalue()
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(out.count("stray struct.end"), 1)
+        self.assertIn("mod.cfg: 2 stray struct.end line(s)", out)
+        self.assertIn("first at line 4", out)
+
+    def test_warn_false_is_silent(self):
+        import contextlib
+        import io
+
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            list(mo.parse_cfg_text(self.CFG, source="mod.cfg", warn=False))
+        self.assertEqual(buf.getvalue(), "")
 
 
 if __name__ == "__main__":

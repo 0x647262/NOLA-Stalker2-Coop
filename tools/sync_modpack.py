@@ -7,14 +7,15 @@ Pure Python + repak (no Visual Studio, CMake, or C++ compiler required):
      and writes <mod_dir>/pack_data/<pak_sig>/pack_manifest.txt.
   3. Checks whether any mod .pak overrides QuestNodePrototypes OR any
      <mod_dir>/mod_data/*/mod_quests.txt exists.
-  4. Only if quest prototypes changed, mod_quests.txt exists, or --force-pak is set:
-     invokes tools/gen_pak.py to regenerate <mods_dir>/zzzzzz_Nola_P.pak;
-     otherwise leaves stock vanilla zzzzzz_Nola_P.pak untouched.
+  4. Maintains the mod delta pak <mods_dir>/zzzzzz_Nola_zMod_P.pak. The stock
+     zzzzzz_Nola_P.pak is vanilla and is never rewritten. The delta is rebuilt only
+     when its input digest (quest_input_sha16) changes, and removed when no longer needed.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -31,6 +32,8 @@ import mod_overlay
 import refresh_gamedata
 
 DEFAULT_GAME_ROOT = refresh_gamedata.DEFAULT_GAME
+DELTA_PAK_NAME = "zzzzzz_Nola_zMod_P.pak"
+MOD_META_ENTRY = gen_pak.MOD_META_REL.replace(os.sep, "/")
 _SIG_DIR_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
 
 
@@ -64,7 +67,36 @@ def _default_list_pak(repak_exe: str):
     return _list
 
 
-def _entry_is_quest_node_proto(entry_path: str) -> bool:
+def _default_read_pak(repak_exe: str):
+    def _read(pak_path: str, entry_path: str) -> str:
+        r = subprocess.run(
+            [repak_exe, "get", pak_path, entry_path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8-sig",
+            errors="replace",
+            check=False,
+        )
+        return r.stdout if r.returncode == 0 else ""
+
+    return _read
+
+
+def _pak_readers(list_pak_fn=None, read_pak_file_fn=None):
+    """Return (list_fn, read_fn, using_default_repak); missing callables default to repak."""
+    if list_pak_fn is not None and read_pak_file_fn is not None:
+        return list_pak_fn, read_pak_file_fn, False
+    import repak_bootstrap
+
+    repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
+    return (
+        list_pak_fn or _default_list_pak(repak),
+        read_pak_file_fn or _default_read_pak(repak),
+        list_pak_fn is None,
+    )
+
+
+def _entry_in_subtable(entry_path: str, subtable: str) -> bool:
     p = entry_path.replace("\\", "/").strip()
     low = p.lower()
     if "gamelite/" not in low:
@@ -73,19 +105,28 @@ def _entry_is_quest_node_proto(entry_path: str) -> bool:
         mod_overlay.is_cfg_filename(os.path.basename(low)) or low.endswith(".cfg.bin")
     ):
         return False
-    return (
-        mod_overlay.classify_subtable(p) == "QuestNodePrototypes"
-        or "questnodeprototypes" in low
-    )
+    return mod_overlay.classify_subtable(p) == subtable or subtable.lower() in low
 
 
-def inspect_paks_for_quest_overrides(
+def _entry_is_delta_input(entry_path: str) -> bool:
+    """Quest-node or relation cfg inside a gamelite tree: these feed the mod delta pak."""
+    low = entry_path.replace("\\", "/").strip().lower()
+    if "gamelite/" not in low:
+        return False
+    if not (
+        mod_overlay.is_cfg_filename(os.path.basename(low)) or low.endswith(".cfg.bin")
+    ):
+        return False
+    return "questnodeprototypes" in low or "relationprototypes" in low
+
+
+def inspect_paks_for_delta_inputs(
     mods_dir: str, repak: str | None = None, list_pak_fn=None
-) -> list[str]:
-    """Return list of non-NOLA mod pak relative paths that override QuestNodePrototypes."""
+) -> tuple[list[str], list[str]]:
+    """Non-NOLA mod paks overriding QuestNodePrototypes, and those overriding RelationPrototypes."""
     entries = refresh_gamedata.iter_mod_paks(mods_dir)
     if not entries:
-        return []
+        return [], []
     using_default_repak = list_pak_fn is None
     if list_pak_fn is None:
         if not repak:
@@ -94,14 +135,17 @@ def inspect_paks_for_quest_overrides(
             repak = repak_bootstrap.ensure_repak(os.path.join(REPO, ".tools", "repak"))
         list_pak_fn = _default_list_pak(repak)
 
-    hits: list[str] = []
+    quest_hits: list[str] = []
+    relation_hits: list[str] = []
     for rel_low, full_path, size in entries:
         if using_default_repak and size <= 500:
             continue
         pak_entries = list_pak_fn(full_path)
-        if any(_entry_is_quest_node_proto(ep) for ep in pak_entries):
-            hits.append(rel_low)
-    return hits
+        if any(_entry_in_subtable(ep, "QuestNodePrototypes") for ep in pak_entries):
+            quest_hits.append(rel_low)
+        if any(_entry_in_subtable(ep, "RelationPrototypes") for ep in pak_entries):
+            relation_hits.append(rel_low)
+    return quest_hits, relation_hits
 
 
 def decide_quest_pak_rebuild(
@@ -115,7 +159,7 @@ def decide_quest_pak_rebuild(
     extra_meta_dirs: list[str] | None = None,
     read_pak_file_fn=None,
 ) -> tuple[bool, list[str], list[str]]:
-    """Decide whether zzzzzz_Nola_P.pak must be rebuilt.
+    """Decide whether the mod delta pak must be (re)evaluated.
 
     Returns (should_rebuild, reasons, mod_quests_files).
     """
@@ -136,25 +180,102 @@ def decide_quest_pak_rebuild(
     if meta_mirror:
         reasons.append(f"mod_meta.tsv quest mirror ({len(meta_mirror)} quest(s))")
 
+    touched = touched_subtables or []
     if quest_vanilla_mutated is True:
         reasons.append("vanilla QuestNodePrototypes mutated in mod overlay")
-    elif quest_vanilla_mutated is None:
-        quest_paks: list[str] = []
-        if touched_subtables is not None and "QuestNodePrototypes" in touched_subtables:
-            reasons.append("QuestNodePrototypes overridden in mod overlay")
-        if touched_subtables is None or list_pak_fn is not None:
-            quest_paks = inspect_paks_for_quest_overrides(
-                mods_dir, repak=repak, list_pak_fn=list_pak_fn
+    elif quest_vanilla_mutated is None and "QuestNodePrototypes" in touched:
+        reasons.append("QuestNodePrototypes overridden in mod overlay")
+    if "RelationPrototypes" in touched:
+        reasons.append("RelationPrototypes overridden in mod overlay")
+    if quest_vanilla_mutated is None and (
+        touched_subtables is None or list_pak_fn is not None
+    ):
+        quest_paks, relation_paks = inspect_paks_for_delta_inputs(
+            mods_dir, repak=repak, list_pak_fn=list_pak_fn
+        )
+        if quest_paks:
+            reasons.append(
+                "QuestNodePrototypes overridden in: " + ", ".join(quest_paks)
             )
-            if quest_paks:
-                reasons.append(
-                    "QuestNodePrototypes overridden in: " + ", ".join(quest_paks)
-                )
+        if relation_paks and "RelationPrototypes" not in touched:
+            reasons.append(
+                "RelationPrototypes overridden in: " + ", ".join(relation_paks)
+            )
 
     if force_pak:
         reasons.append("--force-pak requested")
 
     return (bool(reasons), reasons, mod_quests_files)
+
+
+def quest_input_sha16(
+    mods_dir: str,
+    mod_dir: str,
+    list_pak_fn,
+    read_pak_file_fn,
+    skip_tiny: bool = False,
+    extra_meta_dirs: list[str] | None = None,
+) -> str:
+    """16-hex digest of every input the mod delta pak is derived from.
+
+    Covers quest-node and relation cfgs inside non-NOLA paks, in-pak NOLA mod_meta.tsv,
+    and loose mod_data mod_quests.txt / mod_meta.tsv. Pak-set churn that leaves these
+    untouched keeps the same digest, so the delta pak is not rebuilt for it.
+    """
+    h = hashlib.sha256()
+    h.update(f"pak_schema={gen_pak.PAK_SCHEMA}\n".encode())
+    for rel_low, full, size in refresh_gamedata.iter_mod_paks(mods_dir):
+        if skip_tiny and size <= 500:
+            continue
+        for ep in sorted(list_pak_fn(full)):
+            low = ep.replace("\\", "/").lower()
+            if not (_entry_is_delta_input(ep) or low.endswith("nola/mod_meta.tsv")):
+                continue
+            h.update(f"pak:{rel_low}:{ep}\n".encode())
+            h.update(read_pak_file_fn(full, ep).encode("utf-8", errors="replace"))
+            h.update(b"\n")
+
+    mod_data_dir = os.path.join(mod_dir, "mod_data")
+    loose = gen_pak.discover_mod_quests_files(
+        mod_data_dir
+    ) + gen_pak.discover_mod_meta_files(mod_data_dir, extra_dirs=extra_meta_dirs)
+    for fp in sorted(loose):
+        h.update(f"file:{os.path.basename(fp).lower()}\n".encode())
+        with open(fp, "rb") as fh:
+            h.update(fh.read())
+        h.update(b"\n")
+    return h.hexdigest()[:16]
+
+
+def read_delta_meta(pak_path: str, read_pak_file_fn) -> dict[str, str]:
+    """Key=value pairs from the mod delta pak's mod_pak_meta.txt; empty when no delta pak exists."""
+    if not os.path.isfile(pak_path):
+        return {}
+    meta: dict[str, str] = {}
+    for ln in read_pak_file_fn(pak_path, MOD_META_ENTRY).splitlines():
+        k, sep, v = ln.partition("=")
+        if sep:
+            meta[k.strip()] = v.strip()
+    return meta
+
+
+def delta_pak_is_current(meta: dict[str, str], quest_sha16: str) -> bool:
+    return (
+        meta.get("pak_schema") == str(gen_pak.PAK_SCHEMA)
+        and meta.get("mod_delta") == "1"
+        and meta.get("quest_input_sha16") == quest_sha16
+    )
+
+
+def _remove_delta_pak(path: str, dry_run: bool) -> bool:
+    if not os.path.isfile(path):
+        return False
+    if dry_run:
+        print(f"sync_modpack [dry-run]: would delete {path}")
+    else:
+        os.remove(path)
+        print(f"sync_modpack: deleted {path}")
+    return True
 
 
 def clean_stale_overlays(
@@ -187,6 +308,7 @@ def write_pack_manifest(
     pak_count: int,
     changed_tables: list[str],
     quest_pak_rebuilt: bool,
+    quest_input_sha16: str = "",
 ) -> str:
     """Write <overlay_out>/pack_manifest.txt summarizing the synced modpack overlay."""
     os.makedirs(overlay_out, exist_ok=True)
@@ -197,6 +319,8 @@ def write_pack_manifest(
         f"changed_tables={','.join(sorted(changed_tables))}",
         f"quest_pak_rebuilt={1 if quest_pak_rebuilt else 0}",
     ]
+    if quest_input_sha16:
+        lines.append(f"quest_input_sha16={quest_input_sha16}")
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
     return path
@@ -238,8 +362,12 @@ def sync_modpack(
     skip_bad_bin: bool = False,
     runner=None,
     list_pak_fn=None,
+    no_pak: bool = False,
+    read_pak_file_fn=None,
 ) -> dict:
     """Execute the zero-compiler modpack + quest-mod sync pipeline."""
+    if no_pak and force_pak:
+        raise ValueError("--no-pak and --force-pak are mutually exclusive")
     game_root, stalker2_dir = resolve_game_dirs(game_dir)
     mods_dir = (
         os.path.abspath(mods_dir)
@@ -254,6 +382,7 @@ def sync_modpack(
         )
     )
     pack_data_dir = os.path.join(mod_dir, "pack_data")
+    delta_pak = os.path.join(mods_dir, DELTA_PAK_NAME)
 
     pak_sig, pak_count = refresh_gamedata.compute_pak_sig(mods_dir)
     print(f"sync_modpack: mods_dir={mods_dir}")
@@ -272,6 +401,7 @@ def sync_modpack(
         print(
             "sync_modpack: vanilla (no third-party .pak files found) — nothing to overlay."
         )
+        mod_pak_removed = False if no_pak else _remove_delta_pak(delta_pak, dry_run)
         return {
             "pak_sig": "vanilla",
             "pak_count": 0,
@@ -279,6 +409,9 @@ def sync_modpack(
             "changed_tables": [],
             "quest_pak_rebuilt": False,
             "quest_pak_reasons": [],
+            "mod_pak_removed": mod_pak_removed,
+            "delta_pak": delta_pak,
+            "quest_input_sha16": "",
             "stale_removed": stale_removed,
             "dry_run": dry_run,
         }
@@ -337,9 +470,9 @@ def sync_modpack(
         touched_subtables=touched_subtables,
         quest_vanilla_mutated=quest_vanilla_mutated,
         extra_meta_dirs=[overlay_out],
+        read_pak_file_fn=read_pak_file_fn,
     )
 
-    pak_out = os.path.join(mods_dir, "zzzzzz_Nola_P.pak")
     legacy_pak = os.path.join(mods_dir, "zzzzzzz_NolaNpcCopy_P.pak")
     if os.path.isfile(legacy_pak):
         if dry_run:
@@ -347,13 +480,40 @@ def sync_modpack(
         else:
             os.remove(legacy_pak)
             print(f"sync_modpack: deleted legacy shadow {legacy_pak}")
+
     quest_pak_rebuilt = False
-    if need_pak:
+    quest_sha16 = ""
+    mod_pak_removed = False
+    if no_pak:
+        print(f"sync_modpack: --no-pak: {DELTA_PAK_NAME} left as is.")
+    elif not need_pak:
+        print(
+            "sync_modpack: no QuestNodePrototypes overrides or mod_quests.txt — "
+            f"stock zzzzzz_Nola_P.pak untouched; {DELTA_PAK_NAME} not needed."
+        )
+        mod_pak_removed = _remove_delta_pak(delta_pak, dry_run)
+    else:
+        list_fn, read_fn, using_default = _pak_readers(list_pak_fn, read_pak_file_fn)
+        quest_sha16 = quest_input_sha16(
+            mods_dir,
+            mod_dir,
+            list_fn,
+            read_fn,
+            skip_tiny=using_default,
+            extra_meta_dirs=[overlay_out],
+        )
+        meta = read_delta_meta(delta_pak, read_fn)
         reason_str = "; ".join(reasons)
-        if dry_run:
-            print(f"sync_modpack [dry-run]: would rebuild {pak_out} ({reason_str})")
+        if not force_pak and delta_pak_is_current(meta, quest_sha16):
+            print(
+                f"sync_modpack: {DELTA_PAK_NAME} current (quest_input_sha16={quest_sha16}) — not rebuilt."
+            )
+        elif dry_run:
+            print(
+                f"sync_modpack [dry-run]: would rebuild {delta_pak} ({reason_str}; quest_input_sha16={quest_sha16})"
+            )
         else:
-            print(f"sync_modpack: rebuilding {pak_out} ({reason_str})")
+            print(f"sync_modpack: rebuilding {delta_pak} ({reason_str})")
             pak_cmd = py + [
                 os.path.join(TOOLS, "gen_pak.py"),
                 "--game-dir",
@@ -362,14 +522,18 @@ def sync_modpack(
                 mods_dir,
                 "--data",
                 overlay_out,
-                "--out",
-                pak_out,
+                "--delta-out",
+                delta_pak,
+                "--pak-sig",
+                pak_sig,
+                "--quest-input-sha16",
+                quest_sha16,
             ]
             merged_gd = os.path.join(REPO, ".tools", "gamedata", "merged", "GameData")
             if os.path.isdir(merged_gd):
                 pak_cmd += ["--gamedata", merged_gd]
-            elif gamedata:
-                pak_cmd += ["--gamedata", os.path.abspath(gamedata)]
+            if gamedata:
+                pak_cmd += ["--vanilla-gamedata", os.path.abspath(gamedata)]
             mod_data_dir = os.path.join(mod_dir, "mod_data")
             if os.path.isdir(mod_data_dir):
                 pak_cmd += ["--mod-data-dir", mod_data_dir]
@@ -379,10 +543,6 @@ def sync_modpack(
             if rc != 0:
                 raise SystemExit(f"ERROR: gen_pak.py failed ({rc})")
             quest_pak_rebuilt = True
-    else:
-        print(
-            f"sync_modpack: no QuestNodePrototypes overrides or mod_quests.txt — leaving stock {os.path.basename(pak_out)} untouched."
-        )
 
     if not dry_run:
         manifest_path = write_pack_manifest(
@@ -391,6 +551,7 @@ def sync_modpack(
             pak_count=pak_count,
             changed_tables=changed_tables,
             quest_pak_rebuilt=quest_pak_rebuilt,
+            quest_input_sha16=quest_sha16,
         )
         print(
             f"sync_modpack: wrote {manifest_path} ({len(changed_tables)} changed table(s), quest_pak_rebuilt={quest_pak_rebuilt})"
@@ -404,6 +565,9 @@ def sync_modpack(
         "quest_pak_rebuilt": quest_pak_rebuilt,
         "quest_pak_needed": need_pak,
         "quest_pak_reasons": reasons,
+        "quest_input_sha16": quest_sha16,
+        "mod_pak_removed": mod_pak_removed,
+        "delta_pak": delta_pak,
         "stale_removed": stale_removed,
         "dry_run": dry_run,
     }
@@ -440,10 +604,16 @@ def main(argv=None) -> int:
         action="store_true",
         help="Inspect modpack and print planned actions without writing files",
     )
-    ap.add_argument(
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument(
         "--force-pak",
         action="store_true",
-        help="Force regeneration of zzzzzz_Nola_P.pak even if no quest overrides were detected",
+        help="Force rebuild of the mod delta pak even if its inputs are unchanged",
+    )
+    mode.add_argument(
+        "--no-pak",
+        action="store_true",
+        help="Refresh the overlay only; do not build or delete the mod delta pak",
     )
     ap.add_argument(
         "--clean-stale",
@@ -466,6 +636,7 @@ def main(argv=None) -> int:
         force_pak=a.force_pak,
         clean_stale=a.clean_stale,
         skip_bad_bin=a.skip_bad_bin,
+        no_pak=a.no_pak,
     )
     return 0
 

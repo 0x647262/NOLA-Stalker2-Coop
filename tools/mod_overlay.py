@@ -212,6 +212,8 @@ def parse_cfg_text(text, *, source="<memory>", warn=True):
     roots = []
     stack = []
     anon_counter = 0
+    stray_ends = 0
+    stray_first = 0
 
     for lineno, raw in enumerate(text.splitlines(), 1):
         m_glued = _GLUED_END_RE.match(raw)
@@ -235,12 +237,9 @@ def parse_cfg_text(text, *, source="<memory>", warn=True):
                     finished = stack.pop()
                     if not stack:
                         roots.append((finished.name, finished))
-                elif warn:
-                    print(
-                        f"WARN mod_overlay: {source}:{lineno}: stray struct.end "
-                        f"at depth 0 -- ignoring for vanilla parity",
-                        file=sys.stderr,
-                    )
+                else:
+                    stray_ends += 1
+                    stray_first = stray_first or lineno
                 continue
 
             m = STRUCT_BEGIN_RE.match(line)
@@ -277,6 +276,13 @@ def parse_cfg_text(text, *, source="<memory>", warn=True):
                         anon_counter += 1
                         store_key = f"[*#{anon_counter}]"
                     stack[-1].items[store_key] = v
+
+    if stray_ends and warn:
+        print(
+            f"WARN mod_overlay: {source}: {stray_ends} stray struct.end line(s) "
+            f"at depth 0 (first at line {stray_first}) -- ignored for vanilla parity",
+            file=sys.stderr,
+        )
 
     if stack and warn:
         print(
@@ -699,7 +705,7 @@ def load_subtables(gamedata, subtables):
         for fp in base_files_for_subtable(gamedata, st):
             with open(fp, encoding="utf-8-sig", errors="replace") as fh:
                 txt = fh.read()
-            for name, node in parse_cfg_text(txt):
+            for name, node in parse_cfg_text(txt, source=fp):
                 if node == "__REMOVE__":
                     store.pop(name, None)
                 else:
@@ -861,7 +867,7 @@ def merge_mods_into_gamedata(
 
         for pname, sub, rel, txt in mod_cfgs:
             store = db.setdefault(sub, collections.OrderedDict())
-            for name, node in parse_cfg_text(txt):
+            for name, node in parse_cfg_text(txt, source=f"{pname}:{rel}"):
                 if node == "__REMOVE__":
                     if name in store:
                         del store[name]
