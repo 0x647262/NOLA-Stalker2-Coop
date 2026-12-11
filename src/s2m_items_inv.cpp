@@ -1052,7 +1052,11 @@ GMatch gPickBest(const std::vector<GMatch> &copies, const V3 &at, const std::str
         m.d = gDist(m.pos, at);
         if (!(m.d <= G_RADIUS + G_MARGIN))
             continue;
-        if (m.d < first - 1e-6 || (std::fabs(m.d - first) <= 1e-6 && m.o == 0 && best.o != 0))
+        // Equal distances keep the live copy over an already-retired one and otherwise break ties by
+        // local id, so a stacked pair always resolves to the same actor no matter the listing order.
+        const bool tied = std::fabs(m.d - first) <= 1e-6;
+        if (m.d < first - 1e-6 ||
+            (tied && ((m.o != 0 && best.o == 0) || ((m.o != 0) == (best.o != 0) && m.local < best.local))))
         {
             first = m.d;
             best = m;
@@ -1080,9 +1084,21 @@ GMatch gPickBest(const std::vector<GMatch> &copies, const V3 &at, const std::str
     }
     if (!best.local.empty() && second - first <= G_MARGIN)
     {
-        GMatch unsure;
-        unsure.ambiguous = true;
-        return unsure;
+        // Stacked loot (two identical actors a few centimetres apart, e.g. medkits dropped on the same
+        // spot) is otherwise unresolvable, and refusing the take leaves both copies pickable forever
+        // because a single taken key can never retire either actor. When the key itself landed on the
+        // closest visible live copy within this margin, pick it deterministically; gRemember marks it
+        // used so the next taken key resolves the remaining stacked copy. Wider near-ties, and a
+        // nearest copy the game already hid, stay ambiguous.
+        bool bestHid = false;
+        if (best.o != 0)
+            E().hidden(best.o, bestHid);
+        if (best.o == 0 || bestHid || !(first <= G_MARGIN))
+        {
+            GMatch unsure;
+            unsure.ambiguous = true;
+            return unsure;
+        }
     }
     if (unblocked)
     {

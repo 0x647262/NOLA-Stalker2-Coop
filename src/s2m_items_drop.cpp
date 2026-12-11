@@ -1281,8 +1281,17 @@ bool dropBind(DLoc &L)
         double d = std::sqrt(sq(q.x - L.p.x) + sq(q.y - L.p.y));
         if (d > 250)
             continue;
+        std::string gotMesh = meshOf(o);
+        const bool knownWant = !L.mesh.empty();
+        const bool knownGot = !gotMesh.empty() && gotMesh != "?";
+        // A static mesh identifies the dropped item, so a known different mesh belongs to some other
+        // ground actor. Binding it would steal that actor (an armor suit's mesh consumed by a
+        // consumable drop, leaving the wrong item retired/duplicated), so only mesh strings that
+        // agree -- or a side without a mesh to compare -- may bind.
+        if (knownWant && knownGot && gotMesh != L.mesh)
+            continue;
         bool bpMatch = (bpIt != D.s2bp.end() && !bpIt->second.empty() && E().cls(o) == bpIt->second);
-        bool mMatch = bpMatch || (!L.mesh.empty() && meshOf(o) == L.mesh);
+        bool mMatch = bpMatch || (knownWant && gotMesh == L.mesh);
         if (found)
         {
             if (foundMesh && !mMatch)

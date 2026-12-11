@@ -2170,6 +2170,30 @@ int groundIdentity()
         w.step(7);
         check(!w.acts[a].hid && !w.acts[b].hid, "ground: 3 cm ambiguity margin is independent of enumeration order");
     }
+    for (bool reverse : {false, true})
+    {
+        // Two identical Medkit actors stacked 3 cm apart at the same XY with a taken key at each
+        // actor's own coordinate: each key must retire exactly one copy instead of deadlocking.
+        GroundWorld w;
+        int a = w.item(5200, "Medkit"), b = w.item(5200, "Medkit");
+        w.acts[a].pos = {5200, 300, reverse ? 13.0 : 10.0};
+        w.acts[b].pos = {5200, 300, reverse ? 10.0 : 13.0};
+        size_t mark = g_out.size();
+        w.parts["G"] = "1;5200,300,10;BP_ItemContainer_C;Medkit|2;5200,300,13;BP_ItemContainer_C;Medkit";
+        w.step(1);
+        int got = 0;
+        bool deadlock = false;
+        for (size_t i = mark; i < g_out.size(); ++i)
+        {
+            if (g_out[i].find("LOG items.ground_got ok=1") != std::string::npos)
+                ++got;
+            if (g_out[i].find("items.ground_got ok=0") != std::string::npos ||
+                g_out[i].find("why=nearby_copies") != std::string::npos)
+                deadlock = true;
+        }
+        check(w.acts[a].hid && w.acts[b].hid && got == 2 && !deadlock,
+              "ground: stacked copies take one key each and retire both actors");
+    }
     {
         GroundWorld w;
         int a = w.item(5200), b = w.item(5200.3);
@@ -2591,7 +2615,7 @@ static int round31Fixes()
         {
             if (n == "s2u_drop.tsv")
             {
-                out = "sid\tmesh\nPIR_cns_EnergyBar\tSM_EnergyBar\nBread\tSM_Bread\n";
+                out = "sid\tmesh\nPIR_cns_EnergyBar\tSM_EnergyBar\nBread\tSM_Bread\nPIR_cns_Medkit\tSM_cns_medkit\n";
                 return true;
             }
             return false;
@@ -2724,6 +2748,45 @@ static int round31Fixes()
         w.step(1.1);
         check(w.hasLog("drop.bind id=1.0.2 actor=" + w.acts[rightMesh].name + " mesh=SM_EnergyBar mesh_match=1"),
               "R3.1-#5b2: dropBind binds within 100 ms and prefers exact mesh match over closer wrong mesh");
+    }
+
+    // dropBind must not steal an unrelated ground actor whose known static mesh belongs to a
+    // different item, while meshless containers keep the blueprint fallback and matching meshes bind.
+    {
+        R31World w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.delaySpawn = true;
+        w.acts[0].pos = {5000, 300, 10};
+        w.parts["IDR"] = "1;PIR_cns_Medkit;1;5020;300;10;SM_cns_medkit";
+        w.step(1.0);
+        w.parts.clear();
+        check(w.spawnCalls == 1, "drop mesh: medkit drop spawns and waits for a bind");
+
+        int jacket = w.item(5080, "SM_fol_ban_01", "BP_StaticItemContainer_C");
+        w.step(1.1);
+        check(!w.hasLog("drop.bind id=1.0.1 actor=" + w.acts[jacket].name),
+              "drop mesh: known different static mesh 60 cm away is never bound");
+
+        // No mesh string on the candidate: there is nothing to contradict the blueprint fallback.
+        int meshless = w.item(5090, "", "BP_StaticItemContainer_C");
+        w.step(1.2);
+        check(w.hasLog("drop.bind id=1.0.1 actor=" + w.acts[meshless].name),
+              "drop mesh: meshless container still binds via the blueprint fallback");
+    }
+    {
+        R31World w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.delaySpawn = true;
+        w.acts[0].pos = {5000, 300, 10};
+        w.parts["IDR"] = "1;PIR_cns_Medkit;1;5020;300;10;SM_cns_medkit";
+        w.step(1.0);
+        w.parts.clear();
+        int medkit = w.item(5080, "SM_cns_medkit", "BP_StaticItemContainer_C");
+        w.step(1.1);
+        check(w.hasLog("drop.bind id=1.0.1 actor=" + w.acts[medkit].name + " mesh=SM_cns_medkit mesh_match=1"),
+              "drop mesh: container carrying the drop's own static mesh binds");
     }
 
     // #9: Taken artifact parks at +50000 Z, keeps T.place sticky past artrad, uses artrad=3500, and restores Z on wake.
@@ -3453,6 +3516,27 @@ static int track8AFixes()
     return fails - before;
 }
 
+static std::string dropMeshFor(const std::map<std::string, std::string> &sid2mesh, const std::string &table,
+                               const std::string &sid)
+{
+    if (auto it = sid2mesh.find(sid); it != sid2mesh.end())
+        return it->second;
+    std::istringstream is(table);
+    std::string l;
+    while (std::getline(is, l))
+    {
+        if (!l.empty() && l.back() == '\r')
+            l.pop_back();
+        size_t a = l.find('\t');
+        if (a == std::string::npos)
+            continue;
+        size_t b = l.find('\t', a + 1);
+        if (l.substr(0, a) == sid)
+            return l.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
+    }
+    return "ArtMesh";
+}
+
 static int track9AFixes()
 {
     int before = fails;
@@ -3713,7 +3797,7 @@ static int track9AFixes()
                 Act a;
                 a.name = it->second + "_s" + std::to_string(++spawned);
                 a.cls = it->second;
-                a.mesh = sid2mesh.count(sid) ? sid2mesh[sid] : "ArtMesh";
+                a.mesh = dropMeshFor(sid2mesh, drop5Tsv, sid);
                 a.pos = {x, y, z};
                 a.inv[sid] = 1;
                 acts.push_back(a);
