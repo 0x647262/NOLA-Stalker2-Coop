@@ -91,6 +91,23 @@ int main()
     CHECK(lg::tgt_channel_blocked(20) && lg::tgt_channel_blocked(31), "custom trace channels still hit the proxy");
     CHECK(!lg::tgt_channel_blocked(2), "the Pawn channel never blocks the local player's capsule");
     CHECK(!lg::tgt_channel_blocked(6) && !lg::tgt_channel_blocked(7), "vehicle and destructible stay ignored");
+    CHECK(!lg::tgt_channel_blocked(lg::tgt_interact_channel()),
+          "the interaction trace channel never lands on the proxy");
+
+    // Actor-vs-capsule-vs-mesh policy: an actor with collision disabled makes the engine report
+    // NoCollision for every component under it, which is what silently emptied the whole bone hitbox.
+    // The proxy therefore keeps the actor flag on and switches off only the capsule; that capsule is
+    // what would otherwise shove the local player or answer an interaction trace.
+    lg::TgtCollPolicy hit = lg::tgt_coll_policy(true);
+    CHECK(hit.actor && hit.capsule == 0 && hit.mesh == 3, "hit proxy keeps actor collision, disables only the capsule");
+    lg::TgtCollPolicy nocoll = lg::tgt_coll_policy(false);
+    CHECK(!nocoll.actor && nocoll.mesh == 0 && nocoll.capsule == 0, "collision-off mode clears actor and mesh");
+    CHECK(lg::tgt_ce_effective(3, false) == 0, "a disabled actor masks the component's QueryAndPhysics mode");
+    CHECK(lg::tgt_ce_effective(3, true) == 3, "an enabled actor reports the real component mode");
+    CHECK(lg::tgt_ce_needs_fix(0, true) && lg::tgt_ce_needs_fix(1, true),
+          "a mesh that lost its physics mode is re-forced");
+    CHECK(!lg::tgt_ce_needs_fix(3, true), "a healthy mesh is not re-forced every sweep");
+    CHECK(lg::tgt_ce_needs_fix(3, false), "a masked read still arms the fix path");
 
     // Pose: mirroring by default, the leader path only on the explicit A/B value, and a clip is never
     // restarted while it is already the right one.

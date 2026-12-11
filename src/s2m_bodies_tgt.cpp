@@ -279,6 +279,33 @@ int tgt_ce(const Ref &sm)
     return c.run() ? (int)c.ri() : -1;
 }
 
+bool tgt_actor_coll_on(const Ref &r)
+{
+    bool on = false;
+    return bcall(r, L"GetActorEnableCollision", on) ? on : true;
+}
+
+// Clearing the owning actor's collision flag makes every component under it report NoCollision no
+// matter what mode it carries, so a disabled actor silently removes the entire bone hitbox and every
+// "fix" written through SetCollisionEnabled reads back as zero on the next sweep. The proxy therefore
+// forces the actor flag on and turns off only the capsule.
+bool tgt_actor_coll_force(const Ref &r)
+{
+    return valid(r) && !tgt_actor_coll_on(r) && set_collision(r, true);
+}
+
+bool tgt_capsule_off(const Ref &r)
+{
+    Ref cap = pref(r, "CapsuleComponent");
+    if (!valid(cap))
+        return false;
+    // The capsule is the only part that could push the local player or answer an interaction trace;
+    // the mesh ignores Pawn already and blocks only the channels bullets resolve on.
+    Call(cap, L"SetCollisionEnabled").i(L"NewType", 0).run();
+    Call(cap, L"SetCollisionResponseToAllChannels").i(L"NewResponse", 0).run();
+    return true;
+}
+
 // A live human NPC body is the authority for how a mesh that bullets DO resolve per bone is set up:
 // its profile name, its collision mode and its per-channel responses. Reading it costs a handful of
 // reflected calls once per setup sweep, and it beats guessing Stalker 2 channel assignments.
@@ -317,6 +344,8 @@ HitProf tgt_hit_prof()
 // with it), the reference's per-channel responses when it only had "Custom", or the built-in fallback
 // table when there is no reference at all. Pawn is always forced to Ignore, so the invisible twin can
 // never block the local player's capsule sweep - matching how a real body's mesh does not stop walkers.
+// Returns the number of channel writes the engine accepted: a zero here means every
+// SetCollisionResponseToChannel call was rejected, not that the profile path skipped them.
 int tgt_hit_apply(const Ref &sm, const HitProf &p, bool perChan)
 {
     int chans = 0;
@@ -330,21 +359,33 @@ int tgt_hit_apply(const Ref &sm, const HitProf &p, bool perChan)
         for (int ch = 0; ch < 32; ch++)
         {
             const int r = ch == 2 ? 0 : (int)p.resp[ch];
-            Call(sm, L"SetCollisionResponseToChannel").i(L"Channel", ch).i(L"NewResponse", r).run();
+            Call c(sm, L"SetCollisionResponseToChannel");
+            c.i(L"Channel", ch).i(L"NewResponse", r);
+            if (c.run())
+                ++chans;
         }
-        chans = 1;
     }
     else if (perChan)
     {
         for (int ch = 0; ch < 32; ch++)
-            Call(sm, L"SetCollisionResponseToChannel")
-                .i(L"Channel", ch)
-                .i(L"NewResponse", lg::tgt_channel_response(ch))
-                .run();
-        chans = 1;
+        {
+            Call c(sm, L"SetCollisionResponseToChannel");
+            c.i(L"Channel", ch).i(L"NewResponse", lg::tgt_channel_response(ch));
+            if (c.run())
+                ++chans;
+        }
     }
     // A named profile may block Pawn; the hit proxy must stay walk-through.
-    Call(sm, L"SetCollisionResponseToChannel").i(L"Channel", 2).i(L"NewResponse", 0).run();
+    Call pw(sm, L"SetCollisionResponseToChannel");
+    pw.i(L"Channel", 2).i(L"NewResponse", 0);
+    if (pw.run() && lg::tgt_prof_usable(p.name))
+        ++chans;
+    // ...and it may block the interaction trace, which would let the invisible twin answer [F]
+    // prompts for whatever the player is actually aiming at.
+    Call ia(sm, L"SetCollisionResponseToChannel");
+    ia.i(L"Channel", lg::tgt_interact_channel()).i(L"NewResponse", 0);
+    if (ia.run())
+        ++chans;
     return chans;
 }
 
@@ -365,6 +406,10 @@ HitCfg tgt_hitbox_setup(Body &T)
     }
     const bool collide = FL("tgthb", 1) == 1;
     const bool perChan = FL("tgtchan", 1) == 1;
+    const lg::TgtCollPolicy policy = lg::tgt_coll_policy(collide);
+    const bool actorCe0 = tgt_actor_coll_on(T.pawn);
+    const bool actorFixed = collide && tgt_actor_coll_force(T.pawn);
+    bool capOff = false;
     HitProf prof;
     bool haveProf = false;
     for (const Ref &sm : sms)
@@ -406,13 +451,23 @@ HitCfg tgt_hitbox_setup(Body &T)
             o.chans += tgt_hit_apply(sm, prof, perChan);
             tgt_hb_mark(T, sm.address());
         }
-        // The collision mode is re-read every sweep (cheap) and re-forced when the game turned it off.
-        if (!lg::tgt_ce_ok(tgt_ce(sm)) && Call(sm, L"SetCollisionEnabled").i(L"NewType", 3).run())
+        // The actor flag gates the component read-back, so it has to be on before the mode is written
+        // and re-read: a disabled actor reports NoCollision for every part no matter what was set.
+        tgt_actor_coll_force(T.pawn);
+        if (lg::tgt_ce_needs_fix(tgt_ce(sm), tgt_actor_coll_on(T.pawn)) &&
+            Call(sm, L"SetCollisionEnabled").i(L"NewType", 3).run())
             o.coll++;
     }
+    if (collide)
+        capOff = tgt_capsule_off(T.pawn);
     o.profName = lg::tgt_prof_choice(prof.name, FS("tgthbprof"));
     o.profSrc = prof.src;
     o.ce1 = tgt_ce(mesh);
+    if (collide && o.parts > 0 && (T.tgtHitParts == 0 || o.ce0 != o.ce1 || o.ce1 != 3))
+        LOG(fmt("body.target_hitbox_coll ref_ce=%d actor_ce=%d/%d actor_fix=%d cap_off=%d mesh_ce=%d/%d prof_ce=%d "
+                "policy=%d/%d/%d",
+                prof.ce, actorCe0 ? 1 : 0, tgt_actor_coll_on(T.pawn) ? 1 : 0, actorFixed ? 1 : 0, capOff ? 1 : 0, o.ce0,
+                o.ce1, prof.ce, policy.actor ? 1 : 0, policy.capsule, policy.mesh));
     return o;
 }
 
@@ -699,9 +754,11 @@ void tgt_tick()
         tg_park("cine");
         if (body_ok(T) && !T.tgtNoColl)
         {
-            set_collision(T.pawn, false);
+            // Park only the capsule: clearing the actor flag would make every mesh read NoCollision and
+            // strip the hitbox for as long as the cinematic (including a remote NPC dialogue) lasts.
+            tgt_capsule_off(T.pawn);
             T.tgtNoColl = true;
-            LOG("body.target_coll on=0 why=cine");
+            LOG("body.target_coll on=1 cap=0 why=cine");
         }
         return;
     }
@@ -773,6 +830,9 @@ void tgt_tick()
         tgt_pose_sync(T, P, now);
         {
             Ref mesh = pref(T.pawn, "Mesh");
+            // Actor collision has to be restored before the read-back: while the actor flag is off the
+            // engine reports NoCollision for the mesh regardless of the mode it actually carries.
+            tgt_actor_coll_force(T.pawn);
             meshColl = tgt_ce(mesh);
             // A pose change must never leave the proxy without physics state: re-force the mode and
             // report what it settled on, which is the number that explains missing limb hitboxes.
@@ -784,13 +844,14 @@ void tgt_tick()
         const lg::TgtPoseMode pmode = lg::tgt_pose_mode((int)FL("tgtpose", 1));
         LOG(fmt(
             "body.target_hitbox parts=%d pa=%d mesh_pa=%d coll=%d joints=%d phys=%d prof=%s prof_own=%s prof_src=%s "
-            "prof_n=%d chans=%d pose=%d mode=%s ce=%d/%d/%d",
+            "prof_n=%d chans=%d pose=%d mode=%s ce=%d/%d/%d actor_ce=%d cap_ce=%d",
             hb.parts, hb.paN, hb.meshPa, hb.coll, hb.joints, hb.phys, hb.profName.c_str(), hb.profOwn.c_str(),
             hb.profSrc.c_str(), hb.prof, hb.chans, T.tgtPoseOk ? 1 : 0,
             pmode == lg::TgtPoseMode::mirror   ? "mirror"
             : pmode == lg::TgtPoseMode::leader ? "leader"
                                                : "off",
-            hb.ce0, hb.ce1, meshColl));
+            hb.ce0, hb.ce1, meshColl, tgt_actor_coll_on(T.pawn) ? 1 : 0,
+            valid(pref(T.pawn, "CapsuleComponent")) ? tgt_ce(pref(T.pawn, "CapsuleComponent")) : -1));
     }
     else if (now - T.tgtHitAt >= 2.0)
     {
@@ -887,9 +948,13 @@ void tgt_tick()
         const bool wantNoColl = T.tgtNoColl ? (dxy < 95.0 && dz < 200.0) : (dxy < 75.0 && dz < 180.0);
         if (wantNoColl != T.tgtNoColl || fresh)
         {
-            set_collision(T.pawn, !wantNoColl);
+            // Actor collision gates every component's reported mode, so the overlap rule that keeps the
+            // invisible twin from shoving the local player turns off the capsule only. Disabling the
+            // actor here was what made point-blank FF shots miss the entire bone hitbox.
+            tgt_actor_coll_force(T.pawn);
+            tgt_capsule_off(T.pawn);
             T.tgtNoColl = wantNoColl;
-            LOG(fmt("body.target_coll on=%d why=%s", wantNoColl ? 0 : 1, wantNoColl ? "overlap" : "clear"));
+            LOG(fmt("body.target_coll on=1 cap=0 why=%s", wantNoColl ? "overlap" : "clear"));
         }
         if (fresh)
             LOG(fmt("body.target_hide ok=%s overlap_off=%d vis_ok=%d pa_off=%d sm_tick=%d actor_tick=%d mesh_coll=%d "

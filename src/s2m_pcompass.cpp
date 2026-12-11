@@ -15,6 +15,7 @@
 #include "s2x_hot_reg.h"
 
 #include "s2m_bodies.h"
+#include "s2m_bodies_logic.h"
 #include "s2m_pcompass.h"
 #include "s2m_pcompass_logic.h"
 #include "s2m_session.h"
@@ -85,6 +86,10 @@ struct ViewPos
     uint32_t cell = pcomp::kNoCell;
     double recreateAt = -1e9;
     bool needRecreate = false;
+    // Which of the two stable UIDs this view currently uses. Recreating the marker alternates the
+    // parity so the compass HUD never sees a delete and an add for the same UID in one frame.
+    uint8_t parity = 0;
+    int32_t uid = 0;
 };
 
 struct St
@@ -236,6 +241,50 @@ void fade_apply(bool on, uint8_t mark)
 }
 
 bool del_seh(uint64_t m, int32_t uid);
+bool del_view_marks(uint64_t m, int v);
+
+// Each view owns two UIDs (parity 0 and 1) so a rebucket can delete the old marker and add the new
+// one in the same frame without the HUD aliasing both onto one widget.
+int32_t mark_uid(int view, int parity)
+{
+    return pcomp::mark_uid(static_cast<int32_t>(pcomp::kUidBase), view, parity);
+}
+
+bool mark_synthetic_at(int32_t uid)
+{
+    return pcomp::mark_synthetic(uid, static_cast<int32_t>(pcomp::kUidBase), pcomp::kViews);
+}
+
+int mark_view_at(int32_t uid)
+{
+    return pcomp::mark_view_of(uid, static_cast<int32_t>(pcomp::kUidBase), pcomp::kViews);
+}
+
+int mark_parity_at(int32_t uid)
+{
+    return pcomp::mark_parity_of(uid, static_cast<int32_t>(pcomp::kUidBase), pcomp::kViews);
+}
+
+// Every synthetic classifier in this module has to see both parities, otherwise the orphan purge and
+// the local-landmark scan would treat a parity-1 marker as a real world marker.
+bool syn_any(uint32_t u)
+{
+    return pcomp::is_any_synthetic(u) || mark_synthetic_at(static_cast<int32_t>(u));
+}
+
+int32_t rec_uid_seh(uint64_t rec)
+{
+    int32_t u = 0;
+    __try
+    {
+        u = *reinterpret_cast<int32_t *>(rec + 0x38);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
+    return u;
+}
 
 int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kViews], int32_t &firstUid, uint8_t mark)
 {
@@ -261,7 +310,7 @@ int find_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kV
             if (pcomp::is_map_synthetic(static_cast<uint32_t>(uid)) ||
                 pcomp::is_wp_synthetic(static_cast<uint32_t>(uid)))
                 continue;
-            int v = pcomp::view_of(uid);
+            int v = mark_view_at(uid);
             uint8_t mt = *reinterpret_cast<uint8_t *>(rec + 0x81);
             if (mt != mark && v < 0)
                 continue;
@@ -294,14 +343,13 @@ int find_recs(uint64_t m, uint64_t recs[pcomp::kViews], int32_t &firstUid, uint8
     {
         if (counts[v] > 1)
         {
-            int32_t uid = pcomp::uid_for(v);
             int dels = std::min(counts[v], 8);
             int okDel = 0;
             for (int k = 0; k < dels; ++k)
-                if (del_seh(m, uid))
+                if (del_view_marks(m, v))
                     ++okDel;
             x0::logf(x0::LogLevel::Warn, "pcompass.dedup view=%d uid=0x%x wiped=%d dup=%d", v,
-                     static_cast<uint32_t>(uid), okDel, counts[v]);
+                     static_cast<uint32_t>(mark_uid(v, 0)), okDel, counts[v]);
             wipedAny = true;
         }
     }
@@ -391,7 +439,7 @@ int find_dead_recs_seh(uint64_t m, uint64_t synRecs[pcomp::kMaxDead], NativeDead
             if (!rec || *reinterpret_cast<uint8_t *>(rec + 0x81) != pcomp::kDeadBody)
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
-            if (pcomp::synthetic(uid) || pcomp::is_map_synthetic(static_cast<uint32_t>(uid)) ||
+            if (mark_synthetic_at(uid) || pcomp::is_map_synthetic(static_cast<uint32_t>(uid)) ||
                 pcomp::is_wp_synthetic(static_cast<uint32_t>(uid)))
                 continue;
             ++n;
@@ -473,6 +521,15 @@ bool del_seh(uint64_t m, int32_t uid)
     }
 }
 
+// Both parities belong to the same view, so every removal has to clear whichever one is live.
+bool del_view_marks(uint64_t m, int v)
+{
+    bool any = false;
+    for (int p = 0; p < pcomp::kMarkParities; ++p)
+        any = del_seh(m, mark_uid(v, p)) || any;
+    return any;
+}
+
 bool place_seh(uint64_t rec, const double *pos, bool &rebucket)
 {
     rebucket = false;
@@ -536,8 +593,7 @@ int collect_orphan_synthetic_seh(uint64_t m, bool allSynthetic, int32_t *out, in
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
             uint32_t u = static_cast<uint32_t>(uid);
-            bool hit = allSynthetic ? (pcomp::is_any_synthetic(u) || is_synthetic_prefix(u))
-                                    : (is_synthetic_prefix(u) && !pcomp::is_any_synthetic(u));
+            bool hit = allSynthetic ? (syn_any(u) || is_synthetic_prefix(u)) : (is_synthetic_prefix(u) && !syn_any(u));
             if (hit)
                 out[outN++] = uid;
         }
@@ -600,7 +656,7 @@ int collect_hub_leader_recs_seh(uint64_t m, HubRecLog *out, int cap, int &outN)
             float fz = *reinterpret_cast<float *>(rec + 0x28);
             out[outN++] = {static_cast<uint32_t>(uid),    st,
                            std::isfinite(fx) ? fx : 0.0f, std::isfinite(fy) ? fy : 0.0f,
-                           std::isfinite(fz) ? fz : 0.0f, pcomp::view_of(uid)};
+                           std::isfinite(fz) ? fz : 0.0f, mark_view_at(uid)};
         }
         return 1;
     }
@@ -640,7 +696,8 @@ void fail(const char *what, int view)
     if (++g.fails >= 3)
         g.failed = true;
     x0::logf(x0::LogLevel::Warn, "pcompass.fail ok=0 act=%s view=%d uid=0x%x fails=%d disabled=%d", what, view,
-             static_cast<uint32_t>(pcomp::uid_for(view)), g.fails, g.failed ? 1 : 0);
+             static_cast<uint32_t>((view >= 0 && view < pcomp::kViews) ? mark_uid(view, g.viewPos[view].parity) : 0),
+             g.fails, g.failed ? 1 : 0);
 }
 
 void fail_dead(const char *what, int slot)
@@ -772,7 +829,7 @@ int find_local_landmark_seh(uint64_t m, pcomp::WpState &out)
             if (!rec)
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
-            if (pcomp::is_any_synthetic(static_cast<uint32_t>(uid)))
+            if (syn_any(static_cast<uint32_t>(uid)))
                 continue;
             uint8_t st = *reinterpret_cast<uint8_t *>(rec + 0x80);
             if (st == 0)
@@ -1242,7 +1299,7 @@ int collect_syn_cands_seh(uint64_t m, SynTipCand *out, int cap)
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
             uint32_t u = static_cast<uint32_t>(uid);
-            if (pcomp::synthetic(uid) || pcomp::is_map_synthetic(u) || pcomp::is_wp_synthetic(u))
+            if (syn_any(u))
                 out[n++] = {uid, rec};
         }
     }
@@ -1358,7 +1415,7 @@ void tick_tooltip(uint64_t m, double now)
                        std::memcmp(curKeep.b, g.tipTitleKeep.b, static_cast<size_t>(curKeep.n)) != 0;
     if (hover.address() == g.tipLastMarker && uid == g.tipLastUid && !textChanged)
         return;
-    int v = pcomp::view_of(uid);
+    int v = mark_view_at(uid);
     if (v < 0)
         v = pcomp::map_view_of(uid);
     if (v < 0)
@@ -1455,6 +1512,19 @@ void tick()
         uint64_t recs[pcomp::kViews];
         int32_t firstUid = 0;
         int n = find_recs(m, recs, firstUid, mark);
+        if (n >= 0)
+            for (int v = 0; v < pcomp::kViews; ++v)
+            {
+                if (!recs[v])
+                    continue;
+                int32_t ru = rec_uid_seh(recs[v]);
+                if (mark_view_at(ru) != v)
+                    continue;
+                g.viewPos[v].uid = ru;
+                int p = mark_parity_at(ru);
+                if (p >= 0)
+                    g.viewPos[v].parity = static_cast<uint8_t>(p);
+            }
         bool deferAdd[pcomp::kViews]{};
         if (n >= 0 && g.activeMark != mark)
         {
@@ -1466,9 +1536,13 @@ void tick()
                     uint8_t recMt = 0;
                     if (!rec_mark_seh(recs[v], recMt) || recMt != mark)
                     {
-                        if (del_seh(m, pcomp::uid_for(v)))
+                        if (del_view_marks(m, v))
                         {
+                            // Keep the parity so the marker re-added after this reset still rotates to
+                            // the other UID instead of recreating the identity that was just removed.
+                            const uint8_t keepParity = g.viewPos[v].parity;
                             g.viewPos[v] = {};
+                            g.viewPos[v].parity = keepParity;
                             deferAdd[v] = true;
                             anyDel = true;
                         }
@@ -1490,17 +1564,21 @@ void tick()
             bool ok = true;
             for (const pcomp::Op &op : ops)
             {
-                int32_t uid = pcomp::uid_for(op.view);
                 ViewPos &vp = g.viewPos[op.view];
+                int32_t uid = mark_uid(op.view, vp.parity);
                 if (!op.add)
                 {
-                    if (!del_seh(m, uid))
+                    if (!del_view_marks(m, op.view))
                     {
                         fail("del", op.view);
                         ok = false;
                         break;
                     }
-                    vp = {};
+                    {
+                        const uint8_t keepParity = vp.parity;
+                        vp = {};
+                        vp.parity = keepParity;
+                    }
                     x0::logf("pcompass.remove view=%d uid=0x%x why=%s", op.view, static_cast<uint32_t>(uid),
                              on ? "peer_gone" : "flag_off");
                     n = find_recs(m, recs, firstUid, mark);
@@ -1518,6 +1596,12 @@ void tick()
                 int st0 = -1, st1 = -1;
                 if (op.fresh)
                 {
+                    // Alternate the stable UID for every add. The marker that came before this one was
+                    // deleted already, so a different UID guarantees the compass HUD never binds the new
+                    // position onto the widget it is still removing.
+                    vp.parity = static_cast<uint8_t>(pcomp::mark_parity_next(vp.parity));
+                    uid = mark_uid(op.view, vp.parity);
+                    vp.uid = uid;
                     if (!add_seh(m, uid, mark))
                     {
                         fail("add", op.view);
@@ -1572,7 +1656,14 @@ void tick()
                         vp.needRecreate = true;
                     if (vp.needRecreate && (now - vp.recreateAt >= 1.0))
                     {
-                        if (!del_seh(m, uid))
+                        // Rotate the UID before the delete+add pair: the removed widget keeps its old
+                        // identity, so the HUD spawns a genuinely new marker at the new cell instead of
+                        // reusing the widget it is still tearing down this frame.
+                        const int32_t oldUid = vp.uid ? vp.uid : mark_uid(op.view, vp.parity);
+                        vp.parity = static_cast<uint8_t>(pcomp::mark_parity_next(vp.parity));
+                        uid = mark_uid(op.view, vp.parity);
+                        vp.uid = uid;
+                        if (!del_seh(m, oldUid))
                         {
                             fail("recreate_del", op.view);
                             ok = false;
@@ -1610,8 +1701,9 @@ void tick()
                         if (g.moveLog < 20)
                         {
                             ++g.moveLog;
-                            x0::logf("pcompass.recreate view=%d why=%s cell=%u x=%.0f y=%.0f", op.view,
-                                     bigJump ? "jump_25m" : "rebucket", vp.cell, pos[op.view][0], pos[op.view][1]);
+                            x0::logf("pcompass.recreate view=%d why=%s uid=0x%x old=0x%x cell=%u x=%.0f y=%.0f",
+                                     op.view, bigJump ? "jump_25m" : "rebucket", static_cast<uint32_t>(uid),
+                                     static_cast<uint32_t>(oldUid), vp.cell, pos[op.view][0], pos[op.view][1]);
                         }
                     }
                 }
@@ -1688,7 +1780,7 @@ extern "C" void s2m_pcompass_before_save()
         int32_t firstUid = 0;
         if (find_recs(m, recs, firstUid, cur_mark()) >= 0)
             for (int v = 0; v < pcomp::kViews; ++v)
-                if (recs[v] && del_seh(m, pcomp::uid_for(v)))
+                if (recs[v] && del_view_marks(m, v))
                 {
                     ++n;
                     g.viewPos[v] = {};

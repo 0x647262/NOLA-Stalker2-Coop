@@ -1244,6 +1244,33 @@ int main(int argc, char **argv)
             "2,424242,10,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Torso,7;3,424242,10,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Head,7";
         ROWS["md"]();
         ck(mdCalls == 2, "HIGH-2: multi-pellet shotgun MD hits both match ShotPend");
+        // A shotgun burst applies one pellet per record. Pellet 1 drops HP to zero while IsAlive still
+        // reads true for that frame; pellets 2-4 must be refused as already_dead instead of re-entering
+        // the damage hook (which replayed post-death barks and kill credit live).
+        mdCalls = 0;
+        W[npc].hp = 100;
+        W[npc].mx = 100;
+        W[npc].alive = true;
+        NOW = 12.0;
+        SNAP.recv = 12.0;
+        SNAP.shots = "11;0;0;0;1;0;0;30;1;1000;1000;0.5;1;0;0";
+        ROWS["shotsIn"]();
+        SNAP.shots.clear();
+        auto prevMdApply = s2m::damage::links().md_apply;
+        s2m::damage::links().md_apply = [&](const x0::Ref &, const s2m::damage::MdHit &hit, int64_t) {
+            ++mdCalls;
+            W[npc].hp = W[npc].hp > hit.f[0] ? W[npc].hp - hit.f[0] : 0.0;
+            return 1;
+        };
+        X1["MD"] = "301,424242,100,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Torso,11;"
+                   "302,424242,25,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Torso,11;"
+                   "303,424242,25,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Head,11;"
+                   "304,424242,25,1,0.5,0,0,6,2,1,0,0,0,0,0,0,0,0,Head,11";
+        ROWS["md"]();
+        ck(mdCalls == 1 && W[npc].hp == 0.0, "shotgun burst: pellet 1 kills, pellets 2-4 refused as already_dead");
+        s2m::damage::links().md_apply = prevMdApply;
+        W[npc].hp = 100;
+        W[npc].alive = true;
         // HIGH-3: client melee hit (src=11) does not consume bullet g_shotCtx.
         ROLE = "client";
         NOW = 20.0;

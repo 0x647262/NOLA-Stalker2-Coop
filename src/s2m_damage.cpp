@@ -5434,6 +5434,15 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
     }
     std::string sid = after_last(full, ".");
     double h0 = hp_of(npc, -1);
+    // A shotgun delivers every pellet in the same tick. Once one pellet drops the target's HP to zero,
+    // IsAlive can still report true for a frame, so the remaining pellets would re-enter the damage hook
+    // and replay pain/death barks and kill credit on a body that is already down. Wounded targets keep
+    // accepting hits: their state flag, not the HP value, is what marks them as still alive.
+    if (!std::isnan(h0) && h0 >= 0.0 && h0 <= 0.001 && !is_wounded(npc))
+    {
+        md_refuse("already_dead", v, h);
+        return false;
+    }
     int mdSes = (v > 0 && v < x0::kMaxClients) ? VL[v].ses : g_peerSes;
     uint64_t mdEp = world_epoch();
     bool hasMatchedRs = false;

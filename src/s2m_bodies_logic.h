@@ -2341,6 +2341,41 @@ inline bool tgt_ce_ok(int collisionEnabled)
     return collisionEnabled == 3; // ECollisionEnabled::QueryAndPhysics
 }
 
+// The invisible hit proxy needs three different collision answers at once. An actor whose collision
+// flag is cleared makes the engine report NoCollision for every component under it regardless of the
+// component's own mode, so the actor flag stays on and only the capsule is switched off; that capsule
+// is what would otherwise push the local player and answer interaction traces. The mesh keeps a mode
+// that creates the kinematic PhysicsAsset bodies bullets resolve per bone.
+struct TgtCollPolicy
+{
+    bool actor = true;
+    int capsule = 0; // NoCollision on the CapsuleComponent only
+    int mesh = 3;    // QueryAndPhysics on every SkeletalMeshComponent
+};
+
+inline TgtCollPolicy tgt_coll_policy(bool collide)
+{
+    TgtCollPolicy p;
+    if (!collide)
+    {
+        p.actor = false;
+        p.mesh = 0;
+    }
+    return p;
+}
+
+// A component's reported collision mode is only meaningful while its owning actor still has collision
+// enabled, so a zero read-back has to be attributed to the actor flag before forcing the component.
+inline int tgt_ce_effective(int componentCe, bool actorCollisionEnabled)
+{
+    return actorCollisionEnabled ? componentCe : 0;
+}
+
+inline bool tgt_ce_needs_fix(int componentCe, bool actorCollisionEnabled)
+{
+    return !tgt_ce_ok(tgt_ce_effective(componentCe, actorCollisionEnabled));
+}
+
 inline bool tgt_prof_usable(std::string_view name)
 {
     return !name.empty() && name != "nil" && name != "Custom" && name != "NoCollision";
@@ -2359,9 +2394,18 @@ inline std::string tgt_prof_choice(std::string_view npcProfile, std::string_view
 
 // Fallback channel responses for a hit proxy whose reference mesh could not be read: every trace a
 // bullet can use blocks, while the channels that would let an invisible body push the local player
-// around (Pawn), hold up vehicles or behave as scenery stay ignored.
+// around (Pawn), hold up vehicles, behave as scenery or answer an interaction prompt stay ignored.
+// Channel 15 is the interaction trace the wound-hold path enables on a real wounded body; an invisible
+// twin that blocked it would answer [F] prompts for ladders, doors and loot from behind the player.
+inline int tgt_interact_channel()
+{
+    return 15;
+}
+
 inline int tgt_channel_response(int channel)
 {
+    if (channel == tgt_interact_channel())
+        return 0; // ECR_Ignore
     switch (channel)
     {
     case 2:       // Pawn
@@ -3979,3 +4023,43 @@ inline NullMeshAct null_mesh_step(std::optional<double> &nullAt, bool hasAsset, 
     return NullMeshAct::ok;
 }
 } // namespace m01::lg
+
+// The compass HUD binds each marker widget to its UID for a whole UI tick, so removing and re-adding
+// the same UID inside one frame can leave the widget drawing the pre-rebucket position. Every view
+// therefore owns two UIDs and each recreate alternates them, which guarantees the add never aliases
+// the delete that just happened in that same tick.
+namespace pcomp
+{
+constexpr int kMarkParities = 2;
+
+inline int32_t mark_uid(int32_t base, int view, int parity)
+{
+    return static_cast<int32_t>(static_cast<uint32_t>(base) +
+                                static_cast<uint32_t>(view * kMarkParities + (parity & 1)));
+}
+
+inline bool mark_synthetic(int32_t uid, int32_t base, int views)
+{
+    uint32_t d = static_cast<uint32_t>(uid) - static_cast<uint32_t>(base);
+    return d < static_cast<uint32_t>(views * kMarkParities);
+}
+
+inline int mark_view_of(int32_t uid, int32_t base, int views)
+{
+    if (!mark_synthetic(uid, base, views))
+        return -1;
+    return static_cast<int>((static_cast<uint32_t>(uid) - static_cast<uint32_t>(base)) / kMarkParities);
+}
+
+inline int mark_parity_of(int32_t uid, int32_t base, int views)
+{
+    if (!mark_synthetic(uid, base, views))
+        return -1;
+    return static_cast<int>((static_cast<uint32_t>(uid) - static_cast<uint32_t>(base)) % kMarkParities);
+}
+
+inline int mark_parity_next(int parity)
+{
+    return parity ^ 1;
+}
+} // namespace pcomp
