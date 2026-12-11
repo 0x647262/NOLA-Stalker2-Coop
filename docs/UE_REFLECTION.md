@@ -134,9 +134,20 @@ When replacing a static class-to-callback table (as done for `s2u_lockbrk.tsv` i
 ### 1.4 GC, Threading, Caching & SEH Rules
 
 - **Game thread only**: Never call `x0::all_of`, `x0::prop`, `x0::Call`, or `ProcessEvent` from background worker threads (relay, save `HostWorker`, scan threads). Guard entry points with `x0::on_game_thread()` and marshal callbacks back via `x0::post(...)`.
+- **`ProcessEvent` pre-callbacks**: Global `RegisterProcessEventPreCallback` hooks fire off-thread — gate with lock-free `std::atomic<bool>` + `GetCurrentThreadId() == g_gameTid` + `thread_local` reentrancy guard, and set `bReadonly = false` when calling `PreventOriginalFunctionCall()`.
+- **Property offsets & `FastFn` buffers**: Use `x0::field_off` on `UStruct`/`UScriptStruct` definitions and `x0::prop_off` on `UObject` instances. Never raw-write `RootComponent->RelativeLocation`. Allocate `>= 0x200` bytes for `K2_SetActorLocation*` stack buffers (`FHitResult` is `~304–320 B`) and guard `parmsSz <= sizeof(buf)`.
+- **Audio, AI, interaction, trace & widget invariants**:
+  - **Audio muting**: NEVER call `AkGameplayStatics::StopActor` (can lazily attach/crash in Wwise). Enumerate existing `/Script/AkAudio.AkComponent` components via `K2_GetComponentsByClass` and call `SetOutputBusVolume(0.0f)` + `Stop`.
+  - **AI pausing**: NEVER call `BrainComponent::StopLogic` on AI controllers (leaves A-Life NPCs brain-dead). Use `Mesh->bPauseAnims = true` and always restore `bPauseAnims = false` on unhide, handoff, and puppet adopt.
+  - **Corpse interactions**: Activate `UDeadBody` (Search) ahead of `UDeadBodyHoldComponent` (`(Hold) Pick up`, never `UNPCComponent`), using `pure::interPlan()` (`src/s2m_items_internal.h`).
+  - **`LineTraceSingleForObjects`**: `EObjectTypeQuery` is 0-indexed (`{0, 1}` = WorldStatic/WorldDynamic; Pawn excluded).
+  - **Bink `PlayVideo` widgets**: For `W_PlayVideo_C`/`PlayVideoWidget`/`VideoWidget`, require `IsInViewport() && IsVisible()` (`solo::video_widget_on()`) so collapsed pooled widgets never stall scene close.
+- **Hot-reload static audit (`tests/hot/coverage.py`) & RE-UE4SS Lua seams**:
+  - Keep `x0::hot::cb(` within 40 chars before `Hook::Register*Callback(`, `x0::hot::ufn(` within 60 chars before `RegisterHook(`, and `x0::hot::on_shutdown(` within 15 lines of `VirtualProtect`/`WriteProcessMemory`. Track every `Detour` (`DetourHandle::is_hooked()` must stay non-const for `PLH::IHook::isHooked()`), register all threads / `CreateThreadpool*` sites, and **never call `->unHook()` directly inside `x0::hot::on_shutdown`** (set the atomic shutting-down flag and let `shutdown_all()` → `unhook_safe()` unhook).
+  - In `src/dllmain.cpp`, `src/s2x_hot.cpp`, and `src/s2x_lua.cpp`, `on_lua_start`/`on_lua_stop` use the 5-arg signature with `LuaMadeSimple::Lua *hook_lua` (guard `if (hook_lua)` and dedupe/untrack by `get_lua_state()`). NEVER call `LuaMadeSimple::Lua::get_string()` (it invokes `lua_remove` and shifts stack args); read args directly via `lua_State *L = lua.get_lua_state()` + `lua_tolstring` without popping, and keep Lua mod API functions thread-safe (`nola_mod_poll` pull queue instead of `lua_pcall`).
 - **`x0::TextKeep` ownership (`src/s2x.h`, `src/s2x_ui.cpp`)**: `x0::TextKeep` is an opaque `0x30`-byte handle whose rule-of-5 copy/move/destructor delegate to `FText::StealFromBuffer` and `FText::ValueOpsProperty->CopyCompleteValue` inside `s2x_ui.cpp` (keeping `<Unreal/FText.hpp>` out of `s2x.h`). Never `memcpy` a `TextKeep` raw or overwrite `.b` without `text_keep`/`~TextKeep` releasing the engine refcount.
 - **Invalidate `UClass*` / `UStruct*` caches on map change**: Clear per-class reflection caches inside `clear_caches()` (triggered when `x0::local_world_epoch()` increments) so unloaded Blueprint `UClass*` pointers can never alias freshly allocated classes after GC.
-- **SEH leaf helpers only**: MSVC forbids C++ objects with destructors (`std::string`, `std::vector`) inside `__try`/`__except`. Keep SEH reads in tiny POD leaf functions (`rd_seh`, `ctListSeh`, `invReadableSeh`).
+- **SEH leaf helpers only**: MSVC `/EHsc` forbids C++ objects with destructors (`std::string`, `std::vector`) inside `__try`/`__except` (`C2712`). Keep SEH reads in `__declspec(noinline)` POD-only leaf helpers (`src/nola_seh.h`: `rd_seh`, `wr_seh`, `rd_val<T>`, `wr_val<T>`, `ctListSeh`, `invReadableSeh`).
 - **MSVC 32-bit `long` clamp trap**: On Windows, `std::lround` returns 32-bit `long`. Always clamp as `double` **before** calling `std::lround` (`(int)std::lround(std::clamp(v, 50.0, 1200.0))`) so huge floats cannot overflow to `LONG_MIN`.
 - **Verify reflection assumptions against the live game**: Never assume a UE property exists or has a convenient type without verifying in-game or in `tests/callcheck/CALLS.tsv`:
   - `CppMediator::GetPrototypeID(Actor)` returns an `int32_t` hash, **not** an `FString` SID.
@@ -203,9 +214,11 @@ All DLL builds go through the unified portable `tools/build.py` CLI (auto-discov
 
 ### 2.5 Common MSVC Build Pitfalls in NOLA
 
-1. **`<windows.h>` `near` / `far` / `min` / `max` macro collisions**:
-   - Always define `NOMINMAX` before `<windows.h>`.
-   - Windows headers define `#define near` and `#define far` (empty legacy 16-bit macros), which break local variables or struct fields named `near` / `far` (as happened in `src/s2m_throw.cpp`). Include pure `*_logic.h` headers *before* `<windows.h>`, or `#undef near` / `#undef far` immediately after `<windows.h>`.
+1. **`src/nola_pch.h` & `<windows.h>` macro collisions**:
+   - `<winsock2.h>` / `<ws2tcpip.h>` must stay **before** `<Windows.h>`, `WIN32_LEAN_AND_MEAN` and `NOMINMAX` stay defined before `<Windows.h>`, and `#undef AI_ALL` is kept for `s2m_pop.cpp`.
+   - Windows headers define `#define near` and `#define far` (empty legacy 16-bit macros needed by `<winsock2.h>` `FAR`), which break local variables or struct fields named `near` / `far` (as happened in `src/s2m_throw.cpp`) — use non-colliding identifiers like `nearR`/`farR` or include pure `*_logic.h` headers before `<Windows.h>`.
+   - **`/Zc:preprocessor` macro parameter hazard**: Never name a macro parameter `d` if the macro body invokes `.d()` (`NAT_FD`, `FL`, etc.).
+   - Keep `/Zc:__cplusplus` and `/w14477` clean, and avoid the C++23 Do-Not-Adopt ban list: `<format>`/`<print>` (breaks `/EHsc` SEH `C2712`; use `snprintf` + `/w14477`), `std::jthread` (bypasses `tests/hot/coverage.py` + Loader Lock deadlock on `DLL_PROCESS_DETACH`), C++20/23 Modules (`.ixx`), `std::flat_map`/`std::flat_set` (absent on `windows-2022` CI) & hot-loop `<ranges>`, and runtime `<stacktrace>` (`dbghelp` game-thread stalls; use Flight Recorder `src/s2x_fr.cpp`).
 2. **`RCDATA` table dependency tracking**:
    - `src/CMakeLists.txt` parses `src/s2x_data.rc` at configure time to register `OBJECT_DEPENDS` on every embedded `data/*` file. If you add/remove a file in `data/`, update `src/s2x_data.rc` (via `tools/gen_x0_data.py --rc`) so CMake reconfigures and re-embeds resources.
 3. **PowerShell 5.1 command chaining**:

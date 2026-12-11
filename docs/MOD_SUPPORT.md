@@ -299,7 +299,7 @@ python tools/gen_mod_patch.py --mod-pak MyMod_NC.pak --mod-name MyMod --dep-pak 
    - `nola_mod_poll()` -> array of `{ sender_pid, mod_id, key, payload }` tables
 3. **Native C / C++ (`include/nola_mod_api.h`):**
    - Resolve `nola_get_mod_api_v1` from `GetModuleHandleA("main.dll")` via `GetProcAddress`.
-   - `const NolaModApiV1 *` is backed by a process-wide `NolaModApiHub` whose vtable pointer and `subscribe_events` / `unsubscribe_events` callbacks survive NOLA hot-reloads (`hotreload=1`).
+   - `const NolaModApiV1 *` is backed by an immortal process-wide `NolaModApiHub` (`NOLA_MOD_API_PTR` env var) whose `active_impl` swaps atomically across NOLA hot-reloads (`hotreload=1`) while preserving `subscribe_events` / `unsubscribe_events` callbacks.
 
 ---
 
