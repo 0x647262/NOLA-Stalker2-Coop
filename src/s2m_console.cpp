@@ -2430,6 +2430,9 @@ std::string debug_command(const std::vector<std::string> &parts)
         return out;
     }
 
+    if (act == "ref")
+        return x0::ref_miss_report();
+
     auto local_pawn = []() -> x0::Ref { return local_pawn_ref(); };
 
     auto tp_to = [&](double x, double y, double z, double yaw, const std::string &label) -> std::string {

@@ -673,16 +673,47 @@ std::unordered_set<std::string> &brk_event_logged()
     static std::unordered_set<std::string> s;
     return s;
 }
+constexpr size_t kRefMissCap = 512;
+std::unordered_map<std::string, uint64_t> g_refMiss;
+uint64_t g_refMissOverflow = 0;
+void ref_miss_clear()
+{
+    g_refMiss.clear();
+    g_refMissOverflow = 0;
+}
+// Records one failed reflection lookup under "kind|cls|name"; logs at Debug only on the first sighting of a key.
+void ref_miss_note(const char *kind, std::string_view cls, std::string_view name)
+{
+    std::string key;
+    key.append(kind).append(1, '|').append(cls).append(1, '|').append(name);
+    if (auto it = g_refMiss.find(key); it != g_refMiss.end())
+    {
+        ++it->second;
+        return;
+    }
+    if (g_refMiss.size() >= kRefMissCap)
+    {
+        ++g_refMissOverflow;
+        return;
+    }
+    g_refMiss.emplace(std::move(key), uint64_t{1});
+    logf(LogLevel::Debug, "ref.miss kind=%s cls=%s name=%s", kind, lf_q(cls).c_str(), lf_q(name).c_str());
+}
 UFunction *fn_of(UObject *o, const wchar_t *name)
 {
     UClass *c = o->GetClassPrivate();
     auto &m = fn_cache()[c];
     std::wstring_view nv(name);
-    auto it = m.find(nv);
-    if (it != m.end())
-        return it->second;
-    UFunction *f = o->GetFunctionByNameInChain(name);
-    m.emplace(std::wstring(nv), f);
+    UFunction *f = nullptr;
+    if (auto it = m.find(nv); it != m.end())
+        f = it->second;
+    else
+    {
+        f = o->GetFunctionByNameInChain(name);
+        m.emplace(std::wstring(nv), f);
+    }
+    if (!f)
+        ref_miss_note("fn", w2u(c->GetName()), w2u(nv));
     return f;
 }
 int g_noFn = 0, g_peFail = 0;
@@ -717,9 +748,10 @@ std::unordered_map<const void *, WMap<PoEnt>> &po_cache()
 }
 void po_note_miss(void *fn, std::wstring_view key)
 {
+    std::string fnName = w2u(static_cast<UFunction *>(fn)->GetName());
+    ref_miss_note("po", fnName, w2u(key));
     if (!nola::diag::enabled())
         return;
-    std::string fnName = w2u(static_cast<UFunction *>(fn)->GetName());
     std::string k = fnName + "." + w2u(key);
     nola::diag::note("X1|prop|" + k, "null", now(),
                      [&] { return "ref.prop_miss path=" + lf_q(k) + " why=unresolved"; });
@@ -859,8 +891,7 @@ Call::Call(const Ref &self, const wchar_t *fn) : self_(self)
     if (!f)
     {
         bad_ = true;
-        if (++g_noFn <= 5)
-            logf(LogLevel::Warn, "ref.call_no_fn fn=%s cls=%s", lf_q(w2u(fn)).c_str(), lf_q(class_name(self_)).c_str());
+        ++g_noFn;
         return;
     }
     int32_t sz = f->GetPropertiesSize();
@@ -1321,8 +1352,7 @@ const FastCall::Slot *fc_resolve(FastCall &fc, UObject *o, const wchar_t *fn, bo
     UFunction *f = fn_of(o, fn);
     if (!f)
     {
-        if (++g_noFn <= 5)
-            logf(LogLevel::Warn, "ref.call_no_fn fn=%s cls=%s", lf_q(w2u(fn)).c_str(), lf_q(w2u(c->GetName())).c_str());
+        ++g_noFn;
         return nullptr;
     }
     int32_t ps = f->GetPropertiesSize();
@@ -1519,6 +1549,7 @@ uint64_t local_world_epoch()
     static uint64_t lastName = 0;
     auto clear_caches = [] {
         g_cacheGen.fetch_add(1, std::memory_order_relaxed);
+        ref_miss_clear();
         is_a_cache().clear();
         fn_cache().clear();
         brk_event_cache().clear();
@@ -1632,7 +1663,10 @@ bool resolve(const Ref &self, const char *path, PropAt &out)
         std::string_view seg = pv.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b);
         PropEnt pe = find_in(st, seg);
         if (!pe.p)
+        {
+            ref_miss_note("prop", w2u(st->GetName()), seg);
             return false;
+        }
         if (e == std::string_view::npos)
         {
             out.base = base;
@@ -1983,6 +2017,34 @@ int hook(Mod m, const wchar_t *ufunc, bool post_hook, std::function<void(const R
     return (int)H.size() - 1;
 }
 
+std::string ref_miss_report()
+{
+    std::vector<std::pair<uint64_t, const std::string *>> rows;
+    rows.reserve(g_refMiss.size());
+    uint64_t misses = g_refMissOverflow;
+    for (const auto &[key, count] : g_refMiss)
+    {
+        rows.emplace_back(count, &key);
+        misses += count;
+    }
+    std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) {
+        return a.first != b.first ? a.first > b.first : *a.second < *b.second;
+    });
+    std::string out = "NOLA debug ref: unique=" + std::to_string(g_refMiss.size()) +
+                      " misses=" + std::to_string(misses) + " overflow=" + std::to_string(g_refMissOverflow) +
+                      " cap=" + std::to_string(kRefMissCap);
+    const size_t shown = std::min<size_t>(rows.size(), 32);
+    for (size_t i = 0; i < shown; ++i)
+    {
+        const std::string &k = *rows[i].second;
+        const size_t p1 = k.find('|');
+        const size_t p2 = k.find('|', p1 + 1);
+        out += "\n  " + std::to_string(rows[i].first) + " kind=" + k.substr(0, p1) +
+               " cls=" + k.substr(p1 + 1, p2 - p1 - 1) + " name=" + k.substr(p2 + 1);
+    }
+    return out;
+}
+
 namespace
 {
 in::RefPerf collect_ref_perf(bool reset_win)
@@ -2033,5 +2095,13 @@ struct RefPerfBind
         in::ref_perf_fn() = &collect_ref_perf;
     }
 } g_refPerfBind;
+
+struct RefMissBind
+{
+    RefMissBind()
+    {
+        x0::hot::on_shutdown([] { ref_miss_clear(); });
+    }
+} g_refMissBind;
 } // namespace
 } // namespace x0
