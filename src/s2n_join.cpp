@@ -21,6 +21,7 @@
 #include <cstring>
 #include <cwctype>
 #include <deque>
+#include <expected>
 #include <mutex>
 #include <new>
 #include <string>
@@ -115,6 +116,33 @@ static auto host_status(JoinHostStatus st, std::string_view detail = {}) -> std:
         return "exception";
     }
     return "idle";
+}
+
+// Typed outcome of one host pass. Idle/Served/Packed*/Packaged are successes; every other
+// status is an error whose code the worker inspects directly instead of re-parsing strings.
+struct HostOk
+{
+    JoinHostStatus code = JoinHostStatus::Idle;
+    std::string detail;
+};
+struct HostErr
+{
+    JoinHostStatus code = JoinHostStatus::Exception;
+    std::string detail;
+};
+using HostResult = std::expected<HostOk, HostErr>;
+
+static auto host_ok(JoinHostStatus st, std::string detail = {}) -> HostResult
+{
+    return HostOk{st, std::move(detail)};
+}
+static auto host_err(JoinHostStatus st, std::string detail = {}) -> HostResult
+{
+    return std::unexpected(HostErr{st, std::move(detail)});
+}
+static auto host_format(const HostResult &r) -> std::string
+{
+    return r ? host_status(r->code, r->detail) : host_status(r.error().code, r.error().detail);
 }
 
 static std::mutex g_lastMu;
@@ -442,9 +470,18 @@ static std::string g_packed;
 static std::string g_refused;
 static double g_hostAt = -10.0;
 static std::string g_hostSt = host_status(JoinHostStatus::Idle);
-static auto host_do(const std::wstring &br, int kh, const float *hostPos = nullptr) -> std::string;
-static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::string &wantGuid, std::string &guid,
-                         std::string &err) -> bool;
+static auto host_do(const std::wstring &br, int kh, const float *hostPos = nullptr) -> HostResult;
+struct WpFreezeOk
+{
+    std::string guid;
+};
+struct WpFreezeErr
+{
+    std::string guid;
+    std::string detail;
+};
+using WpFreezeResult = std::expected<WpFreezeOk, WpFreezeErr>;
+static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::string &wantGuid) -> WpFreezeResult;
 
 #ifndef S2N_JOIN_TEST
 struct HostWorker
@@ -522,21 +559,21 @@ static auto worker_loop() -> void
         const auto t0 = std::chrono::steady_clock::now();
         if (j.kind == HostWorker::Job::HostDo)
         {
-            std::string st;
+            HostResult res = host_err(JoinHostStatus::Exception);
             try
             {
-                st = host_do(j.br, j.kh, j.hasHostPos ? j.hostPos : nullptr);
+                res = host_do(j.br, j.kh, j.hasHostPos ? j.hostPos : nullptr);
             }
             catch (...)
             {
-                st = host_status(JoinHostStatus::Exception);
+                res = host_err(JoinHostStatus::Exception);
             }
+            const bool refusedHostSave = !res && res.error().code == JoinHostStatus::Refused;
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             std::lock_guard<std::mutex> lk(w.mu);
-            w.hostSt = std::move(st);
+            w.hostSt = host_format(res);
             w.hostQueued = false;
-            if (w.hostSt == host_status(JoinHostStatus::Refused, "host must save") &&
-                w.latestHostKh.load(std::memory_order_acquire) >= 0)
+            if (refusedHostSave && w.latestHostKh.load(std::memory_order_acquire) >= 0)
                 w.lastHostKh = -999999;
             ++w.hostRuns;
             w.hostLastMs = ms;
@@ -548,17 +585,18 @@ static auto worker_loop() -> void
         }
         else
         {
-            std::string guid, err;
-            bool ok = false;
+            WpFreezeResult r;
             try
             {
-                ok = wp_freeze_do(j.br, j.hs, j.kh, j.wantGuid, guid, err);
+                r = wp_freeze_do(j.br, j.hs, j.kh, j.wantGuid);
             }
             catch (...)
             {
-                ok = false;
-                err = "exception";
+                r = std::unexpected(WpFreezeErr{{}, "exception"});
             }
+            const bool ok = r.has_value();
+            std::string guid = ok ? std::move(r->guid) : std::move(r.error().guid);
+            std::string err = ok ? std::string() : std::move(r.error().detail);
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             std::lock_guard<std::mutex> lk(w.mu);
             w.wpDone[j.seq] = HostWorker::WpDone{ok, std::move(guid), std::move(err), ms, qDepthAtPop};
@@ -636,7 +674,7 @@ static auto host_tick(const std::wstring &br, int kh, double nowS) -> std::strin
     if (nowS < g_hostAt + 1.0)
         return g_hostSt;
     g_hostAt = nowS;
-    g_hostSt = host_do(br, kh);
+    g_hostSt = host_format(host_do(br, kh));
     return g_hostSt;
 #else
     HostWorker &w = worker();
@@ -767,21 +805,21 @@ static auto host_kh_blocked(int kh) -> bool
     return kh < 0 || worker().latestHostKh.load(std::memory_order_acquire) < 0;
 #endif
 }
-static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std::string
+static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> HostResult
 {
     drop_old_request(br);
     if (host_kh_blocked(kh))
-        return host_status(JoinHostStatus::Refused, "host must save");
+        return host_err(JoinHostStatus::Refused, "host must save");
     std::string rawReq = first_line(br + L"sx_req.txt");
     if (rawReq.empty())
-        return host_status(JoinHostStatus::Idle);
+        return host_ok(JoinHostStatus::Idle);
     std::string req, wantSha;
     uint64_t wantHash = 0;
     long long wantSize = -1;
     if (!parse_sx_req_line(rawReq, req, wantHash, wantSize, wantSha))
-        return host_status(JoinHostStatus::InvalidRequest);
+        return host_err(JoinHostStatus::InvalidRequest);
     if (rawReq == g_packed)
-        return host_status(JoinHostStatus::Served, req);
+        return host_ok(JoinHostStatus::Served, req);
     if (s2m_wpkg::is_world_id(req))
     {
         if (kh < 0)
@@ -792,7 +830,7 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
                 g_refused = r;
                 note_async(nola::LogLevel::Warn, "join.world ok=0 why=host_must_save req=" + lf_q(req));
             }
-            return host_status(JoinHostStatus::Refused, "host must save");
+            return host_err(JoinHostStatus::Refused, "host must save");
         }
         std::string log, out, err;
         s2m_wpkg::Frozen f;
@@ -806,14 +844,14 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
                 g_refused = req;
                 note_async(nola::LogLevel::Warn, "join.world ok=0 req=" + lf_q(req) + " err=" + lf_q(err));
             }
-            return host_status(JoinHostStatus::WorldRefused, err);
+            return host_err(JoinHostStatus::WorldRefused, err);
         }
         if (host_kh_blocked(kh))
-            return host_status(JoinHostStatus::Refused, "host must save");
+            return host_err(JoinHostStatus::Refused, "host must save");
         if (!write_cache_atomic(br + L"sx_out.pkg", out))
         {
             note_async(nola::LogLevel::Warn, "join.world ok=0 why=write_fail req=" + lf_q(req));
-            return host_status(JoinHostStatus::WriteError);
+            return host_err(JoinHostStatus::WriteError);
         }
         g_packed = rawReq;
         std::string hposLog;
@@ -826,7 +864,7 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
         note_async("join.world ok=1 req=" + lf_q(req) + " save=" + f.guid.substr(0, 8) + " hs=" + std::to_string(f.hs) +
                    " kh=" + std::to_string(f.kh) + " cid=" + (f.cid.empty() ? "-" : f.cid) +
                    " bytes=" + std::to_string(f.size) + (wasHit ? " cache_hit=1" : "") + hposLog);
-        return host_status(JoinHostStatus::PackedWorld, req);
+        return host_ok(JoinHostStatus::PackedWorld, req);
     }
     if (kh < 0)
     {
@@ -836,7 +874,7 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
             g_refused = r;
             note_async(nola::LogLevel::Warn, "join.pack ok=0 why=host_must_save req=" + lf_q(req));
         }
-        return host_status(JoinHostStatus::Refused, "host must save");
+        return host_err(JoinHostStatus::Refused, "host must save");
     }
     Pkg k;
     k.id = req;
@@ -856,7 +894,7 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
             note_async(nola::LogLevel::Warn,
                        "join.pack ok=0 why=no_host_save req=" + lf_q(req) + " dir=" + lf_q(narrow(dd)));
         }
-        return host_status(JoinHostStatus::NoHostSave);
+        return host_err(JoinHostStatus::NoHostSave);
     }
     read_file(br + L"quest_log.txt", log);
     k.ap = build_ap(log, kh, k.cid, have);
@@ -868,7 +906,7 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
             note_async(nola::LogLevel::Warn, "join.pack ok=0 why=short_log req=" + lf_q(req) +
                                                  " have=" + std::to_string(have) + " kh=" + std::to_string(kh));
         }
-        return host_status(JoinHostStatus::ShortLog);
+        return host_err(JoinHostStatus::ShortLog);
     }
     if (hostPos && std::isfinite(hostPos[0]) && std::isfinite(hostPos[1]) && std::isfinite(hostPos[2]))
     {
@@ -878,25 +916,24 @@ static auto host_do(const std::wstring &br, int kh, const float *hostPos) -> std
         k.hostPos[2] = hostPos[2];
     }
     if (host_kh_blocked(kh))
-        return host_status(JoinHostStatus::Refused, "host must save");
+        return host_err(JoinHostStatus::Refused, "host must save");
     if (!write_cache_atomic(br + L"sx_out.pkg", s2m_wpkg::pack(k)))
     {
         note_async(nola::LogLevel::Warn, "join.pack ok=0 why=write_fail req=" + lf_q(req));
-        return host_status(JoinHostStatus::WriteError);
+        return host_err(JoinHostStatus::WriteError);
     }
     g_packed = rawReq;
     note_async("join.pack ok=1 req=" + lf_q(req) + " save=" + k.guid.substr(0, 8) + " kh=" + std::to_string(kh) +
                " cid=" + (k.cid.empty() ? "-" : k.cid) + " bytes=" + std::to_string(k.data.size()));
-    return host_status(JoinHostStatus::Packaged, req);
+    return host_ok(JoinHostStatus::Packaged, req);
 }
 
-static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::string &wantGuid, std::string &guid,
-                         std::string &err) -> bool
+static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::string &wantGuid) -> WpFreezeResult
 {
+    std::string guid;
     if (br.empty())
     {
-        err = "no bridge folder";
-        return false;
+        return std::unexpected(WpFreezeErr{guid, "no bridge folder"});
     }
     std::wstring brs = br;
     if (brs.back() != L'\\' && brs.back() != L'/')
@@ -915,18 +952,15 @@ static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::stri
     guid = g;
     if (guid.empty())
     {
-        err = "no host save in " + narrow(dd);
-        return false;
+        return std::unexpected(WpFreezeErr{guid, "no host save in " + narrow(dd)});
     }
     if (guid.size() != 32 || !tok_ok(guid))
     {
-        err = "bad guid";
-        return false;
+        return std::unexpected(WpFreezeErr{guid, "bad guid"});
     }
     if (kh < 0 || hs < 0)
     {
-        err = "no kh/hs";
-        return false;
+        return std::unexpected(WpFreezeErr{guid, "no kh/hs"});
     }
     std::string cid = first_line(brs + L"quest_log.id");
     if (!tok_ok(cid))
@@ -934,21 +968,18 @@ static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::stri
     std::string d;
     if (!read_file(dd + widen(guid) + L".sav", d) || d.size() < 1024)
     {
-        err = "save " + guid.substr(0, 8) + " unreadable";
-        return false;
+        return std::unexpected(WpFreezeErr{guid, "save " + guid.substr(0, 8) + " unreadable"});
     }
     std::string ce;
     if (!file_verify_crc(d, ce))
     {
-        err = "save " + guid.substr(0, 8) + ": " + ce;
-        return false;
+        return std::unexpected(WpFreezeErr{guid, "save " + guid.substr(0, 8) + ": " + ce});
     }
     uint64_t h = fnv64(d.data(), d.size());
     std::string sha = s2m_wpkg::sha256_hex(d);
     if (!write_cache_atomic(brs + L"wp_host.sav", d))
     {
-        err = "wp_host.sav not written";
-        return false;
+        return std::unexpected(WpFreezeErr{guid, "wp_host.sav not written"});
     }
     std::wstring storeDir;
     {
@@ -992,10 +1023,21 @@ static auto wp_freeze_do(const std::wstring &br, int hs, int kh, const std::stri
     hd += "\n";
     if (!write_cache_atomic(brs + L"wp_host.txt", hd))
     {
-        err = "wp_host.txt not written";
-        return false;
+        return std::unexpected(WpFreezeErr{guid, "wp_host.txt not written"});
     }
-    return true;
+    return WpFreezeOk{guid};
+}
+
+static auto wp_freeze_out(const WpFreezeResult &r, std::string &guid, std::string &err) -> bool
+{
+    if (r)
+    {
+        guid = r->guid;
+        return true;
+    }
+    guid = r.error().guid;
+    err = r.error().detail;
+    return false;
 }
 
 static auto in_state(const std::wstring &br, const std::string &id, std::string &detail) -> std::string
@@ -1762,7 +1804,8 @@ extern "C" bool s2n_join_api_wpfreeze_guid(const std::wstring *br, int hs, int k
 {
     try
     {
-        return s2n_join::wp_freeze_do(*br, hs, kh, wantGuid ? *wantGuid : std::string(), *guid, *err);
+        return s2n_join::wp_freeze_out(s2n_join::wp_freeze_do(*br, hs, kh, wantGuid ? *wantGuid : std::string()), *guid,
+                                       *err);
     }
     catch (...)
     {
@@ -1795,7 +1838,8 @@ extern "C" bool s2n_join_api_wpfreeze_start(const std::wstring *br, int hs, int 
         }
 #ifdef S2N_JOIN_TEST
         std::string g, e;
-        bool ok = s2n_join::wp_freeze_do(*br, hs, kh, wantGuid ? *wantGuid : std::string(), g, e);
+        const bool ok =
+            s2n_join::wp_freeze_out(s2n_join::wp_freeze_do(*br, hs, kh, wantGuid ? *wantGuid : std::string()), g, e);
         if (guid)
             *guid = std::move(g);
         if (err)

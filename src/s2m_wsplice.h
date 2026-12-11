@@ -2,6 +2,7 @@
 #include "s2m_savefile.h"
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <string>
 
@@ -32,6 +33,25 @@ struct Out
     std::string hostInv, clientInv;
 };
 
+enum class ErrCode : uint8_t
+{
+    BadFrame,
+    BadSize,
+    CodecFailed,
+    DecodedSizeMismatch,
+    BadVersion,
+    EncoderEmpty,
+    ReadBackMismatch,
+};
+struct Err
+{
+    ErrCode code = ErrCode::BadFrame;
+    std::string detail;
+};
+
+// Canonical typed API. `decode`/`encode` below are the bool/string wrappers kept for existing callers.
+auto decode_expected(const std::string &file, const Codec &c) -> std::expected<std::string, Err>;
+auto encode_expected(const std::string &raw, const Codec &c) -> std::expected<std::string, Err>;
 auto decode(const std::string &file, const Codec &c, std::string &raw, std::string &err) -> bool;
 auto encode(const std::string &raw, const Codec &c, std::string &file, std::string &err) -> bool;
 auto run_raw(const std::string &clientRaw, const std::string &worldFile, const Codec &c, const s2m_savefile::Opt &o,

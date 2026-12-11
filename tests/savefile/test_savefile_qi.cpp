@@ -1,4 +1,6 @@
 #include "../../src/s2m_savefile.h"
+#include "../../src/s2m_vault_meta.h"
+#include "../../src/s2x_overlay_logic.h"
 
 #include <cstdio>
 #include <cstring>
@@ -360,6 +362,45 @@ int main()
     catch (const std::exception &e)
     {
         check(false, std::string("unexpected exception: ") + e.what());
+    }
+
+    {
+        auto r = parse_expected("");
+        check(!r && r.error().code == ParseErrCode::TooShort, "typed savefile: empty raw is TooShort");
+    }
+    {
+        std::vector<uint8_t> frame(nola::tlv::kFrameHeaderBytes, 0);
+        auto r = s2m_vault::meta::decode_envelope_expected(frame);
+        check(!r && r.error().code == s2m_vault::meta::MetaErrCode::BadMagic,
+              "typed envelope: zeroed magic is BadMagic");
+    }
+    {
+        std::vector<uint8_t> frame(10, 0);
+        auto r = s2m_vault::meta::decode_envelope_expected(frame);
+        check(!r && r.error().code == s2m_vault::meta::MetaErrCode::CorruptFrame,
+              "typed envelope: short frame is CorruptFrame");
+    }
+    {
+        auto r = x0::overlay::parse_nola_pak_meta_expected("");
+        check(!r && r.error().code == x0::overlay::ParseErrCode::Empty, "typed pak meta: empty text is Empty");
+    }
+    {
+        auto r = x0::overlay::parse_nola_pak_meta_expected("node_count=5\n");
+        check(!r && r.error().code == x0::overlay::ParseErrCode::MissingRequired && r.error().detail == "pak_schema",
+              "typed pak meta: missing pak_schema is MissingRequired");
+    }
+    {
+        auto r = x0::overlay::parse_nola_pak_meta_expected("pak_schema=zzz\n");
+        check(!r && r.error().code == x0::overlay::ParseErrCode::InvalidInt && r.error().detail == "pak_schema",
+              "typed pak meta: non-integer pak_schema is InvalidInt");
+    }
+    {
+        auto r = x0::overlay::parse_nola_pak_meta_expected("pak_schema=2\n");
+        check(r.has_value() && r->schema == 2, "typed pak meta: valid pak_schema parses");
+    }
+    {
+        auto r = x0::overlay::parse_nola_mod_pak_meta_expected("");
+        check(!r && r.error().code == x0::overlay::ParseErrCode::Empty, "typed mod pak meta: empty text is Empty");
     }
 
     std::printf("%s %d/%d\n", g_ok == g_n ? "PASS" : "FAIL", g_ok, g_n);

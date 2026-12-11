@@ -50,7 +50,7 @@ struct Rd
     auto need(size_t n) -> void
     {
         if (p + n > b.size())
-            throw Unk("read past end at " + hx((uint32_t)p));
+            throw Unk(ParseErrCode::ReadPastEnd, "read past end at " + hx((uint32_t)p));
     }
     auto u8() -> uint8_t
     {
@@ -758,7 +758,7 @@ const std::string kGrenSec = "struct FModelGrenade";
 auto u32at(const std::string &b, size_t p) -> uint32_t
 {
     if (p + 4 > b.size())
-        throw Unk("u32 past end at " + hx((uint32_t)p));
+        throw Unk(ParseErrCode::ReadPastEnd, "u32 past end at " + hx((uint32_t)p));
     uint32_t v;
     std::memcpy(&v, &b[p], 4);
     return v;
@@ -786,12 +786,12 @@ auto crc32(const char *d, size_t n, uint32_t seed) -> uint32_t
 auto Names::parse(const std::string &b) -> void
 {
     if (b.size() < kOffNameTable + 4)
-        throw Unk("raw too short");
+        throw Unk(ParseErrCode::TooShort, "raw too short");
     if (!known_version(u32at(b, 0)))
-        throw Unk("raw version " + hx(u32at(b, 0)));
+        throw Unk(ParseErrCode::BadVersion, "raw version " + hx(u32at(b, 0)));
     nto = u32at(b, kOffNameTable);
     if (nto >= b.size())
-        throw Unk("name table offset past end");
+        throw Unk(ParseErrCode::BadNameTable, "name table offset past end");
     groups.clear();
     index.clear();
     added.clear();
@@ -816,7 +816,7 @@ auto Names::parse(const std::string &b) -> void
         groups.push_back(std::move(g));
     }
     if (groups.size() < 2)
-        throw Unk("name table groups " + std::to_string(groups.size()));
+        throw Unk(ParseErrCode::BadNameTable, "name table groups " + std::to_string(groups.size()));
     index.resize(groups.size());
     for (size_t g = 0; g < groups.size(); ++g)
     {
@@ -847,7 +847,7 @@ auto Names::blob() const -> std::string
 auto Names::name(int g, uint8_t t, uint16_t i) const -> const std::string &
 {
     if ((size_t)g >= groups.size() || t >= groups[g].size() || i >= groups[g][t].size())
-        throw Unk("name ref out of range");
+        throw Unk(ParseErrCode::BadNameTable, "name ref out of range");
     return groups[g][t][i];
 }
 auto Names::get(int g, uint8_t t, const std::string &n) -> uint16_t
@@ -861,7 +861,7 @@ auto Names::get(int g, uint8_t t, const std::string &n) -> uint16_t
     if (it != index[g][t].end())
         return it->second;
     if (groups[g][t].size() >= 0xffff)
-        throw Unk("name table full");
+        throw Unk(ParseErrCode::BadNameTable, "name table full");
     uint16_t i = (uint16_t)groups[g][t].size();
     groups[g][t].push_back(n);
     index[g][t][n] = i;
@@ -876,7 +876,7 @@ auto find_section(const std::string &b, const std::string &name) -> size_t
     key += name;
     size_t i = b.find(key);
     if (i == std::string::npos)
-        throw Unk("section " + name + " not found");
+        throw Unk(ParseErrCode::MissingSection, "section " + name + " not found");
     return i;
 }
 
@@ -974,6 +974,18 @@ auto parse(const std::string &raw, bool recordTape) -> Parsed
         P.nextUnitSidI = ns.second;
     }
     return P;
+}
+
+auto parse_expected(const std::string &raw, bool recordTape) -> std::expected<Parsed, ParseErr>
+{
+    try
+    {
+        return parse(raw, recordTape);
+    }
+    catch (const Unk &x)
+    {
+        return std::unexpected(ParseErr{x.code, x.what()});
+    }
 }
 
 auto ItemView::key() const -> std::string

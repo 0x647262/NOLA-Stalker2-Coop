@@ -84,6 +84,20 @@ int main(int argc, char **argv)
         check(r, "pack/parse round trip with hs and own " + e);
     }
     {
+        auto r = parse_expected(pack(a));
+        check(r.has_value() && r->id == a.id && r->data == a.data, "typed: packed package parses to Pkg");
+    }
+    {
+        auto r = parse_expected("");
+        check(!r && r.error().code == ParseErrCode::MissingHeader, "typed: empty blob is MissingHeader");
+    }
+    {
+        std::string truncated = pack(a);
+        truncated.pop_back();
+        auto r = parse_expected(truncated);
+        check(!r && r.error().code == ParseErrCode::SizeMismatch, "typed: truncated package is SizeMismatch");
+    }
+    {
         Pkg hp = a;
         hp.hasHostPos = true;
         hp.hostPos[0] = 405123.5f;

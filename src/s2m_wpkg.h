@@ -1,4 +1,5 @@
 #pragma once
+#include <expected>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -64,6 +65,23 @@ auto field(const std::string &hdr, const char *k) -> std::string;
 auto build_ap(const std::string &log, int kh, const std::string &cid, int &have) -> std::string;
 auto pack(const Pkg &k) -> std::string;
 auto parse(const std::string &b, Pkg &k, std::string &err) -> bool;
+
+enum class ParseErrCode : uint8_t
+{
+    MissingHeader,
+    BadHeaderFields,
+    MissingCampaignHash,
+    SizeMismatch,
+    ChecksumMismatch,
+    BadAppliedRecord,
+};
+struct ParseErr
+{
+    ParseErrCode code = ParseErrCode::MissingHeader;
+    std::string detail;
+};
+// Canonical parser: returns the package or a typed error. `parse` below is the bool/string wrapper.
+auto parse_expected(const std::string &b) -> std::expected<Pkg, ParseErr>;
 
 auto world_id(long long wallMs) -> std::string;
 auto is_world_id(const std::string &id) -> bool;

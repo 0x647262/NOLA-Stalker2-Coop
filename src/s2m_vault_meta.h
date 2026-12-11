@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <span>
 #include <string>
@@ -370,12 +371,27 @@ inline std::vector<uint8_t> encode_envelope(const EnvEnvelope &env)
     return ::nola::tlv::pack_frame(top.bytes());
 }
 
-inline bool decode_envelope(std::span<const uint8_t> frame, EnvEnvelope &out, std::string *err = nullptr)
+enum class MetaErrCode : uint8_t
 {
-    out = EnvEnvelope{};
+    CorruptFrame,
+    CorruptHeader,
+    CorruptWorld,
+    CorruptPlayer,
+    BadMagic
+};
+struct MetaErr
+{
+    MetaErrCode code = MetaErrCode::CorruptFrame;
+    std::string detail;
+};
+
+inline auto decode_envelope_expected(std::span<const uint8_t> frame) -> std::expected<EnvEnvelope, MetaErr>
+{
+    EnvEnvelope out{};
     std::span<const uint8_t> body;
-    if (!::nola::tlv::unpack_frame(frame, body, nullptr, err))
-        return false;
+    std::string err;
+    if (!::nola::tlv::unpack_frame(frame, body, nullptr, &err))
+        return std::unexpected(MetaErr{err == "bad_magic" ? MetaErrCode::BadMagic : MetaErrCode::CorruptFrame, err});
 
     ::nola::tlv::Reader r(body);
     uint16_t sec = 0;
@@ -418,11 +434,7 @@ inline bool decode_envelope(std::span<const uint8_t> frame, EnvEnvelope &out, st
                 }
             }
             if (!hr.eof())
-            {
-                if (err)
-                    *err = "corrupt_header_section";
-                return false;
-            }
+                return std::unexpected(MetaErr{MetaErrCode::CorruptHeader, "corrupt_header_section"});
             break;
         }
         case kSecWorld: {
@@ -465,21 +477,13 @@ inline bool decode_envelope(std::span<const uint8_t> frame, EnvEnvelope &out, st
                 }
             }
             if (!wr.eof())
-            {
-                if (err)
-                    *err = "corrupt_world_section";
-                return false;
-            }
+                return std::unexpected(MetaErr{MetaErrCode::CorruptWorld, "corrupt_world_section"});
             break;
         }
         case kSecPlayer: {
             EnvPlayer p;
             if (!decode_player_blob(sval, p))
-            {
-                if (err)
-                    *err = "corrupt_player_section";
-                return false;
-            }
+                return std::unexpected(MetaErr{MetaErrCode::CorruptPlayer, "corrupt_player_section"});
             if (!p.ckey.empty())
                 out.players[p.ckey] = std::move(p);
             break;
@@ -489,11 +493,21 @@ inline bool decode_envelope(std::span<const uint8_t> frame, EnvEnvelope &out, st
         }
     }
     if (!r.eof())
+        return std::unexpected(MetaErr{MetaErrCode::CorruptFrame, "corrupt_top_frame"});
+    return out;
+}
+
+inline bool decode_envelope(std::span<const uint8_t> frame, EnvEnvelope &out, std::string *err = nullptr)
+{
+    auto r = decode_envelope_expected(frame);
+    if (!r)
     {
+        out = EnvEnvelope{};
         if (err)
-            *err = "corrupt_top_frame";
+            *err = r.error().detail;
         return false;
     }
+    out = std::move(*r);
     return true;
 }
 

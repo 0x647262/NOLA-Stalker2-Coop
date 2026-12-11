@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -105,17 +107,49 @@ template <class F> inline void for_each_kv(std::string_view text, F &&fn)
     }
 }
 
-// Tolerant key=value parser: unknown keys, comments and malformed values are ignored, so an
-// older/newer pak can still report its schema instead of failing the whole boot check.
-inline PakMeta parse_nola_pak_meta(std::string_view text)
+enum class ParseErrCode : uint8_t
+{
+    Empty,
+    InvalidInt,
+    MissingRequired
+};
+struct ParseErr
+{
+    ParseErrCode code = ParseErrCode::Empty;
+    std::string detail;
+};
+
+// First-problem recorder shared by the tolerant and strict pak meta parsers.
+inline void finish_pak_meta_err(std::optional<ParseErr> &err, bool sawPair, bool sawSchema)
+{
+    if (!sawPair)
+        err = ParseErr{ParseErrCode::Empty, "no key=value pairs"};
+    else if (!sawSchema && !err)
+        err = ParseErr{ParseErrCode::MissingRequired, "pak_schema"};
+}
+
+// Tolerant key=value parser core: unknown keys, comments and malformed values are skipped, so an
+// older/newer pak can still report its schema instead of failing the whole boot check. The first
+// problem is recorded in err for the strict wrapper.
+inline PakMeta parse_nola_pak_meta_core(std::string_view text, std::optional<ParseErr> &err)
 {
     PakMeta m;
+    bool sawPair = false;
+    bool sawSchema = false;
+    auto invalid = [&](std::string_view k) {
+        if (!err)
+            err = ParseErr{ParseErrCode::InvalidInt, std::string(k)};
+    };
     for_each_kv(text, [&](std::string_view k, std::string_view v) {
         long long n = 0;
+        sawPair = true;
         if (k == "pak_schema")
         {
+            sawSchema = true;
             if (parse_sv_int(v, n))
                 m.schema = static_cast<int>(n);
+            else
+                invalid(k);
         }
         else if (k == "s2p_folded")
             m.s2p_folded = (v == "1" || v == "true");
@@ -125,15 +159,35 @@ inline PakMeta parse_nola_pak_meta(std::string_view text)
         {
             if (parse_sv_int(v, n))
                 m.node_count = n;
+            else
+                invalid(k);
         }
         else if (k == "file_count")
         {
             if (parse_sv_int(v, n))
                 m.file_count = n;
+            else
+                invalid(k);
         }
         else if (k == "static_sha16")
             m.static_sha16.assign(v);
     });
+    finish_pak_meta_err(err, sawPair, sawSchema);
+    return m;
+}
+
+inline PakMeta parse_nola_pak_meta(std::string_view text)
+{
+    std::optional<ParseErr> err;
+    return parse_nola_pak_meta_core(text, err);
+}
+
+inline auto parse_nola_pak_meta_expected(std::string_view text) -> std::expected<PakMeta, ParseErr>
+{
+    std::optional<ParseErr> err;
+    PakMeta m = parse_nola_pak_meta_core(text, err);
+    if (err)
+        return std::unexpected(std::move(*err));
     return m;
 }
 
@@ -258,15 +312,26 @@ struct ModPakMeta
     long long delta_factions = 0;
 };
 
-inline ModPakMeta parse_nola_mod_pak_meta(std::string_view text)
+// Shared by the tolerant and strict mod pak meta parsers; see parse_nola_pak_meta_core.
+inline ModPakMeta parse_nola_mod_pak_meta_core(std::string_view text, std::optional<ParseErr> &err)
 {
     ModPakMeta m;
+    bool sawPair = false;
+    bool sawSchema = false;
+    auto invalid = [&](std::string_view k) {
+        if (!err)
+            err = ParseErr{ParseErrCode::InvalidInt, std::string(k)};
+    };
     for_each_kv(text, [&](std::string_view k, std::string_view v) {
         long long n = 0;
+        sawPair = true;
         if (k == "pak_schema")
         {
+            sawSchema = true;
             if (parse_sv_int(v, n))
                 m.schema = static_cast<int>(n);
+            else
+                invalid(k);
         }
         else if (k == "mod_delta")
             m.mod_delta = (v == "1" || v == "true");
@@ -278,13 +343,33 @@ inline ModPakMeta parse_nola_mod_pak_meta(std::string_view text)
         {
             if (parse_sv_int(v, n))
                 m.delta_nodes = n;
+            else
+                invalid(k);
         }
         else if (k == "delta_factions")
         {
             if (parse_sv_int(v, n))
                 m.delta_factions = n;
+            else
+                invalid(k);
         }
     });
+    finish_pak_meta_err(err, sawPair, sawSchema);
+    return m;
+}
+
+inline ModPakMeta parse_nola_mod_pak_meta(std::string_view text)
+{
+    std::optional<ParseErr> err;
+    return parse_nola_mod_pak_meta_core(text, err);
+}
+
+inline auto parse_nola_mod_pak_meta_expected(std::string_view text) -> std::expected<ModPakMeta, ParseErr>
+{
+    std::optional<ParseErr> err;
+    ModPakMeta m = parse_nola_mod_pak_meta_core(text, err);
+    if (err)
+        return std::unexpected(std::move(*err));
     return m;
 }
 

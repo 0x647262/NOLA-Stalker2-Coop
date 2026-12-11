@@ -369,19 +369,12 @@ auto pack(const Pkg &k) -> std::string
              " camphash=" + hex16(fnv64(k.camp.data(), k.camp.size()));
     return s + "\n" + k.ap + (k.hit ? std::string() : k.data) + k.camp;
 }
-auto parse(const std::string &b, Pkg &k, std::string &err) -> bool
+auto parse_expected(const std::string &b) -> std::expected<Pkg, ParseErr>
 {
-    k.camp.clear();
-    k.newestGuid.clear();
-    k.sha256.clear();
-    k.hit = false;
-    k.data.clear();
+    Pkg k;
     size_t e = b.find('\n');
     if (b.compare(0, 6, "S2SX1 ") != 0 || e == std::string::npos || e > 2048)
-    {
-        err = "bad header";
-        return false;
-    }
+        return std::unexpected(ParseErr{ParseErrCode::MissingHeader, "bad header"});
     std::string hdr = b.substr(0, e);
     k.id = field(hdr, "id");
     k.guid = field(hdr, "guid");
@@ -417,58 +410,47 @@ auto parse(const std::string &b, Pkg &k, std::string &err) -> bool
     std::string ng = field(hdr, "newest");
     if (ng.size() == 32 && tok(ng))
         k.newestGuid = ng;
-    k.hasHostPos = false;
-    k.hostPos[0] = k.hostPos[1] = k.hostPos[2] = 0.0f;
     std::string hpos = field(hdr, "hpos");
     if (!hpos.empty() && parse_hpos(hpos, k.hostPos))
         k.hasHostPos = true;
     if (!okSz || !okKh || !okHash || !okAp || !okHit || !okHs || !okCamp || !okCampHash || k.id.empty() ||
         k.size <= 0 || apn <= 0 || k.kh < 0)
-    {
-        err = "header fields";
-        return false;
-    }
+        return std::unexpected(ParseErr{ParseErrCode::BadHeaderFields, "header fields"});
     if (campn > 0 && !hasCampHash)
-    {
-        err = "missing campaign hash";
-        return false;
-    }
+        return std::unexpected(ParseErr{ParseErrCode::MissingCampaignHash, "missing campaign hash"});
     const size_t rem = b.size() - e - 1;
     const uint64_t dataBytes = k.hit ? 0ULL : (uint64_t)k.size;
     if ((uint64_t)apn > rem || dataBytes > rem - (uint64_t)apn || (uint64_t)campn != rem - (uint64_t)apn - dataBytes)
-    {
-        err = "size " + std::to_string(b.size()) + " does not match";
-        return false;
-    }
+        return std::unexpected(
+            ParseErr{ParseErrCode::SizeMismatch, "size " + std::to_string(b.size()) + " does not match"});
     k.ap = b.substr(e + 1, (size_t)apn);
     if (!k.hit)
     {
         k.data = b.substr(e + 1 + (size_t)apn, (size_t)k.size);
         if (fnv64(k.data.data(), k.data.size()) != k.hash)
-        {
-            err = "save hash does not match";
-            return false;
-        }
+            return std::unexpected(ParseErr{ParseErrCode::ChecksumMismatch, "save hash does not match"});
         if (!k.sha256.empty() && sha256_hex(k.data) != k.sha256)
-        {
-            err = "save sha256 does not match";
-            return false;
-        }
+            return std::unexpected(ParseErr{ParseErrCode::ChecksumMismatch, "save sha256 does not match"});
     }
     if (campn > 0)
     {
         k.camp = b.substr(e + 1 + (size_t)apn + (size_t)dataBytes, (size_t)campn);
         if (fnv64(k.camp.data(), k.camp.size()) != campHsh)
-        {
-            err = "campaign hash does not match";
-            return false;
-        }
+            return std::unexpected(ParseErr{ParseErrCode::ChecksumMismatch, "campaign hash does not match"});
     }
     if (k.ap.compare(0, 7, "#S2CA 1") != 0)
+        return std::unexpected(ParseErr{ParseErrCode::BadAppliedRecord, "bad applied record"});
+    return k;
+}
+auto parse(const std::string &b, Pkg &k, std::string &err) -> bool
+{
+    auto r = parse_expected(b);
+    if (!r)
     {
-        err = "bad applied record";
+        err = r.error().detail;
         return false;
     }
+    k = std::move(*r);
     return true;
 }
 

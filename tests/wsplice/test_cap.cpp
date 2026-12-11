@@ -76,6 +76,37 @@ auto main() -> int
         bool ok = s2m_wsplice::decode(f, c, raw, err);
         check(ok && called && raw.size() == big.size() && err.empty(), "normal 23 MiB raw save still decodes");
     }
+    {
+        bool called = false;
+        auto c = identity(called);
+        auto r = s2m_wsplice::decode_expected(file_wrap(std::string(8, 'x'), 0xFFFFFFFFu), c);
+        check(!r && r.error().code == s2m_wsplice::ErrCode::BadSize && !called,
+              "typed: 4 GiB raw header is BadSize before the decoder");
+    }
+    {
+        bool called = false;
+        auto c = identity(called);
+        auto r = s2m_wsplice::decode_expected("junk", c);
+        check(!r && r.error().code == s2m_wsplice::ErrCode::BadFrame && !called,
+              "typed: non-frame input is BadFrame before the decoder");
+    }
+    {
+        bool called = false;
+        auto c = identity(called);
+        auto r = s2m_wsplice::decode_expected(file_wrap(std::string(16, '\0'), 16), c);
+        check(!r && r.error().code == s2m_wsplice::ErrCode::BadVersion && called,
+              "typed: raw without a save version is BadVersion after the decoder");
+    }
+    {
+        s2m_wsplice::Codec c;
+        c.dec = [](const std::string &, uint32_t, std::string &, std::string &err) -> bool {
+            err = "boom";
+            return false;
+        };
+        auto r = s2m_wsplice::decode_expected(file_wrap(std::string(16, 'x'), 16), c);
+        check(!r && r.error().code == s2m_wsplice::ErrCode::CodecFailed && r.error().detail == "boom",
+              "typed: codec failure is CodecFailed and keeps its detail");
+    }
     std::printf("wsplice cap: %d pass, %d fail\n", g_ok, g_n - g_ok);
     return g_ok == g_n ? 0 : 1;
 }

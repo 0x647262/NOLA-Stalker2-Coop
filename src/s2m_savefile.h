@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <expected>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -24,9 +25,29 @@ constexpr uint32_t kItem = 0x30000000u;
 constexpr uint32_t kCont = 0x38000000u;
 constexpr uint32_t kIdx = 0x07ffffffu;
 
+enum class ParseErrCode : uint8_t
+{
+    TooShort,
+    BadVersion,
+    BadNameTable,
+    MissingSection,
+    ReadPastEnd,
+    CorruptSection,
+};
+
 struct Unk : std::runtime_error
 {
+    ParseErrCode code = ParseErrCode::CorruptSection;
     using std::runtime_error::runtime_error;
+    Unk(ParseErrCode c, const std::string &what) : std::runtime_error(what), code(c)
+    {
+    }
+};
+
+struct ParseErr
+{
+    ParseErrCode code = ParseErrCode::CorruptSection;
+    std::string detail;
 };
 
 enum class Tk : uint8_t
@@ -176,6 +197,7 @@ auto u32at(const std::string &b, size_t p) -> uint32_t;
 auto crc32(const char *d, size_t n, uint32_t seed = 0) -> uint32_t;
 auto find_section(const std::string &b, const std::string &name) -> size_t;
 auto parse(const std::string &raw, bool recordTape = true) -> Parsed;
+auto parse_expected(const std::string &raw, bool recordTape = true) -> std::expected<Parsed, ParseErr>;
 auto character(const std::string &raw, const Parsed &P) -> Char;
 auto splice(const std::string &host, const Parsed &hPIn, const std::string &donor, const Parsed &dP, const Opt &o,
             Report &rep) -> std::string;

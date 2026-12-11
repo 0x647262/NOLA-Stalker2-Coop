@@ -20,75 +20,72 @@ bool plausible_version(uint32_t v)
     return known_version(v) || (v >= 0xBF && v <= 0x1FF);
 }
 
-auto decode_impl(const std::string &file, const Codec &c, bool allowUnknownVer, std::string &raw, std::string &err)
-    -> bool
+auto decode_impl(const std::string &file, const Codec &c, bool allowUnknownVer) -> std::expected<std::string, Err>
 {
     uint32_t rs = 0;
-    std::string st;
+    std::string st, err;
     if (!file_split(file, rs, st, err))
-        return false;
+        return std::unexpected(Err{ErrCode::BadFrame, err});
     if (rs < kMinRawBytes)
-    {
-        err = "raw size " + std::to_string(rs);
-        return false;
-    }
+        return std::unexpected(Err{ErrCode::BadSize, "raw size " + std::to_string(rs)});
     if (rs > kMaxRawSize)
-    {
-        err = "raw size " + std::to_string(rs) + " above the " + std::to_string(kMaxRawSize) + " B cap";
-        return false;
-    }
+        return std::unexpected(Err{ErrCode::BadSize, "raw size " + std::to_string(rs) + " above the " +
+                                                         std::to_string(kMaxRawSize) + " B cap"});
+    std::string raw;
     if (!c.dec || !c.dec(st, rs, raw, err))
-    {
-        if (err.empty())
-            err = "decode failed";
-        return false;
-    }
+        return std::unexpected(Err{ErrCode::CodecFailed, err.empty() ? "decode failed" : err});
     if (raw.size() != rs)
-    {
-        err = "decoded " + std::to_string(raw.size()) + " B, header says " + std::to_string(rs);
-        return false;
-    }
+        return std::unexpected(Err{ErrCode::DecodedSizeMismatch,
+                                   "decoded " + std::to_string(raw.size()) + " B, header says " + std::to_string(rs)});
     const uint32_t ver = u32at(raw, 0);
     if (!known_version(ver) && !(allowUnknownVer && plausible_version(ver)))
-    {
-        err = "raw does not start with the save version";
-        return false;
-    }
-    return true;
+        return std::unexpected(Err{ErrCode::BadVersion, "raw does not start with the save version"});
+    return raw;
 }
 } // namespace
 
+auto decode_expected(const std::string &file, const Codec &c) -> std::expected<std::string, Err>
+{
+    return decode_impl(file, c, false);
+}
+
+auto encode_expected(const std::string &raw, const Codec &c) -> std::expected<std::string, Err>
+{
+    std::string st, err;
+    if (!c.enc || !c.enc(raw, st, err))
+        return std::unexpected(Err{ErrCode::CodecFailed, err.empty() ? "encode failed" : err});
+    if (st.empty())
+        return std::unexpected(Err{ErrCode::EncoderEmpty, "encoder returned nothing"});
+    std::string back;
+    if (!c.dec || !c.dec(st, (uint32_t)raw.size(), back, err))
+        return std::unexpected(
+            Err{ErrCode::CodecFailed, "read-back decode: " + (err.empty() ? std::string("decoder unavailable") : err)});
+    if (back != raw)
+        return std::unexpected(Err{ErrCode::ReadBackMismatch, "read-back differs from the spliced raw"});
+    return file_wrap(st, (uint32_t)raw.size());
+}
+
 auto decode(const std::string &file, const Codec &c, std::string &raw, std::string &err) -> bool
 {
-    return decode_impl(file, c, false, raw, err);
+    auto r = decode_expected(file, c);
+    if (!r)
+    {
+        err = r.error().detail;
+        return false;
+    }
+    raw = std::move(*r);
+    return true;
 }
 
 auto encode(const std::string &raw, const Codec &c, std::string &file, std::string &err) -> bool
 {
-    std::string st;
-    if (!c.enc || !c.enc(raw, st, err))
+    auto r = encode_expected(raw, c);
+    if (!r)
     {
-        if (err.empty())
-            err = "encode failed";
+        err = r.error().detail;
         return false;
     }
-    if (st.empty())
-    {
-        err = "encoder returned nothing";
-        return false;
-    }
-    std::string back;
-    if (!c.dec || !c.dec(st, (uint32_t)raw.size(), back, err))
-    {
-        err = "read-back decode: " + (err.empty() ? std::string("decoder unavailable") : err);
-        return false;
-    }
-    if (back != raw)
-    {
-        err = "read-back differs from the spliced raw";
-        return false;
-    }
-    file = file_wrap(st, (uint32_t)raw.size());
+    file = std::move(*r);
     return true;
 }
 
@@ -110,11 +107,13 @@ auto run_raw(const std::string &rc, const std::string &worldFile, const Codec &c
         return s;
     };
     std::string rw, e;
-    if (!decode_impl(worldFile, c, fresh, rw, e))
+    auto hostWorld = decode_impl(worldFile, c, fresh);
+    if (!hostWorld)
     {
-        err = "host world: " + e;
+        err = "host world: " + hostWorld.error().detail;
         return false;
     }
+    rw = std::move(*hostWorld);
     const uint32_t worldVer = u32at(rw, 0);
     const bool unknownVer = !known_version(worldVer);
     out.clientRaw = rc.size();
