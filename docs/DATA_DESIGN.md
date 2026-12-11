@@ -8,7 +8,7 @@ See also: [MOD_SUPPORT.md](MOD_SUPPORT.md) (zero-rebuild 4-layer runtime TSV ove
 
 ## 1. Why Embedded Plain TSVs Instead of In-DLL SQLite
 
-Every runtime table is compiled directly into `main.dll` as a raw UTF-8 `RCDATA` resource via `src/s2x_data.rc` (**37** resources totaling ~4 MB raw across `data/`, including `s2u_vendor.tsv`, `s2u_b164.tsv`, and the consolidated single `data/flags.tsv`). Replacing these TSVs with an embedded SQLite database was explicitly evaluated and rejected:
+Every runtime table is compiled directly into `main.dll` as a raw UTF-8 `RCDATA` resource via `src/s2x_data.rc` (**39** resources totaling ~4 MB raw across `data/`, including `s2u_vendor.tsv`, `s2u_b164.tsv`, and the consolidated single `data/flags.tsv`). Replacing these TSVs with an embedded SQLite database was explicitly evaluated and rejected:
 
 - **Hot-path execution still needs in-memory containers**: 60 Hz frame ticks (`worldFrame`, `bodies`, `nat`) and 10 Hz sync ticks (`itemsT100`, `worldT100`) require O(1) hash lookups and tight vector scans. Even with SQLite, every module would still deserialize its tables into `std::unordered_map` / `std::vector` at startup; querying SQLite on hot ticks would regress frame times.
 - **Binary size & storage overhead**: Linking the SQLite amalgamation adds ~700 KB of code to `main.dll`, and SQLite B-tree pages + indexes are larger on disk than compact TSVs for small-to-medium read-only key/value tables.
@@ -43,15 +43,15 @@ Where live UE5 reflection or existing native structs expose authoritative data w
 - **Why not `AActor::GetActorBounds`**: Anomaly Niagara VFX plumes vastly exceed collision triggers and cause false remote activations.
 - **Why `data/s2u_anomaly.tsv` is still kept**: Provides tuned runtime overrides for vanilla anomalies (e.g., Clicker/Steam/Psy/arch-anomalies) and preserves the **4-class `cd == 0` continuous skip** (`BP_ChemicalAnomaly_C`, `BP_FlycatcherAnomaly_C`, `BP_LavaLampAnomaly_C`, `BP_RazorAnomaly_C` in `src/s2m_world.cpp:2644`) so always-active ambient anomalies do not spam `#AN`.
 
-### 2.3 Additive Modded-Item Sync (`src/s2m_items.cpp`, `src/s2m_items_x0.cpp`)
-- **Implementation**: `syncableSid()` (`src/s2m_items.cpp:870-881`) allows non-vanilla/modded item SIDs to sync automatically whenever `istate=1` (`isOn()`) and `s2x_is::sidOk(s)` pass, without needing to edit `data/loot_sids.tsv`.
+### 2.3 Additive Modded-Item Sync (`src/s2m_items_inv.cpp`, `src/s2m_items_x0.cpp`)
+- **Implementation**: `syncableSid()` (`src/s2m_items_inv.cpp`) allows non-vanilla/modded item SIDs to sync automatically whenever `istate=1` (`isOn()`) and `s2x_is::sidOk(s)` pass, without needing to edit `data/loot_sids.tsv`.
 - **Protection layers**:
-  - `isBuiltinNonLoot()` (`src/s2m_items.cpp:860-869`): Denylist for intrinsic/non-loot SIDs (`Bolt`, `PDA`, `Flashlight`, `Knife`, `EmptyHand`, `Empty`, `None`, `Default`, `Gun_SkifGun_HG`, `EchoE01`) and `Template*`/`Test_*`/`Debug_*` prefixes.
+  - `isBuiltinNonLoot()` (`src/s2m_items_inv.cpp`): Denylist for intrinsic/non-loot SIDs (`Bolt`, `PDA`, `Flashlight`, `Knife`, `EmptyHand`, `Empty`, `None`, `Default`, `Gun_SkifGun_HG`, `EchoE01`) and `Template*`/`Test_*`/`Debug_*` prefixes.
   - `isLiveQuest()` (`src/s2m_items_x0.cpp:215,531,937-946`): Captures the native quest-item bit (`(*(uint8_t*)(rec + 0x41) & 0x02) != 0`, stored in `NatRaw::q`) during native container enumeration into `liveQuestSids_` (cleared on `local_world_epoch()` change), combined with `s2m_quest::is_quest_item()`. This prevents modded quest items from being stripped or duplicated as ordinary loot.
 - **Fallback**: `data/loot_sids.tsv` remains embedded as the fallback allowlist when `istate=0` or when native inventory enumeration is unavailable.
 
-### 2.4 Optional `data/s2u_drop.tsv` Under `istate=1` (`src/s2m_items_drop.inc`)
-- `dropTick()` (`src/s2m_items_drop.inc:1218`) gates on `if (!dropTbl() && !isOn()) return;`: when native item-state tracking (`istate=1`) is active, dropped items resolve their prototype SIDs natively and `s2u_drop.tsv` is only required as a legacy fallback when `istate=0`.
+### 2.4 Optional `data/s2u_drop.tsv` Under `istate=1` (`src/s2m_items_drop.cpp`)
+- `dropTick()` (`src/s2m_items_drop.cpp`) gates on `if (!dropTbl() && !isOn()) return;`: when native item-state tracking (`istate=1`) is active, dropped items resolve their prototype SIDs natively and `s2u_drop.tsv` is only required as a legacy fallback when `istate=0`.
 
 ---
 
@@ -64,7 +64,7 @@ Do not attempt to replace the following tables with live runtime reflection with
 | `s2u_cont.tsv`, `s2u_contk.tsv` | World Partition streams containers in and out by cell. Container lock keys, stash classification, and allowed-loot sets (`ST3`) must be known globally before actors load or before a remote peer opens a container in another cell. |
 | `s2u_destruct.tsv` | Maps `OriginalMesh` short names to `DestructibleObjectPrototypes` metadata (`kind`, `phases`, `nm`, `fx`, `au`, `sx`). Individual `StaticMeshActor` instances do not expose their multi-phase destruction table via UProperty reflection before destruction; crucially, `phases > 1` is how `src/s2m_world.cpp:1125` distinguishes loot crates (`dobj_hide` + VFX/SFX replay, suppressing duplicate loot). |
 | `s2u_equip.tsv`, `pup_armor_gen.tsv` | Equipment slot/kind/ammo classification and puppet armor `MeshGenerator` SIDs live in `ItemPrototypes`/`ObjPrototypes`/`MeshGeneratorPrototypes` `.cfg` data, not on remote puppet actors. |
-| `nat_classes.tsv` | Maps `BP_AI_*` class names, agent prototypes, and montage capabilities needed by `s2n_nat.cpp` before an NPC spawns or when host/client spawn streams diverge. |
+| `nat_classes.tsv` | Maps `BP_AI_*` class names, agent prototypes, and montage capabilities needed by `s2n_nat_host.cpp` before an NPC spawns or when host/client spawn streams diverge. |
 | `s2u_wshot.tsv`, `weapons_main.tsv`, `diff_weapon_mult_main.tsv` | Ballistic damage parity (`BaseDamage`, `ArmorPiercing`, range dropoff, bleeding, difficulty multipliers) and remote weapon shot VFX/audio mappings. Remote pawns have no locally firing weapon component to introspect. |
 | `revive_items.tsv`, `revive_heal.tsv` | Items carrying gameplay tag `Item.WoundedHeal` and their heal values from `EffectPrototypes`. Tiny static tables (4 and 14 lines); runtime reflection has no direct lookup from SID to healed HP. |
 | `s2u_vendor.tsv`, `s2u_trade.tsv` | Placed hub vendor coordinates, vendor prototype SIDs, and trader A-Life keep-zone coordinates (loaded at runtime from embedded/overlaid TSVs; compiled `s2n_vend.inc` retired). Required across the entire map even when hubs are streamed out. |
@@ -128,6 +128,6 @@ These 4 files depend on cooked Blueprint or animation `.uasset` exports (e.g., F
 *(Small hand-maintained / pak-coupled files — `data/s2u_contk.tsv`, `data/s2u_qdrop.tsv`, `data/s2u_qshare.tsv`, `data/s2u_kit.tsv`, `data/s2c_skip.txt`, and `data/flags.tsv` — are updated directly when their corresponding pak overrides or rules change.)*
 
 ### 4.4 Critical Regeneration Caveats
-1. **`data/s2u_artspawn.tsv` row-order stability**: `s2m_items.cpp` indexes `s2u_artspawn.tsv` by **1-based row number (`1..85`)** for both the `#AL:<place>:<count>` wire protocol and `art_taken.txt`. The committed file is *not* sorted by SID (rows 65–85 were appended after the original 1–64 set). Because `tools/gen_world_data.py` sorts `build_artspawn()` alphabetically by SID, overwriting `data/s2u_artspawn.tsv` directly will renumber existing places and break cross-version `#AL` and saved `art_taken.txt` files. Always preserve existing row positions and append only genuinely new spawners at the bottom.
+1. **`data/s2u_artspawn.tsv` row-order stability**: `s2m_items_art.cpp` indexes `s2u_artspawn.tsv` by **1-based row number (`1..85`)** for both the `#AL:<place>:<count>` wire protocol and `art_taken.txt`. The committed file is *not* sorted by SID (rows 65–85 were appended after the original 1–64 set). Because `tools/gen_world_data.py` sorts `build_artspawn()` alphabetically by SID, overwriting `data/s2u_artspawn.tsv` directly will renumber existing places and break cross-version `#AL` and saved `art_taken.txt` files. Always preserve existing row positions and append only genuinely new spawners at the bottom.
 2. **`data/s2u_choice.tsv` bounded BFS caveat**: `tools/gen_choice.py` classifies story-branching triggers/NPCs/interactables using a bounded short-depth BFS (`max_hops=2`, with 0-cost pass-through for `Technical`, `Condition`, `If`, and `BridgeEvent`). Multi-hop quest chains beyond 2 non-technical hops (which an unbounded full-depth BFS would reach) can differ from the committed table; inspect `git diff data/s2u_choice.tsv` carefully before accepting regenerated rows.
 3. **Manifest, RC & overlay sync**: After adding or removing any embedded table, update `data/nola_runtime.tsv`, run `uv run --no-project python -I tools/gen_x0_data.py --rc` to refresh `src/s2x_data.rc`, check `schema_for()` in `src/s2x_overlay_logic.h`, and verify with `uv run --no-project python -I tools/check_ci_data.py` and `powershell -File tools\run_tests.ps1 --all --jobs 4`.

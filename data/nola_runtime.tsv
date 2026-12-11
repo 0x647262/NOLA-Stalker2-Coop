@@ -1,21 +1,21 @@
 kind	name	class	where	rows	marker	note
 file	nola_runtime.tsv	a	s2x_io.cpp			embedded runtime table manifest
 file	flags.tsv	a	s2x_flags.cpp load_default_tables			unified flag defaults, role overrides, scopes, and hostcfg metadata
-file	pup_armor_gen.tsv	a	s2m_bodies.cpp			puppet armor mesh/material overrides
+file	pup_armor_gen.tsv	a	s2m_bodies_pup.cpp			puppet armor mesh/material overrides
 file	weapons_main.tsv	a	s2m_damage.cpp data_tsv			weapon damage parity table; remote hits use the fallback damage
 file	diff_weapon_mult_main.tsv	a	s2m_damage.cpp data_tsv			difficulty weapon multipliers
 file	revive_items.tsv	a	s2m_damage.cpp data_tsv			items that revive a downed player
 file	revive_heal.tsv	a	s2m_damage.cpp data_tsv			heal amount per revive item
 file	s2u_choice.tsv	a	s2m_lock.cpp data_tsv			dialog choice lock table; story choices are not host-locked
-file	s2u_qitems.tsv	a	s2m_items.cpp dataText, s2m_quest.cpp data			quest items given to both players
-file	s2u_qshare.tsv	a	s2m_items.cpp dataText			shared quest item list
-file	loot_sids.tsv	a	s2m_items.cpp dataText			placed loot SIDs for the shared loot list
-file	s2u_drop.tsv	a	s2m_items_drop.inc dataText			item drop mirroring
-file	s2u_cont.tsv	a	s2m_items.cpp tabText			container positions; without it the stash window auto-closes for the next player (ST3)
-file	s2u_contk.tsv	a	s2m_items.cpp tabText			container keys of the shared container list (ST3)
-file	s2u_artspawn.tsv	a	s2m_items.cpp readText			artifact spawner positions; without it artifacts picked by one player stay in the other world (artsync)
-file	s2u_detector.tsv	a	s2m_items.cpp apInit			detector ranges (work_radius) for artifact suppression radius
-file	s2u_equip.tsv	a	s2m_items.cpp readText, s2m_save.cpp readText			equipment kinds and ammo; without it the save mirror and loot share treat weapons and armor as plain items
+file	s2u_qitems.tsv	a	s2m_items_inv.cpp dataText, s2m_quest_host.cpp data			quest items given to both players
+file	s2u_qshare.tsv	a	s2m_items_inv.cpp dataText			shared quest item list
+file	loot_sids.tsv	a	s2m_items_inv.cpp dataText			placed loot SIDs for the shared loot list
+file	s2u_drop.tsv	a	s2m_items_drop.cpp dataText			item drop mirroring
+file	s2u_cont.tsv	a	s2m_items_inv.cpp tabText			container positions; without it the stash window auto-closes for the next player (ST3)
+file	s2u_contk.tsv	a	s2m_items_loot.cpp tabText			container keys of the shared container list (ST3)
+file	s2u_artspawn.tsv	a	s2m_items_art.cpp readText			artifact spawner positions; without it artifacts picked by one player stay in the other world (artsync)
+file	s2u_detector.tsv	a	s2m_items_art.cpp apInit			detector ranges (work_radius) for artifact suppression radius
+file	s2u_equip.tsv	a	s2m_items_loot.cpp readText, s2m_save.cpp readText			equipment kinds and ammo; without it the save mirror and loot share treat weapons and armor as plain items
 file	s2u_kit.tsv	a	s2m_save.cpp readText			client post-tutorial start kit; without it the client gets nothing ("s2u_kit.tsv missing; nothing given")
 file	s2u_trade.tsv	a	s2m_pop.cpp readFile			trader places; without it the A-Life keep zones around traders are empty and traders can despawn
 file	s2u_questitems.txt	a	s2n_join.cpp quest_set			quest item SIDs carried in the join snapshot; without it the join hands no quest items
@@ -29,31 +29,31 @@ file	s2u_qobj.tsv	a	s2m_qobj.cpp table			mission objective actors by quest guid 
 file	s2u_anomaly.tsv	a	s2m_world.cpp read_data			anomaly sync table
 file	s2u_destruct.tsv	a	s2m_world.cpp read_data			destructible object table
 file	s2u_wshot.tsv	a	s2m_wshot.cpp data_tsv			world shot table
-file	s2u_triggers.tsv	a	s2m_quest.cpp data			quest trigger table
-file	s2u_qevent.tsv	a	s2m_quest.cpp data			quest event table
-file	s2u_qcatch.tsv	a	s2m_quest.cpp data			quest catch-up table
-file	s2u_qbranch.tsv	a	s2m_quest.cpp data			quest branch table
-file	s2u_qdrop.tsv	a	s2m_quest.cpp data			quest drop table
-file	s2c_skip.txt	a	s2m_quest.cpp data			client quest skip list
+file	s2u_triggers.tsv	a	s2m_quest_host.cpp data			quest trigger table
+file	s2u_qevent.tsv	a	s2m_quest_host.cpp data			quest event table
+file	s2u_qcatch.tsv	a	s2m_quest_client.cpp data			quest catch-up table
+file	s2u_qbranch.tsv	a	s2m_quest_host.cpp data			quest branch table
+file	s2u_qdrop.tsv	a	s2m_quest_host.cpp data			quest drop table
+file	s2c_skip.txt	a	s2m_quest_client.cpp data			client quest skip list
 file	flags.txt	b	s2x_flags.cpp flags_poll			user config overrides in %LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt
-file	taken.txt	b	s2m_items.cpp			shared taken list
-file	taken_mine.txt	b	s2m_items.cpp			own taken list (host)
-file	client_taken_mine.txt	b	s2m_items.cpp			own taken list (client)
-file	art_taken.txt	b	s2m_items.cpp			artifacts taken
-file	qshare_mine.txt	b	s2m_items_qg.inc			own shared quest items (host)
-file	client_qshare_mine.txt	b	s2m_items_qg.inc			own shared quest items (client)
-file	ss_box.txt	b	s2m_items.cpp			shared stash box
-file	stash_ledger.txt	b	s2m_items.cpp			host stash ledger
+file	taken.txt	b	s2m_items_inv.cpp			shared taken list
+file	taken_mine.txt	b	s2m_items_inv.cpp			own taken list (host)
+file	client_taken_mine.txt	b	s2m_items_inv.cpp			own taken list (client)
+file	art_taken.txt	b	s2m_items_art.cpp			artifacts taken
+file	qshare_mine.txt	b	s2m_items_qg.cpp			own shared quest items (host)
+file	client_qshare_mine.txt	b	s2m_items_qg.cpp			own shared quest items (client)
+file	ss_box.txt	b	s2m_items_loot.cpp			shared stash box
+file	stash_ledger.txt	b	s2m_items_loot.cpp			host stash ledger
 file	client_applied.txt	b	s2m_save.cpp, s2m_lshold.cpp, s2n_join.cpp			client applied snapshot
 file	kit_done.txt	b	s2m_save.cpp			start kit given marker
 file	n7sv_pares.txt	b	s2m_save.cpp			save pairs
 file	n7sv_backup.txt	b	s2m_save.cpp			save pair backup
 file	n7ap_*.txt	b	s2m_save.cpp			applied save per campaign
-file	quest_log.txt	b	s2m_quest.cpp, s2n_join.cpp			quest log
-file	quest_log.id	b	s2m_quest.cpp, s2n_join.cpp			quest log campaign id
-file	quest_log.slot	b	s2m_quest.cpp			quest log active campaign slot
+file	quest_log.txt	b	s2m_quest_host.cpp, s2n_join.cpp			quest log
+file	quest_log.id	b	s2m_quest_host.cpp, s2n_join.cpp			quest log campaign id
+file	quest_log.slot	b	s2m_quest_host.cpp			quest log active campaign slot
 file	s2_blk_ledger.txt	b	s2m_lock.cpp			blocked object ledger
-file	farlook.txt	b	s2m_bodies.cpp			far body look captured from the live puppet
+file	farlook.txt	b	s2m_bodies_pup.cpp			far body look captured from the live puppet
 file	nola_lasthost.txt	b	s2m_menu.cpp			last host for the join menu
 file	nola_name.txt	b	s2m_console.cpp			custom player display name
 file	nola_player.txt	b	s2m_pid.cpp			player id
@@ -61,18 +61,18 @@ file	campaign.txt	b	s2m_pid.cpp			campaign id
 file	wp_host.txt	b	s2m_wpkg.cpp			world package info
 file	wp_host.sav	b	s2m_wpkg.cpp			world package
 file	last.txt	b	s2m_wpkg.cpp			world package inbox marker
-file	sx_req.txt	b	s2n_join.cpp, s2r_net.cpp			join request
+file	sx_req.txt	b	s2n_join.cpp, s2r_net_relay.cpp			join request
 file	sx_snap.txt	b	s2n_join.cpp			join snapshot
-file	sx_want.txt	b	s2n_join.cpp, s2r_net.cpp			join want
+file	sx_want.txt	b	s2n_join.cpp, s2r_net_relay.cpp			join want
 file	sx_backup.txt	b	s2n_join.cpp			join backup
-file	sx_in.part	b	s2r_net.cpp			join transfer
+file	sx_in.part	b	s2r_net_relay.cpp			join transfer
 file	wsp_backup.txt	b	s2n_join.cpp			world splice backup
 file	wsp_backup.sav	b	s2n_join.cpp			world splice backup save
 file	*.sav	b	s2n_join.cpp, s2n_save.cpp			game saves
-file	in.json	b	s2x_bridge.cpp, s2r_net.cpp, s2n_nat.cpp			relay to game state (file transport)
-file	out.json	b	s2x_bridge.cpp, s2r_net.cpp			game to relay state (file transport)
-file	in_v*.json	b	s2x_bridge.cpp, s2r_net.cpp			per-view relay state
-file	roster.json	b	s2r_net.cpp			relay roster
+file	in.json	b	s2x_bridge.cpp, s2r_net_bridge.cpp, s2n_nat_client.cpp			relay to game state (file transport)
+file	out.json	b	s2x_bridge.cpp, s2r_net_hub.cpp			game to relay state (file transport)
+file	in_v*.json	b	s2x_bridge.cpp, s2r_net_bridge.cpp, s2r_net_hub.cpp			per-view relay state
+file	roster.json	b	s2r_net_hub.cpp			relay roster
 file	mods.txt	b	s2m_session_x0.cpp mod_manifest			UE4SS mod load order read for the mod-set digest
 file	mod_manifest.txt	b	s2m_session_x0.cpp mod_manifest			cached mod-set digest written by the mod
 file	role.txt	c	s2x_io.cpp role_init		w:role.txt	dev role override; release takes the role from the menu
@@ -87,11 +87,11 @@ file	s2u_lockbehind.tsv	a	s2m_lockbehind.cpp table			quest nodes that close a do
 file	*_stash.txt	b	s2m_vault.cpp			per-campaign shared stash state
 file	shared_stash.txt	b	s2m_vault.cpp			shared stash persistence file
 file	vault_cid.txt	b	s2m_vault.cpp			active vault campaign id
-file	rw_ledger.txt	b	s2m_quest.cpp			quest reward ledger
-file	rw_seen.txt	b	s2m_quest.cpp			quest reward seen marker
+file	rw_ledger.txt	b	s2m_quest_host.cpp			quest reward ledger
+file	rw_seen.txt	b	s2m_quest_host.cpp			quest reward seen marker
 file	nola_bread.bin	b	nola_watchdog.h			4 KB mmap game-thread breadcrumb page (survives crashes)
 file	nola_hang.txt	b	nola_watchdog.h			suspend-safe hang watchdog diagnostic report
 file	s2u_lockbrk.tsv	c	s2m_world.cpp load_lockbrk			optional legacy override (replaced at runtime by UE reflection x0::find_brk_event)
 file	texts\*.tsv	b	s2m_text.cpp			optional player UI translation overlays
-file	s2u_b164.tsv	a	s2n_b164.inc data			NPC quest item add and NPC despawn/hide/teleport lookup table (b164)
+file	s2u_b164.tsv	a	s2n_b164.cpp data			NPC quest item add and NPC despawn/hide/teleport lookup table (b164)
 file	mod_meta.tsv	a	s2x_modsub.cpp, s2m_solo.cpp			declarative mod subsystem scopes (player/world) and quest overrides

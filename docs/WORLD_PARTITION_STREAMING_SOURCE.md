@@ -1,23 +1,23 @@
 # Option 6B: Host-Side `UWorldPartitionStreamingSourceComponent` for Remote Players
 
-Status: **Deferred / Future Experiment** (Run 3 mitigation landed as client-side `#ND` LOS filter: `ndlos=1`, default `1`, in `data/flags.tsv` / `FLAGS.md`).
+Status: **Deferred / Future Experiment** (landed as the client-side `#ND` LOS filter: `ndlos=1`, default `1`, in `data/flags.tsv` / `FLAGS.md`).
 
 ## Problem
 
 In single-player S.T.A.L.K.E.R. 2, UE5 World Partition only streams high-detail static-mesh collision, navmesh, and world triggers around the single local camera (~100–200 m).
 
 In NOLA coop, Host's `alifemc` (`corpsemc`) forces A-Life NPCs online around each remote player's `Nola_RemoteTarget` even when the Client is >150–265 m away from Host:
-- **Wallbangs (Run 3, 265 m separation)**: Host World Partition unloaded building wall collision around Client's `Nola_RemoteTarget`. Host NPCs saw and shot straight through unloaded buildings into `Nola_RemoteTarget` (`nd_enviados=26`, `nd_aplicados=23`, 90.1 HP lost while local client `clinert` recorded 0 hits).
-- **Unloaded triggers (Run 3)**: Client local triggers (`IKARCamp_*`, `E05_SQ03`) fired while Host's `TriggerManager` returned `r=-6` (`gatilho nao carregado`), causing 11 quest divergences (`qdiv`) on Host reload.
+- **Wallbangs at 265 m separation**: Host World Partition unloaded building wall collision around Client's `Nola_RemoteTarget`. Host NPCs saw and shot straight through unloaded buildings into `Nola_RemoteTarget` (`nd_enviados=26`, `nd_aplicados=23`, 90.1 HP lost while local client `clinert` recorded 0 hits).
+- **Unloaded triggers**: Client local triggers (`IKARCamp_*`, `E05_SQ03`) fired while Host's `TriggerManager` returned `r=-6` (`gatilho nao carregado`), causing 11 quest divergences (`qdiv`) on Host reload.
 
-The client-side LOS check (`ndlos=1` in `src/s2n_nat.cpp`) blocks bullet damage on Client when Client's loaded world geometry blocks LOS, but does not stop Host AI from aggroing/firing through unloaded walls or fix unloaded Host triggers.
+The client-side LOS check (`ndlos=1` in `src/s2n_nat_hooks.cpp`) blocks bullet damage on Client when Client's loaded world geometry blocks LOS, but does not stop Host AI from aggroing/firing through unloaded walls or fix unloaded Host triggers.
 
 ## Proposed Design (Option 6B)
 
 NOLA already has working UE5 `WorldPartitionStreamingSourceComponent` creation code in [`src/s2x_ue.cpp`](../src/s2x_ue.cpp) (`bStreamingSourceEnabled = true`, `TargetState = 1`).
 
 For Option 6B (behind a runtime kill-switch flag, e.g. `shostwpss=0` default off until soak-tested):
-1. **Attach / follow remote target**: On Host (`src/s2m_bodies.cpp`), maintain one `WorldPartitionStreamingSourceComponent` per active remote view (attached to `Nola_RemoteTarget` or a dedicated `TargetPoint` teleported throttled at 1 Hz when Host–Client distance > `100 m`, destroyed when Client disconnects or returns within `80 m`).
+1. **Attach / follow remote target**: On Host (`src/s2m_bodies_pup.cpp`), maintain one `WorldPartitionStreamingSourceComponent` per active remote view (attached to `Nola_RemoteTarget` or a dedicated `TargetPoint` teleported throttled at 1 Hz when Host–Client distance > `100 m`, destroyed when Client disconnects or returns within `80 m`).
 2. **Streaming radius / priority**: Inspect `UWorldPartitionStreamingSourceComponent` properties (`Priority`, `TargetGrids`, `Shapes`, `bStreamingSourceEnabled`, `TargetState`) — ideally restrict `TargetGrids` to collision/gameplay grids or cap shape radius (~60–80 m) to avoid doubling Host full-LOD visual streaming.
 3. **Lifecycle & safety**:
    - Tear down streaming sources before Host save/load (`#HLD` / `lshold`) and on `session_reset`.

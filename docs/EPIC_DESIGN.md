@@ -17,7 +17,7 @@ Goal: let players connect across **all stores** (Steam, Epic Games Store, GOG, X
 
 ## 2. Design
 
-Same loopback-shim architecture as `src/s2r_steam.cpp`, leaving `src/s2r_net.cpp` (R1) untouched:
+Same loopback-shim architecture as `src/s2r_steam.cpp`, leaving `src/s2r_net_relay.cpp` untouched:
 
 ```
 game relay (s2r::Net) 127.0.0.1:listen  <-UDP loopback->  shim 127.0.0.1:ephemeral  <-EOS_P2P (ICE/STUN/TURN)->  peer shim  <-loopback->  peer relay

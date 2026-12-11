@@ -49,7 +49,7 @@ std::string full = x0::full_name(actor);
 ```
 
 #### Enumerating Components (`K2_GetComponentsByClass`)
-Use `K2_GetComponentsByClass` instead of guessing component property names when a class can hold multiple components (audio, shapes, meshes). **Guardrail:** `ComponentClass` MUST be a `UActorComponent` subclass (`x0::class_is_a(cls, L"ActorComponent")` — passing an `AActor` class like `DeadBody` is invalid and rejected by `comps_of` in `src/s2n_nat.cpp`):
+Use `K2_GetComponentsByClass` instead of guessing component property names when a class can hold multiple components (audio, shapes, meshes). **Guardrail:** `ComponentClass` MUST be a `UActorComponent` subclass (`x0::class_is_a(cls, L"ActorComponent")` — passing an `AActor` class like `DeadBody` is invalid and rejected by `comps_of` in `src/s2n_nat_client.cpp`):
 ```cpp
 x0::Ref cls = x0::find_path(L"/Script/Engine.SphereComponent");
 x0::Call c(actor, L"K2_GetComponentsByClass");
