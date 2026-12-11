@@ -1,3 +1,4 @@
+#include "nola_fastcdc.h"
 #include "s2m_vault.h"
 #include "s2m_vault_meta.h"
 #include "s2m_oodle.h"
@@ -1965,6 +1966,279 @@ int main()
         s2m_vault::host_set_timeline("campF", 300, false);
         check(sawLog("vault.vs_fence act=set why=timeline_rewind"),
               "rewind: a timeline rewind still fences #VS until the peer confirms the restored save");
+    }
+
+    // -------------------------------------------------------------------------
+    // CDC base identity is a content digest of the raw bytes, not the reused save slot GUID
+    // -------------------------------------------------------------------------
+    reset_env(root / "r17cdc");
+    {
+        const fs::path rc = root / "r17cdc";
+        G.saveApiDir = (rc / "saved").string();
+        fs::create_directories(rc / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta", ec);
+        G.oodleReady = true;
+        G.modInit(); // an earlier shutdown test unregistered the RAM package builder; re-arm the module
+        check(static_cast<bool>(G.sxBuilder), "cdc-id: the host RAM package builder is armed");
+        const std::string hSlot = "c1bd020e4b5aed56cd3cc8b612b4f792";
+        std::vector<uint8_t> rawOld(200000);
+        uint32_t x = 12345u;
+        for (auto &b : rawOld)
+        {
+            x = x * 1664525u + 1013904223u;
+            b = static_cast<uint8_t>(x >> 24);
+        }
+        // Same slot, overwritten contents: an appended tail keeps every old chunk intact.
+        std::vector<uint8_t> rawNew = rawOld;
+        for (int i = 0; i < 5000; ++i)
+            rawNew.push_back(static_cast<uint8_t>(i));
+        std::vector<uint8_t> rawStale(198000);
+        x = 999u;
+        for (auto &b : rawStale)
+        {
+            x = x * 1664525u + 1013904223u;
+            b = static_cast<uint8_t>(x >> 24);
+        }
+        const std::string cidOld = nola::cdc::content_id(rawOld);
+        const std::string cidNew = nola::cdc::content_id(rawNew);
+        const std::string cidStale = nola::cdc::content_id(rawStale);
+        auto hex32 = [](const std::string &s) {
+            if (s.size() != 32)
+                return false;
+            for (char c : s)
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                    return false;
+            return true;
+        };
+        check(hex32(cidOld) && hex32(cidNew) && hex32(cidStale) && cidOld != cidNew && cidOld != cidStale,
+              "cdc-id: distinct raw payloads over one reused slot GUID carry distinct 32-hex content ids");
+        check(nola::cdc::content_id(std::span<const uint8_t>()).empty(), "cdc-id: an empty base has no id");
+
+        std::string qlog;
+        for (int i = 0; i < 8; ++i)
+            qlog += std::to_string(i) + "\tE" + std::to_string(i) + "\n";
+        raw_write_atomic(rc / "bridge" / "quest_log.txt", qlog);
+        // The game's autosave ring overwrites the slot in place: both payloads stay in the host ring.
+        s2m_vault::host_on_enqueue_save(hSlot, rawOld.data(), rawOld.size());
+        s2m_vault::host_on_enqueue_save(hSlot, rawNew.data(), rawNew.size());
+        s2m_vault::host_set_timeline("campCdc", 8, false);
+
+        std::string pkg;
+        bool built = false;
+        for (int i = 0; i < 800 && !built; ++i)
+        {
+            pkg.clear();
+            built = G.sxBuilder && G.sxBuilder("wid1", cidOld, pkg) && pkg.rfind("NOLA_CDC1", 0) == 0;
+            if (!built)
+                Sleep(5);
+        }
+        check(built, "cdc-id: the host serves a FastCDC package once the index drain settles");
+
+        auto lastBuild = [&]() {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            for (auto it = G.logs.rbegin(); it != G.logs.rend(); ++it)
+                if (it->find("vault.cdc_build") != std::string::npos)
+                    return *it;
+            return std::string();
+        };
+        auto clearLogs = [&] {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            G.logs.clear();
+        };
+
+        clearLogs();
+        std::string pkgHit;
+        check(G.sxBuilder("wid2", cidOld, pkgHit) && pkgHit.rfind("NOLA_CDC1", 0) == 0,
+              "cdc-id: a client base that matches a ring entry yields a delta package");
+        const std::string lbHit = lastBuild();
+        check(lbHit.find(" base=-") == std::string::npos && lbHit.find("hits=0 ") == std::string::npos,
+              "cdc-id: the matching content digest hits base chunks");
+
+        clearLogs();
+        std::string pkgMiss;
+        check(G.sxBuilder("wid3", cidStale, pkgMiss) && pkgMiss.rfind("NOLA_CDC1", 0) == 0,
+              "cdc-id: a stale cache digest still gets a package");
+        const std::string lbMiss = lastBuild();
+        check(lbMiss.find(" base=-") != std::string::npos && lbMiss.find("hits=0 ") != std::string::npos,
+              "cdc-id: a stale content digest misses the ring and falls back to a full literal delta");
+
+        clearLogs();
+        std::string pkgLegacy;
+        check(G.sxBuilder("wid4", hSlot, pkgLegacy) && pkgLegacy.rfind("NOLA_CDC1", 0) == 0,
+              "cdc-id: a legacy slot-GUID base still gets a package");
+        check(lastBuild().find(" base=-") != std::string::npos,
+              "cdc-id: a legacy slot-GUID base never matches a reused ring slot");
+
+        // Client side: the disk cache is the previous raw save; its digest identifies the base.
+        G.isHost = false;
+        G.isClient = true;
+        const fs::path bridge = rc / "bridge";
+
+        std::string outRaw, err;
+        std::string hguidOut, cidOut, apOut;
+        bool hasPos = false;
+        double pos[3] = {0.0, 0.0, 0.0};
+        int hs = 0, kh = 0;
+
+        // Start from no cached base: a package built against an unknown base fails and purges any RAM cache a
+        // previous step left behind.
+        std::vector<uint8_t> mmTarget(64, 0x5a);
+        auto mmBase = nola::cdc::build_index("11111111111111111111111111111111", mmTarget);
+        mmBase.contentId = "00ff00ff00ff00ff00ff00ff00ff00ff";
+        auto mmTargetIdx = nola::cdc::build_index("11111111111111111111111111111111", mmTarget);
+        nola::cdc::Codec mmCodec;
+        mmCodec.enc = [](const std::string &raw, std::string &stream, std::string &) {
+            stream = raw;
+            return true;
+        };
+        mmCodec.dec = [](const std::string &stream, uint32_t, std::string &raw, std::string &) {
+            raw = stream;
+            return true;
+        };
+        std::vector<uint8_t> mmFrame;
+        (void)nola::cdc::encode_delta(mmTargetIdx, &mmBase, &mmCodec, mmFrame);
+        ::nola::tlv::Writer mmw;
+        mmw.write_i32(s2m_vault::meta::kPkgKh, 0);
+        mmw.write_span(s2m_vault::meta::kPkgDeltas, mmFrame);
+        const std::vector<uint8_t> mmBody = ::nola::tlv::pack_frame(mmw.bytes());
+        std::string mismatchPkg("NOLA_CDC1", 9);
+        mismatchPkg.append(reinterpret_cast<const char *>(mmBody.data()), mmBody.size());
+        const bool okMismatch =
+            s2m_vault::client_take_raw_world(mismatchPkg, hguidOut, cidOut, hs, kh, apOut, hasPos, pos, outRaw, err);
+        check(!okMismatch, "cdc-recv: a package built against an unknown base is rejected");
+
+        raw_write_atomic(bridge / "wp_raw_cache.hguid", hSlot + "\n");
+        raw_write_atomic(bridge / "wp_raw_cache.bin",
+                         std::string(reinterpret_cast<const char *>(rawStale.data()), rawStale.size()));
+        check(s2m_vault::client_cdc_base_hguid() == cidStale,
+              "cdc-id: a pre-existing disk cache self-heals into its content digest");
+
+        clearLogs();
+        const bool okStale =
+            s2m_vault::client_take_raw_world(pkgHit, hguidOut, cidOut, hs, kh, apOut, hasPos, pos, outRaw, err);
+        check(!okStale && !fs::exists(bridge / "wp_raw_cache.bin") && !fs::exists(bridge / "wp_raw_cache.hguid"),
+              "cdc-recv: a decode failure purges the cached base from RAM and disk");
+        {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            bool purge = false;
+            for (const auto &l : G.logs)
+                if (l.find("vault.cdc_recv ok=0") != std::string::npos &&
+                    l.find("act=purge_cache") != std::string::npos)
+                    purge = true;
+            check(purge, "cdc-recv: the purge is logged");
+        }
+
+        raw_write_atomic(bridge / "wp_raw_cache.bin",
+                         std::string(reinterpret_cast<const char *>(rawOld.data()), rawOld.size()));
+        check(s2m_vault::client_cdc_base_hguid() == cidOld,
+              "cdc-recv: the disk cache re-seeds the matching base after a purge");
+        outRaw.clear();
+        err.clear();
+        const bool okBase =
+            s2m_vault::client_take_raw_world(pkgHit, hguidOut, cidOut, hs, kh, apOut, hasPos, pos, outRaw, err);
+        const std::string rawNewStr(reinterpret_cast<const char *>(rawNew.data()), rawNew.size());
+        check(okBase && outRaw == rawNewStr, "cdc-recv: decoding against the matching base reconstructs the raw save");
+        check(s2m_vault::client_cdc_base_hguid() == cidNew,
+              "cdc-recv: the received save becomes the next content-id base");
+    }
+
+    // -------------------------------------------------------------------------
+    // vault.meta_load rebases the host timeline kh before any forward save publishes it
+    // -------------------------------------------------------------------------
+    reset_env(root / "r17kh");
+    {
+        const fs::path rk = root / "r17kh";
+        G.saveApiDir = (rk / "saved").string();
+        const fs::path metaDir = rk / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
+        fs::create_directories(metaDir, ec);
+        const std::string ckey = "r17khck0123456789";
+        const std::string hLoad = "c1bd020e4b5aed56cd3cc8b612b4f792";
+        const std::string hFwd = "2b9d13e0a1b2c3d4e5f60718293a4b5c";
+        const std::string hOther = "03a1b2c3d4e5f60718293a4b5c6d7e8f";
+        auto mkLog = [](int n) {
+            std::string s;
+            for (int i = 0; i < n; ++i)
+            {
+                s += std::to_string(i);
+                s += '\t';
+                s += 'E';
+                s += std::to_string(i);
+                s += '\n';
+            }
+            return s;
+        };
+        const std::string staleLog = mkLog(3904);
+        const std::string metaLog = mkLog(3356);
+        raw_write_atomic(rk / "bridge" / "quest_log.txt", staleLog);
+        // The save watcher publishes the stale on-disk count before the load unpacks the save.
+        s2m_vault::host_set_timeline("campKh", 3904, false);
+
+        s2m_vault::meta::EnvEnvelope env;
+        env.header.hguid = hLoad;
+        env.header.cid = "campKh";
+        env.header.kh = 3356;
+        env.world.quest_log = metaLog;
+        s2m_vault::meta::EnvPlayer ep;
+        ep.ckey = ckey;
+        ep.first_kh = 3356;
+        ep.latest_kh = 3904; // stamped with the stale pre-load kh
+        ep.money = 202725;
+        ep.legacy_v1_payload = "V1|3370|200;I|1|VSS";
+        env.players[ckey] = ep;
+        const auto bytes = s2m_vault::meta::encode_envelope(env);
+        raw_write_atomic(metaDir / ("nola_" + hLoad + ".sav"),
+                         std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+
+        auto clearLogs = [&] {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            G.logs.clear();
+        };
+        clearLogs();
+        s2m_vault::host_on_load(hLoad);
+        {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            bool sawMeta = false, sawKh = false;
+            for (const auto &l : G.logs)
+                if (l.find("vault.meta_load ok=1") != std::string::npos)
+                {
+                    sawMeta = true;
+                    sawKh = l.find("kh=3356") != std::string::npos;
+                }
+            check(sawMeta && sawKh, "meta-kh: vault.meta_load publishes the envelope's own event count");
+        }
+        std::string bridgeLog;
+        check(raw_read_all(rk / "bridge" / "quest_log.txt", bridgeLog) && bridgeLog == metaLog,
+              "meta-kh: the load writes the envelope's quest_log over the stale file");
+
+        // A forward autosave one step past the loaded timeline must not look like a rewind.
+        G.logs.clear();
+        s2m_vault::host_set_timeline("campKh", -1, true);
+        s2m_vault::host_set_timeline("campKh", 3370, false);
+        {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            bool rewound = false;
+            for (const auto &l : G.logs)
+                if (l.find("vault.vs_fence act=set") != std::string::npos &&
+                    l.find("why=timeline_rewind") != std::string::npos)
+                    rewound = true;
+            check(!rewound, "meta-kh: the first forward save after a load never trips timeline_rewind");
+        }
+
+        // The forward autosave lands in a new slot while the loaded shadow still belongs to hLoad.
+        s2m_vault::host_on_enqueue_save(hFwd, nullptr, 0);
+        s2m_vault::host_set_timeline("campKh", 3383, false);
+        std::string out, src;
+        clearLogs();
+        const bool served = s2m_vault::host_load_payload(hOther, ckey, out, src);
+        check(served && src == "latest" && out == ep.legacy_v1_payload,
+              "meta-kh: the peer's real V1 loadout is served on the forward timeline, not pre_client_clone");
+        {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            bool gated = false;
+            for (const auto &l : G.logs)
+                if (l.find("vault.timeline act=gate") != std::string::npos)
+                    gated = true;
+            check(!gated, "meta-kh: no past_latest_kh gate fires against the stale high-water mark");
+        }
     }
 
     std::cout << (g_fails ? "FAIL" : "PASS") << " test_vault_timeline: " << g_fails << " failures\n";

@@ -39,6 +39,24 @@ inline bool ieq_ascii(std::string_view a, std::string_view b)
     return true;
 }
 
+// 128-bit digest of the uncompressed save bytes, rendered as 32 lowercase hex chars: two independent xxh64
+// halves (the second seeded with the 64-bit golden ratio). The game's autosave ring reuses slot GUIDs, so a
+// raw-buffer digest — not the slot GUID — is what identifies a CDC base. Empty input yields an empty string.
+inline std::string content_id(std::span<const uint8_t> raw)
+{
+    if (raw.empty())
+        return {};
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(32);
+    const uint64_t half[2] = {::nola::hash::xxh64(raw.data(), raw.size(), 0),
+                              ::nola::hash::xxh64(raw.data(), raw.size(), 0x9E3779B97F4A7C15ULL)};
+    for (uint64_t v : half)
+        for (int shift = 60; shift >= 0; shift -= 4)
+            out.push_back(kHex[(v >> shift) & 0xfu]);
+    return out;
+}
+
 constexpr std::array<uint64_t, 256> make_gear_table()
 {
     std::array<uint64_t, 256> t{};
@@ -66,6 +84,8 @@ struct Chunk
 struct WorldIndex
 {
     std::string hguid;
+    // Content digest of `raw`; the CDC base key (the slot GUID above is reused across autosaves).
+    std::string contentId;
     uint64_t rawHash64 = 0;
     std::vector<uint8_t> raw;
     std::vector<Chunk> chunks;
@@ -139,7 +159,10 @@ inline WorldIndex build_index(std::string hguid, std::vector<uint8_t> raw)
     idx.hguid = std::move(hguid);
     idx.raw = std::move(raw);
     if (!idx.raw.empty())
+    {
         idx.rawHash64 = ::nola::hash::xxh64(idx.raw.data(), idx.raw.size(), 0);
+        idx.contentId = content_id(idx.raw);
+    }
     idx.chunks = chunk_buffer(idx.raw);
     idx.byHash.reserve(idx.chunks.size() * 2 + 1);
     for (uint32_t i = 0; i < static_cast<uint32_t>(idx.chunks.size()); ++i)
@@ -171,6 +194,12 @@ inline bool encode_delta(const WorldIndex &target, const WorldIndex *base, const
     if (statsOut)
         *statsOut = DeltaStats{};
     const bool useBase = base != nullptr && !base->raw.empty() && !base->hguid.empty();
+    // The wire base key is the content digest: slot GUIDs repeat when the game overwrites an autosave slot, so
+    // two different raw buffers can share one. Legacy peers that sent a slot GUID simply mismatched the ring and
+    // receive a full literal delta.
+    std::string_view baseKey;
+    if (base != nullptr)
+        baseKey = base->contentId.empty() ? std::string_view(base->hguid) : std::string_view(base->contentId);
     std::string litBuf;
     std::vector<uint8_t> opsBuf;
     opsBuf.reserve(target.chunks.size() * 16u);
@@ -238,7 +267,7 @@ inline bool encode_delta(const WorldIndex &target, const WorldIndex *base, const
 
     ::nola::tlv::Writer w;
     if (useBase)
-        w.write_str(kTagBaseHguid, base->hguid);
+        w.write_str(kTagBaseHguid, baseKey);
     w.write_u32(kTagRawLen, static_cast<uint32_t>(target.raw.size()));
     w.write_u64(kTagRawHash, target.rawHash64);
     w.write_u32(kTagLitLen, static_cast<uint32_t>(litBuf.size()));

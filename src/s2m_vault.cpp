@@ -760,7 +760,9 @@ void cdc_push_index_locked(nola::cdc::WorldIndex &&idx)
         return;
     for (auto it = CDC.ring.begin(); it != CDC.ring.end(); ++it)
     {
-        if (it->hguid == idx.hguid)
+        // Slot GUIDs repeat across autosave overwrites, so only an identical raw payload (same digest) replaces
+        // the older ring entry; a reused GUID with new contents is appended next to it.
+        if (it->hguid == idx.hguid && it->contentId == idx.contentId)
         {
             CDC.ring.erase(it);
             break;
@@ -3804,7 +3806,9 @@ bool host_build_sx_pkg(const std::string &, const std::string &base_hguid, std::
         {
             for (auto it = CDC.ring.rbegin(); it != CDC.ring.rend(); ++it)
             {
-                if (ieq_ascii(it->hguid, base_hguid))
+                // Content-digest base key only: a slot GUID is not unique across autosave overwrites, and a
+                // legacy peer that still sends one must miss here and get a clean full literal delta.
+                if (!it->contentId.empty() && ieq_ascii(it->contentId, base_hguid))
                 {
                     base = *it;
                     hasBase = true;
@@ -3852,7 +3856,7 @@ bool host_build_sx_pkg(const std::string &, const std::string &base_hguid, std::
     out_buf.assign("NOLA_CDC1", 9);
     out_buf.append(reinterpret_cast<const char *>(packed.data()), packed.size());
     x0::logf("vault.cdc_build save=%s base=%s chunks=%zu hits=%zu lit_b=%zu enc_b=%zu wire_b=%zu",
-             sub8(target.hguid).c_str(), hasBase ? sub8(base.hguid).c_str() : "-", st.totalChunks, st.hitChunks,
+             sub8(target.hguid).c_str(), hasBase ? sub8(base.contentId).c_str() : "-", st.totalChunks, st.hitChunks,
              st.literalBytes, st.encodedLiteralBytes, out_buf.size());
     return true;
 }
@@ -4280,6 +4284,13 @@ void host_on_load(const std::string &hguid)
                         for (const auto &[fname, txt] : ledgers)
                             (void)x0::write_text(bdir + fname, txt, true);
                     }
+                    // The unpacked quest_log is the authoritative event count for this timeline; the on-disk
+                    // quest_log.txt read before the load may still hold a later session's events. An empty
+                    // ledger means the save carried no events at all, so the envelope's own kh names it.
+                    const int logKh = count_quest_events(env.world.quest_log);
+                    const int loadedKh = (!env.world.quest_log.empty() || env.header.kh < 0) ? logKh : env.header.kh;
+                    H.curKh = loadedKh;
+                    H.busyStartKh = loadedKh;
                     s2m_quest::role_changed();
                     s2m_items::roleChanged();
                     s2m_lock::reload_ledger();
@@ -4310,18 +4321,29 @@ void host_on_load(const std::string &hguid)
                         H.cachedPakSig = curPak;
                         H.cachedModManifest = curMan;
                         H.cachedHostCkey = hkey;
-                        H.cachedSaveKh = env.header.kh;
+                        H.cachedSaveKh = loadedKh;
+                        H.cachedCurKh = loadedKh;
                         H.cachedMetaGuid = hguid;
                         // Host's own cached capture belongs to the pre-load pawn; force a fresh one.
                         H.cachedHostPlayer.reset();
                         H.cachedHostSnapAt = -1e9;
                         H.curWorld = std::move(env.world);
                         H.shadow[cidKey] = std::move(env.players);
+                        // A record stamped by a stale pre-load kh (a later timeline) must not gate its own
+                        // timeline: clamp the high-water marks to the events this envelope actually carries.
+                        for (auto &[who, ep] : H.shadow[cidKey])
+                        {
+                            (void)who;
+                            if (ep.first_kh > loadedKh)
+                                ep.first_kh = loadedKh;
+                            if (ep.latest_kh > loadedKh)
+                                ep.latest_kh = loadedKh;
+                        }
                         playerCount = H.shadow[cidKey].size();
                         dobjSize = H.curWorld.dobj_broken.size();
                     }
-                    x0::logf("vault.meta_load ok=1 save=%s players=%zu dobj=%zu", sub8(hguid).c_str(), playerCount,
-                             dobjSize);
+                    x0::logf("vault.meta_load ok=1 save=%s players=%zu dobj=%zu kh=%d", sub8(hguid).c_str(),
+                             playerCount, dobjSize, loadedKh);
                 }
                 else
                 {
@@ -4679,23 +4701,23 @@ void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t
 std::string client_cdc_base_hguid()
 {
     std::lock_guard<std::mutex> lk(g_cdcClientMu);
-    if (!g_cdcClientHguid.empty() && !g_cdcClientRaw.empty())
+    if (!g_cdcClientRaw.empty())
+    {
+        if (g_cdcClientHguid.empty())
+            g_cdcClientHguid = nola::cdc::content_id(g_cdcClientRaw);
         return g_cdcClientHguid;
+    }
     const std::wstring bdir = x0::bridge_dir();
     if (bdir.empty())
         return {};
-    std::string hguid;
-    if (x0::read_text(bdir + L"wp_raw_cache.hguid", hguid))
+    // The base key is a digest of the raw bytes, so a cache written by a build that stored the slot GUID heals on
+    // this first read (and a matching slot GUID with different contents can never masquerade as this base).
+    std::vector<uint8_t> raw;
+    if (read_binary_all(bdir + L"wp_raw_cache.bin", raw) && raw.size() >= 16)
     {
-        while (!hguid.empty() && (hguid.back() == '\n' || hguid.back() == '\r' || hguid.back() == ' '))
-            hguid.pop_back();
-        std::vector<uint8_t> raw;
-        if (tok_ok(hguid, 40) && read_binary_all(bdir + L"wp_raw_cache.bin", raw) && raw.size() >= 16)
-        {
-            g_cdcClientHguid = hguid;
-            g_cdcClientRaw = std::move(raw);
-            return g_cdcClientHguid;
-        }
+        g_cdcClientHguid = nola::cdc::content_id(raw);
+        g_cdcClientRaw = std::move(raw);
+        return g_cdcClientHguid;
     }
     return {};
 }
@@ -4802,12 +4824,38 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
     auto oc = s2m_oodle::codec();
     nola::cdc::Codec cdcCodec{oc.enc, oc.dec};
     std::vector<uint8_t> outVec;
+    bool decoded = false;
     {
         std::lock_guard<std::mutex> lk(g_cdcClientMu);
-        if (!nola::cdc::decode_delta(deltaSpan, g_cdcClientRaw, g_cdcClientHguid, &cdcCodec, outVec, &err))
-            return false;
-        g_cdcClientHguid = hguidOut;
-        g_cdcClientRaw = outVec;
+        if (!g_cdcClientRaw.empty() && g_cdcClientHguid.empty())
+            g_cdcClientHguid = nola::cdc::content_id(g_cdcClientRaw);
+        decoded = nola::cdc::decode_delta(deltaSpan, g_cdcClientRaw, g_cdcClientHguid, &cdcCodec, outVec, &err);
+        if (decoded)
+        {
+            g_cdcClientHguid = nola::cdc::content_id(outVec);
+            g_cdcClientRaw = outVec;
+        }
+        else
+        {
+            g_cdcClientHguid.clear();
+            g_cdcClientRaw.clear();
+        }
+    }
+    if (!decoded)
+    {
+        // The cached base cannot reconstruct this package (an overwritten slot, a truncated cache, or a corrupt
+        // one). Drop it in RAM and on disk so the next join starts from a clean full copy instead of repeating
+        // the same failure forever.
+        const std::wstring bdir = x0::bridge_dir();
+        if (!bdir.empty())
+        {
+            (void)DeleteFileW((bdir + L"wp_raw_cache.hguid").c_str());
+            (void)DeleteFileW((bdir + L"wp_raw_cache.bin").c_str());
+        }
+        if (err.empty())
+            err = "decode_failed";
+        x0::logf(x0::LogLevel::Warn, "vault.cdc_recv ok=0 err=%s act=purge_cache", err.c_str());
+        return false;
     }
     outRaw.assign(reinterpret_cast<const char *>(outVec.data()), outVec.size());
 

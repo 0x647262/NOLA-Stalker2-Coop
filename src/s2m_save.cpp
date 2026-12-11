@@ -217,6 +217,10 @@ struct N7
     std::string tlCid;
     int tlKh = -1;
     bool tlBusy = false;
+    // Readiness logs are held until the vault host load for this settle has unpacked the save, so they never
+    // publish the quest_log.txt event count that was on disk before the load.
+    bool readyLogPend = false;
+    bool loadLogPend = false;
 };
 struct Join
 {
@@ -2456,18 +2460,50 @@ void n7BaselineAfterLoad()
     N.pollAt = N.t + fl("n7poll", 2);
 }
 
+// vaultHostLoad() has unpacked the save's quest_log; N.kh still holds the count read before the load, which may
+// belong to a save that was already on disk (an autosave from a later session).
+void refreshHostKhAfterLoad()
+{
+    if (!N.kh)
+        return;
+    const int kh = E->hostLogSize();
+    if (kh >= 0)
+        *N.kh = kh;
+}
+
+// Emit the readiness log this settle held back while its host load was in flight, using the post-load count.
+void publishSettleLogs()
+{
+    if (N.readyLogPend)
+    {
+        N.readyLogPend = false;
+        L(F("save.host_ready kh=%d", N.kh ? *N.kh : -1));
+    }
+    if (N.loadLogPend)
+    {
+        N.loadLogPend = false;
+        auto gen = E->hostGen();
+        L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, gen ? std::to_string(*gen).c_str() : "nil", N.kh ? *N.kh : -1));
+    }
+}
+
 void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, bool bumpHl, uint64_t gen, bool ok,
                     const std::string &g, const std::string &e)
 {
+    int khShown = kh;
     if (ok)
     {
-        L(F("wpkg.freeze ok=1 hs=%d kh=%d save=%s loaded=%d", hs, kh, g.c_str(), hadWant ? 1 : 0));
         if (gen == N.wpGen && !g.empty())
         {
             if (forLoad)
             {
                 N.sxLd = false;
                 E->vaultHostLoad(g);
+                // vaultHostLoad() unpacked the save's quest_log: the count read before it belongs to whatever
+                // save was on disk before the load, not to this timeline.
+                refreshHostKhAfterLoad();
+                if (N.kh)
+                    khShown = *N.kh;
                 n7BaselineAfterLoad();
             }
             else
@@ -2475,16 +2511,22 @@ void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, bool bumpHl, uin
                 E->vaultHostSave(g);
             }
         }
+        L(F("wpkg.freeze ok=1 hs=%d kh=%d save=%s loaded=%d", hs, forLoad ? khShown : kh, g.c_str(), hadWant ? 1 : 0));
+        if (forLoad)
+            publishSettleLogs();
     }
     else
     {
+        // No load ran, so the readiness log keeps the settle kh; emit it before the freeze failure it preceded.
+        if (forLoad)
+            publishSettleLogs();
         Lw(F("wpkg.freeze ok=0 hs=%d kh=%d err=%s", hs, kh, lf_q(e).c_str()));
     }
     if (bumpHl && gen == N.wpGen)
     {
         N.hl += 1;
         auto hgen = E->hostGen();
-        L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, hgen ? std::to_string(*hgen).c_str() : "nil", kh));
+        L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, hgen ? std::to_string(*hgen).c_str() : "nil", khShown));
     }
 }
 
@@ -2517,7 +2559,11 @@ void wpFreezePoll()
 void wpFreezeBegin(const std::string &wantGuid, bool forLoad, bool bumpHl = false)
 {
     if (fl("wpkg", 1) != 1 || fl("sxjoin") != 1 || !N.kh)
+    {
+        if (forLoad)
+            publishSettleLogs();
         return;
+    }
     uint64_t seq = 0;
     std::string g, e;
     const int hs = N.hs;
@@ -3087,18 +3133,27 @@ void n7Host()
         N.sig = n7Sig();
         const bool wasFirst = N.first;
         const bool deferHl = !wasFirst && fl("hostinvsave", 1) == 1 && fl("wpkg", 1) == 1 && fl("sxjoin") == 1;
+        const bool loadWillRun = fl("hostinvsave", 1) == 1;
         if (wasFirst)
-        {
             N.first = false;
+        else if (!deferHl)
+            N.hl += 1;
+        if (loadWillRun)
+        {
+            // The load below unpacks the save's own quest_log; hold the readiness log until then.
+            N.readyLogPend = wasFirst;
+            N.loadLogPend = !wasFirst && !deferHl;
+        }
+        else if (wasFirst)
+        {
             L(F("save.host_ready kh=%d", *N.kh));
         }
         else if (!deferHl)
         {
-            N.hl += 1;
             auto gen = E->hostGen();
             L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, gen ? std::to_string(*gen).c_str() : "nil", *N.kh));
         }
-        if (fl("hostinvsave", 1) == 1)
+        if (loadWillRun)
         {
             std::string loadedGuid;
             E->loadBegins(loadedGuid);
@@ -3111,7 +3166,9 @@ void n7Host()
             {
                 N.sxLd = false;
                 E->vaultHostLoad(want);
+                refreshHostKhAfterLoad();
                 n7BaselineAfterLoad();
+                publishSettleLogs();
             }
         }
         return;
