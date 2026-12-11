@@ -1,0 +1,22 @@
+CMD role host
+CMD gs 10
+CMD pawn 1
+CMD t 5
+CMD pos 0 0 0
+CMD mq E06_MQ03_C03_Trigger_DataCenterExit_1
+CMD s2q H E06_MQ03_C03_Trigger_DataCenterExit_1
+LOG quest.host ev=1,H,E06_MQ03_C03_Trigger_DataCenterExit_1
+CMD part QN c,1,E06_MQ03_C03_Trigger_DataCenterExit_1
+CMD trigcode 1
+CMD run 2
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+STUB trig BA4592BE478CD77E23FA2CBCD5EEE2FC x
+LOG quest.qn_trig ok=1 rc=ok sid=E06_MQ03_C03_Trigger_DataCenterExit_1 seq=1 guid=BA4592BE478CD77E23FA2CBCD5EEE2FC detail=fake
+STUB cjCause E06_MQ03_C03_Trigger_DataCenterExit_1
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #J:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234
+OUT #J:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234

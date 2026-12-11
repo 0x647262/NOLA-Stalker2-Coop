@@ -56,15 +56,17 @@ enum SceneSt : int
 struct SceneHostState
 {
     int st = scClosed;
-    double at = 0;         // scene handed off to the host
-    double liveAt = 0;     // last tick the scene was visible (shown or cine)
-    double openAt = 0;     // when st became scOpen
-    double closeAt = 0;    // when the close debounce started
-    double shownAt = 0;    // when `shown` became true continuously
-    bool closed = false;   // widget was closed after this scene started
-    bool prevOpen = false; // previous scene was already open at handoff
-    bool vid = false;      // kind == 'V' (PlayVideo / cutscene sequence)
-    uint64_t view = 0;     // last dialog view pointer
+    double at = 0;            // scene handed off to the host
+    double liveAt = 0;        // last tick the scene was visible (shown or cine)
+    double openAt = 0;        // when st became scOpen
+    double closeAt = 0;       // when the close debounce started
+    double shownAt = 0;       // when `shown` became true continuously
+    bool closed = false;      // widget was closed after this scene started
+    bool prevOpen = false;    // previous scene was already open at handoff
+    bool vid = false;         // kind == 'V' (PlayVideo / cutscene sequence)
+    bool vidEverSeen = false; // the video widget/player was observed live at least once
+    bool everOpen = false;    // a dialog view or the video widget itself was seen (cine alone is not enough)
+    uint64_t view = 0;        // last dialog view pointer
 };
 
 struct SceneHostTick
@@ -73,6 +75,7 @@ struct SceneHostTick
     bool shown = false;
     uint64_t view = 0;
     bool cine = false;
+    bool vidActive = false; // live Bink video widget/player observed this tick
 };
 
 struct SceneHostCfg
@@ -104,6 +107,8 @@ inline void scene_host_begin(SceneHostState &s, double now, bool vid, bool prevS
     s.closed = !prevShown;
     s.prevOpen = prevOpen;
     s.vid = vid;
+    s.vidEverSeen = false;
+    s.everOpen = false;
     s.view = prevView;
 }
 
@@ -111,15 +116,24 @@ inline SceneHostEv scene_host_step(SceneHostState &s, const SceneHostTick &t, co
 {
     if (s.st == scClosed)
         return SceneHostEv::none;
-    if (t.shown || t.cine)
-        s.liveAt = t.now;
+    const bool active = t.shown || t.cine || t.vidActive;
+    if (t.vidActive)
+    {
+        s.vidEverSeen = true;
+        if (!s.everOpen)
+            s.everOpen = true;
+    }
     if (t.shown)
     {
+        if (!s.everOpen)
+            s.everOpen = true;
         if (s.shownAt <= 0)
             s.shownAt = t.now;
     }
     else
         s.shownAt = 0;
+    if (active)
+        s.liveAt = t.now;
     if (s.st == scStarting && !t.shown)
         s.closed = true; // widget closed while starting: a later show is a fresh open
     if (s.st == scStarting)
@@ -134,7 +148,7 @@ inline SceneHostEv scene_host_step(SceneHostState &s, const SceneHostTick &t, co
             else if (t.now - s.shownAt >= c.grace)
                 open = true; // shown never dropped: accept the reused widget
         }
-        else if (t.cine && s.vid)
+        else if (s.vid && (t.cine || t.vidActive))
             open = true; // the video player replaced the dialog view
         if (open)
         {
@@ -144,7 +158,11 @@ inline SceneHostEv scene_host_step(SceneHostState &s, const SceneHostTick &t, co
             s.view = t.view;
             return SceneHostEv::opened;
         }
-        if (!t.shown && !t.cine && t.now - s.liveAt > c.wait)
+        // A video whose player was never observed has no trustworthy close signal: the
+        // cinematic lock can drop right after Bink takes over. Hold the scene until the
+        // safety cap so a probe miss cannot tear the client out of the cutscene early.
+        const double wait = (s.vid && !s.everOpen) ? c.cap : c.wait;
+        if (!active && t.now - s.liveAt > wait)
         {
             s.st = scClosed;
             return SceneHostEv::timeout;
@@ -152,21 +170,27 @@ inline SceneHostEv scene_host_step(SceneHostState &s, const SceneHostTick &t, co
         return SceneHostEv::none;
     }
     // scOpen
-    if (t.shown || t.cine)
+    if (t.now - s.at > c.cap)
+    {
+        s.st = scClosed;
+        return SceneHostEv::closed;
+    }
+    if (active)
     {
         s.closeAt = 0;
         s.view = t.view;
-        if (t.now - s.at > c.cap)
-        {
-            s.st = scClosed;
-            return SceneHostEv::closed;
-        }
         return SceneHostEv::none;
     }
     if (s.closeAt <= 0)
         s.closeAt = t.now;
     const bool deb = t.now - s.closeAt >= c.deb;
-    const bool held = t.now - s.at >= c.minOpen && t.now - s.openAt >= c.minOpen;
+    bool held = t.now - s.at >= c.minOpen && t.now - s.openAt >= c.minOpen;
+    // Bink PlayVideo releases the cinematic lock within a few hundred milliseconds of
+    // starting, so `cine` alone is never proof that the video ended. Until the video
+    // widget/player itself has been seen, keep the scene open and let the next handoff
+    // or the safety cap close it.
+    if (s.vid && !s.everOpen)
+        held = false;
     if (deb && held)
     {
         s.st = scClosed;

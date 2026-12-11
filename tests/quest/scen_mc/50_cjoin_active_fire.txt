@@ -1,0 +1,13 @@
+# A loaded, active trigger that really fires still drives the cjoin lead teleport.
+role host
+flag cjoin 1
+flag qsync 1
+gs 10
+pawn 1
+t 5
+pos 0 0 0
+mq E06_MQ03_C03_Trigger_DataCenterExit_1
+s2q H E06_MQ03_C03_Trigger_DataCenterExit_1
+part QN c,1,E06_MQ03_C03_Trigger_DataCenterExit_1
+trigcode 1
+run 2

@@ -1,0 +1,18 @@
+# A trigger the host entered itself while the client was still loading must never be read
+# as a qdiv divergence, even when the client's step timestamp predates the host entry by
+# more than trigre.
+role host
+flag qsync 1
+pawn 1
+peer up 1 0
+t 100
+pos 672350 459870 2632.5
+run 2
+ticks 250 0.1
+part QN c,7,E06_MQ02_OnTriggerEnterEvent_ElevatorToX11
+run 1
+ticks 240 0.1
+part QD c,-,0;E06_MQ02_OnTriggerEnterEvent_ElevatorToX11:20
+run 2
+out
+status

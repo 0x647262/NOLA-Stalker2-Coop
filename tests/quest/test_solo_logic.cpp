@@ -65,7 +65,8 @@ static void test_video_lifecycle()
     cfg.minOpen = 2.0;
     solo::SceneHostState s;
 
-    // A video never shows a dialog: it opens when the cinematic lock comes on.
+    // The Bink player replaces the cinematic lock right after starting: cine shows for a
+    // few hundred milliseconds and never comes back. That blip is not a close signal.
     solo::scene_host_begin(s, 500.0, true, false, false, 0);
     solo::SceneHostEv ev = solo::scene_host_step(s, solo::SceneHostTick{500.5, false, 0, false}, cfg);
     CHECK(ev == solo::SceneHostEv::none);
@@ -73,25 +74,70 @@ static void test_video_lifecycle()
     CHECK(ev == solo::SceneHostEv::opened);
     CHECK(s.st == solo::scOpen);
 
-    // Staying in cine keeps it open.
-    ev = solo::scene_host_step(s, solo::SceneHostTick{503.0, false, 0, true}, cfg);
-    CHECK(ev == solo::SceneHostEv::none);
-
-    // Host exits/skips: cine drops, the debounce runs, but the startup window is honoured.
+    // Cine drops immediately; with no video widget ever observed the scene must stay open
+    // instead of closing at the +2 s startup window.
     ev = solo::scene_host_step(s, solo::SceneHostTick{503.1, false, 0, false}, cfg);
     CHECK(ev == solo::SceneHostEv::none);
-    ev = solo::scene_host_step(s, solo::SceneHostTick{503.6, false, 0, false}, cfg);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{503.9, false, 0, false}, cfg);
     CHECK(ev == solo::SceneHostEv::none);
     CHECK(s.st == solo::scOpen);
-    ev = solo::scene_host_step(s, solo::SceneHostTick{503.9, false, 0, false}, cfg);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{510.0, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    CHECK(s.st == solo::scOpen);
+
+    // Only the safety cap ends a video whose player was never observed.
+    ev = solo::scene_host_step(s, solo::SceneHostTick{1099.0, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    CHECK(s.st == solo::scOpen);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{1101.0, false, 0, false}, cfg);
     CHECK(ev == solo::SceneHostEv::closed);
     CHECK(s.st == solo::scClosed);
 
-    // A video that never enters cine times out cleanly.
+    // A video that never shows any sign of life is not timed out at qscenewait either.
     solo::scene_host_begin(s, 600.0, true, false, false, 0);
     ev = solo::scene_host_step(s, solo::SceneHostTick{608.1, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    CHECK(s.st == solo::scStarting);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{1201.0, false, 0, false}, cfg);
     CHECK(ev == solo::SceneHostEv::timeout);
     CHECK(s.st == solo::scClosed);
+}
+
+static void test_video_widget_lifecycle()
+{
+    solo::SceneHostCfg cfg;
+    cfg.minOpen = 2.0;
+    solo::SceneHostState s;
+
+    // The live Bink widget keeps the scene open for as long as it plays, even though the
+    // dialog widget and the cinematic lock are both absent.
+    solo::scene_host_begin(s, 700.0, true, false, false, 0);
+    solo::SceneHostEv ev = solo::scene_host_step(s, solo::SceneHostTick{700.5, false, 0, false, true}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened);
+    CHECK(s.st == solo::scOpen);
+    CHECK(s.vidEverSeen);
+    for (double t = 705.0; t <= 735.0; t += 5.0)
+    {
+        ev = solo::scene_host_step(s, solo::SceneHostTick{t, false, 0, false, true}, cfg);
+        CHECK(ev == solo::SceneHostEv::none);
+    }
+    CHECK(s.st == solo::scOpen);
+
+    // The player closes: the normal debounce then ends the scene.
+    ev = solo::scene_host_step(s, solo::SceneHostTick{735.1, false, 0, false, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{735.5, false, 0, false, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    CHECK(s.st == solo::scOpen);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{735.9, false, 0, false, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::closed);
+    CHECK(s.st == solo::scClosed);
+
+    // A video that only ever exposes the live player (no cine at all) still opens.
+    solo::scene_host_begin(s, 800.0, true, false, false, 0);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{800.2, false, 0, false, true}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened);
+    CHECK(s.st == solo::scOpen);
 }
 
 static void test_client_video()
@@ -153,6 +199,7 @@ int main()
 {
     test_chained_dialog();
     test_video_lifecycle();
+    test_video_widget_lifecycle();
     test_client_video();
     test_cutscene_helpers();
     test_spawner_signals();

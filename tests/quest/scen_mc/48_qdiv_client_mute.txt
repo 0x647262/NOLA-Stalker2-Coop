@@ -1,0 +1,13 @@
+# A host_only quest is muted on the client, so its triggers are not divergence candidates
+# in the client's outbound #QD list.
+role client
+pawn 1
+peer up 1 0
+t 100
+pos 672350 459870 2632.5
+muted E06_MQ02
+run 2
+out
+unmuted E06_MQ02
+run 2
+out

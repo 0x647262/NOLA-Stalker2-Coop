@@ -1,0 +1,14 @@
+# A cjoin cause whose trigger is not loaded on the host (rc=not_loaded) must never move
+# the host toward the client.
+role host
+flag cjoin 1
+flag qsync 1
+gs 10
+pawn 1
+t 5
+pos 0 0 0
+mq E06_MQ03_C03_Trigger_DataCenterExit_1
+s2q H E06_MQ03_C03_Trigger_DataCenterExit_1
+part QN c,1,E06_MQ03_C03_Trigger_DataCenterExit_1
+trigcode -6 -6 -6
+run 4

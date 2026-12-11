@@ -3,6 +3,13 @@
 
 #include "fake_env.h"
 
+// s2m_travel.cpp asks the solo scene module whether a client video scene is still held by
+// the host. The travel suite links travel alone, so the hook reports "not holding".
+extern "C" bool s2m_solo_scene_video_hold()
+{
+    return false;
+}
+
 static int g_fail = 0;
 static int g_pass = 0;
 
@@ -412,6 +419,42 @@ static void test_cj()
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0.7);
     CHECK(e.hasLog("travel.tpf_now ok=1 why=cjoin_scene"));
     dump("cj", e);
+}
+
+static void test_cj_guards()
+{
+    FakeEnv e;
+    e.flags["cjoin"] = 1;
+    e.pos = {0, 0, 0};
+    e.hasRemote = true;
+    e.remote = {20000, 500, 30, 0, false, e.t};
+    Travel T(&e);
+    CHECK(T.loadCine(slurp(kCineTsv)));
+
+    const char *a = "UI_QTC_TestCase6_main_Trigger_Player_27";
+    const char *b = "UI_QTC_TestCase6_main_OnTickEvent_16";
+    CHECK(T.cjOnRemoteCause(a));
+    CHECK(e.calls.size() == 1);
+    CHECK(e.hasCall("set 20150,500,80"));
+
+    // A retransmitted cause must not teleport the host again.
+    e.pos = {0, 0, 0};
+    CHECK(!T.cjOnRemoteCause(a));
+    CHECK(e.hasLog("travel.cjoin ok=0 why=cause_cooldown"));
+    CHECK(e.calls.size() == 1);
+
+    // A different trigger of the scene the host is already inside is skipped too.
+    e.pos = {0, 0, 0};
+    CHECK(!T.cjOnRemoteCause(b));
+    CHECK(e.hasLog("travel.cjoin ok=0 why=scene_active"));
+    CHECK(e.calls.size() == 1);
+
+    // Once both windows expire, a fresh cause is accepted again.
+    e.advance(31.0);
+    e.pos = {0, 0, 0};
+    e.remote.recv = e.t;
+    CHECK(T.cjOnRemoteCause(b));
+    CHECK(e.calls.size() == 2);
 }
 
 static TraceHit floorAt(double surfaceZ, double ax, double ay, double az, double bx, double by, double bz)
@@ -1364,6 +1407,7 @@ int main()
     test_cine_follow();
     test_cine_cjoin_dialog();
     test_cj();
+    test_cj_guards();
     test_tpf_now_basic();
     test_tpf_now_fly();
     test_tpf_fit();

@@ -73,7 +73,7 @@ struct World
     std::map<int, std::map<std::string, std::string>> vparts;
     std::map<int, int> vstate, vsess;
     std::map<int, bool> vloop;
-    std::set<std::string> qbAct, dlgAns, muted;
+    std::set<std::string> qbAct, dlgAns, muted, mqSids;
     std::deque<int> trigCodes;
     bool qbErr = false;
 };
@@ -445,12 +445,13 @@ struct FakeEnv final : Env
     void mq_seen(const std::string &) override
     {
     }
-    bool mq_sid(const std::string &) override
+    bool mq_sid(const std::string &sid) override
     {
-        return false;
+        return Wd.mqSids.count(sid) > 0;
     }
-    void cj_cause(const std::string &) override
+    void cj_cause(const std::string &sid) override
     {
+        stub("cjCause " + sid);
     }
     void cj_before(const std::string &) override
     {
@@ -653,6 +654,10 @@ int main(int argc, char **argv)
             Wd.pw = I(0);
         else if (c == "muted")
             Wd.muted.insert(a[0]);
+        else if (c == "unmuted")
+            Wd.muted.erase(a[0]);
+        else if (c == "mq")
+            Wd.mqSids.insert(a[0]);
         else if (c == "inv")
         {
             int n = std::atoi(a[1].c_str());

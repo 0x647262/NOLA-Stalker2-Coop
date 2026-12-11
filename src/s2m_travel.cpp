@@ -11,6 +11,10 @@
 #include <ctime>
 #include <memory>
 
+// Defined in s2m_solo.cpp: the client keeps its video scene take open while the host still
+// reports the Bink video as alive. Travel must not release the remote cinematic before that.
+extern "C" bool s2m_solo_scene_video_hold();
+
 namespace s2t
 {
 
@@ -719,6 +723,11 @@ void Travel::cineTick0()
             log(fmt("travel.cine_remote on=0 mq_ok=%d", ok ? 1 : 0));
         }
     }
+    // The host's tag clears a few hundred milliseconds into a Bink video, but the host is
+    // still inside the cutscene. While the client holds that video scene (scene take open,
+    // host alive) keep the remote-cinematic window armed even after a local skip.
+    if (!cOn && s2m_solo_scene_video_hold())
+        cv_.hideUntil = std::max(cv_.hideUntil, now + 1.0);
     if (cv_.cjWant && mqOk())
     {
         cv_.cjWant = false;
@@ -882,6 +891,9 @@ void Travel::shutdown()
 {
     cineRestore("module_shutdown");
     tpfEnd(nullptr);
+    cjCauseAt_.clear();
+    cjScene_.clear();
+    cjSceneAt_ = -1e9;
 }
 
 void Travel::cjTables()
@@ -935,6 +947,25 @@ bool Travel::cjOnRemoteCause(const std::string &cause)
     auto it = cj_.lead.find(cause);
     if (it == cj_.lead.end() || it->second.tpOnPath)
         return false;
+    const double now = env_->now();
+    // The same remote cause arrives from every trigger replica and can be replayed on a
+    // retransmit. A teleport is expensive and disorienting, so accept one per cause per
+    // cooldown and never yank the host twice for a scene it is already inside.
+    const double cd = fl("cjcooldown", 30);
+    auto ca = cjCauseAt_.find(cause);
+    if (ca != cjCauseAt_.end() && now - ca->second < cd)
+    {
+        log(fmt("travel.cjoin ok=0 why=cause_cooldown cause=%s rem_s=%.0f", lfQuote(cause).c_str(),
+                cd - (now - ca->second)));
+        return false;
+    }
+    const double hold = fl("cjscenehold", 30);
+    if (!cjScene_.empty() && it->second.scene == cjScene_ && now - cjSceneAt_ < hold)
+    {
+        log(fmt("travel.cjoin ok=0 why=scene_active cause=%s scene=%s rem_s=%.0f", lfQuote(cause).c_str(),
+                lfQuote(cjScene_).c_str(), hold - (now - cjSceneAt_)));
+        return false;
+    }
     Remote r;
     bool hr = env_->remoteIn("cj68", r);
     Vec3 p;
@@ -944,6 +975,12 @@ bool Travel::cjOnRemoteCause(const std::string &cause)
     if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500))
         return false;
     bool ok = cjBeside(r.x, r.y, r.z);
+    if (ok)
+    {
+        cjCauseAt_[cause] = now;
+        cjScene_ = it->second.scene;
+        cjSceneAt_ = now;
+    }
     log(fmt("travel.cjoin ok=%d act=remote_cause cause=%s scene=%s", ok ? 1 : 0, lfQuote(cause).c_str(),
             lfQuote(it->second.scene).c_str()));
     return ok;

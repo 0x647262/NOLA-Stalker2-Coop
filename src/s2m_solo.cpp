@@ -266,6 +266,8 @@ volatile LONG g_radioAllowAny = 0;
 std::vector<std::wstring> g_scEv;
 bool g_snLogged = false;
 volatile LONG g_scHost = 0, g_scActive = 0, g_scHostOpen = 0, g_snSeen = 0;
+// Client-side: set while a kind 'V' scene is open and the host still reports alive=1.
+volatile LONG g_scVidHold = 0;
 
 bool is_vendor_dialog_sid(const std::wstring &low);
 
@@ -882,6 +884,24 @@ bool scene_following()
     return g_scActive != 0 || (!g_sc.node.empty() && !g_sc.vid);
 }
 
+// Exact reflected classes of the cutscene video player (verified in Stalker2-Win64-Shipping.exe):
+// `UPlayVideoWidget` / `UVideoWidget` are the native widget classes and the PlayVideo quest node
+// creates the `/Game/GameLite/FPS_Game/UI/Video/W_PlayVideo` widget blueprint. The player drops the
+// cinematic lock within a few hundred milliseconds of starting, so its live widget is the only
+// trustworthy "video still playing" signal.
+bool video_widget_live()
+{
+    static const wchar_t *const kCls[] = {L"W_PlayVideo_C", L"PlayVideoWidget", L"VideoWidget"};
+    for (const x0::Ref &w : x0::all_of_any(kCls, 3, 0.2))
+    {
+        if (x0::call_b(w, L"IsInViewport", false))
+            return true;
+        if (x0::call_b(w, L"IsVisible", false))
+            return true;
+    }
+    return false;
+}
+
 std::wstring scene_active_low()
 {
     if (!scene_following())
@@ -975,6 +995,7 @@ void scene_end(const char *why)
     ReleaseSRWLockExclusive(&g_mlk);
     InterlockedExchange(&g_scActive, 0);
     InterlockedExchange(&g_scHostOpen, 0);
+    InterlockedExchange(&g_scVidHold, 0);
 }
 
 void scene_tick()
@@ -1015,7 +1036,9 @@ void scene_tick()
         cfg.cap = SOLO_FD("qscenecap", 600);
         cfg.viewChange = SOLO_FI("qsceneview", 1) == 1;
         cfg.minOpen = g_sc.hst.vid ? 2.0 : 0.0; // a video needs a startup window before a close is accepted
-        const solo::SceneHostEv he = solo::scene_host_step(g_sc.hst, solo::SceneHostTick{now, shown, view, cine}, cfg);
+        const bool vOn = g_sc.hst.vid && g_sc.hst.st != solo::scClosed && video_widget_live();
+        const solo::SceneHostEv he =
+            solo::scene_host_step(g_sc.hst, solo::SceneHostTick{now, shown, view, cine, vOn}, cfg);
         if (he == solo::SceneHostEv::timeout)
         {
             nola::diag::note("B4|host|" + std::to_string(g_sc.hSeq), "wait-expired", now, [&] {
@@ -1028,9 +1051,11 @@ void scene_tick()
         InterlockedExchange(&g_scHostOpen, g_sc.hst.st == solo::scOpen ? 1 : 0);
         if (g_sc.hst.st != g_sc.logSt)
         {
-            x0::logf("solo.scene_state role=host seq=%d node=%s from=%d to=%d shown=%d open=%d cine=%d elapsed_s=%.1f",
+            x0::logf("solo.scene_state role=host seq=%d node=%s from=%d to=%d shown=%d open=%d cine=%d vid_on=%d "
+                     "ever=%d elapsed_s=%.1f",
                      g_sc.hSeq, lf_q(g_sc.hNode).c_str(), g_sc.logSt, g_sc.hst.st, shown ? 1 : 0,
-                     g_sc.hst.st == solo::scOpen ? 1 : 0, cine ? 1 : 0, now - g_sc.hst.at);
+                     g_sc.hst.st == solo::scOpen ? 1 : 0, cine ? 1 : 0, vOn ? 1 : 0, g_sc.hst.vidEverSeen ? 1 : 0,
+                     now - g_sc.hst.at);
             g_sc.logSt = g_sc.hst.st;
         }
         return;
@@ -1184,6 +1209,7 @@ void scene_tick()
         g_sc.at = now;
         g_sc.sawOpen = false;
         g_sc.vid = isVid;
+        InterlockedExchange(&g_scVidHold, 0);
         InterlockedExchange(&g_scActive, 1);
         x0::Ref aa = x0::first_of(L"CustomConsoleManagerAA");
         bool ok = false;
@@ -1259,12 +1285,20 @@ void scene_tick()
     {
         if (alive == 1 || open)
             g_sc.sawOpen = true;
+        // Skipping out of the Bink video locally ends this client's own playback, but the
+        // host is still in the cutscene. Keep the remote-cinematic hold armed until the
+        // host closes the scene so the local skip cannot release it early.
+        if (alive == 1 || open)
+            InterlockedExchange(&g_scVidHold, 1);
+        else if (alive == 0)
+            InterlockedExchange(&g_scVidHold, 0);
         if (solo::scene_video_dead(g_sc.sawOpen, alive, now, g_sc.at, 3.0))
             scene_end(g_sc.sawOpen ? "host_closed_video" : "host_ended_no_video");
         else if (now - g_sc.at > SOLO_FD("qscenemax", 180))
             scene_end("timeout");
         return;
     }
+    InterlockedExchange(&g_scVidHold, 0);
     if (open)
         g_sc.sawOpen = true;
     if (alive >= 0 && SOLO_FI("qscenecine", 1) == 1)
@@ -1415,6 +1449,11 @@ extern "C" bool s2m_solo_quest_hostonly(const char *quest)
 extern "C" bool s2m_solo_scene_take()
 {
     return g_scActive != 0;
+}
+
+extern "C" bool s2m_solo_scene_video_hold()
+{
+    return g_scVidHold != 0;
 }
 
 extern "C" bool s2m_solo_host_scene_open()

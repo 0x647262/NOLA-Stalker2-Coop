@@ -686,6 +686,10 @@ bool trSelf(Trig &T, const std::string &sid, const std::string &seq, double t)
     if (it == T.sent.end() || t - it->second > fl("trigre", 30))
         return false;
     double at = it->second;
+    // The host already ran this trigger itself. Stamp the coverage window now so a client
+    // report of the same trigger (whose step timestamp can predate the host's own entry by
+    // more than trigre during a held elevator/loader) is never read as a divergence.
+    T.fired[sid] = t;
     auto sl = T.selfLog.find(sid);
     if (sl == T.selfLog.end() || sl->second != at)
     {
@@ -1059,6 +1063,8 @@ void trigPendTick(Trig &T, double t)
         {
             log(F("quest.qn_retry ok=1 rc=%s sid=%s seq=%s%s", trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(),
                   p.who.c_str()));
+            if (tr == kTrigOk && on("cjoin", 0) && E->mq_sid(p.sid))
+                E->cj_cause(p.sid);
             trigQueued(T, p, t, "TriggerManager");
             T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
@@ -1384,8 +1390,7 @@ void trigTick()
                                 T.seen[sid] = t;
                                 T.fired[sid] = t;
                                 std::string e;
-                                if (on("cjoin", 0) && E->mq_sid(sid))
-                                    E->cj_cause(sid);
+                                bool firedNow = false;
                                 const int n0 = fl("qhact", 1) == 1 ? haCount(sid) : -1;
                                 const size_t qn0 = S.qs.log.size();
                                 std::string qid, guid;
@@ -1404,6 +1409,7 @@ void trigTick()
                                     how = "TriggerManager";
                                     tr = E->trig_enter(guid, 0, e);
                                     ok = tr >= 0;
+                                    firedNow = tr == kTrigOk;
                                     log(F("quest.qn_trig ok=%d rc=%s sid=%s seq=%s guid=%s%s%s", ok ? 1 : 0,
                                           trig_rc_name(tr), sid.c_str(), seq.c_str(), guid.c_str(), vwho(v).c_str(),
                                           lf_info(e).c_str()));
@@ -1416,6 +1422,7 @@ void trigTick()
                                 {
                                     how = "XEndQuestNodeBySID";
                                     ok = aaCall("XEndQuestNodeBySID", sid, e);
+                                    firedNow = ok && (fl("qhact", 1) != 1 || n0 > 0);
                                     log(F("quest.qn_end ok=%d sid=%s seq=%s%s%s", ok ? 1 : 0, sid.c_str(), seq.c_str(),
                                           vwho(v).c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
                                 }
@@ -1486,6 +1493,11 @@ void trigTick()
                                                      how.empty() ? "none" : how.c_str());
                                         });
                                 }
+                                // The cjoin teleport follows a real, loaded trigger fire only: a
+                                // not_loaded/already receipt or an unloaded future quest node must
+                                // never yank the host onto the client.
+                                if (firedNow && on("cjoin", 0) && E->mq_sid(sid))
+                                    E->cj_cause(sid);
                             }
                             else if (NV > 1)
                             {
@@ -1873,10 +1885,10 @@ void qdFix(Qd &D, const std::string &sid, QdPend p, double t)
                 S.trig->seen[sid] = t;
                 S.trig->fired[sid] = t;
             }
-            if (on("cjoin", 0) && E->mq_sid(sid))
-                E->cj_cause(sid);
             e.clear();
             ok = aaCall("XEndQuestNodeBySID", sid, e);
+            if (ok && on("cjoin", 0) && E->mq_sid(sid) && (fl("qhact", 1) != 1 || haCount(sid) > 0))
+                E->cj_cause(sid);
         }
         if (ok)
         {
@@ -1994,14 +2006,34 @@ void qdHost(Qd &D, double t)
         double age = cd.age;
         double stepT = t - age;
         double cov = -1e9;
+        double covWin = fl("trigre", 30);
+        const EvRow *er = evRow(sid);
         if (S.trig)
         {
+            // Trigger entries may stay held (lockbehind, loaders) far longer than trigre while
+            // the client catches up, so their coverage window is the wider one. Quest-event
+            // fires keep the configured window: qdmir owns that echo policy.
+            const double heldWin = er ? fl("trigre", 30) : std::max(fl("trigre", 30), 60.0);
             auto f = S.trig->fired.find(sid);
             if (f != S.trig->fired.end())
+            {
                 cov = std::max(cov, f->second);
+                covWin = std::max(covWin, heldWin);
+            }
             auto se = S.trig->sent.find(sid);
             if (se != S.trig->sent.end())
+            {
                 cov = std::max(cov, se->second);
+                covWin = std::max(covWin, heldWin);
+            }
+            auto h = S.trig->hfire.find(sid);
+            if (h != S.trig->hfire.end())
+            {
+                cov = std::max(cov, h->second);
+                // The wider mirror window follows qdmir; without it the event keeps trigre.
+                if (fl("qdmir", 1) == 1)
+                    covWin = std::max(covWin, 60.0);
+            }
         }
         auto rp = D.rep.find(sid);
         if (rp != D.rep.end())
@@ -2011,8 +2043,7 @@ void qdHost(Qd &D, double t)
         if (S.trig && fl("qdmir", 1) == 1)
         {
             auto h = S.trig->hfire.find(sid);
-            const EvRow *er = h != S.trig->hfire.end() ? evRow(sid) : nullptr;
-            own = er && (!er->rep || stepT - h->second <= evReWindow(sid));
+            own = h != S.trig->hfire.end() && er && (!er->rep || stepT - h->second <= evReWindow(sid));
         }
         if (qdOpen(D, cd.v))
         {
@@ -2025,7 +2056,7 @@ void qdHost(Qd &D, double t)
             }
             continue;
         }
-        if (own || cov >= stepT - fl("trigre", 30) || (dn != D.done.end() && dn->second >= stepT - 15))
+        if (own || cov >= stepT - covWin || (dn != D.done.end() && dn->second >= stepT - 15))
         {
             auto wv = D.wonV.find(sid);
             if (NV > 1 && wv != D.wonV.end() && !wv->second.count(cd.v) && age >= fl("qdivm", 20))
@@ -2193,10 +2224,31 @@ void qdBuild(Qd &D, double t)
         std::vector<A> arr;
         if (S.trig)
         {
+            // The trigger table is loaded by trigTick; never pull it in from the #QD builder
+            // (it would emit a load line on paths that run without trigger tracking).
+            const std::vector<TrigRow> *rows = nullptr;
+            if (fl("qdivmute", 1) == 1 && S.trig->rowsLoaded)
+                rows = &trigRows(*S.trig);
             for (auto &[sid, at] : S.trig->sent)
             {
                 if (isLocalNotifyTrigger(sid))
                     continue;
+                if (rows)
+                {
+                    // A host_only quest is muted on the client, so its triggers are not real
+                    // divergence candidates: reporting them made the host repair steps it had
+                    // already executed (forced reload mid-elevator).
+                    auto tr = S.trig->bySid.find(sid);
+                    if (tr != S.trig->bySid.end() && tr->second < rows->size() && E->quest_muted((*rows)[tr->second].q))
+                    {
+                        if (!S.qc)
+                            S.qc.emplace();
+                        if (S.qc->divMuted.insert(sid).second)
+                            log(F("quest.qdiv_skip why=host_only sid=%s quest=%s", sid.c_str(),
+                                  (*rows)[tr->second].q.c_str()));
+                        continue;
+                    }
+                }
                 double age = t - at;
                 if (age >= 0 && age <= fl("qdivkeep", 600))
                     arr.push_back({sid, age});

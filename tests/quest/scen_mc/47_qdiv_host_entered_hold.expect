@@ -1,0 +1,46 @@
+CMD role host
+CMD pawn 1
+CMD peer up 1 0
+CMD t 100
+CMD pos 672350 459870 2632.5
+CMD run 2
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+STUB ldTrig E06_MQ02_OnTriggerEnterEvent_ElevatorToX11
+LOG quest.trig_enter sid=E06_MQ02_OnTriggerEnterEvent_ElevatorToX11 quest=E06_MQ02 dist_cm=0
+STUB ldTrig E06_MQ02_Trigger_PlayerNearElevator
+LOG quest.trig_enter sid=E06_MQ02_Trigger_PlayerNearElevator quest=E06_MQ02 dist_cm=0
+STUB ldTrig E06_MQ02_Trigger_PlayerNearElevator_New
+LOG quest.trig_enter sid=E06_MQ02_Trigger_PlayerNearElevator_New quest=E06_MQ02 dist_cm=987
+STUB ldTrig E06_MQ02_C04_Trigger_X11ElevatorEntered
+LOG quest.trig_enter sid=E06_MQ02_C04_Trigger_X11ElevatorEntered quest=E06_MQ02_C04 dist_cm=57
+STUB ldTrig E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden
+LOG quest.trig_enter sid=E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden quest=E06_MQ03_Audio dist_cm=6559
+LOG quest.trig_cond act=enter sid=E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_3 quest=E06_MQ01
+LOG quest.trig_cond act=enter sid=E06_MQ02_SetJournal_E06_MQ02_VartaX11_Start_CondTrigger_5 quest=E06_MQ02
+LOG quest.trig_cond act=enter sid=E06_MQ02_SetJournal_E06_MQ02_VartaX11_Start_CondTrigger_7 quest=E06_MQ02
+LOG quest.trig_cond act=enter sid=E06_MQ02_SetJournal_E06_MQ02_VartaX11_Start_CondTrigger_9 quest=E06_MQ02
+LOG quest.trig_cond act=enter sid=E06_MQ03_SetJournal_E06_MQ03_TakeInfo_Start_CondTrigger_4 quest=E06_MQ03
+LOG quest.trig_cond act=enter sid=E06_MQ03_SetJournal_E06_MQ03_TakeInfo_Start_CondTrigger_6 quest=E06_MQ03
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD ticks 250 0.1
+LOG quest.qimirror act=base_ready native=0 items=566
+CMD part QN c,7,E06_MQ02_OnTriggerEnterEvent_ElevatorToX11
+CMD run 1
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qn_skip why=host_entered sid=E06_MQ02_OnTriggerEnterEvent_ElevatorToX11 seq=7 age_s=27.0
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
+CMD ticks 240 0.1
+CMD part QD c,-,0;E06_MQ02_OnTriggerEnterEvent_ElevatorToX11:20
+CMD run 2
+LOG quest.qdiv_stat state=in_sync interval_s=30 rep=0 roll=0 peer=1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
+CMD out
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=11 out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

@@ -459,6 +459,9 @@ class Travel
     CineTable cj_;
     bool cjLoaded_ = false;
     bool cjAnnounced_ = false;
+    std::map<std::string, double> cjCauseAt_; // last accepted remote-caused teleport per trigger
+    std::string cjScene_;                     // scene the last remote-caused teleport served
+    double cjSceneAt_ = -1e9;
     Cine cv_;
     MqStamp mq_;
     Leash lr_;

@@ -86,10 +86,12 @@ cinejump	i	3000			internal	0
 cinemax	i	180			internal	0
 cinesleep	i	0			internal	0
 cinetest	i	0			dev	0
+cjcooldown	f	30			internal	0
 cjdelay	f	0.7			internal	0
 cjoff	i	150			internal	0
 cjoin	i	1			internal	1
 cjoinm	i	1500			internal	0
+cjscenehold	f	30			internal	0
 clammo	i	2			internal	0
 clcopy	i	1			internal	0
 cldmgsrc	i	1			internal	0
