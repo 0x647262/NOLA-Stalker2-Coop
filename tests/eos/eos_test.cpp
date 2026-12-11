@@ -98,8 +98,10 @@ int main()
               s2r::eos::normalize_puid("0002A8F41234567890ABCDEF1122B91C", puid) &&
                   puid == "0002a8f41234567890abcdef1122b91c" && !s2r::eos::normalize_puid("short", puid));
 
-        std::string clamped = s2r::eos::clamp_utf8_display_name("\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82_12345678901234567890123456", 11);
-        check("clamp_utf8_display_name avoids splitting multi-byte Cyrillic char", clamped.size() <= 11 && clamped == "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5");
+        std::string clamped = s2r::eos::clamp_utf8_display_name(
+            "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82_12345678901234567890123456", 11);
+        check("clamp_utf8_display_name avoids splitting multi-byte Cyrillic char",
+              clamped.size() <= 11 && clamped == "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5");
     }
 
     // 2. Fast-fail < 1 ms on missing credentials (Showstopper 9)
@@ -150,15 +152,16 @@ int main()
         LC.set_wire("w_OLD", 1);
 
         check("Host starts cleanly with EOS_AlreadyConfigured + DuplicateNotAllowed + InvalidUser",
-              LH.start(ch, [&](uint8_t, const std::string &m) { logsH.push_back(m); },
-                       [&](const s2r::steam::Event &e) { evH.push_back(e); }));
-        check("Client starts cleanly",
-              LC.start(cc, [&](uint8_t, const std::string &m) { logsC.push_back(m); },
-                       [&](const s2r::steam::Event &e) { evC.push_back(e); }));
+              LH.start(
+                  ch, [&](uint8_t, const std::string &m) { logsH.push_back(m); },
+                  [&](const s2r::steam::Event &e) { evH.push_back(e); }));
+        check("Client starts cleanly", LC.start(
+                                           cc, [&](uint8_t, const std::string &m) { logsC.push_back(m); },
+                                           [&](const s2r::steam::Event &e) { evC.push_back(e); }));
         pump_both(&LH, &LC, 15);
-        check("Both reached ready state with 32-hex PUIDs",
-              LH.ready() && LC.ready() && LH.self_puid().size() == 32 && LC.self_puid().size() == 32 &&
-                  LH.self_puid() != LC.self_puid());
+        check("Both reached ready state with 32-hex PUIDs", LH.ready() && LC.ready() && LH.self_puid().size() == 32 &&
+                                                                LC.self_puid().size() == 32 &&
+                                                                LH.self_puid() != LC.self_puid());
 
         // Host opens lobby
         s2r::eos::HostOpts ho;
@@ -195,8 +198,7 @@ int main()
         LC.join_code(code);
         pump_both(&LH, &LC, 25);
         check("Client joined Host lobby and Host created multi-client loopback socket for Client PUID",
-              LC.state() == s2r::eos::State::joined && LH.members().size() == 1 &&
-                  LH.member_port(LC.self_puid()) > 0);
+              LC.state() == s2r::eos::State::joined && LH.members().size() == 1 && LH.member_port(LC.self_puid()) > 0);
 
         // Send Client -> Host over loopback UDP <-> EOS P2P <-> Host loopback socket
         sockaddr_in cliLinkAddr{};

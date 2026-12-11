@@ -4109,8 +4109,7 @@ static int track9AFixes()
         c.stepFrame(1.116);
         c.parts["AR"] = "1;EArtifactChocolate;5700;300;100;1"; // +200 cm (<= 1200 cm)
         c.step(1.2);
-        check(c.inter[om] && c.phys[om],
-              "9A-#11i2: mirror interaction and physics open once the host sets rev=1");
+        check(c.inter[om] && c.phys[om], "9A-#11i2: mirror interaction and physics open once the host sets rev=1");
         c.stepFrame(1.216);
         check(c.acts[mir].pos.x > 5505.0 && c.acts[mir].pos.x < 5695.0,
               "9A-#11j: Client itemsFrame smoothly interpolates <=400 cm mirror move");
@@ -5280,8 +5279,8 @@ static int round13Fixes()
         std::vector<Obj> comps(Obj o, const char *path) override
         {
             Act *a = act(o);
-            if (a && (a->cls == "Artifact" ||
-                      (a->cls.rfind("BP_", 0) == 0 && a->cls.find("Artifact") != std::string::npos)))
+            if (a &&
+                (a->cls == "Artifact" || (a->cls.rfind("BP_", 0) == 0 && a->cls.find("Artifact") != std::string::npos)))
                 return {o};
             return GroundWorld::comps(o, path);
         }
@@ -5359,14 +5358,12 @@ static int round13Fixes()
         c.inspOn = true;
         c.attached.insert(om);
         c.step(1.1);
-        check(c.artVis[om] && c.coll[om],
-              "mirror held by the local pickup animation is never hidden (empty-hand fix)");
+        check(c.artVis[om] && c.coll[om], "mirror held by the local pickup animation is never hidden (empty-hand fix)");
 
         c.inspOn = false;
         c.attached.clear();
         c.step(1.2);
-        check(!c.artVis[om] && !c.inter[om],
-              "after the pickup ends the stale rev=0 mirror hides again");
+        check(!c.artVis[om] && !c.inter[om], "after the pickup ends the stale rev=0 mirror hides again");
     }
 
     // Invisible hops: the host used to flee at 450 cm while the client only reveals at
@@ -5466,8 +5463,7 @@ static int round13Fixes()
         h.detOn = true;
         h.detSid = "Gilka";
         h.step(1.4);
-        check(outArtAR().find(";0") == std::string::npos,
-              "host detector reveal registers rev=1");
+        check(outArtAR().find(";0") == std::string::npos, "host detector reveal registers rev=1");
         h.detOn = false;
         h.acts[0].pos = {9000, 300, 100};
         h.step(1.8);
@@ -5570,10 +5566,8 @@ static int round13Fixes()
         w.natStub = true;
         w.natBodies["BP_AI_Human_C_r13"] = w.addr(w.objOf(ni));
         w.step(3.0);
-        check(w.hasLog("loot.cl_nat_rebind"),
-              "proxy loot entry rebinds to the replacement native corpse");
-        check(w.acts[1].hid && !w.acts[1].live,
-              "rebound proxy is made inert and its model destroyed");
+        check(w.hasLog("loot.cl_nat_rebind"), "proxy loot entry rebinds to the replacement native corpse");
+        check(w.acts[1].hid && !w.acts[1].live, "rebound proxy is made inert and its model destroyed");
     }
 
     std::printf("artifact/drop/loot regression fixes: %s\n", fails > before ? "FAIL" : "ok");
@@ -5584,10 +5578,9 @@ static int detectorChaseFixes()
 {
     int before = fails;
 
-    const std::string dropPatch =
-        "sid\tmesh\tmax_stack\tkind\tbp\n"
-        "EArtifactChocolate\tSM_EArtifactChocolate\t999\tArtifact\tBP_EArtifactChocolate_C\n"
-        "AArtifactWeirdBolt\tSM_cha_bpa_01\t1\tArtifact\tBP_AArtifactBolt_C\n";
+    const std::string dropPatch = "sid\tmesh\tmax_stack\tkind\tbp\n"
+                                  "EArtifactChocolate\tSM_EArtifactChocolate\t999\tArtifact\tBP_EArtifactChocolate_C\n"
+                                  "AArtifactWeirdBolt\tSM_cha_bpa_01\t1\tArtifact\tBP_AArtifactBolt_C\n";
 
     struct DetWorld : public GroundWorld
     {
@@ -5887,8 +5880,7 @@ static int detectorChaseFixes()
         for (size_t i = 1; i < c.acts.size(); ++i)
             if (c.acts[i].cls == "BP_AArtifactBolt_C")
                 ++bolts;
-        check(bolts == 1 && !c.acts[nat].hid,
-              "weird bolt stays the single local actor instead of a spawned mirror");
+        check(bolts == 1 && !c.acts[nat].hid, "weird bolt stays the single local actor instead of a spawned mirror");
     }
 
     // Chase hysteresis: a hop that lands outside showRad keeps the mirror visible through the 2 s
@@ -6021,8 +6013,7 @@ static int detectorChaseFixes()
         }
         else
         {
-            check(h.urgents.size() >= 9,
-                  "bolt throttle: a normal artifact keeps the 10 Hz move cadence");
+            check(h.urgents.size() >= 9, "bolt throttle: a normal artifact keeps the 10 Hz move cadence");
         }
     }
 

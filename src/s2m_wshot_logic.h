@@ -46,8 +46,7 @@ constexpr const char *kSilSwitch =
     "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/Silencer/Silencer-True.Silencer-True";
 constexpr const char *kSilTail = "/Game/_STALKER2/Audio/WwiseAudio/Switches/Weapons/TailType/TailType-"
                                  "Tail_Silenced.TailType-Tail_Silenced";
-constexpr const char *kSilRtpc =
-    "/Game/_STALKER2/Audio/WwiseAudio/Game_Parameters/Weapons/SilencerRTPC.SilencerRTPC";
+constexpr const char *kSilRtpc = "/Game/_STALKER2/Audio/WwiseAudio/Game_Parameters/Weapons/SilencerRTPC.SilencerRTPC";
 
 // Weapon family Niagara systems: the muzzle flash, the suppressed variant and
 // the flying tracer projectile.

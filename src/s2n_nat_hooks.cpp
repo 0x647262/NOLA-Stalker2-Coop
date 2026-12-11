@@ -179,7 +179,6 @@ auto pe_last() -> std::string
     return s.empty() ? "-" : s;
 }
 
-
 auto c_bool(UObject *o, const wchar_t *fnName, bool def) -> bool
 {
     Call c(o, fnName);
@@ -491,7 +490,6 @@ auto vend_pick(const std::vector<VPos> &live, const std::vector<s2nmc::Pt> &cs, 
     return s2nmc::vend_rows(vt.data(), vt.size(), live, cs, R, C.natvendr, out);
 }
 
-
 auto obj_index_seh(const void *p, int32_t &out) -> bool
 {
     uintptr_t u = reinterpret_cast<uintptr_t>(p);
@@ -737,8 +735,7 @@ auto cov_raw_seh(uint8_t *S, uint8_t raw[0xa0], int16_t &pp, int16_t &pv) -> boo
     {
         uint8_t *cbp = *reinterpret_cast<uint8_t **>(S + 0x58);
         if (reinterpret_cast<uintptr_t>(cbp) >= 0x10000 &&
-            *reinterpret_cast<uintptr_t *>(cbp) - reinterpret_cast<uintptr_t>(base_module()) ==
-                kCoverVtRva &&
+            *reinterpret_cast<uintptr_t *>(cbp) - reinterpret_cast<uintptr_t>(base_module()) == kCoverVtRva &&
             cbp[0x910] == 1)
         {
             std::memcpy(raw, cbp + 0x870, 0xa0);
@@ -1037,8 +1034,7 @@ auto msec_starts_raw(uint8_t *arr, int es, float *st, int cap) -> int
     }
 }
 int g_msKeep = 0, g_msWrap = 0, g_msClamp = 0, g_msLoop = 0;
-auto msec_at(UObject *m, double pos, double at, const std::vector<int> &nx, double *loop_dur,
-             double cur_pos) -> double
+auto msec_at(UObject *m, double pos, double at, const std::vector<int> &nx, double *loop_dur, double cur_pos) -> double
 {
     if (loop_dur)
         *loop_dur = 0.0;
@@ -1628,8 +1624,7 @@ float mp_detour(void *self, void *m, float rate, uint8_t rt, float at, bool stop
     {
         InterlockedIncrement(&g_mpNull);
         InterlockedIncrement(&g_mpNullTot);
-        g_mpLastRet =
-            reinterpret_cast<uintptr_t>(_ReturnAddress()) - reinterpret_cast<uintptr_t>(base_module());
+        g_mpLastRet = reinterpret_cast<uintptr_t>(_ReturnAddress()) - reinterpret_cast<uintptr_t>(base_module());
         if (g_gtid != 0 && GetCurrentThreadId() == g_gtid && g_maCur)
         {
             bool ours = is_ours(g_maCur);
@@ -3176,8 +3171,7 @@ auto dd_capture(const uint8_t *d) -> void
         InterlockedIncrement(&g_ddRead);
         return;
     }
-    uint32_t pl =
-        *reinterpret_cast<const uint32_t *>(reinterpret_cast<uint8_t *>(base_module()) + 0x9eda140);
+    uint32_t pl = *reinterpret_cast<const uint32_t *>(reinterpret_cast<uint8_t *>(base_module()) + 0x9eda140);
     if (r.atk >= 0x8000000u)
     {
         InterlockedIncrement(&g_ddNoAtk);
@@ -4248,8 +4242,7 @@ uint32_t iv_detour(void *actor, void *fstr)
     {
         InterlockedIncrement(&g_ivGuard);
         InterlockedIncrement(&g_ivGuardTot);
-        g_ivLastRet =
-            reinterpret_cast<uintptr_t>(_ReturnAddress()) - reinterpret_cast<uintptr_t>(base_module());
+        g_ivLastRet = reinterpret_cast<uintptr_t>(_ReturnAddress()) - reinterpret_cast<uintptr_t>(base_module());
         return reinterpret_cast<InvCntFn>(g_ivTramp)(nullptr, fstr);
     }
     return reinterpret_cast<InvCntFn>(g_ivTramp)(actor, fstr);

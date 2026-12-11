@@ -62,14 +62,19 @@ struct ParamSpec
 };
 
 const ParamSpec kParams[] = {
-    {"SetEnabled", L"bInEnabled", 'b'},           {"SetBroken", L"bInBroken", 'b'},
-    {"PauseSkeletalComponent", L"bPause", 'b'},   {"SetInteractionActive", L"bActive", 'b'},
-    {"SetActorHiddenInGame", L"bNewHidden", 'b'}, {"SetActorEnableCollision", L"bNewActorEnableCollision", 'b'},
-    {"SetSimulatePhysics", L"bSimulate", 'b'},    {"SetStaticMesh", L"NewMesh", 'o'},
+    {"SetEnabled", L"bInEnabled", 'b'},
+    {"SetBroken", L"bInBroken", 'b'},
+    {"PauseSkeletalComponent", L"bPause", 'b'},
+    {"SetInteractionActive", L"bActive", 'b'},
+    {"SetActorHiddenInGame", L"bNewHidden", 'b'},
+    {"SetActorEnableCollision", L"bNewActorEnableCollision", 'b'},
+    {"SetSimulatePhysics", L"bSimulate", 'b'},
+    {"SetStaticMesh", L"NewMesh", 'o'},
     // Niagara: restart a stopped effect (bReset keeps the existing particles alive).
     {"Activate", L"bReset", 'b'},
     // Arch anomaly state mirrors. Parameter names are the generated ones, verified in the shipping executable.
-    {"SetTimeAlpha", L"InTimeAlpha", 'f'},        {"SetScaleAlpha", L"InScaleAlpha", 'f'},
+    {"SetTimeAlpha", L"InTimeAlpha", 'f'},
+    {"SetScaleAlpha", L"InScaleAlpha", 'f'},
     {"SetTeleportationEnabled", L"InbTeleportationEnabled", 'b'},
     {"SetPlaybackPositionInFrames", L"InFrameNumber", 'i'},
     {"SetActorTickInterval", L"TickInterval", 'f'},

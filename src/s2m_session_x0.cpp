@@ -1003,9 +1003,8 @@ class XEnv : public Env
         x0::Call c(rk, L"XApplyEffectOnPlayer");
         c.s(L"EffectPrototypeSID", L"FlairDistanceModifierEffect");
         const bool ok = c.run();
-        x0::log(x0::LogLevel::Debug,
-                "session.sleep_wf ok=" + std::to_string(ok ? 1 : 0) + " slot=" + std::to_string(slot) +
-                    " sid=FlairDistanceModifierEffect");
+        x0::log(x0::LogLevel::Debug, "session.sleep_wf ok=" + std::to_string(ok ? 1 : 0) +
+                                         " slot=" + std::to_string(slot) + " sid=FlairDistanceModifierEffect");
         return ok;
     }
     bool getHunger(double &v) override

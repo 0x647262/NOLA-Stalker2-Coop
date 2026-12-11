@@ -95,8 +95,7 @@ inline PakMeta parse_nola_pak_meta(std::string_view text)
     while (pos < text.size())
     {
         size_t e = text.find('\n', pos);
-        std::string_view line =
-            text.substr(pos, (e == std::string_view::npos) ? std::string_view::npos : e - pos);
+        std::string_view line = text.substr(pos, (e == std::string_view::npos) ? std::string_view::npos : e - pos);
         pos = (e == std::string_view::npos) ? text.size() : e + 1;
         line = trim_view(line);
         if (line.empty() || line.front() == '#')
@@ -1144,8 +1143,7 @@ inline std::string_view strip_comment(std::string_view line)
 inline bool number(std::string_view v, double &out)
 {
     std::string s(v);
-    while (!s.empty() && (s.back() == 'f' || s.back() == 'F' || s.back() == ';' || s.back() == ' ' ||
-                          s.back() == '\t'))
+    while (!s.empty() && (s.back() == 'f' || s.back() == 'F' || s.back() == ';' || s.back() == ' ' || s.back() == '\t'))
         s.pop_back();
     if (s.empty())
         return false;

@@ -181,7 +181,7 @@ struct Body
     double tgtHh0 = 0, tgtMeshZ = 0, tgtCrAt = 0, tgtCrDz = 0, tgtHitAt = 0, tgtPoseAt = 0;
     int tgtHitParts = 0, tgtPoseN = 0;
     bool tgtPoseOk = false;
-    Ref tgtMon;                 // clip mirrored onto the hit proxy's own AnimInstance
+    Ref tgtMon; // clip mirrored onto the hit proxy's own AnimInstance
     uint64_t tgtMonAI = 0;
     double tgtPosePosAt = 0, tgtBoneAt = 0;
     std::vector<uint64_t> tgtHbFor;
@@ -254,10 +254,10 @@ struct Body
     bool wd = false, wdOut = false, wdGod = false;
     bool wdPromptReady = false, wdHealed = false, wdBarkMuted = false;
     double wdBaseHoldSecs = 0.0, wdHealUntil = 0.0;
-    bool wHid = false;          // weapon props hidden for the downed/wake pose
-    size_t wHidSeen = 0;        // wcomps count already scanned for hiding
+    bool wHid = false;   // weapon props hidden for the downed/wake pose
+    size_t wHidSeen = 0; // wcomps count already scanned for hiding
     int wHidN = 0;
-    std::vector<Ref> wHidList;  // only the components this hide pass turned invisible
+    std::vector<Ref> wHidList; // only the components this hide pass turned invisible
     Ref whc;
     bool revAnim = false;
     double revUntil = 0.0;

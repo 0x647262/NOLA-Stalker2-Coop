@@ -72,10 +72,9 @@ static void test_hash_ids()
     check(acts == 2, "ar + pt rows emit one dyn act each for the shared slot");
 
     // explicit legacy slot collision: first match owns x0, a different match rehashes
-    lg::ov_load_actions(
-        "match\tfam\ttarget\tslot\tdur\n"
-        "clap_alpha\t*\tmod/AS_tp_clap\tx0\t0.0\n"
-        "clap_beta\t*\tmod/AS_tp_other\tx0\t0.0\n");
+    lg::ov_load_actions("match\tfam\ttarget\tslot\tdur\n"
+                        "clap_alpha\t*\tmod/AS_tp_clap\tx0\t0.0\n"
+                        "clap_beta\t*\tmod/AS_tp_other\tx0\t0.0\n");
     check(lg::anim_ov().warnings.size() == 1, "distinct match on x0 warns once");
     std::string beta = lg::ac_hash_id("clap_beta");
     auto b = lg::ac_of(C, "clap_beta");
@@ -84,11 +83,10 @@ static void test_hash_ids()
     check(b && *b == beta, "colliding match falls back to its hash id");
 
     // same match sharing an explicit slot across families stays silent
-    lg::ov_load_actions(
-        "match\tfam\ttarget\tslot\tdur\n"
-        "clap\tar\tmod/AS_tp_ar\tx0\t0.0\n"
-        "clap\tpt\tmod/AS_tp_pt\tx0\t0.0\n"
-        "clap\t*\tmod/AS_tp_any\tx0\t0.0\n");
+    lg::ov_load_actions("match\tfam\ttarget\tslot\tdur\n"
+                        "clap\tar\tmod/AS_tp_ar\tx0\t0.0\n"
+                        "clap\tpt\tmod/AS_tp_pt\tx0\t0.0\n"
+                        "clap\t*\tmod/AS_tp_any\tx0\t0.0\n");
     check(lg::anim_ov().warnings.empty(), "same match across ar/pt/* shares x0 silently");
     check(lg::anim_ov().rules.size() == 1, "shared explicit slot emits one rule");
 }
@@ -146,8 +144,7 @@ static void test_exact_and_suppress()
     auto sprintOut = lg::ac_of(C, "MG_weapon_down_sprint_out");
     auto sprint = lg::ac_of(C, "MG_weapon_down_sprint");
     auto down = lg::ac_of(C, "MG_weapon_down");
-    check(!sprintOut && sprint && down && *sprint != *down,
-          "exit montage never falls through to sprint/down");
+    check(!sprintOut && sprint && down && *sprint != *down, "exit montage never falls through to sprint/down");
 
     // leading '=' makes the match exact; plain matches stay substring
     check(!lg::ac_of(C, "MG_exact_extra"), "exact rule does not substring match");
@@ -185,8 +182,7 @@ static void test_cust_hold_rx()
     check(R.on && R.id == slot && R.tok == tok && R.upper, "hold latches id/tok/upper");
     check(!lg::cust_hold_step(C, R, std::optional<std::string>(tok), 0.2, 102.5) && R.on,
           "hold survives past the pacwin window");
-    check(!lg::cust_hold_step(C, R, std::optional<std::string>(tok), 0.2, 140.0) && R.on,
-          "hold survives to palhmax");
+    check(!lg::cust_hold_step(C, R, std::optional<std::string>(tok), 0.2, 140.0) && R.on, "hold survives to palhmax");
     check(std::string(lg::cust_hold_step(C, R, std::optional<std::string>(tok), 2.0, 141.0)) == "stale_remote",
           "stale remote token ends the hold");
     check(!R.on, "stale hold clears on");
@@ -268,11 +264,8 @@ static void test_pa_ov_custom()
     g_fl.clear();
     lg::ov_load_actions(kPilot);
     std::string slot = lg::ac_hash_id("pg_mg_fp_dialogue_applause");
-    lg::PaOv once{"bh/Contextual/stand/tp_bh_ca_clapping/AS_tp_bh_ca_clapping_a",
-                  "upper_body_blend_mask",
-                  "ContextualSlot",
-                  1,
-                  slot + "11"};
+    lg::PaOv once{"bh/Contextual/stand/tp_bh_ca_clapping/AS_tp_bh_ca_clapping_a", "upper_body_blend_mask",
+                  "ContextualSlot", 1, slot + "11"};
     auto v = lg::pa_ov(C, "walk", "pt", std::optional<std::string>(""), false, false, false, &once);
     check(v.size() == 1, "custom overlay replaces the det/pt ladder");
     check(v[0].slot == "ContextualSlot", "custom overlay targets ContextualSlot");

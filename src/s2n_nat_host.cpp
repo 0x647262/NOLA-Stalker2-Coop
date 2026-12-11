@@ -1402,9 +1402,8 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
         // fl is shared with the movement-behaviour value, so the threat check
         // reads the property instead of the packed flag.
         const bool talkThreat = al && !s.mut && ffThreat.call_bool(o, STR("IsInThreat"), false);
-        const bool talkIdle =
-            s2nat::host_talkable(al, s.mut, s.vend, !s.qg.empty(), talkThreat, (fl & 8) != 0, (fl & (32 | 64)) != 0,
-                                 true);
+        const bool talkIdle = s2nat::host_talkable(al, s.mut, s.vend, !s.qg.empty(), talkThreat, (fl & 8) != 0,
+                                                   (fl & (32 | 64)) != 0, true);
         if (!C.nattalk || !talkIdle)
             s.talkable = false;
         else if (now - s.talkAt >= 2.0)
@@ -1415,8 +1414,7 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
             if (s.talkable && !wasTalkable && C.natlog && g_talkMarkN < 40)
             {
                 ++g_talkMarkN;
-                logl("npc.talkable uid=" + std::to_string(s.uid) + " nm=" + s.nm +
-                     " n=" + std::to_string(g_talkMarkN));
+                logl("npc.talkable uid=" + std::to_string(s.uid) + " nm=" + s.nm + " n=" + std::to_string(g_talkMarkN));
             }
         }
         if (s.talkable)

@@ -434,8 +434,7 @@ void ans_detour(uint64_t mgr, uint32_t *h)
         const uint32_t expH = g_sim.expectedH ? g_sim.expectedH : g_sim.h;
         if (!h || *h != expH)
         {
-            x0::logf(x0::LogLevel::Warn, "qbranch.sim_pick mismatch expected=0x%08x got=0x%08x", expH,
-                     h ? *h : 0u);
+            x0::logf(x0::LogLevel::Warn, "qbranch.sim_pick mismatch expected=0x%08x got=0x%08x", expH, h ? *h : 0u);
             if (h)
                 release(h);
             return;

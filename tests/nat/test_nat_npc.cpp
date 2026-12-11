@@ -65,10 +65,25 @@ static void test_talkable_flag()
     CHECK(bit == (1u << 20), "kHostTalkable is bit 20");
     CHECK((bit & (bit - 1u)) == 0, "kHostTalkable is a single bit");
     const uint32_t taken[] = {
-        s2r::bin::kFlAlive,  s2r::bin::kFlCrouch,  s2r::bin::kFlAim,   s2r::bin::kFlShoot,   s2r::bin::kFlThreat,
-        s2r::bin::kFlRun,    s2r::bin::kFlMut,     s2r::bin::kFlZombie, s2r::bin::kFlZombFake, s2r::bin::kFlHidden,
-        1u << 5,             1u << 6,             1u << 11,            1u << 12,             1u << 13,
-        1u << 16,            1u << 17,            1u << 18,            1u << 19,
+        s2r::bin::kFlAlive,
+        s2r::bin::kFlCrouch,
+        s2r::bin::kFlAim,
+        s2r::bin::kFlShoot,
+        s2r::bin::kFlThreat,
+        s2r::bin::kFlRun,
+        s2r::bin::kFlMut,
+        s2r::bin::kFlZombie,
+        s2r::bin::kFlZombFake,
+        s2r::bin::kFlHidden,
+        1u << 5,
+        1u << 6,
+        1u << 11,
+        1u << 12,
+        1u << 13,
+        1u << 16,
+        1u << 17,
+        1u << 18,
+        1u << 19,
     };
     for (uint32_t t : taken)
         CHECK((bit & t) == 0, "kHostTalkable does not collide with a published NPC flag bit");
@@ -91,8 +106,7 @@ static void test_host_talkable()
           "quest givers keep their own path");
     CHECK(!s2nat::host_talkable(true, false, false, false, true, false, false, true),
           "an NPC in threat is not talkable");
-    CHECK(!s2nat::host_talkable(true, false, false, false, false, true, false, true),
-          "a shooting NPC is not talkable");
+    CHECK(!s2nat::host_talkable(true, false, false, false, false, true, false, true), "a shooting NPC is not talkable");
     CHECK(!s2nat::host_talkable(true, false, false, false, false, false, true, true),
           "an NPC focused on a player is not talkable");
     CHECK(!s2nat::host_talkable(true, false, false, false, false, false, false, false),

@@ -153,7 +153,8 @@ EOS_EXP void FakeEos_TriggerAuthExpire(EOS_HPlatform hp)
     if (p && p->cb_auth)
     {
         p->ticks.push_back([p] {
-            EOS_Connect_AuthExpirationCallbackInfo ci{p->cb_auth_ctx, reinterpret_cast<EOS_ProductUserId>(p->local_uid)};
+            EOS_Connect_AuthExpirationCallbackInfo ci{p->cb_auth_ctx,
+                                                      reinterpret_cast<EOS_ProductUserId>(p->local_uid)};
             p->cb_auth(&ci);
         });
     }
@@ -277,9 +278,9 @@ EOS_EXP EOS_HP2P NOLA_EOS_CALL EOS_Platform_GetP2PInterface(EOS_HPlatform hp)
     return to_p2p(reinterpret_cast<PlatformObj *>(hp));
 }
 
-EOS_EXP void NOLA_EOS_CALL EOS_Connect_CreateDeviceId(
-    EOS_HConnect hc, const EOS_Connect_CreateDeviceIdOptions *opt, void *ctx,
-    void(NOLA_EOS_CALL *cb)(const EOS_Connect_CreateDeviceIdCallbackInfo *))
+EOS_EXP void NOLA_EOS_CALL
+EOS_Connect_CreateDeviceId(EOS_HConnect hc, const EOS_Connect_CreateDeviceIdOptions *opt, void *ctx,
+                           void(NOLA_EOS_CALL *cb)(const EOS_Connect_CreateDeviceIdCallbackInfo *))
 {
     auto *p = from_connect(hc);
     EOS_EResult rc = (!opt || !opt->DeviceModel || !*opt->DeviceModel)
@@ -337,9 +338,9 @@ EOS_EXP void NOLA_EOS_CALL EOS_Connect_CreateUser(EOS_HConnect hc, const EOS_Con
     });
 }
 
-EOS_EXP EOS_NotificationId NOLA_EOS_CALL EOS_Connect_AddNotifyAuthExpiration(
-    EOS_HConnect hc, const EOS_Connect_AddNotifyAuthExpirationOptions *, void *ctx,
-    void(NOLA_EOS_CALL *cb)(const EOS_Connect_AuthExpirationCallbackInfo *))
+EOS_EXP EOS_NotificationId NOLA_EOS_CALL
+EOS_Connect_AddNotifyAuthExpiration(EOS_HConnect hc, const EOS_Connect_AddNotifyAuthExpirationOptions *, void *ctx,
+                                    void(NOLA_EOS_CALL *cb)(const EOS_Connect_AuthExpirationCallbackInfo *))
 {
     auto *p = from_connect(hc);
     p->cb_auth = cb;
@@ -357,7 +358,8 @@ EOS_EXP void NOLA_EOS_CALL EOS_Lobby_CreateLobby(EOS_HLobby hl, const EOS_Lobby_
 {
     auto *p = from_lobby(hl);
     std::lock_guard<std::mutex> g(g_mu);
-    if (!opt || !opt->BucketId || !*opt->BucketId || opt->PermissionLevel != EOS_ELobbyPermissionLevel::EOS_LPL_PUBLICADVERTISED)
+    if (!opt || !opt->BucketId || !*opt->BucketId ||
+        opt->PermissionLevel != EOS_ELobbyPermissionLevel::EOS_LPL_PUBLICADVERTISED)
     {
         p->ticks.push_back([cb, ctx] {
             EOS_Lobby_CreateLobbyCallbackInfo ci{EOS_EResult::EOS_InvalidParameters, ctx, nullptr};
@@ -392,8 +394,8 @@ EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_Lobby_UpdateLobbyModification(EOS_HLobby,
     return EOS_EResult::EOS_Success;
 }
 
-EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_LobbyModification_AddAttribute(EOS_HLobbyModification hm,
-                                                                     const EOS_LobbyModification_AddAttributeOptions *opt)
+EOS_EXP EOS_EResult NOLA_EOS_CALL
+EOS_LobbyModification_AddAttribute(EOS_HLobbyModification hm, const EOS_LobbyModification_AddAttributeOptions *opt)
 {
     auto *m = reinterpret_cast<ModObj *>(hm);
     if (!m || !opt || !opt->Attribute || !opt->Attribute->Key)
@@ -403,8 +405,8 @@ EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_LobbyModification_AddAttribute(EOS_HLobbyM
     return EOS_EResult::EOS_Success;
 }
 
-EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_LobbyModification_SetMaxMembers(EOS_HLobbyModification hm,
-                                                                      const EOS_LobbyModification_SetMaxMembersOptions *opt)
+EOS_EXP EOS_EResult NOLA_EOS_CALL
+EOS_LobbyModification_SetMaxMembers(EOS_HLobbyModification hm, const EOS_LobbyModification_SetMaxMembersOptions *opt)
 {
     auto *m = reinterpret_cast<ModObj *>(hm);
     if (!m || !opt)
@@ -517,7 +519,7 @@ EOS_EXP void NOLA_EOS_CALL EOS_LobbySearch_Find(EOS_HLobbySearch hs, const EOS_L
 }
 
 EOS_EXP uint32_t NOLA_EOS_CALL EOS_LobbySearch_GetSearchResultCount(EOS_HLobbySearch hs,
-                                                                   const EOS_LobbySearch_GetSearchResultCountOptions *)
+                                                                    const EOS_LobbySearch_GetSearchResultCountOptions *)
 {
     auto *s = reinterpret_cast<SearchObj *>(hs);
     std::lock_guard<std::mutex> g(g_mu);
@@ -540,8 +542,9 @@ EOS_EXP void NOLA_EOS_CALL EOS_LobbySearch_Release(EOS_HLobbySearch hs)
     delete reinterpret_cast<SearchObj *>(hs);
 }
 
-EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_Lobby_CopyLobbyDetailsHandle(
-    EOS_HLobby, const EOS_Lobby_CopyLobbyDetailsHandleOptions *opt, EOS_HLobbyDetails *out)
+EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_Lobby_CopyLobbyDetailsHandle(EOS_HLobby,
+                                                                   const EOS_Lobby_CopyLobbyDetailsHandleOptions *opt,
+                                                                   EOS_HLobbyDetails *out)
 {
     std::lock_guard<std::mutex> g(g_mu);
     if (!opt || !opt->LobbyId || !out || !g_lobbies.count(opt->LobbyId))
@@ -710,9 +713,9 @@ EOS_EXP void NOLA_EOS_CALL EOS_Lobby_LeaveLobby(EOS_HLobby hl, const EOS_Lobby_L
             if (pl->joined_lobby == lid && pl != p && pl->cb_mem_stat)
             {
                 pl->ticks.push_back([pl, lid, uid] {
-                    EOS_Lobby_LobbyMemberStatusReceivedCallbackInfo si{
-                        pl->cb_mem_stat_ctx, lid.c_str(), reinterpret_cast<EOS_ProductUserId>(uid),
-                        EOS_ELobbyMemberStatus::EOS_LMS_LEFT};
+                    EOS_Lobby_LobbyMemberStatusReceivedCallbackInfo si{pl->cb_mem_stat_ctx, lid.c_str(),
+                                                                       reinterpret_cast<EOS_ProductUserId>(uid),
+                                                                       EOS_ELobbyMemberStatus::EOS_LMS_LEFT};
                     pl->cb_mem_stat(&si);
                 });
             }
@@ -740,9 +743,9 @@ EOS_EXP void NOLA_EOS_CALL EOS_Lobby_DestroyLobby(EOS_HLobby hl, const EOS_Lobby
         if (pl->joined_lobby == lid && pl != p && pl->cb_mem_stat)
         {
             pl->ticks.push_back([pl, lid, uid] {
-                EOS_Lobby_LobbyMemberStatusReceivedCallbackInfo si{
-                    pl->cb_mem_stat_ctx, lid.c_str(), reinterpret_cast<EOS_ProductUserId>(uid),
-                    EOS_ELobbyMemberStatus::EOS_LMS_CLOSED};
+                EOS_Lobby_LobbyMemberStatusReceivedCallbackInfo si{pl->cb_mem_stat_ctx, lid.c_str(),
+                                                                   reinterpret_cast<EOS_ProductUserId>(uid),
+                                                                   EOS_ELobbyMemberStatus::EOS_LMS_CLOSED};
                 pl->cb_mem_stat(&si);
             });
         }
@@ -758,9 +761,9 @@ EOS_EXP void NOLA_EOS_CALL EOS_Lobby_DestroyLobby(EOS_HLobby hl, const EOS_Lobby
     }
 }
 
-EOS_EXP EOS_NotificationId NOLA_EOS_CALL EOS_Lobby_AddNotifyLobbyUpdateReceived(
-    EOS_HLobby hl, const EOS_Lobby_AddNotifyLobbyUpdateReceivedOptions *, void *ctx,
-    void(NOLA_EOS_CALL *cb)(const EOS_Lobby_LobbyUpdateReceivedCallbackInfo *))
+EOS_EXP EOS_NotificationId NOLA_EOS_CALL
+EOS_Lobby_AddNotifyLobbyUpdateReceived(EOS_HLobby hl, const EOS_Lobby_AddNotifyLobbyUpdateReceivedOptions *, void *ctx,
+                                       void(NOLA_EOS_CALL *cb)(const EOS_Lobby_LobbyUpdateReceivedCallbackInfo *))
 {
     auto *p = from_lobby(hl);
     p->cb_lob_upd = cb;
@@ -777,7 +780,9 @@ EOS_EXP EOS_NotificationId NOLA_EOS_CALL EOS_Lobby_AddNotifyLobbyMemberUpdateRec
 {
     return ++g_nidSeq;
 }
-EOS_EXP void NOLA_EOS_CALL EOS_Lobby_RemoveNotifyLobbyMemberUpdateReceived(EOS_HLobby, EOS_NotificationId) {}
+EOS_EXP void NOLA_EOS_CALL EOS_Lobby_RemoveNotifyLobbyMemberUpdateReceived(EOS_HLobby, EOS_NotificationId)
+{
+}
 EOS_EXP EOS_NotificationId NOLA_EOS_CALL EOS_Lobby_AddNotifyLobbyMemberStatusReceived(
     EOS_HLobby hl, const EOS_Lobby_AddNotifyLobbyMemberStatusReceivedOptions *, void *ctx,
     void(NOLA_EOS_CALL *cb)(const EOS_Lobby_LobbyMemberStatusReceivedCallbackInfo *))
@@ -794,8 +799,9 @@ EOS_EXP void NOLA_EOS_CALL EOS_Lobby_RemoveNotifyLobbyMemberStatusReceived(EOS_H
 
 EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_P2P_SetPacketQueueSize(EOS_HP2P, const EOS_P2P_SetPacketQueueSizeOptions *opt)
 {
-    return (opt && opt->IncomingPacketQueueMaxSizeBytes >= 4ULL * 1024ULL * 1024ULL) ? EOS_EResult::EOS_Success
-                                                                                      : EOS_EResult::EOS_InvalidParameters;
+    return (opt && opt->IncomingPacketQueueMaxSizeBytes >= 4ULL * 1024ULL * 1024ULL)
+               ? EOS_EResult::EOS_Success
+               : EOS_EResult::EOS_InvalidParameters;
 }
 EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_P2P_SetRelayControl(EOS_HP2P, const EOS_P2P_SetRelayControlOptions *opt)
 {
@@ -816,7 +822,10 @@ EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_P2P_AcceptConnection(EOS_HP2P hp, const EO
             EOS_P2P_SocketId sid{1, "NOLA2"};
             EOS_P2P_OnPeerConnectionEstablishedInfo ci{p->cb_p2p_est_ctx,
                                                        reinterpret_cast<EOS_ProductUserId>(p->local_uid),
-                                                       reinterpret_cast<EOS_ProductUserId>(rem), &sid, 0, 1};
+                                                       reinterpret_cast<EOS_ProductUserId>(rem),
+                                                       &sid,
+                                                       0,
+                                                       1};
             p->cb_p2p_est(&ci);
         });
     }
@@ -864,8 +873,8 @@ EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_P2P_SendPacket(EOS_HP2P, const EOS_P2P_Sen
 }
 
 EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_P2P_ReceivePacket(EOS_HP2P, const EOS_P2P_ReceivePacketOptions *opt,
-                                                      EOS_ProductUserId *OutPeerId, EOS_P2P_SocketId *OutSocketId,
-                                                      uint8_t *OutChannel, void *OutData, uint32_t *OutBytesWritten)
+                                                        EOS_ProductUserId *OutPeerId, EOS_P2P_SocketId *OutSocketId,
+                                                        uint8_t *OutChannel, void *OutData, uint32_t *OutBytesWritten)
 {
     if (!opt || opt->ApiVersion != 2 || !opt->LocalUserId)
         return EOS_EResult::EOS_InvalidParameters;
@@ -890,9 +899,9 @@ EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_P2P_ReceivePacket(EOS_HP2P, const EOS_P2P_
     return EOS_EResult::EOS_NotFound;
 }
 
-EOS_EXP EOS_NotificationId NOLA_EOS_CALL EOS_P2P_AddNotifyPeerConnectionRequest(
-    EOS_HP2P hp, const EOS_P2P_AddNotifyPeerConnectionRequestOptions *, void *ctx,
-    void(NOLA_EOS_CALL *cb)(const EOS_P2P_OnIncomingConnectionRequestInfo *))
+EOS_EXP EOS_NotificationId NOLA_EOS_CALL
+EOS_P2P_AddNotifyPeerConnectionRequest(EOS_HP2P hp, const EOS_P2P_AddNotifyPeerConnectionRequestOptions *, void *ctx,
+                                       void(NOLA_EOS_CALL *cb)(const EOS_P2P_OnIncomingConnectionRequestInfo *))
 {
     auto *p = from_p2p(hp);
     p->cb_p2p_req = cb;
@@ -916,20 +925,24 @@ EOS_EXP void NOLA_EOS_CALL EOS_P2P_RemoveNotifyPeerConnectionEstablished(EOS_HP2
 {
     from_p2p(hl)->cb_p2p_est = nullptr;
 }
-EOS_EXP EOS_NotificationId NOLA_EOS_CALL EOS_P2P_AddNotifyPeerConnectionInterrupted(
-    EOS_HP2P, const EOS_P2P_AddNotifyPeerConnectionInterruptedOptions *, void *,
-    void(NOLA_EOS_CALL *)(const EOS_P2P_OnPeerConnectionInterruptedInfo *))
+EOS_EXP EOS_NotificationId NOLA_EOS_CALL
+EOS_P2P_AddNotifyPeerConnectionInterrupted(EOS_HP2P, const EOS_P2P_AddNotifyPeerConnectionInterruptedOptions *, void *,
+                                           void(NOLA_EOS_CALL *)(const EOS_P2P_OnPeerConnectionInterruptedInfo *))
 {
     return ++g_nidSeq;
 }
-EOS_EXP void NOLA_EOS_CALL EOS_P2P_RemoveNotifyPeerConnectionInterrupted(EOS_HP2P, EOS_NotificationId) {}
-EOS_EXP EOS_NotificationId NOLA_EOS_CALL EOS_P2P_AddNotifyPeerConnectionClosed(
-    EOS_HP2P, const EOS_P2P_AddNotifyPeerConnectionClosedOptions *, void *,
-    void(NOLA_EOS_CALL *)(const EOS_P2P_OnRemoteConnectionClosedInfo *))
+EOS_EXP void NOLA_EOS_CALL EOS_P2P_RemoveNotifyPeerConnectionInterrupted(EOS_HP2P, EOS_NotificationId)
+{
+}
+EOS_EXP EOS_NotificationId NOLA_EOS_CALL
+EOS_P2P_AddNotifyPeerConnectionClosed(EOS_HP2P, const EOS_P2P_AddNotifyPeerConnectionClosedOptions *, void *,
+                                      void(NOLA_EOS_CALL *)(const EOS_P2P_OnRemoteConnectionClosedInfo *))
 {
     return ++g_nidSeq;
 }
-EOS_EXP void NOLA_EOS_CALL EOS_P2P_RemoveNotifyPeerConnectionClosed(EOS_HP2P, EOS_NotificationId) {}
+EOS_EXP void NOLA_EOS_CALL EOS_P2P_RemoveNotifyPeerConnectionClosed(EOS_HP2P, EOS_NotificationId)
+{
+}
 EOS_EXP EOS_NotificationId NOLA_EOS_CALL EOS_P2P_AddNotifyIncomingPacketQueueFull(
     EOS_HP2P hp, const EOS_P2P_AddNotifyIncomingPacketQueueFullOptions *, void *ctx,
     void(NOLA_EOS_CALL *cb)(const EOS_P2P_OnIncomingPacketQueueFullInfo *))
@@ -943,4 +956,3 @@ EOS_EXP void NOLA_EOS_CALL EOS_P2P_RemoveNotifyIncomingPacketQueueFull(EOS_HP2P 
 {
     from_p2p(hl)->cb_q_full = nullptr;
 }
-

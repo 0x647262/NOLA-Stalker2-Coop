@@ -13,8 +13,8 @@ using namespace s2r::eos::abi;
 
 int main()
 {
-    const wchar_t *kDefaultPath =
-        L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\S.T.A.L.K.E.R. 2 Heart of Chornobyl\\Engine\\Binaries\\Win64\\EOSSDK-Win64-Shipping.dll";
+    const wchar_t *kDefaultPath = L"C:\\Program Files (x86)\\Steam\\steamapps\\common\\S.T.A.L.K.E.R. 2 Heart of "
+                                  L"Chornobyl\\Engine\\Binaries\\Win64\\EOSSDK-Win64-Shipping.dll";
     if (GetFileAttributesW(kDefaultPath) == INVALID_FILE_ATTRIBUTES)
     {
         std::puts("SMOKE_REAL_DLL SKIP: STALKER 2 EOSSDK-Win64-Shipping.dll not present on this machine");
@@ -34,8 +34,8 @@ int main()
         GetProcAddress(m, "EOS_Platform_Create"));
     auto platTick = reinterpret_cast<void(NOLA_EOS_CALL *)(EOS_HPlatform)>(GetProcAddress(m, "EOS_Platform_Tick"));
     auto platRel = reinterpret_cast<void(NOLA_EOS_CALL *)(EOS_HPlatform)>(GetProcAddress(m, "EOS_Platform_Release"));
-    auto getP2P = reinterpret_cast<EOS_HP2P(NOLA_EOS_CALL *)(EOS_HPlatform)>(
-        GetProcAddress(m, "EOS_Platform_GetP2PInterface"));
+    auto getP2P =
+        reinterpret_cast<EOS_HP2P(NOLA_EOS_CALL *)(EOS_HPlatform)>(GetProcAddress(m, "EOS_Platform_GetP2PInterface"));
     auto setQ = reinterpret_cast<EOS_EResult(NOLA_EOS_CALL *)(EOS_HP2P, const EOS_P2P_SetPacketQueueSizeOptions *)>(
         GetProcAddress(m, "EOS_P2P_SetPacketQueueSize"));
     auto setRelay = reinterpret_cast<EOS_EResult(NOLA_EOS_CALL *)(EOS_HP2P, const EOS_P2P_SetRelayControlOptions *)>(
@@ -123,7 +123,7 @@ int main()
         return 1;
     }
     EOS_P2P_SetPacketQueueSizeOptions qopt{EOS_P2P_SETPACKETQUEUESIZE_API_LATEST, 4ULL * 1024ULL * 1024ULL,
-                                          4ULL * 1024ULL * 1024ULL};
+                                           4ULL * 1024ULL * 1024ULL};
     if (setQ(p2p, &qopt) != EOS_EResult::EOS_Success)
     {
         std::puts("SMOKE_REAL_DLL FAIL: EOS_P2P_SetPacketQueueSize failed");

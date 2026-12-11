@@ -902,9 +902,8 @@ size_t cloud_drain_pending()
         const double ioMs = static_cast<double>(ioUs) / 1000.0;
         if (mirrorStats.fail > 0)
         {
-            x0::logf(x0::LogLevel::Warn,
-                     "vault.io_slow files=%zu mirror_ok=%zu fail=%zu q_wait_ms=%.1f io_ms=%.1f", batch.size(),
-                     mirrorStats.ok, mirrorStats.fail, qWaitMs, ioMs);
+            x0::logf(x0::LogLevel::Warn, "vault.io_slow files=%zu mirror_ok=%zu fail=%zu q_wait_ms=%.1f io_ms=%.1f",
+                     batch.size(), mirrorStats.ok, mirrorStats.fail, qWaitMs, ioMs);
         }
         else if (ioMs > 25.0)
         {
@@ -1191,8 +1190,8 @@ struct HostState
     std::string loadedPakSig;
 
     // Timeline of the last host load, used to reject save-watcher ticks that name files already on disk.
-    double hostLoadFileTime = 0.0;   // unix seconds when the current save finished loading
-    std::string preLoadGuid;         // H.curGuid just before that load
+    double hostLoadFileTime = 0.0; // unix seconds when the current save finished loading
+    std::string preLoadGuid;       // H.curGuid just before that load
 
     // GameThread-refreshed snapshot cache so host_build_sx_pkg / host_snapshot_envelope never touch UE or session
     // mutexes off-thread
@@ -4069,10 +4068,9 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
     int firstKh = -1, latestKh = -1;
     {
         std::lock_guard<std::mutex> lk(g_shadowMu);
-        const std::string normCid =
-            (!H.curCid.empty() && (cid.empty() || cid == "-" || cid == "default"))
-                ? H.curCid
-                : ((cid.empty() || cid == "-") ? std::string("default") : cid);
+        const std::string normCid = (!H.curCid.empty() && (cid.empty() || cid == "-" || cid == "default"))
+                                        ? H.curCid
+                                        : ((cid.empty() || cid == "-") ? std::string("default") : cid);
         meta::EnvPlayer &np = H.shadow[normCid][ckey];
         if (np.ckey.empty())
             np.ckey = ckey;
@@ -4406,8 +4404,8 @@ bool host_save_stale(const std::string &hguid, double fileWriteTime)
     {
         if (fileWriteTime >= H.hostLoadFileTime)
             return false;
-        x0::logf("vault.host_save_skip reason=stale_mtime save=%s wrote_at=%.3f loaded_at=%.3f",
-                 sub8(hguid).c_str(), fileWriteTime, H.hostLoadFileTime);
+        x0::logf("vault.host_save_skip reason=stale_mtime save=%s wrote_at=%.3f loaded_at=%.3f", sub8(hguid).c_str(),
+                 fileWriteTime, H.hostLoadFileTime);
         return true;
     }
     if (!H.preLoadGuid.empty() && ieq_ascii(hguid, H.preLoadGuid))

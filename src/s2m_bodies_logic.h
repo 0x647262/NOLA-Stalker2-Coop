@@ -1649,8 +1649,8 @@ inline bool ac_tok_ok(const std::string &t)
     if (t.size() < n + 1 || t.size() > n + 3)
         return false;
     std::string_view head(t.data(), n);
-    bool okHead = is_custom_ac(head) ||
-                  (n == 2 && std::islower((unsigned char)t[0]) && std::islower((unsigned char)t[1]));
+    bool okHead =
+        is_custom_ac(head) || (n == 2 && std::islower((unsigned char)t[0]) && std::islower((unsigned char)t[1]));
     if (!okHead)
         return false;
     for (size_t i = n; i < t.size(); i++)
@@ -2364,9 +2364,9 @@ inline int tgt_channel_response(int channel)
 {
     switch (channel)
     {
-    case 2: // Pawn
-    case 6: // Vehicle
-    case 7: // Destructible
+    case 2:       // Pawn
+    case 6:       // Vehicle
+    case 7:       // Destructible
         return 0; // ECR_Ignore
     default:
         return 2; // ECR_Block

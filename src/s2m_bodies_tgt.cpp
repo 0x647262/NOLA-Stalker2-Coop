@@ -552,8 +552,7 @@ void tgt_pose_sync(Body &T, Body &P, double now)
         }
         if (T.tgtPoseN <= 5 || T.tgtPoseN % 100 == 0)
             LOG(fmt("body.target_pose on=1 ok=%s mode=mirror clip=%s rate=%.2f ai=%s n=%d", tf(ok),
-                    lf_quote(src.sleep ? std::string("sleep")
-                                       : lg::leaf_of(P.pm.clip.value_or(std::string()), '/'))
+                    lf_quote(src.sleep ? std::string("sleep") : lg::leaf_of(P.pm.clip.value_or(std::string()), '/'))
                         .c_str(),
                     rate, lf_quote(x0::obj_name(tai)).c_str(), T.tgtPoseN));
         if (!ok)
@@ -568,10 +567,7 @@ void tgt_pose_sync(Body &T, Body &P, double now)
     if (valid(T.tgtMon) && now >= T.tgtPosePosAt)
     {
         T.tgtPosePosAt = now + 0.25;
-        Call(tai, L"Montage_SetPlayRate")
-            .o(L"Montage", T.tgtMon)
-            .f(L"NewPlayRate", (float)src.rate)
-            .run();
+        Call(tai, L"Montage_SetPlayRate").o(L"Montage", T.tgtMon).f(L"NewPlayRate", (float)src.rate).run();
         Ref pai = ocall(pm, L"GetAnimInstance");
         if (valid(pai))
         {
@@ -646,8 +642,7 @@ void tgt_crouch(Body &T, bool want, double now)
         fcall(cap, L"GetScaledCapsuleHalfHeight", nowHh);
         LOG(fmt("body.target_crouch ok=%s want=%d cur=%d hh_cm=%.1f n=%d mode=capsule base_cm=%.1f drop_cm=%.0f "
                 "mesh_dz_cm=%.1f pose=%d",
-                tf(ok), want ? 1 : 0, isCr ? 1 : 0, nowHh, T.tgtCrouchN, T.tgtHh0, drop, meshDz,
-                T.tgtPoseOk ? 1 : 0));
+                tf(ok), want ? 1 : 0, isCr ? 1 : 0, nowHh, T.tgtCrouchN, T.tgtHh0, drop, meshDz, T.tgtPoseOk ? 1 : 0));
     }
 }
 
@@ -781,19 +776,21 @@ void tgt_tick()
             meshColl = tgt_ce(mesh);
             // A pose change must never leave the proxy without physics state: re-force the mode and
             // report what it settled on, which is the number that explains missing limb hitboxes.
-            if (meshColl != -1 && !lg::tgt_ce_ok(meshColl) &&
-                Call(mesh, L"SetCollisionEnabled").i(L"NewType", 3).run())
+            if (meshColl != -1 && !lg::tgt_ce_ok(meshColl) && Call(mesh, L"SetCollisionEnabled").i(L"NewType", 3).run())
                 meshColl = tgt_ce(mesh);
         }
         T.tgtBoneAt = 0;
         tgt_bones(T, P, now);
         const lg::TgtPoseMode pmode = lg::tgt_pose_mode((int)FL("tgtpose", 1));
-        LOG(fmt("body.target_hitbox parts=%d pa=%d mesh_pa=%d coll=%d joints=%d phys=%d prof=%s prof_own=%s prof_src=%s "
-                "prof_n=%d chans=%d pose=%d mode=%s ce=%d/%d/%d",
-                hb.parts, hb.paN, hb.meshPa, hb.coll, hb.joints, hb.phys, hb.profName.c_str(), hb.profOwn.c_str(),
-                hb.profSrc.c_str(), hb.prof, hb.chans, T.tgtPoseOk ? 1 : 0,
-                pmode == lg::TgtPoseMode::mirror ? "mirror" : pmode == lg::TgtPoseMode::leader ? "leader" : "off",
-                hb.ce0, hb.ce1, meshColl));
+        LOG(fmt(
+            "body.target_hitbox parts=%d pa=%d mesh_pa=%d coll=%d joints=%d phys=%d prof=%s prof_own=%s prof_src=%s "
+            "prof_n=%d chans=%d pose=%d mode=%s ce=%d/%d/%d",
+            hb.parts, hb.paN, hb.meshPa, hb.coll, hb.joints, hb.phys, hb.profName.c_str(), hb.profOwn.c_str(),
+            hb.profSrc.c_str(), hb.prof, hb.chans, T.tgtPoseOk ? 1 : 0,
+            pmode == lg::TgtPoseMode::mirror   ? "mirror"
+            : pmode == lg::TgtPoseMode::leader ? "leader"
+                                               : "off",
+            hb.ce0, hb.ce1, meshColl));
     }
     else if (now - T.tgtHitAt >= 2.0)
     {
@@ -814,8 +811,7 @@ void tgt_tick()
     {
         // Mirroring runs faster than the leader path: a stale clip puts the proxy's bodies behind the
         // pose the shooter aims at.
-        const double poseSecs =
-            lg::tgt_pose_mode((int)FL("tgtpose", 1)) == lg::TgtPoseMode::leader ? 0.5 : 0.1;
+        const double poseSecs = lg::tgt_pose_mode((int)FL("tgtpose", 1)) == lg::TgtPoseMode::leader ? 0.5 : 0.1;
         if (!fresh && now - T.tgtPoseAt >= poseSecs)
         {
             T.tgtPoseAt = now;

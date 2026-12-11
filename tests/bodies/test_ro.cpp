@@ -389,8 +389,7 @@ int main()
               "PA1 art action/ladder/fall: no bone override");
         g_art = 0;
         auto dis = ro::fams(C, "pt", true, "walk", false, false, true, false);
-        check(dis.size() == 2 && has(dis, "pt") && has(dis, "de"),
-              "PA1 paart=0 falls back to normal pt+det overrides");
+        check(dis.size() == 2 && has(dis, "pt") && has(dis, "de"), "PA1 paart=0 falls back to normal pt+det overrides");
         g_art = 1;
     }
     std::printf(fails ? "ro: %d FAIL\n" : "ro: all ok\n", fails);

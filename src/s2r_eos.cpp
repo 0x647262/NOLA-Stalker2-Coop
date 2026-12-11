@@ -282,7 +282,8 @@ struct EosApi
     void(NOLA_EOS_CALL *Connect_Login)(EOS_HConnect, const EOS_Connect_LoginOptions *, void *,
                                        void(NOLA_EOS_CALL *)(const EOS_Connect_LoginCallbackInfo *)) = nullptr;
     void(NOLA_EOS_CALL *Connect_CreateUser)(EOS_HConnect, const EOS_Connect_CreateUserOptions *, void *,
-                                            void(NOLA_EOS_CALL *)(const EOS_Connect_CreateUserCallbackInfo *)) = nullptr;
+                                            void(NOLA_EOS_CALL *)(const EOS_Connect_CreateUserCallbackInfo *)) =
+        nullptr;
     EOS_NotificationId(NOLA_EOS_CALL *Connect_AddNotifyAuthExpiration)(
         EOS_HConnect, const EOS_Connect_AddNotifyAuthExpirationOptions *, void *,
         void(NOLA_EOS_CALL *)(const EOS_Connect_AuthExpirationCallbackInfo *)) = nullptr;
@@ -297,16 +298,15 @@ struct EosApi
     void(NOLA_EOS_CALL *Lobby_DestroyLobby)(EOS_HLobby, const EOS_Lobby_DestroyLobbyOptions *, void *,
                                             void(NOLA_EOS_CALL *)(const EOS_Lobby_DestroyLobbyCallbackInfo *)) =
         nullptr;
-    EOS_EResult(NOLA_EOS_CALL *Lobby_UpdateLobbyModification)(EOS_HLobby, const EOS_Lobby_UpdateLobbyModificationOptions *,
+    EOS_EResult(NOLA_EOS_CALL *Lobby_UpdateLobbyModification)(EOS_HLobby,
+                                                              const EOS_Lobby_UpdateLobbyModificationOptions *,
                                                               EOS_HLobbyModification *) = nullptr;
     void(NOLA_EOS_CALL *Lobby_UpdateLobby)(EOS_HLobby, const EOS_Lobby_UpdateLobbyOptions *, void *,
                                            void(NOLA_EOS_CALL *)(const EOS_Lobby_UpdateLobbyCallbackInfo *)) = nullptr;
-    EOS_EResult(NOLA_EOS_CALL *LobbyModification_AddAttribute)(EOS_HLobbyModification,
-                                                               const EOS_LobbyModification_AddAttributeOptions *) =
-        nullptr;
-    EOS_EResult(NOLA_EOS_CALL *LobbyModification_SetMaxMembers)(EOS_HLobbyModification,
-                                                                const EOS_LobbyModification_SetMaxMembersOptions *) =
-        nullptr;
+    EOS_EResult(NOLA_EOS_CALL *LobbyModification_AddAttribute)(
+        EOS_HLobbyModification, const EOS_LobbyModification_AddAttributeOptions *) = nullptr;
+    EOS_EResult(NOLA_EOS_CALL *LobbyModification_SetMaxMembers)(
+        EOS_HLobbyModification, const EOS_LobbyModification_SetMaxMembersOptions *) = nullptr;
     void(NOLA_EOS_CALL *LobbyModification_Release)(EOS_HLobbyModification) = nullptr;
 
     EOS_EResult(NOLA_EOS_CALL *Lobby_CreateLobbySearch)(EOS_HLobby, const EOS_Lobby_CreateLobbySearchOptions *,
@@ -323,11 +323,11 @@ struct EosApi
         EOS_HLobbySearch, const EOS_LobbySearch_CopySearchResultByIndexOptions *, EOS_HLobbyDetails *) = nullptr;
     void(NOLA_EOS_CALL *LobbySearch_Release)(EOS_HLobbySearch) = nullptr;
 
-    EOS_EResult(NOLA_EOS_CALL *Lobby_CopyLobbyDetailsHandle)(EOS_HLobby, const EOS_Lobby_CopyLobbyDetailsHandleOptions *,
+    EOS_EResult(NOLA_EOS_CALL *Lobby_CopyLobbyDetailsHandle)(EOS_HLobby,
+                                                             const EOS_Lobby_CopyLobbyDetailsHandleOptions *,
                                                              EOS_HLobbyDetails *) = nullptr;
-    EOS_ProductUserId(NOLA_EOS_CALL *LobbyDetails_GetLobbyOwner)(EOS_HLobbyDetails,
-                                                                 const EOS_LobbyDetails_GetLobbyOwnerOptions *) =
-        nullptr;
+    EOS_ProductUserId(NOLA_EOS_CALL *LobbyDetails_GetLobbyOwner)(
+        EOS_HLobbyDetails, const EOS_LobbyDetails_GetLobbyOwnerOptions *) = nullptr;
     uint32_t(NOLA_EOS_CALL *LobbyDetails_GetMemberCount)(EOS_HLobbyDetails,
                                                          const EOS_LobbyDetails_GetMemberCountOptions *) = nullptr;
     EOS_ProductUserId(NOLA_EOS_CALL *LobbyDetails_GetMemberByIndex)(
@@ -359,8 +359,8 @@ struct EosApi
     EOS_EResult(NOLA_EOS_CALL *P2P_SendPacket)(EOS_HP2P, const EOS_P2P_SendPacketOptions *) = nullptr;
     EOS_EResult(NOLA_EOS_CALL *P2P_ReceivePacket)(EOS_HP2P, const EOS_P2P_ReceivePacketOptions *,
                                                   EOS_ProductUserId *OutPeerId, EOS_P2P_SocketId *OutSocketId,
-                                                  uint8_t *OutChannel, void *OutData, uint32_t *OutBytesWritten) =
-        nullptr;
+                                                  uint8_t *OutChannel, void *OutData,
+                                                  uint32_t *OutBytesWritten) = nullptr;
     EOS_EResult(NOLA_EOS_CALL *P2P_AcceptConnection)(EOS_HP2P, const EOS_P2P_AcceptConnectionOptions *) = nullptr;
     EOS_EResult(NOLA_EOS_CALL *P2P_CloseConnection)(EOS_HP2P, const EOS_P2P_CloseConnectionOptions *) = nullptr;
     EOS_EResult(NOLA_EOS_CALL *P2P_CloseConnections)(EOS_HP2P, const EOS_P2P_CloseConnectionsOptions *) = nullptr;
@@ -454,10 +454,12 @@ struct EosApi
         ok &= bind(m, "EOS_LobbyDetails_Release", LobbyDetails_Release, missing);
         ok &= bind(m, "EOS_Lobby_AddNotifyLobbyUpdateReceived", Lobby_AddNotifyLobbyUpdateReceived, missing);
         ok &= bind(m, "EOS_Lobby_RemoveNotifyLobbyUpdateReceived", Lobby_RemoveNotifyLobbyUpdateReceived, missing);
-        ok &= bind(m, "EOS_Lobby_AddNotifyLobbyMemberUpdateReceived", Lobby_AddNotifyLobbyMemberUpdateReceived, missing);
+        ok &=
+            bind(m, "EOS_Lobby_AddNotifyLobbyMemberUpdateReceived", Lobby_AddNotifyLobbyMemberUpdateReceived, missing);
         ok &= bind(m, "EOS_Lobby_RemoveNotifyLobbyMemberUpdateReceived", Lobby_RemoveNotifyLobbyMemberUpdateReceived,
                    missing);
-        ok &= bind(m, "EOS_Lobby_AddNotifyLobbyMemberStatusReceived", Lobby_AddNotifyLobbyMemberStatusReceived, missing);
+        ok &=
+            bind(m, "EOS_Lobby_AddNotifyLobbyMemberStatusReceived", Lobby_AddNotifyLobbyMemberStatusReceived, missing);
         ok &= bind(m, "EOS_Lobby_RemoveNotifyLobbyMemberStatusReceived", Lobby_RemoveNotifyLobbyMemberStatusReceived,
                    missing);
         ok &= bind(m, "EOS_P2P_SetPacketQueueSize", P2P_SetPacketQueueSize, missing);
@@ -828,7 +830,8 @@ struct Link::Impl
             return;
         if (p2p && self_uid && it->second.handle)
         {
-            EOS_P2P_CloseConnectionOptions opt{EOS_P2P_CLOSECONNECTION_API_LATEST, self_uid, it->second.handle, &sock_id};
+            EOS_P2P_CloseConnectionOptions opt{EOS_P2P_CLOSECONNECTION_API_LATEST, self_uid, it->second.handle,
+                                               &sock_id};
             api.P2P_CloseConnection(p2p, &opt);
         }
         if (it->second.s != INVALID_SOCKET)
@@ -937,7 +940,9 @@ struct Link::Impl
         if (d && d->ClientData)
             static_cast<Impl *>(d->ClientData)->on_lob_upd(d);
     }
-    static void NOLA_EOS_CALL cb_mem_upd(const EOS_Lobby_LobbyMemberUpdateReceivedCallbackInfo *) {}
+    static void NOLA_EOS_CALL cb_mem_upd(const EOS_Lobby_LobbyMemberUpdateReceivedCallbackInfo *)
+    {
+    }
     static void NOLA_EOS_CALL cb_p2p_req(const EOS_P2P_OnIncomingConnectionRequestInfo *d)
     {
         if (d && d->ClientData)
@@ -1028,7 +1033,8 @@ struct Link::Impl
     {
         if (d->ResultCode != EOS_EResult::EOS_Success || !d->LocalUserId)
         {
-            emit_log(2, fmt("eos.create_user ok=0 code=%d(%s)", static_cast<int>(d->ResultCode), res_str(d->ResultCode)));
+            emit_log(2,
+                     fmt("eos.create_user ok=0 code=%d(%s)", static_cast<int>(d->ResultCode), res_str(d->ResultCode)));
             st.store(State::failed);
             return;
         }
@@ -1046,8 +1052,8 @@ struct Link::Impl
         {
             if (nid_p2p_req == EOS_INVALID_NOTIFICATIONID)
             {
-                EOS_P2P_AddNotifyPeerConnectionRequestOptions ro{
-                    EOS_P2P_ADDNOTIFYPEERCONNECTIONREQUEST_API_LATEST, self_uid, &sock_id};
+                EOS_P2P_AddNotifyPeerConnectionRequestOptions ro{EOS_P2P_ADDNOTIFYPEERCONNECTIONREQUEST_API_LATEST,
+                                                                 self_uid, &sock_id};
                 nid_p2p_req = api.P2P_AddNotifyPeerConnectionRequest(p2p, &ro, this, &cb_p2p_req);
             }
             if (nid_p2p_est == EOS_INVALID_NOTIFICATIONID)
@@ -1064,8 +1070,8 @@ struct Link::Impl
             }
             if (nid_p2p_cls == EOS_INVALID_NOTIFICATIONID)
             {
-                EOS_P2P_AddNotifyPeerConnectionClosedOptions co{
-                    EOS_P2P_ADDNOTIFYPEERCONNECTIONCLOSED_API_LATEST, self_uid, &sock_id};
+                EOS_P2P_AddNotifyPeerConnectionClosedOptions co{EOS_P2P_ADDNOTIFYPEERCONNECTIONCLOSED_API_LATEST,
+                                                                self_uid, &sock_id};
                 nid_p2p_cls = api.P2P_AddNotifyPeerConnectionClosed(p2p, &co, this, &cb_p2p_cls);
             }
             if (st.load() != State::hosting && st.load() != State::joined)
@@ -1106,7 +1112,7 @@ struct Link::Impl
             ad.ValueType = EOS_EAttributeType::EOS_AT_STRING;
             ad.Value.AsUtf8 = v.c_str();
             EOS_LobbyModification_AddAttributeOptions ao{EOS_LOBBYMODIFICATION_ADDATTRIBUTE_API_LATEST, &ad,
-                                                       EOS_ELobbyAttributeVisibility::EOS_LAV_PUBLIC};
+                                                         EOS_ELobbyAttributeVisibility::EOS_LAV_PUBLIC};
             api.LobbyModification_AddAttribute(mod, &ao);
         };
         add_str(KEY_NOLA, VAL_NOLA);
@@ -1161,7 +1167,8 @@ struct Link::Impl
     {
         lobby_update_pending = false;
         if (d->ResultCode != EOS_EResult::EOS_Success)
-            warn("lobupd", fmt("eos.lobby_update ok=0 code=%d(%s)", static_cast<int>(d->ResultCode), res_str(d->ResultCode)));
+            warn("lobupd",
+                 fmt("eos.lobby_update ok=0 code=%d(%s)", static_cast<int>(d->ResultCode), res_str(d->ResultCode)));
     }
 
     void sync_lobby_members()
@@ -1424,7 +1431,8 @@ struct Link::Impl
         EOS_Lobby_JoinLobbyOptions jo{EOS_LOBBY_JOINLOBBY_API_LATEST_NOEXPORT, picked, self_uid, EOS_FALSE, nullptr};
         api.Lobby_JoinLobby(lobby, &jo, this, &cb_lobby_joined);
         api.LobbyDetails_Release(picked);
-        say(fmt("eos.join_start host=%s code=%s n=%d max=%d", hostPuid.c_str(), joining_code.c_str(), curMemCnt, maxMem));
+        say(fmt("eos.join_start host=%s code=%s n=%d max=%d", hostPuid.c_str(), joining_code.c_str(), curMemCnt,
+                maxMem));
     }
     static constexpr int32_t EOS_LOBBY_JOINLOBBY_API_LATEST_NOEXPORT = EOS_LOBBY_JOINLOBBY_API_3;
 
@@ -1465,9 +1473,7 @@ struct Link::Impl
             n = static_cast<int>(api.LobbyDetails_GetMemberCount(det, &mc));
             EOS_LobbyDetails_Info *info = nullptr;
             EOS_LobbyDetails_CopyInfoOptions io{EOS_LOBBYDETAILS_COPYINFO_API_LATEST};
-            if (api.LobbyDetails_CopyInfo(det, &io, &info) ==
-                    EOS_EResult::EOS_Success &&
-                info)
+            if (api.LobbyDetails_CopyInfo(det, &io, &info) == EOS_EResult::EOS_Success && info)
             {
                 mx = static_cast<int>(info->MaxMembers);
                 api.LobbyDetails_Info_Release(info);
@@ -1520,7 +1526,8 @@ struct Link::Impl
             uint32_t cnt = api.LobbySearch_GetSearchResultCount(pq->search, &co);
             for (uint32_t i = 0; i < cnt; ++i)
             {
-                EOS_LobbySearch_CopySearchResultByIndexOptions ro{EOS_LOBBYSEARCH_COPYSEARCHRESULTBYINDEX_API_LATEST, i};
+                EOS_LobbySearch_CopySearchResultByIndexOptions ro{EOS_LOBBYSEARCH_COPYSEARCHRESULTBYINDEX_API_LATEST,
+                                                                  i};
                 EOS_HLobbyDetails det = nullptr;
                 if (api.LobbySearch_CopySearchResultByIndex(pq->search, &ro, &det) != EOS_EResult::EOS_Success || !det)
                     continue;
@@ -1537,9 +1544,7 @@ struct Link::Impl
                         snap.join_code = read_lobby_attr(det, KEY_CODE);
                         EOS_LobbyDetails_Info *info = nullptr;
                         EOS_LobbyDetails_CopyInfoOptions io{EOS_LOBBYDETAILS_COPYINFO_API_LATEST};
-                        if (api.LobbyDetails_CopyInfo(det, &io, &info) ==
-                                EOS_EResult::EOS_Success &&
-                            info)
+                        if (api.LobbyDetails_CopyInfo(det, &io, &info) == EOS_EResult::EOS_Success && info)
                         {
                             snap.lobby_id = info->LobbyId ? info->LobbyId : "";
                             snap.max_members = static_cast<int>(info->MaxMembers);
@@ -1565,8 +1570,7 @@ struct Link::Impl
             std::lock_guard<std::mutex> g(state_mu);
             snap_cache[key] = snap;
         }
-        say(fmt("eos.scan_hit key=%s in_lobby=%d code=%s", key.c_str(), snap.in_lobby ? 1 : 0,
-                snap.join_code.c_str()));
+        say(fmt("eos.scan_hit key=%s in_lobby=%d code=%s", key.c_str(), snap.in_lobby ? 1 : 0, snap.join_code.c_str()));
         scan_active.erase(std::remove(scan_active.begin(), scan_active.end(), pq), scan_active.end());
         delete pq;
     }
@@ -1756,8 +1760,8 @@ struct Link::Impl
                 {
                     ++send_err;
                     last_err = rc;
-                    warn("p2psend", fmt("eos.err act=send eresult=%d(%s) size_b=%d", static_cast<int>(rc),
-                                        res_str(rc), r));
+                    warn("p2psend",
+                         fmt("eos.err act=send eresult=%d(%s) size_b=%d", static_cast<int>(rc), res_str(rc), r));
                 }
             }
         }
@@ -1808,7 +1812,9 @@ struct Link::Impl
     }
 };
 
-Link::Link() : p_(std::make_unique<Impl>()) {}
+Link::Link() : p_(std::make_unique<Impl>())
+{
+}
 Link::~Link()
 {
     stop();
@@ -1923,9 +1929,9 @@ bool Link::start(const Config &cfg, LogFn log, EventFn on_ev)
     EOS_P2P_SetPacketQueueSizeOptions qopt{EOS_P2P_SETPACKETQUEUESIZE_API_LATEST, P2P_QUEUE_BYTES, P2P_QUEUE_BYTES};
     I.api.P2P_SetPacketQueueSize(I.p2p, &qopt);
 
-    EOS_P2P_SetRelayControlOptions ropt{
-        EOS_P2P_SETRELAYCONTROL_API_LATEST,
-        cfg.relay_mode == 2 ? EOS_ERelayControl::EOS_ERC_ForceRelays : EOS_ERelayControl::EOS_ERC_AllowRelays};
+    EOS_P2P_SetRelayControlOptions ropt{EOS_P2P_SETRELAYCONTROL_API_LATEST,
+                                        cfg.relay_mode == 2 ? EOS_ERelayControl::EOS_ERC_ForceRelays
+                                                            : EOS_ERelayControl::EOS_ERC_AllowRelays};
     I.api.P2P_SetRelayControl(I.p2p, &ropt);
 
     EOS_Connect_AddNotifyAuthExpirationOptions aeo{EOS_CONNECT_ADDNOTIFYAUTHEXPIRATION_API_LATEST};
@@ -2068,9 +2074,9 @@ void Link::set_relay_mode(int mode)
     I.cfg.relay_mode = mode;
     if (I.p2p)
     {
-        EOS_P2P_SetRelayControlOptions ropt{
-            EOS_P2P_SETRELAYCONTROL_API_LATEST,
-            mode == 2 ? EOS_ERelayControl::EOS_ERC_ForceRelays : EOS_ERelayControl::EOS_ERC_AllowRelays};
+        EOS_P2P_SetRelayControlOptions ropt{EOS_P2P_SETRELAYCONTROL_API_LATEST,
+                                            mode == 2 ? EOS_ERelayControl::EOS_ERC_ForceRelays
+                                                      : EOS_ERelayControl::EOS_ERC_AllowRelays};
         I.api.P2P_SetRelayControl(I.p2p, &ropt);
     }
 }
@@ -2167,7 +2173,8 @@ void Link::join_code(std::string_view code)
     ad.Key = "bucket";
     ad.ValueType = EOS_EAttributeType::EOS_AT_STRING;
     ad.Value.AsUtf8 = bucket.c_str();
-    EOS_LobbySearch_SetParameterOptions po{EOS_LOBBYSEARCH_SETPARAMETER_API_LATEST, &ad, EOS_EComparisonOp::EOS_CO_EQUAL};
+    EOS_LobbySearch_SetParameterOptions po{EOS_LOBBYSEARCH_SETPARAMETER_API_LATEST, &ad,
+                                           EOS_EComparisonOp::EOS_CO_EQUAL};
     I.api.LobbySearch_SetParameter(I.active_join_search, &po);
     I.join_in_flight = true;
     I.st.store(State::searching);

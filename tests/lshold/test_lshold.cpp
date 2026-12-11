@@ -577,9 +577,12 @@ int main()
         check(lsh::next_kind(lsh::TickIn{false, true, 1}) == Kind::idle,
               "L5: a released hold never resumes again even with a published job");
         check(lsh::next_kind(lsh::TickIn{true, false, 0}) == Kind::hold, "L5: holding without a worker polls the host");
-        check(lsh::next_kind(lsh::TickIn{true, true, 0}) == Kind::spliceWait, "L5: worker running keeps the hold parked");
-        check(lsh::next_kind(lsh::TickIn{true, true, 1}) == Kind::spliceReady, "L5: spliced save is applied exactly once");
-        check(lsh::next_kind(lsh::TickIn{true, true, 2}) == Kind::spliceFail, "L5: failed splice releases the own save");
+        check(lsh::next_kind(lsh::TickIn{true, true, 0}) == Kind::spliceWait,
+              "L5: worker running keeps the hold parked");
+        check(lsh::next_kind(lsh::TickIn{true, true, 1}) == Kind::spliceReady,
+              "L5: spliced save is applied exactly once");
+        check(lsh::next_kind(lsh::TickIn{true, true, 2}) == Kind::spliceFail,
+              "L5: failed splice releases the own save");
         check(lsh::next_kind(lsh::TickIn{true, true, -3}) == Kind::spliceFail, "L5: any non-1 job state is a failure");
 
         check(!lsh::busy(lsh::BusyIn{false, false}), "L5: idle client is not busy");
@@ -590,7 +593,8 @@ int main()
 
         check(lsh::fits_in_place((const void *)0x1000, 4096, 4096), "L5: payload equal to the engine buffer fits");
         check(lsh::fits_in_place((const void *)0x1000, 4096, 1), "L5: small payload fits");
-        check(!lsh::fits_in_place((const void *)0x1000, 4096, 4097), "L5: payload past the engine buffer is not installed");
+        check(!lsh::fits_in_place((const void *)0x1000, 4096, 4097),
+              "L5: payload past the engine buffer is not installed");
         check(!lsh::fits_in_place(nullptr, 4096, 16), "L5: no engine buffer means no in-place install");
         check(!lsh::fits_in_place((const void *)0x1000, 0, 16), "L5: zero capacity means no in-place install");
         check(!lsh::fits_in_place((const void *)0x1000, 10, 0), "L5: empty payload is not installed");

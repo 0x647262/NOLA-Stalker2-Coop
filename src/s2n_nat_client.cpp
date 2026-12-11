@@ -680,7 +680,6 @@ auto floor_trace_z(UObject *worldCtx, UObject *ignoreActor, double x, double y, 
 uint32_t g_nextActorGen = 1;
 CliSt K;
 
-
 std::unordered_set<std::wstring> g_badSid;
 bool g_copyOkLogged = false;
 // Set once the dialog-enabled copy prototype fails to spawn: the content pak
@@ -2329,8 +2328,8 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
     {
         const bool talk = (e.h.fl & kHostTalkable) != 0;
         ++K.ambientLog;
-        logl("npc.ambient_puppet uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " sid=" +
-             (e.h.sid.empty() ? std::string("-") : e.h.sid) + " vend=0 qg=0 talk=" + (talk ? "1" : "0") +
+        logl("npc.ambient_puppet uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+             " sid=" + (e.h.sid.empty() ? std::string("-") : e.h.sid) + " vend=0 qg=0 talk=" + (talk ? "1" : "0") +
              " copy=" + (s2nat::talk_copy_wanted(talk, e.vend, false, false) && !g_talkSidBad ? "talk" : "plain"));
     }
     if (e.h.uid)
@@ -3564,8 +3563,8 @@ auto hot_drop(double now) -> void
     K.hotDead.clear();
 }
 
-auto dead_pose_log(Ent &e, UObject *a, bool *upStillOut = nullptr, double *pelvZOut = nullptr,
-                   double *dxyOut = nullptr) -> double
+auto dead_pose_log(Ent &e, UObject *a, bool *upStillOut = nullptr, double *pelvZOut = nullptr, double *dxyOut = nullptr)
+    -> double
 {
     e.hgtLog = 1;
     double dch = -1;
@@ -6825,8 +6824,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 }
                 else
                 {
-                    byGun = kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0,
-                                      silentCorpse || e.deadRm > 0, e.h.mut());
+                    byGun = kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0, silentCorpse || e.deadRm > 0,
+                                      e.h.mut());
                     e.zombFake = false;
                     e.zombFakeDown = false;
                 }
@@ -7000,9 +6999,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                                 interaction_on(a);
                         }
                         double ax = 0, ay = 0, az = 0;
-                        if (!C.natkin ||
-                            (loc_of(a, ax, ay, az) &&
-                             s2nat::zombie_revive_snap(ax - e.h.x, ay - e.h.y, az - (e.h.zg + e.hh))))
+                        if (!C.natkin || (loc_of(a, ax, ay, az) &&
+                                          s2nat::zombie_revive_snap(ax - e.h.x, ay - e.h.y, az - (e.h.zg + e.hh))))
                         {
                             Call c(a, STR("K2_SetActorLocationAndRotation"));
                             c.vec(STR("NewLocation"), e.h.x, e.h.y, e.h.zg + e.hh)
@@ -7011,9 +7009,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                                 .bl(STR("bTeleport"), true);
                             c.run();
                         }
-                        logl("npc.zombie_revive_inplace uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
-                             " luid=" + std::to_string(e.luid) +
-                             " dead_s=" + std::to_string((int)std::lround(now - e.killAt)) +
+                        logl("npc.zombie_revive_inplace uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " luid=" +
+                             std::to_string(e.luid) + " dead_s=" + std::to_string((int)std::lround(now - e.killAt)) +
                              " hold_s=" + std::to_string((int)std::lround(s2nat::kZombieStandUpHold)) + ST());
                         ++it;
                         continue;
@@ -7108,8 +7105,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                             dch >= 0 && !s2nmc::dead_corpse_ok(true, (float)dch, (float)e.hh, e.h.mut());
                         const bool looted =
                             (K.talkTo && K.talkTo == a) || g_clown.count(reinterpret_cast<uintptr_t>(a)) != 0;
-                        if (C.natdeadpos && e.deadRm == 0 && trulyDead && !looted &&
-                            ((tooFar && !vertOnly) || upStill))
+                        if (C.natdeadpos && e.deadRm == 0 && trulyDead && !looted && ((tooFar && !vertOnly) || upStill))
                         {
                             dead_remake(e, a, dch, now);
                             ++it;

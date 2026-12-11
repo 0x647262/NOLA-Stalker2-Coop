@@ -177,8 +177,7 @@ void test_idle_skip()
 
 void test_preload_paths()
 {
-    check(muzzle_path("AssaultR") ==
-              "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_AssaultR.NS_MuzzleTP_AssaultR",
+    check(muzzle_path("AssaultR") == "/Game/_Stalker_2/VFX/Weapons/MuzzleTP/NS_MuzzleTP_AssaultR.NS_MuzzleTP_AssaultR",
           "the muzzle system path carries the object name twice");
     check(trace_path("medium") ==
               "/Game/_Stalker_2/VFX/Weapons/a_Trace/NS_Projectile_NPC_medium.NS_Projectile_NPC_medium",

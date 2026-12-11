@@ -682,8 +682,8 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         atok = std::string(*id) + "h" + lg::inum(P.hitSeq);
     P.hitTok.reset();
     if (const char *hw = lg::cust_hold_step(C, P.ch, mv.act, now - r.recv, now))
-        LOG(fmt("body.anim_hold_cust why=%s id=%s tok=%s upper=%d dt_s=%.1f", lf_quote(hw).c_str(),
-                P.ch.id.c_str(), P.ch.tok.c_str(), P.ch.upper ? 1 : 0, now - P.ch.t0));
+        LOG(fmt("body.anim_hold_cust why=%s id=%s tok=%s upper=%d dt_s=%.1f", lf_quote(hw).c_str(), P.ch.id.c_str(),
+                P.ch.tok.c_str(), P.ch.upper ? 1 : 0, now - P.ch.t0));
     if (P.ch.on)
     {
         std::string hs = "ac" + P.ch.id;
@@ -844,9 +844,8 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
                 P.acUntil = until;
             }
             LOG(fmt("body.anim_act tok=%s state=%s fam=%s clip=%s dur_s=%.2f src=%s layer=%s", atok->c_str(),
-                    as.c_str(), fam.c_str(),
-                    br ? lg::leaf_of(br, '.').c_str() : lg::leaf_of(ae->rel, '/').c_str(), until - now,
-                    br ? "wpn_table" : "act_table", upper ? "upper" : "full"));
+                    as.c_str(), fam.c_str(), br ? lg::leaf_of(br, '.').c_str() : lg::leaf_of(ae->rel, '/').c_str(),
+                    until - now, br ? "wpn_table" : "act_table", upper ? "upper" : "full"));
         }
         else
             LOG(fmt("body.anim_act ok=0 why=no_clip tok=%s fam=%s", atok->c_str(), fam.c_str()));
@@ -1092,8 +1091,8 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     {
         if (auto rel = lg::ac_rel(P.ovAcSt->substr(2), fam))
             cuv = lg::PaOv{*rel, lg::ov_slot(C, "paptovprof", "upper_body_blend_mask"),
-                           lg::ov_slot(C, "padetrslot", "ContextualSlot"),
-                           lg::ac_loop(*P.ovAcSt) ? 100000 : 1, P.ovAcTok.value_or("")};
+                           lg::ov_slot(C, "padetrslot", "ContextualSlot"), lg::ac_loop(*P.ovAcSt) ? 100000 : 1,
+                           P.ovAcTok.value_or("")};
     }
     pa_overlay(Q, ai, lg::pa_ov(C, use, fam, P.det, isAc, detBase, P.art.has_value(), cuv ? &*cuv : nullptr));
     ro_tick(P, ro::rh_fam(P.wstr.value_or("")), detBase, use, isAc, artBase);
@@ -2108,8 +2107,8 @@ std::string ac_poll(const Ref &pawn)
             // A released or suppressed montage lingers in GetCurrentActiveMontage
             // during blend-out. Only a montage that stopped and came back after the release
             // window may replay the hold; the blend-out tail can never re-latch it.
-            const bool replay = lg::ac_hold_replay(g_holdDone.same(hitMo), montage_playing(hitAi, hitMo),
-                                                   now - g_holdDoneAt, 0.5);
+            const bool replay =
+                lg::ac_hold_replay(g_holdDone.same(hitMo), montage_playing(hitAi, hitMo), now - g_holdDoneAt, 0.5);
             if (g_holdDone.same(hitMo) && !replay && now - g_holdDoneAt < 2.0)
                 key.clear();
             else if (replay || !g_acTx.holdOn || !g_holdMo.same(hitMo))

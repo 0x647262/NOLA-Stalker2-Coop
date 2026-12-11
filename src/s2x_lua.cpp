@@ -139,12 +139,11 @@ void sink_init()
         else
         {
             char buf[64];
-            std::snprintf(buf, sizeof buf, " hardlink=%d fallback=%d keep=%lld",
-                          g_nolaLogSink.hardlink_ok() ? 1 : 0, g_nolaLogSink.used_fallback() ? 1 : 0,
-                          static_cast<long long>(g_nolaLogSink.keep_limit()));
-            g_nolaLogSink.enqueue(
-                x0::LogLevel::Info,
-                "[NOLA:" + x0::role() + "] boot.log_file path=" + nola::lf_q(p) + " id=" + sid + buf, true);
+            std::snprintf(buf, sizeof buf, " hardlink=%d fallback=%d keep=%lld", g_nolaLogSink.hardlink_ok() ? 1 : 0,
+                          g_nolaLogSink.used_fallback() ? 1 : 0, static_cast<long long>(g_nolaLogSink.keep_limit()));
+            g_nolaLogSink.enqueue(x0::LogLevel::Info,
+                                  "[NOLA:" + x0::role() + "] boot.log_file path=" + nola::lf_q(p) + " id=" + sid + buf,
+                                  true);
         }
     }
 }

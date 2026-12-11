@@ -1839,8 +1839,8 @@ void fx_emit(Ws &W, bool ply, const std::string &nm, const std::string &sk, bool
     Ref ns;
     if (sil)
     {
-        ns = ws_asset(
-            W, wlogic::sil_flash_small(row.fam) ? wlogic::kSilFlashSmall : wlogic::kSilFlashMedium, true, true);
+        ns = ws_asset(W, wlogic::sil_flash_small(row.fam) ? wlogic::kSilFlashSmall : wlogic::kSilFlashMedium, true,
+                      true);
     }
     if (!valid(ns))
         ns = ws_asset(W, wlogic::muzzle_path(fam.first), true, true);

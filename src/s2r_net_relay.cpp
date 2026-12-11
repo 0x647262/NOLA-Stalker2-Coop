@@ -2141,7 +2141,6 @@ int FragRing::feed(std::string_view dg, double now, std::string &out)
     return 0;
 }
 
-
 // Split and, while any header is above the diagnostic threshold, drop
 // optional/diagnostic x1 tags in the frozen priority order on the parsed
 // x1/vx1 strings (never mutating raw JSON text).
@@ -2158,17 +2157,15 @@ inline bool headers_over(const std::vector<std::string> &hdrs, const std::vector
 }
 
 Sender::Err split_budget(Sender &snd, std::string_view txt, double now, const std::vector<const AppCache *> &hv,
-                           std::vector<std::string> &common, std::vector<std::string> &hdrs, std::string &msg,
-                           int &dropped, bool utf8_checked, const std::vector<bool> *no_budget,
-                           const std::vector<bool> *bin_views,
-                           std::vector<std::pair<std::string, std::string>> *nn_nl_out,
-                           bool netbin_cap, const std::vector<std::string> *x1_append,
-                           const std::vector<bool> *lane_views,
-                           const std::unordered_map<std::string, uint8_t> *tag_lanes,
-                           std::vector<std::vector<std::pair<std::string, std::string>>> *p1_tags_out,
-                           std::vector<std::vector<std::pair<std::string, std::string>>> *p2_tags_out,
-                           const std::vector<std::pair<uint32_t, uint32_t>> *ack_seqs,
-                           bool *p0_only_out)
+                         std::vector<std::string> &common, std::vector<std::string> &hdrs, std::string &msg,
+                         int &dropped, bool utf8_checked, const std::vector<bool> *no_budget,
+                         const std::vector<bool> *bin_views,
+                         std::vector<std::pair<std::string, std::string>> *nn_nl_out, bool netbin_cap,
+                         const std::vector<std::string> *x1_append, const std::vector<bool> *lane_views,
+                         const std::unordered_map<std::string, uint8_t> *tag_lanes,
+                         std::vector<std::vector<std::pair<std::string, std::string>>> *p1_tags_out,
+                         std::vector<std::vector<std::pair<std::string, std::string>>> *p2_tags_out,
+                         const std::vector<std::pair<uint32_t, uint32_t>> *ack_seqs, bool *p0_only_out)
 {
     dropped = 0;
     return snd.split_n(txt, now, hv, common, hdrs, msg, nullptr, &dropped, utf8_checked, no_budget, bin_views,

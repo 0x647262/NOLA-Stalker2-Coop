@@ -22,7 +22,7 @@ namespace in
 {
 void sink_init();
 void stop_ue4ss_log_sink(const char *reason);
-}
+} // namespace in
 void dll_register_lua(void *lua_state_wrapper);
 void dll_unregister_lua(void *lua_state_wrapper);
 void dll_unreal_init();

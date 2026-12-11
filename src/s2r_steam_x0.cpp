@@ -54,14 +54,14 @@ extern "C" void s2r_steam_no_eos_stat(char *b, int cap)
 
 extern "C"
 {
-int nola_eos_c_auto_start();
-void nola_eos_c_stop();
-int nola_eos_c_invite_copy();
-void nola_eos_c_set_wire(const char *w, int chk);
-int nola_eos_c_host_peer(int *port_out);
-void nola_eos_c_session(int mode, int listen_port);
-void nola_eos_c_status(char *buf, int cap);
-int nola_eos_c_proxy_active();
+    int nola_eos_c_auto_start();
+    void nola_eos_c_stop();
+    int nola_eos_c_invite_copy();
+    void nola_eos_c_set_wire(const char *w, int chk);
+    int nola_eos_c_host_peer(int *port_out);
+    void nola_eos_c_session(int mode, int listen_port);
+    void nola_eos_c_status(char *buf, int cap);
+    int nola_eos_c_proxy_active();
 }
 
 namespace s2r

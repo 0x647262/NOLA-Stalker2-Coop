@@ -593,8 +593,8 @@ auto pair_parts(const std::vector<Part> &host, const std::vector<Part> &cl, bool
 
 int g_lookNoSpecial = 0;
 int g_lookFaceMiss = 0;
-auto look_diff(const std::vector<Part> &host, const std::vector<Part> &cl, std::string *why, bool noExtra,
-               bool mut, bool natg) -> int
+auto look_diff(const std::vector<Part> &host, const std::vector<Part> &cl, std::string *why, bool noExtra, bool mut,
+               bool natg) -> int
 {
     int n = 0;
     auto add = [&](const std::string &t) {
@@ -1303,8 +1303,7 @@ auto gen_same(UObject *a, const std::string &g) -> bool
     size_t sl = g.find('/');
     return sl != std::string::npos && gen_picks(gen_of(a), nullptr) == g.substr(sl + 1);
 }
-auto gen_keep(std::vector<Part> &host, const std::vector<Part> &cl, std::string *why, bool count)
-    -> int
+auto gen_keep(std::vector<Part> &host, const std::vector<Part> &cl, std::string *why, bool count) -> int
 {
     int miss = 0;
     bool mk = C.natgenmk && C.natlooksec;

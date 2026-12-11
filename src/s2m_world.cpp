@@ -498,9 +498,8 @@ struct ArchCls
 // Probe list: one engine class lookup per entry instead of a sweep of every placed actor (a 20k..50k actor world
 // would miss streamed-in anomalies past any fixed cap and pay a full name read for each actor examined).
 const ArchCls kArchCls[] = {
-    {"BP_FireBreathArchiAnomaly_C", 'T'},     {"BP_BulbAnomaly_C", 'Q'},
-    {"BP_WaterElectroTornado_Spline_C", 'S'}, {"BP_WaterTornado_Spline_C", 'S'},
-    {"BP_VortexAnomaly_C", 'S'},              {"BP_WanderingLightsArchiAnomaly_C", 'L'},
+    {"BP_FireBreathArchiAnomaly_C", 'T'},     {"BP_BulbAnomaly_C", 'Q'},   {"BP_WaterElectroTornado_Spline_C", 'S'},
+    {"BP_WaterTornado_Spline_C", 'S'},        {"BP_VortexAnomaly_C", 'S'}, {"BP_WanderingLightsArchiAnomaly_C", 'L'},
     {"BP_WanderingLightArchiAnomaly_C", 'L'}, {"BP_MistAnomaly_C", 'M'},
 };
 // Class-name stems accepted on the wire and in the class filter: the Blueprint variant plus the bare asset name.
@@ -512,14 +511,22 @@ struct ArchStem
     char kind;
 };
 const ArchStem kArchStems[] = {
-    {"BP_FireBreathArchiAnomaly", 'T'},      {"FireBreathArchiAnomaly", 'T'},
-    {"BP_BulbAnomaly", 'Q'},                 {"BulbAnomaly", 'Q'},
-    {"BP_WaterElectroTornado_Spline", 'S'},  {"WaterElectroTornado_Spline", 'S'},
-    {"BP_WaterTornado_Spline", 'S'},         {"WaterTornado_Spline", 'S'},
-    {"BP_VortexAnomaly", 'S'},               {"VortexAnomaly", 'S'},
-    {"BP_WanderingLightsArchiAnomaly", 'L'}, {"WanderingLightsArchiAnomaly", 'L'},
-    {"BP_WanderingLightArchiAnomaly", 'L'},  {"WanderingLightArchiAnomaly", 'L'},
-    {"BP_MistAnomaly", 'M'},                 {"MistAnomaly", 'M'},
+    {"BP_FireBreathArchiAnomaly", 'T'},
+    {"FireBreathArchiAnomaly", 'T'},
+    {"BP_BulbAnomaly", 'Q'},
+    {"BulbAnomaly", 'Q'},
+    {"BP_WaterElectroTornado_Spline", 'S'},
+    {"WaterElectroTornado_Spline", 'S'},
+    {"BP_WaterTornado_Spline", 'S'},
+    {"WaterTornado_Spline", 'S'},
+    {"BP_VortexAnomaly", 'S'},
+    {"VortexAnomaly", 'S'},
+    {"BP_WanderingLightsArchiAnomaly", 'L'},
+    {"WanderingLightsArchiAnomaly", 'L'},
+    {"BP_WanderingLightArchiAnomaly", 'L'},
+    {"WanderingLightArchiAnomaly", 'L'},
+    {"BP_MistAnomaly", 'M'},
+    {"MistAnomaly", 'M'},
 };
 
 double arch_range(char kind)
@@ -4031,9 +4038,9 @@ void World::anom_tick()
                             ++nv;
                         if (na1)
                             ++na;
-                        niaSfx += fmt(" nia%zu=%s nia%zu_act=%d nia%zu_vis=%d", i,
-                                      nias[i].name.empty() ? "-" : nias[i].name.c_str(), i, na1 ? 1 : 0, i,
-                                      nv1 ? 1 : 0);
+                        niaSfx +=
+                            fmt(" nia%zu=%s nia%zu_act=%d nia%zu_vis=%d", i,
+                                nias[i].name.empty() ? "-" : nias[i].name.c_str(), i, na1 ? 1 : 0, i, nv1 ? 1 : 0);
                     }
                     env_.log(
                         fmt("world.anom_move_probe cls=%s key=%s hidden=%d prim=%zu prim_vis=%d nia=%zu nia_vis=%d "
@@ -4391,9 +4398,8 @@ bool World::anom_wake_up(Ref actor, const char *src)
     const bool flushed = ok && readable && before > 0.05f && opened <= 0.05f && env_.actor_tick_flush(actor);
     std::string c = first_token(env_.full_name(actor));
     env_.log(fmt("world.anom_wake cls=%s src=%s ok=%d before=%s after=%s flush=%d", c.empty() ? "-" : c.c_str(),
-                 src && *src ? src : "rx", ok ? 1 : 0,
-                 readable ? fmt("%.2f", before).c_str() : "-", ok ? fmt("%.2f", opened).c_str() : "-",
-                 flushed ? 1 : 0));
+                 src && *src ? src : "rx", ok ? 1 : 0, readable ? fmt("%.2f", before).c_str() : "-",
+                 ok ? fmt("%.2f", opened).c_str() : "-", flushed ? 1 : 0));
     return ok;
 }
 
@@ -4880,9 +4886,9 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                     auto lac = A.localActAt.find(aid);
                     const double sinceActive = la != A.localActiveAt.end() ? now - la->second : -1.0;
                     const double sinceAct = lac != A.localActAt.end() ? now - lac->second : -1.0;
-                    const double sinceCycle = sinceAct < 0 ? sinceActive
-                                               : sinceActive < 0 ? sinceAct
-                                                                 : std::min(sinceAct, sinceActive);
+                    const double sinceCycle = sinceAct < 0      ? sinceActive
+                                              : sinceActive < 0 ? sinceAct
+                                                                : std::min(sinceAct, sinceActive);
                     if (dbg)
                         dtSfx = fmt(" since_active_ms=%lld since_act_ms=%lld",
                                     (long long)std::llround(sinceActive * 1000.0),
@@ -4897,8 +4903,7 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                         ++A.stats.stage2_confirm;
                         env_.log(fmt("world.anom_rx ok=1 act=force_activate stage=active why=confirm ent=%s "
                                      "dist_cm=%.0f since_force_ms=%lld%s",
-                                     ent.c_str(), std::sqrt(bd),
-                                     (long long)std::llround((now - fi->second) * 1000.0),
+                                     ent.c_str(), std::sqrt(bd), (long long)std::llround((now - fi->second) * 1000.0),
                                      dbg ? anom_dbg_sfx(now, srcTag).c_str() : ""));
                         continue;
                     }
@@ -4933,8 +4938,8 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                     ++A.rxMiss;
                     ++A.stats.rx_miss;
                 }
-                std::string stageSfx = (hasStage || dbg) ? fmt(" stage=%s", stageActive ? "active" : "act")
-                                                        : std::string();
+                std::string stageSfx =
+                    (hasStage || dbg) ? fmt(" stage=%s", stageActive ? "active" : "act") : std::string();
                 env_.log(fmt("world.anom_rx ok=%d act=force_activate ent=%s dist_cm=%.0f%s%s%s", ok ? 1 : 0,
                              ent.c_str(), std::sqrt(bd), stageSfx.c_str(), dtSfx.c_str(),
                              dbg ? anom_dbg_sfx(now, srcTag).c_str() : ""));
@@ -5242,8 +5247,7 @@ bool World::arch_moving_child(ArchEnt &e)
 
 bool World::arch_mirror_pos(ArchEnt &e, Vec3 &out)
 {
-    if (e.kind == 'S' && !e.rootMoves && arch_moving_child(e) &&
-        env_.call_vec(e.child, "K2_GetComponentLocation", out))
+    if (e.kind == 'S' && !e.rootMoves && arch_moving_child(e) && env_.call_vec(e.child, "K2_GetComponentLocation", out))
         return true;
     return env_.location(e.ref, out);
 }
@@ -5537,8 +5541,8 @@ void World::aa_recv(const std::string &rem, const std::string &pre, double now, 
             A.aaSeen[pre + ent] = now;
         }
         if (dbg || !ok)
-            env_.log(fmt("world.aa_rx ok=%d cls=%s kind=%c dist_cm=%.0f v1=%.2f v2=%.2f%s", ok ? 1 : 0, c.c_str(),
-                         kind, std::sqrt(bd), has1 ? v1 : 0.0, has2 ? v2 : 0.0,
+            env_.log(fmt("world.aa_rx ok=%d cls=%s kind=%c dist_cm=%.0f v1=%.2f v2=%.2f%s", ok ? 1 : 0, c.c_str(), kind,
+                         std::sqrt(bd), has1 ? v1 : 0.0, has2 ? v2 : 0.0,
                          dbg ? anom_dbg_sfx(now, srcTag).c_str() : ""));
     }
 }

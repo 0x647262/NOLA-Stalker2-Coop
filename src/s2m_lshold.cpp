@@ -482,12 +482,11 @@ void work(uint64_t myGen, const uint8_t *cli, int32_t cliN, std::string world, b
                         out.strip.empty() ? "not stripped" : out.strip.c_str(),
                         (unsigned long long)(GetTickCount64() - t0));
                 else
-                    std::snprintf(
-                        b, sizeof b,
-                        "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, spawn=%s, %s, %llu ms",
-                        out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money, sp.src,
-                        out.strip.empty() ? "not stripped" : out.strip.c_str(),
-                        (unsigned long long)(GetTickCount64() - t0));
+                    std::snprintf(b, sizeof b,
+                                  "world %zu B, client %zu B -> %zu B raw, %zu items, money %u, spawn=%s, %s, %llu ms",
+                                  out.worldRaw, out.clientRaw, out.outRaw, out.items, out.money, sp.src,
+                                  out.strip.empty() ? "not stripped" : out.strip.c_str(),
+                                  (unsigned long long)(GetTickCount64() - t0));
                 d = b;
             }
         }
@@ -869,8 +868,8 @@ void take_pkg_from_blob(std::string blob, bool fromRam)
              a.cid ? a.cid->c_str() : "-", a.n, hostProgressed ? 1 : 0, (hasLivePos || hasPkgPos) ? 1 : 0,
              hasPkgPos ? 1 : 0, snAge, sameCid ? 1 : 0, leashM);
     std::thread nw(work, myGen, g_h.raw.data, g_h.raw.num, std::move(k.data), g_h.fresh, ownPos,
-                   x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids), spIn, g_h.ap, br,
-                   g_h.raw.data, g_h.raw.max);
+                   x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids), spIn, g_h.ap, br, g_h.raw.data,
+                   g_h.raw.max);
     {
         std::lock_guard<std::mutex> l(g_job.m);
         g_job.worker = std::move(nw);

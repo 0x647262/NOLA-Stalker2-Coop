@@ -195,7 +195,8 @@ inline void format_ts(const SYSTEMTIME &st, std::string &dst)
 
 inline bool equal_icase_w(const std::wstring &a, const std::wstring &b)
 {
-    return a.size() == b.size() && CompareStringOrdinal(a.c_str(), (int)a.size(), b.c_str(), (int)b.size(), TRUE) == CSTR_EQUAL;
+    return a.size() == b.size() &&
+           CompareStringOrdinal(a.c_str(), (int)a.size(), b.c_str(), (int)b.size(), TRUE) == CSTR_EQUAL;
 }
 
 struct LogEntryInfo
@@ -224,7 +225,8 @@ inline void prune_old_logs(const std::wstring &dir, int64_t keep, const std::wst
         std::wstring nm(fd.cFileName);
         if (equal_icase_w(nm, activeName) || equal_icase_w(nm, L"nola.log"))
             continue;
-        uint64_t mt = (static_cast<uint64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
+        uint64_t mt =
+            (static_cast<uint64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
         others.push_back({d + nm, nm, mt});
     } while (FindNextFileW(h, &fd));
     FindClose(h);
@@ -271,7 +273,8 @@ struct SinkCallbacks
     std::function<std::string()> role_fn;
 };
 
-/// Batched async persistent UTF-8 session log writer (`nola-<epoch>-<log_id>.log` + `nola.log` hardlink) with optional UE4SS dual-pipe mirror.
+/// Batched async persistent UTF-8 session log writer (`nola-<epoch>-<log_id>.log` + `nola.log` hardlink) with optional
+/// UE4SS dual-pipe mirror.
 class AsyncLogSink
 {
   public:
@@ -297,7 +300,8 @@ class AsyncLogSink
         cbs_ = std::move(cbs);
     }
 
-    /// Initialize file target (honoring `NOLA_LOG_DIR` & `NOLA_LOG_ACTIVE_PATH` hot-reload env vars) and start worker thread.
+    /// Initialize file target (honoring `NOLA_LOG_DIR` & `NOLA_LOG_ACTIVE_PATH` hot-reload env vars) and start worker
+    /// thread.
     bool start(const LogConfig &cfg = {})
     {
         {
@@ -381,7 +385,8 @@ class AsyncLogSink
         return true;
     }
 
-    /// Drain queue, flush to disk, join worker thread, and close file handle (future post-shutdown writes reopen append-only).
+    /// Drain queue, flush to disk, join worker thread, and close file handle (future post-shutdown writes reopen
+    /// append-only).
     void stop_and_flush(const char *reason)
     {
         std::thread joinTh;
@@ -518,8 +523,7 @@ class AsyncLogSink
 
         sessionId_ = cfg.session_id.empty() ? detail::make_hex_id() : cfg.session_id;
         const uint64_t epoch = static_cast<uint64_t>(std::time(nullptr));
-        const std::wstring baseName =
-            L"nola-" + std::to_wstring(epoch) + L"-" + nola::utf::u2w(sessionId_) + L".log";
+        const std::wstring baseName = L"nola-" + std::to_wstring(epoch) + L"-" + nola::utf::u2w(sessionId_) + L".log";
 
         DWORD err = ERROR_SUCCESS;
         std::wstring chosenDir = dir;

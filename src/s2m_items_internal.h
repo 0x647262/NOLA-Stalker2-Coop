@@ -918,10 +918,10 @@ bool apRetireActor(Ap &P, const std::string &nm, Obj o, double parkOffset, V3 *o
 std::optional<std::string> lsCid(const std::string &id);
 Obj lootWin();
 bool dropTbl();
-bool dFar(Obj o, V3& q);
-double dDist(const V3& a, const V3& b);
-const DEnt* dEnt(const std::string& id);
-void dropClear(const char* why);
+bool dFar(Obj o, V3 &q);
+double dDist(const V3 &a, const V3 &b);
+const DEnt *dEnt(const std::string &id);
+void dropClear(const char *why);
 void dropScan(Obj pw, double now, bool force);
 void dropPosTx(double now, bool fromFrame);
 void dropPosRxDrain(double now);
@@ -930,8 +930,8 @@ std::string dropOutR();
 std::string dropOutM();
 std::string dropOutU();
 std::string dropOutS();
-void qgReset(const char* why);
-void qgClaim(const std::string& k, int pid);
+void qgReset(const char *why);
+void qgClaim(const std::string &k, int pid);
 void qgTick();
 // Cross-translation-unit entry points shared by the focused item translation units.
 template <class Fn> std::string outGuard(Fn fn)

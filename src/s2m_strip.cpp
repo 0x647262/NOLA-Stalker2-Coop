@@ -3477,9 +3477,8 @@ auto parse_all(const std::string &raw, Parsed &P, bool skipTapeIfClean) -> void
                     break;
                 uint32_t o = 0;
                 is::marker(mr, o);
-                if (pcomp::synthetic(static_cast<int32_t>(o)) ||
-                    pcomp::is_dead_synthetic(static_cast<int32_t>(o)) || pcomp::is_map_synthetic(o) ||
-                    pcomp::is_wp_synthetic(o))
+                if (pcomp::synthetic(static_cast<int32_t>(o)) || pcomp::is_dead_synthetic(static_cast<int32_t>(o)) ||
+                    pcomp::is_map_synthetic(o) || pcomp::is_wp_synthetic(o))
                     recordRest = true;
             }
         }

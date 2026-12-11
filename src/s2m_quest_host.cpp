@@ -117,8 +117,6 @@ std::string lf_info(const std::string &e)
     return " detail=" + lf_q(e);
 }
 
-
-
 bool lspace(char c)
 {
     return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r';
@@ -329,8 +327,6 @@ std::string vwho(int v)
 {
     return nv() > 1 ? " pid=" + std::to_string(E->view_pid(v)) : std::string();
 }
-
-
 
 std::string d1_unesc(std::string_view s)
 {
@@ -886,7 +882,6 @@ bool evEcho(Trig &T, const std::string &sid, const std::string &seq, double t)
 
 // Quest event kinds that a vault.restore re-materialises (carried items, money, modded attachments). Only
 // these are suppressed while a restore is applying — every other kind (radio signals, dialogs, ...) keeps flowing.
-
 
 bool aaCall(const char *fn, const std::string &sid, std::string &e)
 {
@@ -2131,7 +2126,6 @@ void qdRoll(Qd &D, double t)
     }
 }
 
-
 void qdBuild(Qd &D, double t)
 {
     std::string j = qdJ();
@@ -2191,22 +2185,6 @@ void qdBuild(Qd &D, double t)
     }
     D.outAt = t;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 Qb &qbSt()
 {
@@ -2652,10 +2630,6 @@ std::string qbSig(const std::string &s)
     stripAge(sec[2]);
     return out;
 }
-
-
-
-
 
 std::string qbOut()
 {
@@ -3104,8 +3078,8 @@ void questCmd(std::string_view full)
     }
     if (kind == "D")
         return; // retired dialog-pin pickup (#QP removed); ignore stale pak notifications
-    if (!host() && (kind == "G" || kind == "J" || kind == "N" || kind == "W" || kind == "X" || kind == "Z" ||
-                    copyKind(kind)))
+    if (!host() &&
+        (kind == "G" || kind == "J" || kind == "N" || kind == "W" || kind == "X" || kind == "Z" || copyKind(kind)))
         return;
     if (kind == "E")
     {
@@ -3360,13 +3334,11 @@ std::string questOutJ()
     return "";
 }
 
-
 // Load `s2c_skip.txt`. Returns false while the overlay file is not available yet, so callers retry instead of
 // latching an empty table (which would silently bypass every skip entry for the whole session).
 
 // Hoist the skip table in before the trigger table settles (quest.trig_ready) and before the #S/#Q replay drains in
 // tick100_rb(). Client-side: s2c_skip names nodes that must never be started on a Client.
-
 
 uint32_t haFnv(const std::string &s)
 {
@@ -3526,15 +3498,7 @@ bool haEchoEnd(const std::string &sid, double t)
     return hit;
 }
 
-
-
 bool qpSkipI(const std::optional<std::string> &sid);
-
-
-
-
-
-
 
 std::string cuServe(std::optional<Cu> &cu, size_t cuN, int v);
 
@@ -3970,7 +3934,6 @@ void qpLocalNode(const std::string &sid)
     e.at = tn;
     log(F("quest.qpick act=local_node node=%s count=%d", sid.c_str(), e.n));
 }
-
 
 void qpTick()
 {

@@ -158,16 +158,11 @@ int main()
         std::string h, f;
         check(lg::w2_parse("W2~86cf0ee8", h, f) && h == "86cf0ee8" && f.empty(),
               "w2_parse legacy W2~<hash> leaves fam empty");
-        check(lg::w2_parse("W2~ar~86cf0ee8", h, f) && h == "86cf0ee8" && f == "ar",
-              "w2_parse W2~ar~<hash> parses ar");
-        check(lg::w2_parse("W2~pt~deadbeef", h, f) && h == "deadbeef" && f == "pt",
-              "w2_parse W2~pt~<hash> parses pt");
-        check(lg::w2_parse("W2~bh~cafe1234", h, f) && h == "cafe1234" && f == "bh",
-              "w2_parse W2~bh~<hash> parses bh");
-        check(lg::w2_parse("W2~sg~86cf0ee8", h, f) && h == "86cf0ee8" && f.empty(),
-              "w2_parse rejects sg fam to empty");
-        check(lg::w2_parse("W2~sr~86cf0ee8", h, f) && h == "86cf0ee8" && f.empty(),
-              "w2_parse rejects sr fam to empty");
+        check(lg::w2_parse("W2~ar~86cf0ee8", h, f) && h == "86cf0ee8" && f == "ar", "w2_parse W2~ar~<hash> parses ar");
+        check(lg::w2_parse("W2~pt~deadbeef", h, f) && h == "deadbeef" && f == "pt", "w2_parse W2~pt~<hash> parses pt");
+        check(lg::w2_parse("W2~bh~cafe1234", h, f) && h == "cafe1234" && f == "bh", "w2_parse W2~bh~<hash> parses bh");
+        check(lg::w2_parse("W2~sg~86cf0ee8", h, f) && h == "86cf0ee8" && f.empty(), "w2_parse rejects sg fam to empty");
+        check(lg::w2_parse("W2~sr~86cf0ee8", h, f) && h == "86cf0ee8" && f.empty(), "w2_parse rejects sr fam to empty");
         check(!lg::w2_parse("W2~", h, f) && h.empty() && f.empty(), "w2_parse rejects empty hash");
         check(!lg::w2_parse("W2~ar~", h, f) && h.empty() && f.empty(), "w2_parse rejects empty hash after fam");
         check(!lg::w2_parse("W1~foo~bar", h, f) && h.empty() && f.empty(), "w2_parse rejects W1");
@@ -189,8 +184,7 @@ int main()
         std::string s3 = "W1~~~A";
         check(lg::w_art(s3, a) && a.empty() && s3 == "W1~~", "w_art handles empty ~A on bare hands");
         std::string s4 = "W1~part~>Dfoo>1,2,3";
-        check(!lg::w_ext_tag(s4, 'D', d) && s4 == "W1~part~>Dfoo>1,2,3",
-              "w_ext_tag ignores D inside statics payload");
+        check(!lg::w_ext_tag(s4, 'D', d) && s4 == "W1~part~>Dfoo>1,2,3", "w_ext_tag ignores D inside statics payload");
     }
 
     // 10. ArtVis codec (#16)
@@ -200,9 +194,15 @@ int main()
         m1.skel = false;
         m1.path = "/Game/SM_Drops.SM_Drops";
         m1.mats = {"/Game/MI_Drops.MI_Drops", "", "/Game/MI_Glow.MI_Glow"};
-        m1.tx = 1.25; m1.ty = -2.5; m1.tz = 3.75;
-        m1.rp = 10.0; m1.ry = -20.0; m1.rr = 30.0;
-        m1.sx = 1.1; m1.sy = 1.2; m1.sz = 1.3;
+        m1.tx = 1.25;
+        m1.ty = -2.5;
+        m1.tz = 3.75;
+        m1.rp = 10.0;
+        m1.ry = -20.0;
+        m1.rr = 30.0;
+        m1.sx = 1.1;
+        m1.sy = 1.2;
+        m1.sz = 1.3;
         lg::ArtMesh m2;
         m2.skel = true;
         m2.path = "/Game/SK_Artifact.SK_Artifact";
@@ -247,8 +247,7 @@ int main()
         check(e && std::string(e->st) == "artidle" &&
                   std::string(e->rel).find("AS_tp_bh_ca_dalin_bolt_idle") != std::string::npos,
               "pa_art idle uses dalin_bolt_idle");
-        check(lg::pa_art(C, "aidle", art) == e && lg::pa_art(C, "turnl", art) == e &&
-                  lg::pa_art(C, "turnr", art) == e,
+        check(lg::pa_art(C, "aidle", art) == e && lg::pa_art(C, "turnl", art) == e && lg::pa_art(C, "turnr", art) == e,
               "pa_art covers aidle/turnl/turnr");
         check(!lg::pa_art(C, "walk", art) && !lg::pa_art(C, "idle", std::nullopt),
               "pa_art walk or nullopt returns nullptr");

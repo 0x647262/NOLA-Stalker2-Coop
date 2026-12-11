@@ -109,9 +109,9 @@ int main()
               ho2.role == ho.role && ho2.world_loaded == ho.world_loaded && ho2.force_rejoin == ho.force_rejoin &&
               ho2.hot_epoch == ho.hot_epoch && ho2.steam_lobby == ho.steam_lobby &&
               ho2.steam_peer_count == ho.steam_peer_count && ho2.steam_peer_ids[0] == ho.steam_peer_ids[0] &&
-              ho2.steam_peer_ids[1] == ho.steam_peer_ids[1] && ho2.ip_peer == ho.ip_peer &&
-              ho2.ip_port == ho.ip_port && ho2.csave_store == ho.csave_store && ho2.flow_obj == ho.flow_obj &&
-              ho2.bridge_on == ho.bridge_on && ho2.target_gen == ho.target_gen,
+              ho2.steam_peer_ids[1] == ho.steam_peer_ids[1] && ho2.ip_peer == ho.ip_peer && ho2.ip_port == ho.ip_port &&
+              ho2.csave_store == ho.csave_store && ho2.flow_obj == ho.flow_obj && ho2.bridge_on == ho.bridge_on &&
+              ho2.target_gen == ho.target_gen,
           "HotSessionHandoff serialize/deserialize round trip");
     check(!x0::hot::handoff::deserialize("garbage", ho2), "HotSessionHandoff rejects invalid header");
     std::printf("%s hot logic: %d failures\n", fails ? "FAIL" : "PASS", fails);

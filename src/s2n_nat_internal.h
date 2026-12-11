@@ -64,7 +64,6 @@ using namespace RC::Unreal;
 namespace s2nat_impl
 {
 
-
 auto now_s() -> double;
 using nola::lf_q;
 using nola::utf::u2w;
@@ -736,44 +735,70 @@ struct Ent
 };
 auto suffix_of(const std::string &s) -> std::string;
 auto shown_by_nm(const std::string &sx, bool deadOnly) -> Ent *;
-using WsInternFn = uint32_t (*)(void*, const wchar_t*, char);
-using WsEquipFn = uint8_t (*)(void*, uint32_t, uint32_t*);
-using WsRecFn = uint8_t* (*)(void*, uint32_t);
+using WsInternFn = uint32_t (*)(void *, const wchar_t *, char);
+using WsEquipFn = uint8_t (*)(void *, uint32_t, uint32_t *);
+using WsRecFn = uint8_t *(*)(void *, uint32_t);
 extern int g_wsOn;
-struct WsHost { std::string sid; int left = 0; double at = -100, seen = 0; };
+struct WsHost
+{
+    std::string sid;
+    int left = 0;
+    double at = -100, seen = 0;
+};
 struct WsCli
-    {
-        std::string want, tried;
-        void* body = nullptr;
-        double seen = 0, at = -100, gaveAt = -100, madeAt = -100;
-        int fails = 0, nativeFails = 0;
-        bool pend = false, made = false, gave = false, nativeDead = false;
-    };
+{
+    std::string want, tried;
+    void *body = nullptr;
+    double seen = 0, at = -100, gaveAt = -100, madeAt = -100;
+    int fails = 0, nativeFails = 0;
+    bool pend = false, made = false, gave = false, nativeDead = false;
+};
 extern std::unordered_map<int32_t, WsHost> g_wsHost;
 extern std::unordered_map<int32_t, WsCli> g_wsCli;
 extern int g_wsArmOn;
 extern std::unordered_map<int32_t, double> g_wsArmAt;
-struct WsArmRaw { int has = -1, osd = -1, eqt = -1; void* wmesh = nullptr; void* comp = nullptr; void* cache = nullptr; };
+struct WsArmRaw
+{
+    int has = -1, osd = -1, eqt = -1;
+    void *wmesh = nullptr;
+    void *comp = nullptr;
+    void *cache = nullptr;
+};
 auto ws_host_reenter(int32_t uid) -> void;
-auto wpn_host(UObject* o, int32_t uid, double now, std::string& mm) -> void;
-auto wpn_rx(const std::string& e, double now) -> void;
-auto wpn_apply(UObject* a, int32_t luid, int32_t huid, int hostEq, double now) -> int;
+auto wpn_host(UObject *o, int32_t uid, double now, std::string &mm) -> void;
+auto wpn_rx(const std::string &e, double now) -> void;
+auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -> int;
 auto wpn_ensure_item(int32_t luid, int32_t huid, double now) -> bool;
-struct LkSlot { std::string key; double since = 0; bool capLog = false, ageLog = false; };
-auto lk_hold_api(const std::string& slot, const std::string& key, double age, double lease, double hmax) -> std::string;
-struct OffE { WRef r; double at = 0; };
+struct LkSlot
+{
+    std::string key;
+    double since = 0;
+    bool capLog = false, ageLog = false;
+};
+auto lk_hold_api(const std::string &slot, const std::string &key, double age, double lease, double hmax) -> std::string;
+struct OffE
+{
+    WRef r;
+    double at = 0;
+};
 auto lk_off_api(uint64_t a, int on, double lease) -> int;
-struct SwE { WRef loot, src; std::string hid; bool nat = false; double at = 0; };
-auto swapped_src(UObject* a) -> bool;
-auto cl_swap_api(const std::string& hid, uint64_t la, uint64_t sa, int& mism) -> bool;
+struct SwE
+{
+    WRef loot, src;
+    std::string hid;
+    bool nat = false;
+    double at = 0;
+};
+auto swapped_src(UObject *a) -> bool;
+auto cl_swap_api(const std::string &hid, uint64_t la, uint64_t sa, int &mism) -> bool;
 auto cl_swap_tick_api() -> int;
 struct B164Tab
-    {
-        std::unordered_set<std::string> qi;
-        std::unordered_map<std::string, std::string> qr;
-    };
-auto qi_npcadd_api(const std::string& s) -> bool;
-auto qr_npc_api(const std::string& s, std::string& guid) -> bool;
+{
+    std::unordered_set<std::string> qi;
+    std::unordered_map<std::string, std::string> qr;
+};
+auto qi_npcadd_api(const std::string &s) -> bool;
+auto qr_npc_api(const std::string &s, std::string &guid) -> bool;
 auto b164_status_api() -> std::string;
 // ---- shared by the s2n_nat translation units ----
 // Native module base lookup, injectable so tests can run against a synthetic image.
@@ -781,14 +806,14 @@ using BaseModuleFn = HMODULE (*)();
 auto base_module() -> HMODULE;
 void set_base_module_for_test(HMODULE (*fn)());
 
-extern PLH::x64Detour * g_ddDet;
-extern PLH::x64Detour * g_genDet;
-extern PLH::x64Detour * g_gsDet;
-extern PLH::x64Detour * g_luDet;
-extern PLH::x64Detour * g_nwDet;
-extern PLH::x64Detour * g_sp2Det;
-extern PLH::x64Detour * g_tbDet;
-extern PLH::x64Detour * g_wpDet;
+extern PLH::x64Detour *g_ddDet;
+extern PLH::x64Detour *g_genDet;
+extern PLH::x64Detour *g_gsDet;
+extern PLH::x64Detour *g_luDet;
+extern PLH::x64Detour *g_nwDet;
+extern PLH::x64Detour *g_sp2Det;
+extern PLH::x64Detour *g_tbDet;
+extern PLH::x64Detour *g_wpDet;
 extern SRWLOCK g_ddLock;
 extern SRWLOCK g_dsLock;
 extern SRWLOCK g_ffLock;
@@ -797,24 +822,24 @@ extern ULONGLONG g_ddLogAt;
 extern WRef g_asMe;
 extern bool g_genArmorActive;
 extern bool g_luTagOk;
-extern const char * g_bState;
-extern const char * g_cvState;
-extern const char * g_ddState;
-extern const char * g_genState;
-extern const char * g_gsState;
-extern const char * g_hoState;
-extern const char * g_iaState;
-extern const char * g_imState;
-extern const char * g_ivState;
-extern const char * g_lkState;
-extern const char * g_luState;
-extern const char * g_maState;
-extern const char * g_mpState;
-extern const char * g_nwState;
-extern const char * g_stState;
-extern const char * g_tbState;
-extern const char * g_thState;
-extern const char * g_wpState;
+extern const char *g_bState;
+extern const char *g_cvState;
+extern const char *g_ddState;
+extern const char *g_genState;
+extern const char *g_gsState;
+extern const char *g_hoState;
+extern const char *g_iaState;
+extern const char *g_imState;
+extern const char *g_ivState;
+extern const char *g_lkState;
+extern const char *g_luState;
+extern const char *g_maState;
+extern const char *g_mpState;
+extern const char *g_nwState;
+extern const char *g_stState;
+extern const char *g_tbState;
+extern const char *g_thState;
+extern const char *g_wpState;
 extern const x0::Flag f_natfloor;
 extern const x0::Flag f_nattalk;
 extern double g_asWait;
@@ -1038,15 +1063,15 @@ extern uint64_t g_propHits;
 extern uint64_t g_propLookups;
 extern uint64_t g_propMisses;
 extern uint64_t g_reflGen;
-extern uint8_t * g_bE87;
-extern uint8_t * g_bTime;
-extern uint8_t * g_ddBuild;
-extern uint8_t * g_genTab;
+extern uint8_t *g_bE87;
+extern uint8_t *g_bTime;
+extern uint8_t *g_ddBuild;
+extern uint8_t *g_genTab;
 extern uintptr_t g_dcMe;
 extern uintptr_t g_genArmorPend;
 extern uintptr_t g_genPend;
 extern uintptr_t g_mpLastRet;
-extern volatile LONG * g_cvHits;
+extern volatile LONG *g_cvHits;
 extern volatile LONG g_bBlk;
 extern volatile LONG g_bImp;
 extern volatile LONG g_bProj;
@@ -1163,7 +1188,8 @@ auto anim_watch(UObject *a, const char *who) -> void;
 auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why, bool mut) -> void;
 auto asset_ready(const std::wstring &path) -> bool;
 auto asset_state(const std::wstring &w) -> int;
-auto bool_masks_nat(FBoolProperty *bp, int baseOff, int limitSz, uint16_t &byteOff, uint8_t &readMask, uint8_t &writeBit) -> void;
+auto bool_masks_nat(FBoolProperty *bp, int baseOff, int limitSz, uint16_t &byteOff, uint8_t &readMask,
+                    uint8_t &writeBit) -> void;
 auto bown_clear() -> void;
 auto bown_erase_actor(uintptr_t a) -> void;
 auto bown_prune() -> void;
@@ -1208,7 +1234,8 @@ auto find_asset_once(const std::wstring &path) -> UObject *;
 auto fnv(const std::string &s) -> uint32_t;
 auto focus_of(UObject *a) -> UObject *;
 auto gen_armor_canonicalize(uintptr_t gen) -> void;
-auto gen_keep(std::vector<Part> &host, const std::vector<Part> &cl, std::string *why = nullptr, bool count = false) -> int;
+auto gen_keep(std::vector<Part> &host, const std::vector<Part> &cl, std::string *why = nullptr, bool count = false)
+    -> int;
 auto gen_of(void *a) -> uintptr_t;
 auto gen_on() -> bool;
 auto gen_same(UObject *a, const std::string &g) -> bool;
@@ -1219,7 +1246,8 @@ auto half_height_try(UObject *a, double &out) -> bool;
 auto has_active_interaction(UObject *a) -> bool;
 auto head_of(UObject *a, double &x, double &y, double &z) -> bool;
 auto host_api(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA) -> std::string;
-auto host_api_bin(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA, std::string &bin_out) -> std::string;
+auto host_api_bin(int mode, uint64_t meA, double rx, double ry, double rz, uint64_t pupA, uint64_t tgtA,
+                  std::string &bin_out) -> std::string;
 auto host_mc_api(uint64_t meA, const std::vector<s2nat::Player> &in) -> void;
 auto host_mc_api_bin(uint64_t meA, const std::vector<s2nat::Player> &in, std::string &bin_out) -> std::string;
 auto hot_out() -> void;
@@ -1238,7 +1266,8 @@ auto keep_loaded(UObject *o) -> void;
 auto legs_seen(UObject *a) -> bool;
 auto legs_step(LegSt &L, UObject *a, double now, double &ratio, int &off) -> bool;
 auto local_garbage(UObject *r) -> bool;
-auto look_diff(const std::vector<Part> &host, const std::vector<Part> &cl, std::string *why, bool noExtra = false, bool mut = false, bool natg = false) -> int;
+auto look_diff(const std::vector<Part> &host, const std::vector<Part> &cl, std::string *why, bool noExtra = false,
+               bool mut = false, bool natg = false) -> int;
 auto look_gen(const std::string &look) -> std::string;
 auto look_name(const std::string &look) -> std::string;
 auto look_stop_raw(uint8_t *a, uint8_t *ai, uint8_t *lad) -> int;
@@ -1254,7 +1283,8 @@ auto mont_play(UObject *ai, UObject *m, float at, bool stopAll, float rate = 1.f
 auto mont_pos(UObject *ai, UObject *m) -> float;
 auto mont_setpos(UObject *ai, UObject *m, float p) -> bool;
 auto mont_stop(UObject *ai, UObject *m, float blend) -> bool;
-auto msec_at(UObject *m, double pos, double at, const std::vector<int> &nx, double *loop_dur = nullptr, double cur_pos = -1.0) -> double;
+auto msec_at(UObject *m, double pos, double at, const std::vector<int> &nx, double *loop_dur = nullptr,
+             double cur_pos = -1.0) -> double;
 auto nat_cli_r() -> double;
 auto nat_list_gap_s() -> double;
 auto nd_los_blocked(UObject *me, uint32_t atkUid, double &hostDistM, int &losDiag) -> bool;
@@ -2363,6 +2393,7 @@ extern std::vector<SRaw> g_dsQ;
 auto anim_state(UObject *ai, AnimSt &s) -> bool;
 auto cover_probe(UObject *a, uint8_t *S) -> CoverCb;
 auto dd_apply_seh(uint8_t *actor, const DRaw *a, uint32_t atk = kNoAtk) -> int;
-auto vend_pick(const std::vector<VPos> &live, const std::vector<s2nmc::Pt> &cs, double R, std::unordered_set<UObject *> &out) -> int;
+auto vend_pick(const std::vector<VPos> &live, const std::vector<s2nmc::Pt> &cs, double R,
+               std::unordered_set<UObject *> &out) -> int;
 auto vend_table() -> const std::vector<VRow> &;
 } // namespace s2nat_impl

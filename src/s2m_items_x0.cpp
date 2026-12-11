@@ -1347,9 +1347,8 @@ class XEnv : public Env
             static std::unordered_set<uint64_t> logged;
             const uint64_t ad = static_cast<uint64_t>(a.address());
             if (logged.size() < 32 && logged.insert(ad).second)
-                x0::logf("items.art_vis_diag actor=%s comps=%d reveal=%d any=%d classes=%s",
-                         x0::obj_name(a).c_str(), (int)vis.size(), on ? 1 : 0, any ? 1 : 0,
-                         artCompSummary(a).c_str());
+                x0::logf("items.art_vis_diag actor=%s comps=%d reveal=%d any=%d classes=%s", x0::obj_name(a).c_str(),
+                         (int)vis.size(), on ? 1 : 0, any ? 1 : 0, artCompSummary(a).c_str());
         }
         return any;
     }

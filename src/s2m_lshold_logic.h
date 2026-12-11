@@ -104,9 +104,9 @@ enum class Kind : uint8_t
 
 struct TickIn
 {
-    bool holding = false; // g_h.on
+    bool holding = false;  // g_h.on
     bool splicing = false; // g_h.splicing
-    int jobState = 0;     // Job::st: 0 still running, 1 spliced, anything else failed
+    int jobState = 0;      // Job::st: 0 still running, 1 spliced, anything else failed
 };
 
 inline Kind next_kind(const TickIn &in)

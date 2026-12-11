@@ -211,7 +211,7 @@ inline std::string self_build_id(const std::string &overrideMd5 = {}, bool *used
             std::wstring lp(path, n);
             if (lp.size() >= 240 && lp.rfind(L"\\\\?\\", 0) != 0)
                 lp = (lp.size() >= 2 && lp[0] == L'\\' && lp[1] == L'\\') ? (L"\\\\?\\UNC\\" + lp.substr(2))
-                                                                           : (L"\\\\?\\" + lp);
+                                                                          : (L"\\\\?\\" + lp);
             HANDLE fh = CreateFileW(lp.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (fh != INVALID_HANDLE_VALUE)

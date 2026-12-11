@@ -57,7 +57,7 @@ struct World
     std::string lead = "none";
     bool hostDlg = false, deny = false, settled = true, dead = false, keyd = false, invOpen = false, joinp = false;
     bool vaultRestore = false; // vault.restore is applying/just applied items
-    int pakSchema = 2; // NOLA pak schema; 2 (modern paks) unless a scenario sets 1 for the fold dedupe
+    int pakSchema = 2;         // NOLA pak schema; 2 (modern paks) unless a scenario sets 1 for the fold dedupe
     std::string busy;
     std::vector<std::pair<bool, bool>> dlgViews;
     std::string n7stage = "idle";

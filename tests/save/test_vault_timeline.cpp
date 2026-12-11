@@ -803,8 +803,7 @@ int main()
             return false;
         };
         // #VS I| carrying a full EnvPlayer (the wire form the Client emits).
-        auto pushPlayer = [&](const std::string &cid, const std::string &who, uint64_t seq,
-                              const std::string &v1) {
+        auto pushPlayer = [&](const std::string &cid, const std::string &who, uint64_t seq, const std::string &v1) {
             s2m_vault::meta::EnvPlayer ep;
             ep.ckey = who;
             ep.legacy_v1_payload = v1;
@@ -873,8 +872,7 @@ int main()
         s2m_vault::host_set_timeline("campA", 10, false);
         clearLogs();
         send_vb("S|5|latest|" + ckey + "|0/1|V1|2|100;I|1|Stale");
-        check(sawLog("vault.save act=skip why=fenced"),
-              "v1-loadout: an S| upload while the peer is fenced is skipped");
+        check(sawLog("vault.save act=skip why=fenced"), "v1-loadout: an S| upload while the peer is fenced is skipped");
 
         // 7. hostLoadBusy & s2m_load_begins deltas pause the periodic Q|...|latest ask.
         G.nowS = 105.0;
@@ -981,18 +979,15 @@ int main()
         check(gReq.rfind("G|", 0) == 0, "vb-order: the restore request is a #VB G|");
         size_t b1 = gReq.find('|');
         size_t b2 = (b1 != std::string::npos) ? gReq.find('|', b1 + 1) : std::string::npos;
-        const std::string seq = (b1 != std::string::npos && b2 != std::string::npos)
-                                    ? gReq.substr(b1 + 1, b2 - b1 - 1)
-                                    : std::string("1");
+        const std::string seq =
+            (b1 != std::string::npos && b2 != std::string::npos) ? gReq.substr(b1 + 1, b2 - b1 - 1) : std::string("1");
         x0::Snap sn;
         G.vaConsumer("E|" + seq + "|" + g, sn); // seeds the restore ACK and arms the P| confirm
         const std::string afterE = G.vbProducer();
-        check(afterE.rfind("K|", 0) == 0,
-              "vb-order: the restore ACK K| wins over the post-restore P| confirm");
+        check(afterE.rfind("K|", 0) == 0, "vb-order: the restore ACK K| wins over the post-restore P| confirm");
         G.nowS += 1.6; // past the 1.5 s ACK window, still inside the 2.0 s P| window
         check(G.vbProducer().rfind("P|", 0) == 0, "vb-order: the P| sync confirm still fires once K| expires");
     }
-
 
     // Track 10E: Vault #VB:N|<seq> clears hv.askOn immediately (unblocking SE/SR/TA) + client periodic dedupe + zero
     // "vault" urgencies
@@ -1590,7 +1585,7 @@ int main()
 
         // (c) Timeline rewind with no load at all: the envelope gate drops the future record on its own.
         s2m_vault::host_set_timeline("campR", 3302, false);
-        peerSync(hPastMeta, ckey); // the peer confirms it is on the Host's current save (lifts the load fence)
+        peerSync(hPastMeta, ckey);        // the peer confirms it is on the Host's current save (lifts the load fence)
         pushInv("campR", ckey, 1, 35211); // stamped latest_kh=3302 while the host sits at kh=3302
         s2m_vault::host_set_timeline("campR", 1996, false);
         clearLogs();
@@ -1618,8 +1613,8 @@ int main()
         // never be merged — neither while the Host timeline is unsettled nor after the rollback timeline is set
         // but before the Client has loaded that save — and the stream must resume once the peer confirms H.curGuid.
         // ---------------------------------------------------------------------
-        const std::string hRoll = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";   // kh=1996 rollback target, no .nola_meta
-        const std::string hNewer = "ffffffffffffffffffffffffffffffff";  // kh=1500 rollback target, no .nola_meta
+        const std::string hRoll = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";  // kh=1996 rollback target, no .nola_meta
+        const std::string hNewer = "ffffffffffffffffffffffffffffffff"; // kh=1500 rollback target, no .nola_meta
         const std::string ckeyStale = "r14staleck";
         const std::string ckeyMod = "r14modonly";
         // #VS M| only touches player_mod_blobs, so the record keeps latest_kh=-1 (no usable timeline stamp).

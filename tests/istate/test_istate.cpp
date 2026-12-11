@@ -166,8 +166,7 @@ int main()
         br.sid = b.sid;
         check(dec(enc(b), br) && same(b, br), "altered tokens round trip");
         Altered ar = alteredOf(br);
-        check(ar.hasCharge && ar.charge == 300 && ar.hasBloom && ar.bloom == 7200 && ar.hasWeight &&
-                  ar.weightG == 7500,
+        check(ar.hasCharge && ar.charge == 300 && ar.hasBloom && ar.bloom == 7200 && ar.hasWeight && ar.weightG == 7500,
               "altered values decode");
 
         IState w = f;
@@ -194,7 +193,8 @@ int main()
         check(ab.hasWeight && ab.weightG == 500 && !ab.hasCharge, "altered weight floor accepted");
 
         bad.ext = {{kExtBallWeight, "1234"}};
-        check(dec(enc(bad), bad) && alteredOf(bad).weightG == 1234, "altered token survives a real encode/decode cycle");
+        check(dec(enc(bad), bad) && alteredOf(bad).weightG == 1234,
+              "altered token survives a real encode/decode cycle");
     }
 
     std::printf("istate: %d ok, %d failed\n", g_ok, g_fail);

@@ -685,16 +685,15 @@ void place(const Ref &a, const lg::RxCopy &c, double now)
 void fly_log(int view, const lg::Ent &e, double retryMs)
 {
     if (retryMs > 0)
-        x0::log(lg::fmt_line(
-            "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f "
-            "mesh=%s retry_ms=%.0f",
-            e.seq, view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz,
-            lf_quote(e.path).c_str(), retryMs));
+        x0::log(
+            lg::fmt_line("throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f "
+                         "mesh=%s retry_ms=%.0f",
+                         e.seq, view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz,
+                         lf_quote(e.path).c_str(), retryMs));
     else
         x0::log(lg::fmt_line(
-            "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s",
-            e.seq, view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz,
-            lf_quote(e.path).c_str()));
+            "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s", e.seq,
+            view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_quote(e.path).c_str()));
 }
 
 // The mesh asset can be absent on the first resolve after an idle gap (unloaded/GC'd) and only
@@ -749,9 +748,8 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
         {
             // The mesh is resident, so retrying cannot help: the actor spawn itself failed.
             if (++g.missed <= 20)
-                x0::log(x0::LogLevel::Warn,
-                        lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=spawn_failed", e.seq, view,
-                                     e.k == 'b' ? "bolt" : "grenade"));
+                x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=spawn_failed",
+                                                         e.seq, view, e.k == 'b' ? "bolt" : "grenade"));
             it = P.erase(it);
             continue;
         }
@@ -803,14 +801,13 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
         if (!lg::path_ok(e.path) || e.path.empty())
         {
             g.noMesh++;
-            x0::log(x0::LogLevel::Warn,
-                    lg::fmt_line("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=path_unset", e.seq, view,
-                                 e.k == 'b' ? "bolt" : "grenade"));
+            x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=path_unset",
+                                                     e.seq, view, e.k == 'b' ? "bolt" : "grenade"));
             continue;
         }
         if (g.pend[view][s].arm(now) && ++g.waited <= 20)
-            x0::log(lg::fmt_line("throw.remote_wait seq=%d view=%d kind=%s why=mesh_not_ready mesh=%s", e.seq,
-                                 view, e.k == 'b' ? "bolt" : "grenade", lf_quote(e.path).c_str()));
+            x0::log(lg::fmt_line("throw.remote_wait seq=%d view=%d kind=%s why=mesh_not_ready mesh=%s", e.seq, view,
+                                 e.k == 'b' ? "bolt" : "grenade", lf_quote(e.path).c_str()));
     }
     for (int s : o.boom)
     {

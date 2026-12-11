@@ -562,8 +562,8 @@ bool Flags::reset_to_default(std::string_view k, std::vector<std::string> *logs,
             if (g_hc_hook.set_own)
                 g_hc_hook.set_own(ks, en.def);
             if (logs)
-                logs->push_back("flags.reset key=" + ks + " from=" + lf_q(ext_own.str()) +
-                                " to=" + lf_q(en.def.str()) + " why=" + lf_q(why) + " adopted=1");
+                logs->push_back("flags.reset key=" + ks + " from=" + lf_q(ext_own.str()) + " to=" + lf_q(en.def.str()) +
+                                " why=" + lf_q(why) + " adopted=1");
             return true;
         }
         if (en.v == en.def && en.v.k == en.def.k)

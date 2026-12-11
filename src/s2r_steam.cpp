@@ -279,8 +279,8 @@ bool Api::load(void *module, std::string &missing)
     ok &= get(m, "SteamAPI_ISteamFriends_GetFriendPersonaName", FriendPersonaName, missing);
     FriendPersonaState = reinterpret_cast<decltype(FriendPersonaState)>(
         GetProcAddress(m, "SteamAPI_ISteamFriends_GetFriendPersonaState"));
-    PlayerNickname = reinterpret_cast<decltype(PlayerNickname)>(
-        GetProcAddress(m, "SteamAPI_ISteamFriends_GetPlayerNickname"));
+    PlayerNickname =
+        reinterpret_cast<decltype(PlayerNickname)>(GetProcAddress(m, "SteamAPI_ISteamFriends_GetPlayerNickname"));
     ok &= get(m, "SteamAPI_ISteamFriends_GetFriendCount", FriendCount, missing);
     ok &= get(m, "SteamAPI_ISteamFriends_GetFriendByIndex", FriendByIndex, missing);
     ok &= get(m, "SteamAPI_ISteamFriends_GetFriendGamePlayed", FriendGamePlayed, missing);
@@ -298,8 +298,8 @@ bool Api::load(void *module, std::string &missing)
     ok &= get(m, "SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex", MemberByIndex, missing);
     ok &= get(m, "SteamAPI_ISteamMatchmaking_SetLobbyData", SetLobbyData, missing);
     ok &= get(m, "SteamAPI_ISteamMatchmaking_GetLobbyData", GetLobbyData, missing);
-    RequestLobbyData = reinterpret_cast<decltype(RequestLobbyData)>(
-        GetProcAddress(m, "SteamAPI_ISteamMatchmaking_RequestLobbyData"));
+    RequestLobbyData =
+        reinterpret_cast<decltype(RequestLobbyData)>(GetProcAddress(m, "SteamAPI_ISteamMatchmaking_RequestLobbyData"));
     InviteUserToLobby = reinterpret_cast<decltype(InviteUserToLobby)>(
         GetProcAddress(m, "SteamAPI_ISteamMatchmaking_InviteUserToLobby"));
     ok &= get(m, "SteamAPI_ISteamMatchmaking_GetLobbyOwner", LobbyOwner, missing);
@@ -1870,8 +1870,7 @@ struct Link::Impl
         {
             int code = io ? ENTER_ERROR : (int)resp;
             std::string why = io ? std::string("Steam io failure") : enter_text(code);
-            if (hot_retry_on.load() && joining_id != 0 &&
-                (code == ENTER_DOESNT_EXIST || code == ENTER_ERROR))
+            if (hot_retry_on.load() && joining_id != 0 && (code == ENTER_DOESNT_EXIST || code == ENTER_ERROR))
             {
                 double now = now_s();
                 if (hot_retry_deadline == 0 || hot_retry_lobby != joining_id)
@@ -2401,15 +2400,16 @@ struct Link::Impl
                         }
                         if (stv == 3)
                         {
-                            const float qmin = (qloc >= 0.f && qrem >= 0.f) ? (std::min)(qloc, qrem)
-                                                                            : (std::max)(qloc, qrem);
+                            const float qmin =
+                                (qloc >= 0.f && qrem >= 0.f) ? (std::min)(qloc, qrem) : (std::max)(qloc, qrem);
                             if (sdr_metric_fn)
                                 sdr_metric_fn(qport, ping, qmin);
                             if (t - sdr_log_at >= 30.0)
                             {
                                 sdr_log_at = t;
-                                say(fmt("net.sdr30 ping_ms=%d quality_local=%.2f quality_remote=%.2f state=%s peer=%llu",
-                                        ping, qloc, qrem, sdr_state_name(stv), (unsigned long long)qid));
+                                say(fmt(
+                                    "net.sdr30 ping_ms=%d quality_local=%.2f quality_remote=%.2f state=%s peer=%llu",
+                                    ping, qloc, qrem, sdr_state_name(stv), (unsigned long long)qid));
                             }
                         }
                     }

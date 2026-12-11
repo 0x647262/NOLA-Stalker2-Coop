@@ -2,331 +2,510 @@
 
 namespace s2nat_impl
 {
-    int g_wsOn = 0;
-    int g_wsInit = 0;
-    const char* g_wsState = "not_init";
-    uint8_t* g_wsBase = nullptr;
-    WsInternFn g_wsIntern = nullptr;
-    WsEquipFn g_wsEquip = nullptr;
-    WsRecFn g_wsRec = nullptr;
-    int g_wsHRead = 0, g_wsHChg = 0, g_wsHSent = 0, g_wsHBad = 0;
-    int g_wsRx = 0, g_wsTry = 0, g_wsMade = 0, g_wsMadeFail = 0, g_wsOk = 0, g_wsFail = 0, g_wsSkip = 0, g_wsOff = 0, g_wsGive = 0;
-    double g_wsLogAt = -100;
-    constexpr double kWsGap = 5.0, kWsCheck = 4.0, kWsGiveFor = 60.0;
-    constexpr int kWsMaxFail = 3;
+int g_wsOn = 0;
+int g_wsInit = 0;
+const char *g_wsState = "not_init";
+uint8_t *g_wsBase = nullptr;
+WsInternFn g_wsIntern = nullptr;
+WsEquipFn g_wsEquip = nullptr;
+WsRecFn g_wsRec = nullptr;
+int g_wsHRead = 0, g_wsHChg = 0, g_wsHSent = 0, g_wsHBad = 0;
+int g_wsRx = 0, g_wsTry = 0, g_wsMade = 0, g_wsMadeFail = 0, g_wsOk = 0, g_wsFail = 0, g_wsSkip = 0, g_wsOff = 0,
+    g_wsGive = 0;
+double g_wsLogAt = -100;
+constexpr double kWsGap = 5.0, kWsCheck = 4.0, kWsGiveFor = 60.0;
+constexpr int kWsMaxFail = 3;
 
-    std::unordered_map<int32_t, WsHost> g_wsHost;
-    std::unordered_map<int32_t, WsCli> g_wsCli;
-    int g_wsArmOn = 1;
-    int g_wsNativeDead = 0;
-    constexpr double kWsCreate = 10.0;
-    int g_wsArmN = 0, g_wsArmOk = 0, g_wsArmNoGate = 0, g_wsArmStale = 0, g_wsArmNoFlag = 0, g_wsArmHid = 0, g_wsArmNoAi = 0, g_wsArmLines = 0;
-    std::unordered_map<int32_t, double> g_wsArmAt;
+std::unordered_map<int32_t, WsHost> g_wsHost;
+std::unordered_map<int32_t, WsCli> g_wsCli;
+int g_wsArmOn = 1;
+int g_wsNativeDead = 0;
+constexpr double kWsCreate = 10.0;
+int g_wsArmN = 0, g_wsArmOk = 0, g_wsArmNoGate = 0, g_wsArmStale = 0, g_wsArmNoFlag = 0, g_wsArmHid = 0,
+    g_wsArmNoAi = 0, g_wsArmLines = 0;
+std::unordered_map<int32_t, double> g_wsArmAt;
 
-    auto ws_mem(const uint8_t* p, const uint8_t* b, size_t n) -> bool
+auto ws_mem(const uint8_t *p, const uint8_t *b, size_t n) -> bool
+{
+    __try
     {
-        __try { return std::memcmp(p, b, n) == 0; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        return std::memcmp(p, b, n) == 0;
     }
-    auto ws_ready() -> bool
+    __except (EXCEPTION_EXECUTE_HANDLER)
     {
-        if (g_wsInit) return g_wsInit > 0;
-        static const uint8_t kIn[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0xC2, 0xE9};
-        static const uint8_t kEq[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x48, 0x4C, 0x89, 0xC6, 0x89, 0xD3, 0x49, 0x89};
-        static const uint8_t kRc[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0x8B, 0x05};
-        auto* base = reinterpret_cast<uint8_t*>(base_module());
-        if (!base || !ws_mem(base + 0x25db0e4, kIn, sizeof kIn) || !ws_mem(base + 0x3740bb1, kEq, sizeof kEq) || !ws_mem(base + 0x25f9944, kRc, sizeof kRc))
-        {
-            g_wsInit = -1;
-            g_wsState = "sig_mismatch";
-            logl(x0::LogLevel::Warn, "wpn.sid_init ok=0 why=sig_mismatch");
-            return false;
-        }
-        g_wsBase = base;
-        g_wsIntern = reinterpret_cast<WsInternFn>(base + 0x25db0e4);
-        g_wsEquip = reinterpret_cast<WsEquipFn>(base + 0x3740bb1);
-        g_wsRec = reinterpret_cast<WsRecFn>(base + 0x25f9944);
-        g_wsInit = 1;
-        g_wsState = "on";
-        logl("wpn.sid_init ok=1 intern_rva=0x25db0e4 equip_rva=0x3740bb1 rec_rva=0x25f9944");
-        return true;
-    }
-    auto ws_ch(wchar_t c) -> bool { return s2n::equip_raw::sid_char_ok(c); }
-    auto ws_sid_ok(const std::string& s) -> bool
-    {
-        if (s.empty() || s.size() > 95) return false;
-        for (char c : s) if (!ws_ch((wchar_t)(unsigned char)c)) return false;
-        return true;
-    }
-    auto ws_hand_raw(const uint8_t* a, char* out, int cap) -> int
-    {
-        return s2n::equip_raw::pawn_hand_sid_ascii_seh(
-            reinterpret_cast<uintptr_t>(g_wsBase + s2n::off::kGlobStrTab), g_wsRec, reinterpret_cast<uintptr_t>(a), out, cap, true);
-    }
-    auto ws_core_raw(const uint8_t* a) -> uint8_t*
-    {
-        return reinterpret_cast<uint8_t*>(s2n::equip_raw::pawn_core_with_equip_seh(reinterpret_cast<uintptr_t>(a)));
-    }
-    auto ws_equip_raw0(uint8_t* core, uint32_t type, const wchar_t* s) -> int
-    {
-        uintptr_t pf0 = s2n_pf::save();
-        __try
-        {
-            uint32_t id = g_wsIntern(g_wsBase + s2n::off::kGlobStrTab, s, 1);
-            if ((int32_t)id <= 0) return -2;
-            uint8_t r = g_wsEquip(core, type, &id);
-            return r ? 1 : 0;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { s2n_pf::fix(pf0); return -1; }
-    }
-    auto ws_equip_raw(uint8_t* core, uint32_t type, const wchar_t* s) -> int
-    {
-        ++t_wpnOurs;
-        int r = ws_equip_raw0(core, type, s);
-        --t_wpnOurs;
-        InterlockedIncrement(&g_wpOurs);
-        return r;
-    }
-    auto ws_hand(UObject* a, std::string& out) -> int
-    {
-        out.clear();
-        if (!a || !ws_ready()) return -1;
-        char b[96];
-        int n = ws_hand_raw(reinterpret_cast<const uint8_t*>(a), b, (int)sizeof b);
-        if (n > 0) out = b;
-        return n;
-    }
-    auto ws_create(int32_t luid, const std::string& sid) -> bool
-    {
-        UObject* m = single(g_rk, STR("CustomConsoleManagerRK"));
-        if (!m || !luid) return false;
-        Call c(m, STR("XCreateItemInInventoryByID"));
-        c.str(STR("PrototypeID"), u2w(sid)).i(STR("ObjUID"), luid).i(STR("Count"), 1).fl(STR("Durability"), 1.f);
-        return c.run();
-    }
-    auto ws_log(double now) -> void
-    {
-        if (now - g_wsLogAt < 10) return;
-        g_wsLogAt = now;
-        for (auto it = g_wsHost.begin(); it != g_wsHost.end();) it = now - it->second.seen > 60 ? g_wsHost.erase(it) : std::next(it);
-        for (auto it = g_wsCli.begin(); it != g_wsCli.end();) it = now - it->second.seen > 120 ? g_wsCli.erase(it) : std::next(it);
-        bool any = g_wsHRead || g_wsHSent || g_wsHBad || g_wsRx || g_wsTry || g_wsSkip || g_wsOff || g_wsFail || g_wsOk;
-        if (C.natlog && any)
-        {
-            char b[520];
-            snprintf(b, sizeof b, "wpn.sid10 on=%d state=%s h_read=%d h_chg=%d h_sent=%d h_bad=%d h_npcs=%d c_rx=%d c_try=%d c_made=%d c_made_fail=%d c_ok=%d c_fail=%d c_skip=%d c_off=%d c_give=%d c_copies=%d nat_dead=%d",
-                     g_wsOn, g_wsState, g_wsHRead, g_wsHChg, g_wsHSent, g_wsHBad, (int)g_wsHost.size(), g_wsRx, g_wsTry, g_wsMade, g_wsMadeFail, g_wsOk, g_wsFail, g_wsSkip, g_wsOff, g_wsGive, (int)g_wsCli.size(), g_wsNativeDead);
-            logl(b);
-        }
-        for (auto it = g_wsArmAt.begin(); it != g_wsArmAt.end();) it = now - it->second > 120 ? g_wsArmAt.erase(it) : std::next(it);
-        if (C.natlog && g_wsArmN)
-        {
-            char b[400];
-            snprintf(b, sizeof b, "wpn.arm10 on=%d checked=%d ok=%d no_gate=%d stale_mesh=%d no_flag=%d hidden=%d no_ai=%d",
-                     g_wsArmOn, g_wsArmN, g_wsArmOk, g_wsArmNoGate, g_wsArmStale, g_wsArmNoFlag, g_wsArmHid, g_wsArmNoAi);
-            logl(b);
-        }
-        g_wsHRead = g_wsHChg = g_wsHSent = g_wsHBad = 0;
-        g_wsRx = g_wsTry = g_wsMade = g_wsMadeFail = g_wsOk = g_wsFail = g_wsSkip = g_wsOff = g_wsGive = 0;
-        g_wsArmN = g_wsArmOk = g_wsArmNoGate = g_wsArmStale = g_wsArmNoFlag = g_wsArmHid = g_wsArmNoAi = g_wsArmLines = 0;
-    }
-    auto ws_arm_raw(const uint8_t* a, const uint8_t* ai, int wd, int os, WsArmRaw* r) -> bool
-    {
-        __try
-        {
-            const uint8_t* core = *reinterpret_cast<const uint8_t* const*>(a + s2n::off::kObjData);
-            if (reinterpret_cast<uintptr_t>(core) >= s2n::off::kMinValidPtr)
-            {
-                const uint8_t* eq = *reinterpret_cast<const uint8_t* const*>(core + s2n::off::kObjEquip);
-                if (reinterpret_cast<uintptr_t>(eq) >= s2n::off::kMinValidPtr) r->eqt = eq[s2n::off::kEqType];
-            }
-            const uint8_t* hi = *reinterpret_cast<const uint8_t* const*>(a + s2n::off::kObjHandItem);
-            if (reinterpret_cast<uintptr_t>(hi) >= s2n::off::kMinValidPtr)
-            {
-                r->comp = *reinterpret_cast<void* const*>(hi + 0xd0);
-                r->cache = *reinterpret_cast<void* const*>(hi + 0xd8);
-            }
-            if (ai && wd >= 0)
-            {
-                r->has = ai[wd];
-                r->wmesh = *reinterpret_cast<void* const*>(ai + wd + 0x10);
-            }
-            if (ai && os >= 0) r->osd = ai[os];
-            return true;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-    }
-    auto ws_arm(UObject* a, int32_t huid, int hostEq, double now) -> void
-    {
-        if (!g_wsArmOn || !a || huid == 0 || hostEq < 1 || hostEq > 3) return;
-        if (g_gtid == 0 || GetCurrentThreadId() != g_gtid) return;
-        auto ci = g_wsCli.find(huid);
-        if (ci != g_wsCli.end() && (ci->second.pend || now - ci->second.at < 2.0)) return;
-        double& at = g_wsArmAt[huid];
-        if (now - at < 3.0) return;
-        at = now;
-        ws_log(now);
-        ++g_wsArmN;
-        UObject* mesh = prop_obj(a, STR("Mesh"));
-        UObject* ai = mesh ? anim_of(mesh) : nullptr;
-        if (!ai) { ++g_wsArmNoAi; return; }
-        WsArmRaw r;
-        int wd = off_of(ai, STR("WeaponData"));
-        int os = off_of(ai, STR("CurrentOwnerState"));
-        if (!ws_arm_raw(reinterpret_cast<const uint8_t*>(a), reinterpret_cast<const uint8_t*>(ai), wd, os, &r)) { ++g_wsArmNoAi; return; }
-        UObject* gate = c_obj(a, STR("GetWeaponInHandsMeshComponent"));
-        bool hid = false, vis = true;
-        if (gate) { hid = prop_bool(gate, STR("bHiddenInGame"), false); vis = c_bool(gate, STR("IsVisible"), true); }
-        const char* why = nullptr;
-        if (!gate) { ++g_wsArmNoGate; why = "no_weapon_mesh"; }
-        else if (r.wmesh != gate) { ++g_wsArmStale; why = "stale_anim_mesh"; }
-        else if (r.has != 1) { ++g_wsArmNoFlag; why = "anim_no_weapon"; }
-        else if (hid || !vis) { ++g_wsArmHid; why = "weapon_hidden"; }
-        else ++g_wsArmOk;
-        if (!why || !C.natlog || g_wsArmLines >= 6) return;
-        ++g_wsArmLines;
-        std::string cur;
-        ws_hand(a, cur);
-        UObject* m = mont_cur(ai);
-        char b[520];
-        snprintf(b, sizeof b, "wpn.arm_issue uid=%d why=%s host_eq=%d local_eq=%d hand=%s want=%s comp=%p cache=%p gate=%p anim_mesh=%p anim_has=%d hidden=%d vis=%d owner_st=%d montage=%s",
-                 huid, why, hostEq, r.eqt, cur.empty() ? "-" : cur.c_str(), ci != g_wsCli.end() && !ci->second.want.empty() ? ci->second.want.c_str() : "-",
-                 r.comp, r.cache, (void*)gate, r.wmesh, r.has, (int)hid, (int)vis, r.osd, m ? lf_q(w2u(m->GetName())).c_str() : "-");
-        logl(b);
-    }
-    auto ws_host_reenter(int32_t uid) -> void
-    {
-        if (uid == 0) return;
-        auto it = g_wsHost.find(uid);
-        if (it != g_wsHost.end() && it->second.left < 4) it->second.left = 4;
-    }
-    auto wpn_host(UObject* o, int32_t uid, double now, std::string& mm) -> void
-    {
-        if (!g_wsOn || !o || uid == 0) return;
-        ws_log(now);
-        std::string s;
-        int n = ws_hand(o, s);
-        if (n < 0) { ++g_wsHBad; return; }
-        ++g_wsHRead;
-        WsHost& h = g_wsHost[uid];
-        h.seen = now;
-        if (s != h.sid) { h.sid = s; h.left = 4; ++g_wsHChg; }
-        if (h.left <= 0 && now - h.at >= 5) h.left = 1;
-        if (h.left <= 0) return;
-        --h.left;
-        h.at = now;
-        if (!mm.empty()) mm += ";";
-        mm += "w" + std::to_string(uid) + "," + (s.empty() ? std::string("-") : s);
-        ++g_wsHSent;
-    }
-    auto wpn_rx(const std::string& e, double now) -> void
-    {
-        size_t c = e.find(',');
-        if (c == std::string::npos || c < 2) return;
-        int32_t uid = (int32_t)std::strtol(e.c_str() + 1, nullptr, 10);
-        if (uid == 0) return;
-        std::string s = e.substr(c + 1);
-        if (s == "-") s.clear();
-        else if (!ws_sid_ok(s)) return;
-        WsCli& w = g_wsCli[uid];
-        w.want = s;
-        w.seen = now;
-        ++g_wsRx;
-    }
-    auto wpn_apply(UObject* a, int32_t luid, int32_t huid, int hostEq, double now) -> int
-    {
-        ws_arm(a, huid, hostEq, now);
-        if (!g_wsOn || !a || huid == 0) return 0;
-        ws_log(now);
-        auto it = g_wsCli.find(huid);
-        if (it == g_wsCli.end()) return 0;
-        WsCli& w = it->second;
-        w.seen = now;
-        if (hostEq == 0 || w.want.empty())
-        {
-            w.tried.clear(); w.fails = 0; w.pend = false; w.made = false; w.gave = false;
-            return 0;
-        }
-        if (w.body != a) { w.body = a; w.tried.clear(); w.fails = 0; w.pend = false; w.made = false; w.gave = false; w.at = -100; }
-        if (w.tried != w.want) { w.tried = w.want; w.fails = 0; w.pend = false; w.made = false; w.gave = false; w.at = -100; }
-        if (hostEq < 1 || hostEq > 3) { ++g_wsSkip; return 0; }
-        if (!ws_ready()) return 0;
-        if (g_gtid == 0 || GetCurrentThreadId() != g_gtid) { ++g_wsOff; return 0; }
-        std::string cur;
-        int n = ws_hand(a, cur);
-        if (n < 0) { ++g_wsSkip; return 0; }
-        if (cur == w.want)
-        {
-            if (w.pend) { ++g_wsOk; w.pend = false; }
-            w.fails = 0;
-            w.nativeFails = 0;
-            return 0;
-        }
-        if (w.pend && now - w.at >= kWsCheck) { w.pend = false; ++g_wsFail; ++w.fails; }
-        // L3: on a churning NPC the copy body is re-taken every ~3 s, which is
-        // shorter than kWsCheck, so a pending native equip is never verified and
-        // nothing else gets a chance to run. Client totals: c_try=25,
-        // c_made=19, c_ok=3, and every npc.wpn_nofx was how=spawned with
-        // copy_eq=0. XsEquip answers 1 for these pooled copies yet the main-hand
-        // slot and the weapon mesh component stay empty; after two unconfirmed
-        // equips stop trusting it and let ChangeMainHandWeapon own this uid.
-        if (!w.pend && !w.nativeDead && cur != w.want && w.nativeFails >= 2 && now - w.at >= kWsCheck)
-        {
-            w.nativeDead = true;
-            ++g_wsNativeDead;
-            logl("wpn.native_dead uid=" + std::to_string(huid) + " want=" + w.want + " hand=" + (cur.empty() ? std::string("-") : cur) + " fails=" + std::to_string(w.nativeFails));
-        }
-        if (w.gave)
-        {
-            if (now - w.gaveAt < kWsGiveFor) return 0;
-            w.gave = false; w.fails = 0;
-        }
-        if (w.fails >= kWsMaxFail)
-        {
-            w.gave = true; w.gaveAt = now; ++g_wsGive;
-            logl("wpn.sid_giveup uid=" + std::to_string(huid) + " wait_s=" + std::to_string((int)kWsGiveFor) + " want=" + w.want + " hand=" + (cur.empty() ? std::string("-") : cur) + " fails=" + std::to_string(w.fails));
-            return 0;
-        }
-        if (w.pend || now - w.at < kWsGap) return 0;
-        if (w.nativeDead) { ++g_wsSkip; return 0; }
-        UObject* mesh = prop_obj(a, STR("Mesh"));
-        if (!mesh || !prop_obj(mesh, STR("AnimScriptInstance"))) { ++g_wsSkip; return 0; }
-        if (!alive_of(a) || c_bool(a, STR("IsChangingWeapon"), false)) { ++g_wsSkip; return 0; }
-        uint8_t* core = ws_core_raw(reinterpret_cast<const uint8_t*>(a));
-        if (!core) { ++g_wsSkip; return 0; }
-        w.at = now;
-        ++g_wsTry;
-        // L3: a Nola_NpcCopy taken from the pool has no weapon item, so create it
-        // before the first native equip instead of only after a failed attempt
-        // (it used to be created late: 19 of 25 attempts, and none settled).
-        if (!w.made)
-        {
-            w.made = true;
-            w.madeAt = now;
-            if (ws_create(luid, w.want)) ++g_wsMade;
-            else ++g_wsMadeFail;
-        }
-        std::wstring ws = u2w(w.want);
-        int r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
-        if (r == 0) r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
-        if (r > 0) ++w.nativeFails;
-        if (r <= 0) { ++g_wsFail; ++w.fails; return 0; }
-        w.pend = true;
-        return 1;
-    }
-    // L3: (re)create the wanted item for the engine equip path (ChangeMainHandWeapon
-    // equips out of the copy's inventory, which a spawned copy does not have).
-    auto wpn_ensure_item(int32_t luid, int32_t huid, double now) -> bool
-    {
-        if (!g_wsOn || !luid || !huid) return false;
-        auto it = g_wsCli.find(huid);
-        if (it == g_wsCli.end() || it->second.want.empty()) return false;
-        WsCli& w = it->second;
-        if (w.made && now - w.madeAt < kWsCreate) return true;
-        w.made = true;
-        w.madeAt = now;
-        if (ws_create(luid, w.want)) { ++g_wsMade; return true; }
-        ++g_wsMadeFail;
         return false;
     }
+}
+auto ws_ready() -> bool
+{
+    if (g_wsInit)
+        return g_wsInit > 0;
+    static const uint8_t kIn[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+                                  0x48, 0x81, 0xEC, 0xD8, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x05, 0xC2, 0xE9};
+    static const uint8_t kEq[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+                                  0x48, 0x83, 0xEC, 0x48, 0x4C, 0x89, 0xC6, 0x89, 0xD3, 0x49, 0x89};
+    static const uint8_t kRc[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x89, 0xD6, 0x8B, 0x05};
+    auto *base = reinterpret_cast<uint8_t *>(base_module());
+    if (!base || !ws_mem(base + 0x25db0e4, kIn, sizeof kIn) || !ws_mem(base + 0x3740bb1, kEq, sizeof kEq) ||
+        !ws_mem(base + 0x25f9944, kRc, sizeof kRc))
+    {
+        g_wsInit = -1;
+        g_wsState = "sig_mismatch";
+        logl(x0::LogLevel::Warn, "wpn.sid_init ok=0 why=sig_mismatch");
+        return false;
+    }
+    g_wsBase = base;
+    g_wsIntern = reinterpret_cast<WsInternFn>(base + 0x25db0e4);
+    g_wsEquip = reinterpret_cast<WsEquipFn>(base + 0x3740bb1);
+    g_wsRec = reinterpret_cast<WsRecFn>(base + 0x25f9944);
+    g_wsInit = 1;
+    g_wsState = "on";
+    logl("wpn.sid_init ok=1 intern_rva=0x25db0e4 equip_rva=0x3740bb1 rec_rva=0x25f9944");
+    return true;
+}
+auto ws_ch(wchar_t c) -> bool
+{
+    return s2n::equip_raw::sid_char_ok(c);
+}
+auto ws_sid_ok(const std::string &s) -> bool
+{
+    if (s.empty() || s.size() > 95)
+        return false;
+    for (char c : s)
+        if (!ws_ch((wchar_t)(unsigned char)c))
+            return false;
+    return true;
+}
+auto ws_hand_raw(const uint8_t *a, char *out, int cap) -> int
+{
+    return s2n::equip_raw::pawn_hand_sid_ascii_seh(reinterpret_cast<uintptr_t>(g_wsBase + s2n::off::kGlobStrTab),
+                                                   g_wsRec, reinterpret_cast<uintptr_t>(a), out, cap, true);
+}
+auto ws_core_raw(const uint8_t *a) -> uint8_t *
+{
+    return reinterpret_cast<uint8_t *>(s2n::equip_raw::pawn_core_with_equip_seh(reinterpret_cast<uintptr_t>(a)));
+}
+auto ws_equip_raw0(uint8_t *core, uint32_t type, const wchar_t *s) -> int
+{
+    uintptr_t pf0 = s2n_pf::save();
+    __try
+    {
+        uint32_t id = g_wsIntern(g_wsBase + s2n::off::kGlobStrTab, s, 1);
+        if ((int32_t)id <= 0)
+            return -2;
+        uint8_t r = g_wsEquip(core, type, &id);
+        return r ? 1 : 0;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        s2n_pf::fix(pf0);
+        return -1;
+    }
+}
+auto ws_equip_raw(uint8_t *core, uint32_t type, const wchar_t *s) -> int
+{
+    ++t_wpnOurs;
+    int r = ws_equip_raw0(core, type, s);
+    --t_wpnOurs;
+    InterlockedIncrement(&g_wpOurs);
+    return r;
+}
+auto ws_hand(UObject *a, std::string &out) -> int
+{
+    out.clear();
+    if (!a || !ws_ready())
+        return -1;
+    char b[96];
+    int n = ws_hand_raw(reinterpret_cast<const uint8_t *>(a), b, (int)sizeof b);
+    if (n > 0)
+        out = b;
+    return n;
+}
+auto ws_create(int32_t luid, const std::string &sid) -> bool
+{
+    UObject *m = single(g_rk, STR("CustomConsoleManagerRK"));
+    if (!m || !luid)
+        return false;
+    Call c(m, STR("XCreateItemInInventoryByID"));
+    c.str(STR("PrototypeID"), u2w(sid)).i(STR("ObjUID"), luid).i(STR("Count"), 1).fl(STR("Durability"), 1.f);
+    return c.run();
+}
+auto ws_log(double now) -> void
+{
+    if (now - g_wsLogAt < 10)
+        return;
+    g_wsLogAt = now;
+    for (auto it = g_wsHost.begin(); it != g_wsHost.end();)
+        it = now - it->second.seen > 60 ? g_wsHost.erase(it) : std::next(it);
+    for (auto it = g_wsCli.begin(); it != g_wsCli.end();)
+        it = now - it->second.seen > 120 ? g_wsCli.erase(it) : std::next(it);
+    bool any = g_wsHRead || g_wsHSent || g_wsHBad || g_wsRx || g_wsTry || g_wsSkip || g_wsOff || g_wsFail || g_wsOk;
+    if (C.natlog && any)
+    {
+        char b[520];
+        snprintf(b, sizeof b,
+                 "wpn.sid10 on=%d state=%s h_read=%d h_chg=%d h_sent=%d h_bad=%d h_npcs=%d c_rx=%d c_try=%d c_made=%d "
+                 "c_made_fail=%d c_ok=%d c_fail=%d c_skip=%d c_off=%d c_give=%d c_copies=%d nat_dead=%d",
+                 g_wsOn, g_wsState, g_wsHRead, g_wsHChg, g_wsHSent, g_wsHBad, (int)g_wsHost.size(), g_wsRx, g_wsTry,
+                 g_wsMade, g_wsMadeFail, g_wsOk, g_wsFail, g_wsSkip, g_wsOff, g_wsGive, (int)g_wsCli.size(),
+                 g_wsNativeDead);
+        logl(b);
+    }
+    for (auto it = g_wsArmAt.begin(); it != g_wsArmAt.end();)
+        it = now - it->second > 120 ? g_wsArmAt.erase(it) : std::next(it);
+    if (C.natlog && g_wsArmN)
+    {
+        char b[400];
+        snprintf(b, sizeof b, "wpn.arm10 on=%d checked=%d ok=%d no_gate=%d stale_mesh=%d no_flag=%d hidden=%d no_ai=%d",
+                 g_wsArmOn, g_wsArmN, g_wsArmOk, g_wsArmNoGate, g_wsArmStale, g_wsArmNoFlag, g_wsArmHid, g_wsArmNoAi);
+        logl(b);
+    }
+    g_wsHRead = g_wsHChg = g_wsHSent = g_wsHBad = 0;
+    g_wsRx = g_wsTry = g_wsMade = g_wsMadeFail = g_wsOk = g_wsFail = g_wsSkip = g_wsOff = g_wsGive = 0;
+    g_wsArmN = g_wsArmOk = g_wsArmNoGate = g_wsArmStale = g_wsArmNoFlag = g_wsArmHid = g_wsArmNoAi = g_wsArmLines = 0;
+}
+auto ws_arm_raw(const uint8_t *a, const uint8_t *ai, int wd, int os, WsArmRaw *r) -> bool
+{
+    __try
+    {
+        const uint8_t *core = *reinterpret_cast<const uint8_t *const *>(a + s2n::off::kObjData);
+        if (reinterpret_cast<uintptr_t>(core) >= s2n::off::kMinValidPtr)
+        {
+            const uint8_t *eq = *reinterpret_cast<const uint8_t *const *>(core + s2n::off::kObjEquip);
+            if (reinterpret_cast<uintptr_t>(eq) >= s2n::off::kMinValidPtr)
+                r->eqt = eq[s2n::off::kEqType];
+        }
+        const uint8_t *hi = *reinterpret_cast<const uint8_t *const *>(a + s2n::off::kObjHandItem);
+        if (reinterpret_cast<uintptr_t>(hi) >= s2n::off::kMinValidPtr)
+        {
+            r->comp = *reinterpret_cast<void *const *>(hi + 0xd0);
+            r->cache = *reinterpret_cast<void *const *>(hi + 0xd8);
+        }
+        if (ai && wd >= 0)
+        {
+            r->has = ai[wd];
+            r->wmesh = *reinterpret_cast<void *const *>(ai + wd + 0x10);
+        }
+        if (ai && os >= 0)
+            r->osd = ai[os];
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+auto ws_arm(UObject *a, int32_t huid, int hostEq, double now) -> void
+{
+    if (!g_wsArmOn || !a || huid == 0 || hostEq < 1 || hostEq > 3)
+        return;
+    if (g_gtid == 0 || GetCurrentThreadId() != g_gtid)
+        return;
+    auto ci = g_wsCli.find(huid);
+    if (ci != g_wsCli.end() && (ci->second.pend || now - ci->second.at < 2.0))
+        return;
+    double &at = g_wsArmAt[huid];
+    if (now - at < 3.0)
+        return;
+    at = now;
+    ws_log(now);
+    ++g_wsArmN;
+    UObject *mesh = prop_obj(a, STR("Mesh"));
+    UObject *ai = mesh ? anim_of(mesh) : nullptr;
+    if (!ai)
+    {
+        ++g_wsArmNoAi;
+        return;
+    }
+    WsArmRaw r;
+    int wd = off_of(ai, STR("WeaponData"));
+    int os = off_of(ai, STR("CurrentOwnerState"));
+    if (!ws_arm_raw(reinterpret_cast<const uint8_t *>(a), reinterpret_cast<const uint8_t *>(ai), wd, os, &r))
+    {
+        ++g_wsArmNoAi;
+        return;
+    }
+    UObject *gate = c_obj(a, STR("GetWeaponInHandsMeshComponent"));
+    bool hid = false, vis = true;
+    if (gate)
+    {
+        hid = prop_bool(gate, STR("bHiddenInGame"), false);
+        vis = c_bool(gate, STR("IsVisible"), true);
+    }
+    const char *why = nullptr;
+    if (!gate)
+    {
+        ++g_wsArmNoGate;
+        why = "no_weapon_mesh";
+    }
+    else if (r.wmesh != gate)
+    {
+        ++g_wsArmStale;
+        why = "stale_anim_mesh";
+    }
+    else if (r.has != 1)
+    {
+        ++g_wsArmNoFlag;
+        why = "anim_no_weapon";
+    }
+    else if (hid || !vis)
+    {
+        ++g_wsArmHid;
+        why = "weapon_hidden";
+    }
+    else
+        ++g_wsArmOk;
+    if (!why || !C.natlog || g_wsArmLines >= 6)
+        return;
+    ++g_wsArmLines;
+    std::string cur;
+    ws_hand(a, cur);
+    UObject *m = mont_cur(ai);
+    char b[520];
+    snprintf(b, sizeof b,
+             "wpn.arm_issue uid=%d why=%s host_eq=%d local_eq=%d hand=%s want=%s comp=%p cache=%p gate=%p anim_mesh=%p "
+             "anim_has=%d hidden=%d vis=%d owner_st=%d montage=%s",
+             huid, why, hostEq, r.eqt, cur.empty() ? "-" : cur.c_str(),
+             ci != g_wsCli.end() && !ci->second.want.empty() ? ci->second.want.c_str() : "-", r.comp, r.cache,
+             (void *)gate, r.wmesh, r.has, (int)hid, (int)vis, r.osd, m ? lf_q(w2u(m->GetName())).c_str() : "-");
+    logl(b);
+}
+auto ws_host_reenter(int32_t uid) -> void
+{
+    if (uid == 0)
+        return;
+    auto it = g_wsHost.find(uid);
+    if (it != g_wsHost.end() && it->second.left < 4)
+        it->second.left = 4;
+}
+auto wpn_host(UObject *o, int32_t uid, double now, std::string &mm) -> void
+{
+    if (!g_wsOn || !o || uid == 0)
+        return;
+    ws_log(now);
+    std::string s;
+    int n = ws_hand(o, s);
+    if (n < 0)
+    {
+        ++g_wsHBad;
+        return;
+    }
+    ++g_wsHRead;
+    WsHost &h = g_wsHost[uid];
+    h.seen = now;
+    if (s != h.sid)
+    {
+        h.sid = s;
+        h.left = 4;
+        ++g_wsHChg;
+    }
+    if (h.left <= 0 && now - h.at >= 5)
+        h.left = 1;
+    if (h.left <= 0)
+        return;
+    --h.left;
+    h.at = now;
+    if (!mm.empty())
+        mm += ";";
+    mm += "w" + std::to_string(uid) + "," + (s.empty() ? std::string("-") : s);
+    ++g_wsHSent;
+}
+auto wpn_rx(const std::string &e, double now) -> void
+{
+    size_t c = e.find(',');
+    if (c == std::string::npos || c < 2)
+        return;
+    int32_t uid = (int32_t)std::strtol(e.c_str() + 1, nullptr, 10);
+    if (uid == 0)
+        return;
+    std::string s = e.substr(c + 1);
+    if (s == "-")
+        s.clear();
+    else if (!ws_sid_ok(s))
+        return;
+    WsCli &w = g_wsCli[uid];
+    w.want = s;
+    w.seen = now;
+    ++g_wsRx;
+}
+auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -> int
+{
+    ws_arm(a, huid, hostEq, now);
+    if (!g_wsOn || !a || huid == 0)
+        return 0;
+    ws_log(now);
+    auto it = g_wsCli.find(huid);
+    if (it == g_wsCli.end())
+        return 0;
+    WsCli &w = it->second;
+    w.seen = now;
+    if (hostEq == 0 || w.want.empty())
+    {
+        w.tried.clear();
+        w.fails = 0;
+        w.pend = false;
+        w.made = false;
+        w.gave = false;
+        return 0;
+    }
+    if (w.body != a)
+    {
+        w.body = a;
+        w.tried.clear();
+        w.fails = 0;
+        w.pend = false;
+        w.made = false;
+        w.gave = false;
+        w.at = -100;
+    }
+    if (w.tried != w.want)
+    {
+        w.tried = w.want;
+        w.fails = 0;
+        w.pend = false;
+        w.made = false;
+        w.gave = false;
+        w.at = -100;
+    }
+    if (hostEq < 1 || hostEq > 3)
+    {
+        ++g_wsSkip;
+        return 0;
+    }
+    if (!ws_ready())
+        return 0;
+    if (g_gtid == 0 || GetCurrentThreadId() != g_gtid)
+    {
+        ++g_wsOff;
+        return 0;
+    }
+    std::string cur;
+    int n = ws_hand(a, cur);
+    if (n < 0)
+    {
+        ++g_wsSkip;
+        return 0;
+    }
+    if (cur == w.want)
+    {
+        if (w.pend)
+        {
+            ++g_wsOk;
+            w.pend = false;
+        }
+        w.fails = 0;
+        w.nativeFails = 0;
+        return 0;
+    }
+    if (w.pend && now - w.at >= kWsCheck)
+    {
+        w.pend = false;
+        ++g_wsFail;
+        ++w.fails;
+    }
+    // L3: on a churning NPC the copy body is re-taken every ~3 s, which is
+    // shorter than kWsCheck, so a pending native equip is never verified and
+    // nothing else gets a chance to run. Client totals: c_try=25,
+    // c_made=19, c_ok=3, and every npc.wpn_nofx was how=spawned with
+    // copy_eq=0. XsEquip answers 1 for these pooled copies yet the main-hand
+    // slot and the weapon mesh component stay empty; after two unconfirmed
+    // equips stop trusting it and let ChangeMainHandWeapon own this uid.
+    if (!w.pend && !w.nativeDead && cur != w.want && w.nativeFails >= 2 && now - w.at >= kWsCheck)
+    {
+        w.nativeDead = true;
+        ++g_wsNativeDead;
+        logl("wpn.native_dead uid=" + std::to_string(huid) + " want=" + w.want +
+             " hand=" + (cur.empty() ? std::string("-") : cur) + " fails=" + std::to_string(w.nativeFails));
+    }
+    if (w.gave)
+    {
+        if (now - w.gaveAt < kWsGiveFor)
+            return 0;
+        w.gave = false;
+        w.fails = 0;
+    }
+    if (w.fails >= kWsMaxFail)
+    {
+        w.gave = true;
+        w.gaveAt = now;
+        ++g_wsGive;
+        logl("wpn.sid_giveup uid=" + std::to_string(huid) + " wait_s=" + std::to_string((int)kWsGiveFor) + " want=" +
+             w.want + " hand=" + (cur.empty() ? std::string("-") : cur) + " fails=" + std::to_string(w.fails));
+        return 0;
+    }
+    if (w.pend || now - w.at < kWsGap)
+        return 0;
+    if (w.nativeDead)
+    {
+        ++g_wsSkip;
+        return 0;
+    }
+    UObject *mesh = prop_obj(a, STR("Mesh"));
+    if (!mesh || !prop_obj(mesh, STR("AnimScriptInstance")))
+    {
+        ++g_wsSkip;
+        return 0;
+    }
+    if (!alive_of(a) || c_bool(a, STR("IsChangingWeapon"), false))
+    {
+        ++g_wsSkip;
+        return 0;
+    }
+    uint8_t *core = ws_core_raw(reinterpret_cast<const uint8_t *>(a));
+    if (!core)
+    {
+        ++g_wsSkip;
+        return 0;
+    }
+    w.at = now;
+    ++g_wsTry;
+    // L3: a Nola_NpcCopy taken from the pool has no weapon item, so create it
+    // before the first native equip instead of only after a failed attempt
+    // (it used to be created late: 19 of 25 attempts, and none settled).
+    if (!w.made)
+    {
+        w.made = true;
+        w.madeAt = now;
+        if (ws_create(luid, w.want))
+            ++g_wsMade;
+        else
+            ++g_wsMadeFail;
+    }
+    std::wstring ws = u2w(w.want);
+    int r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
+    if (r == 0)
+        r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
+    if (r > 0)
+        ++w.nativeFails;
+    if (r <= 0)
+    {
+        ++g_wsFail;
+        ++w.fails;
+        return 0;
+    }
+    w.pend = true;
+    return 1;
+}
+// L3: (re)create the wanted item for the engine equip path (ChangeMainHandWeapon
+// equips out of the copy's inventory, which a spawned copy does not have).
+auto wpn_ensure_item(int32_t luid, int32_t huid, double now) -> bool
+{
+    if (!g_wsOn || !luid || !huid)
+        return false;
+    auto it = g_wsCli.find(huid);
+    if (it == g_wsCli.end() || it->second.want.empty())
+        return false;
+    WsCli &w = it->second;
+    if (w.made && now - w.madeAt < kWsCreate)
+        return true;
+    w.made = true;
+    w.madeAt = now;
+    if (ws_create(luid, w.want))
+    {
+        ++g_wsMade;
+        return true;
+    }
+    ++g_wsMadeFail;
+    return false;
+}
 } // namespace s2nat_impl

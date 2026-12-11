@@ -1281,9 +1281,9 @@ int rel_kind(const Ref &pawn, const Ref &best, std::string &txt)
 // explicit and everything else named like a mutant wins.
 bool human_archetype(const std::string &full)
 {
-    static const char *const kHuman[] = {"BP_AI_Human_C",     "BP_AI_Human_PSYNPC_C", "BP_AI_Faust_C",
-                                         "BP_AI_Faust_Clone_C", "BP_AI_Korshunov_C",  "BP_AI_PsyPhantomHuman_C",
-                                         "BP_AI_Scar_C",      "BP_AI_Strelok_C",      "BP_AI_Supersoldier_C"};
+    static const char *const kHuman[] = {"BP_AI_Human_C",       "BP_AI_Human_PSYNPC_C", "BP_AI_Faust_C",
+                                         "BP_AI_Faust_Clone_C", "BP_AI_Korshunov_C",    "BP_AI_PsyPhantomHuman_C",
+                                         "BP_AI_Scar_C",        "BP_AI_Strelok_C",      "BP_AI_Supersoldier_C"};
     for (const char *h : kHuman)
         if (contains(full, h))
             return true;

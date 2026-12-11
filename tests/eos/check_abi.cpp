@@ -11,8 +11,10 @@ static_assert(sizeof(s2r::eos::abi::EOS_InitializeOptions) == sizeof(::EOS_Initi
 static_assert(sizeof(s2r::eos::abi::EOS_P2P_SocketId) == sizeof(::EOS_P2P_SocketId));
 static_assert(sizeof(s2r::eos::abi::EOS_P2P_SendPacketOptions) == sizeof(::EOS_P2P_SendPacketOptions));
 static_assert(sizeof(s2r::eos::abi::EOS_P2P_ReceivePacketOptions) == sizeof(::EOS_P2P_ReceivePacketOptions));
-static_assert(static_cast<int>(s2r::eos::abi::EOS_EResult::EOS_DuplicateNotAllowed) == static_cast<int>(::EOS_EResult::EOS_DuplicateNotAllowed));
-static_assert(static_cast<int>(s2r::eos::abi::EOS_EExternalCredentialType::EOS_ECT_DEVICEID_ACCESS_TOKEN) == static_cast<int>(::EOS_EExternalCredentialType::EOS_ECT_DEVICEID_ACCESS_TOKEN));
+static_assert(static_cast<int>(s2r::eos::abi::EOS_EResult::EOS_DuplicateNotAllowed) ==
+              static_cast<int>(::EOS_EResult::EOS_DuplicateNotAllowed));
+static_assert(static_cast<int>(s2r::eos::abi::EOS_EExternalCredentialType::EOS_ECT_DEVICEID_ACCESS_TOKEN) ==
+              static_cast<int>(::EOS_EExternalCredentialType::EOS_ECT_DEVICEID_ACCESS_TOKEN));
 #endif
 
 int main()

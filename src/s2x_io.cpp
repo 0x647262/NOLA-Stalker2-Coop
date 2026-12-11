@@ -1032,8 +1032,7 @@ bool read_pak_entry_payload(HANDLE fh, const PakInfoParsed &info, uint64_t entry
 }
 
 void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOverlay> &out,
-                            std::string *meta_out = nullptr,
-                            std::vector<overlay::DetCfgOv> *det_out = nullptr)
+                            std::string *meta_out = nullptr, std::vector<overlay::DetCfgOv> *det_out = nullptr)
 {
     UniqueFileHandle f{CreateFileW(pak_path.c_str(), GENERIC_READ,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,

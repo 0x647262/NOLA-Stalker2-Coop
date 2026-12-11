@@ -917,7 +917,8 @@ int main()
         HA.host_open(ho);
         wait_for([&] { return HA.state() == st::State::hosting && HA.lobby() != 0; }, 4);
         const uint64_t lb = HA.lobby();
-        uint32_t curApp = reinterpret_cast<uint32_t (*)(void *)>(GetProcAddress(A.mod, "SteamAPI_ISteamUtils_GetAppID"))(nullptr);
+        uint32_t curApp =
+            reinterpret_cast<uint32_t (*)(void *)>(GetProcAddress(A.mod, "SteamAPI_ISteamUtils_GetAppID"))(nullptr);
         w.playing[A_ID] = {curApp, lb};
 
         // 1. Mismatch emits wire_mismatch + leaves lobby cleanly without joined

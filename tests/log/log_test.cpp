@@ -35,8 +35,8 @@ static bool same_ntfs_file(const fs::path &a, const fs::path &b)
     BOOL ob = GetFileInformationByHandle(hb, &ib);
     CloseHandle(ha);
     CloseHandle(hb);
-    return oa && ob && ia.dwVolumeSerialNumber == ib.dwVolumeSerialNumber &&
-           ia.nFileIndexHigh == ib.nFileIndexHigh && ia.nFileIndexLow == ib.nFileIndexLow;
+    return oa && ob && ia.dwVolumeSerialNumber == ib.dwVolumeSerialNumber && ia.nFileIndexHigh == ib.nFileIndexHigh &&
+           ia.nFileIndexLow == ib.nFileIndexLow;
 }
 
 static void test_boot_flags_parser()
@@ -125,7 +125,8 @@ static void test_logkeep_pruning(const fs::path &root)
     fs::create_directories(dir);
     for (int i = 1; i <= 5; ++i)
     {
-        fs::path p = dir / (L"nola-100000000" + std::to_wstring(i) + L"-abcdef012345678" + std::to_wstring(i) + L".log");
+        fs::path p =
+            dir / (L"nola-100000000" + std::to_wstring(i) + L"-abcdef012345678" + std::to_wstring(i) + L".log");
         std::ofstream out(p, std::ios::binary);
         out << "old " << i << "\n";
         out.close();

@@ -631,61 +631,61 @@ bool eos_looks_like_puid(std::string_view s, std::string *normalized)
 
 extern "C"
 {
-int nola_eos_c_auto_start()
-{
-    return s2r::eos_start_if_ready(true) ? 1 : 0;
-}
-void nola_eos_c_stop()
-{
-    s2r::eos_stop_exit();
-}
-int nola_eos_c_invite_copy()
-{
-    return s2r::eos_copy_code_toast() ? 1 : 0;
-}
-void nola_eos_c_set_wire(const char *w, int chk)
-{
-    s2r::eos_set_wire(w ? w : "", chk);
-}
-int nola_eos_c_host_peer(int *port_out)
-{
-    std::string h;
-    int p = 0;
-    if (!s2r::eos_host_peer(h, p))
-        return 0;
-    if (port_out)
-        *port_out = p;
-    return 1;
-}
-void nola_eos_c_session(int mode, int listen_port)
-{
-    if (mode == 1)
+    int nola_eos_c_auto_start()
     {
-        if (s2r::eos_running())
+        return s2r::eos_start_if_ready(true) ? 1 : 0;
+    }
+    void nola_eos_c_stop()
+    {
+        s2r::eos_stop_exit();
+    }
+    int nola_eos_c_invite_copy()
+    {
+        return s2r::eos_copy_code_toast() ? 1 : 0;
+    }
+    void nola_eos_c_set_wire(const char *w, int chk)
+    {
+        s2r::eos_set_wire(w ? w : "", chk);
+    }
+    int nola_eos_c_host_peer(int *port_out)
+    {
+        std::string h;
+        int p = 0;
+        if (!s2r::eos_host_peer(h, p))
+            return 0;
+        if (port_out)
+            *port_out = p;
+        return 1;
+    }
+    void nola_eos_c_session(int mode, int listen_port)
+    {
+        if (mode == 1)
         {
-            s2r::Config c = s2r::x0_config();
-            s2r::eos_host_open(c.maxclients + 1, c.maxclients > 1, listen_port);
+            if (s2r::eos_running())
+            {
+                s2r::Config c = s2r::x0_config();
+                s2r::eos_host_open(c.maxclients + 1, c.maxclients > 1, listen_port);
+            }
+        }
+        else if (mode == 0)
+        {
+            s2r::eos_host_close();
+            s2r::eos_leave();
+        }
+        else if (listen_port > 0)
+        {
+            s2r::eos_set_relay_port(listen_port);
         }
     }
-    else if (mode == 0)
+    void nola_eos_c_status(char *buf, int cap)
     {
-        s2r::eos_host_close();
-        s2r::eos_leave();
+        if (!buf || cap <= 0)
+            return;
+        std::string s = s2r::eos_status();
+        std::snprintf(buf, static_cast<size_t>(cap), "%s", s.c_str());
     }
-    else if (listen_port > 0)
+    int nola_eos_c_proxy_active()
     {
-        s2r::eos_set_relay_port(listen_port);
+        return s2r::eos_proxy_active() ? 1 : 0;
     }
-}
-void nola_eos_c_status(char *buf, int cap)
-{
-    if (!buf || cap <= 0)
-        return;
-    std::string s = s2r::eos_status();
-    std::snprintf(buf, static_cast<size_t>(cap), "%s", s.c_str());
-}
-int nola_eos_c_proxy_active()
-{
-    return s2r::eos_proxy_active() ? 1 : 0;
-}
 }

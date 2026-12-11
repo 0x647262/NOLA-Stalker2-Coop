@@ -69,11 +69,11 @@ struct Obj
     std::map<std::string, std::string> fns;
     long addr = 0;
     // Anomaly / arch-anomaly test state.
-    bool act = false;          // Niagara IsActive
-    double fa = 0, fb = 0;     // GetTimeAlpha / GetScaleAlpha
-    int seqframes = 0;         // GetPlaybackPositionInFrames
-    float tick_iv = 2.0f;      // PrimaryActorTick.TickInterval
-    bool has_tick_iv = true;   // engine exposes the interval for this actor
+    bool act = false;        // Niagara IsActive
+    double fa = 0, fb = 0;   // GetTimeAlpha / GetScaleAlpha
+    int seqframes = 0;       // GetPlaybackPositionInFrames
+    float tick_iv = 2.0f;    // PrimaryActorTick.TickInterval
+    bool has_tick_iv = true; // engine exposes the interval for this actor
 };
 
 static const std::map<std::string, std::set<std::string>> &methods()
@@ -2001,8 +2001,8 @@ int run_throttle_selftest(const std::string &datadir)
         // More placed arch actors than the old 8000-actor sweep could reach, all far outside every mirror radius.
         for (int i = 0; i < 8100; ++i)
         {
-            int oi = r.env.add("WL" + std::to_string(i), "BP_WanderingLightsArchiAnomaly_C", {"Actor", "AActor"},
-                               "other");
+            int oi =
+                r.env.add("WL" + std::to_string(i), "BP_WanderingLightsArchiAnomaly_C", {"Actor", "AActor"}, "other");
             Obj &o = r.env.objs[(size_t)oi];
             o.listed = true;
             o.has_pos = true;
@@ -2012,8 +2012,7 @@ int run_throttle_selftest(const std::string &datadir)
         r.exec("tick");
         check(r.any_since("world.aa_scan ok=1 actors=8104 probes=8"),
               "arch scan finds every arch actor past 8000 through class probes");
-        check(!r.any_since("BP_LightBulb_C;") && !r.any_since("BP_MistVolume_C;") &&
-                  !r.any_since("BP_VortexDecal_C;"),
+        check(!r.any_since("BP_LightBulb_C;") && !r.any_since("BP_MistVolume_C;") && !r.any_since("BP_VortexDecal_C;"),
               "arch scan rejects props whose class only contains Bulb/Mist/Vortex");
     }
 

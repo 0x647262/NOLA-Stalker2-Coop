@@ -237,8 +237,7 @@ struct EOS_Lobby_AttributeData
 {
     int32_t ApiVersion;
     const char *Key;
-    union
-    {
+    union {
         int64_t AsInt64;
         double AsDouble;
         EOS_Bool AsBool;

@@ -610,10 +610,10 @@ class World
         double missLogAt = -1e9;
         // 'S' only: these spline anomalies park the actor root at the spline origin and drive a child component
         // along the curve, so the phase that has to travel is that child's world location.
-        Ref child;                 // non-root, non-spline component that carries the phase
-        bool probed = false;       // moving-child discovery already ran for this actor
-        double probeAt = -1e9;     // when it last ran, so a miss is retried at a slow rate
-        Vec3 root{};               // last sampled actor root
+        Ref child;             // non-root, non-spline component that carries the phase
+        bool probed = false;   // moving-child discovery already ran for this actor
+        double probeAt = -1e9; // when it last ran, so a miss is retried at a slow rate
+        Vec3 root{};           // last sampled actor root
         bool hasRoot = false;
         bool rootMoves = false;    // the root itself travels (AVortexAnomaly): mirror it, never the child
         std::vector<ArchSib> sibs; // co-moving children replayed together with the primary child
@@ -669,8 +669,8 @@ class World
         double archScanAt = -1e9;
         int archSeq = 0;
         int archMiss = 0;
-        std::unordered_map<std::string, double> aaSeen;     // de-duplicated inbound #AA entries
-        std::unordered_map<std::string, double> aaApplied;  // last value applied per #AA receiver key
+        std::unordered_map<std::string, double> aaSeen;    // de-duplicated inbound #AA entries
+        std::unordered_map<std::string, double> aaApplied; // last value applied per #AA receiver key
         double aaLogAt = -1e9;
         std::optional<int64_t> lastPid;
         std::optional<std::string> lastLevel;

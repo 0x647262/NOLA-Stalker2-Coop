@@ -510,9 +510,8 @@ std::string status_line()
 
 void csave_init()
 {
-    x0::hot::handoff::register_capturer([](x0::hot::HotSessionHandoff &h) {
-        h.csave_store = static_cast<int>(S().active);
-    });
+    x0::hot::handoff::register_capturer(
+        [](x0::hot::HotSessionHandoff &h) { h.csave_store = static_cast<int>(S().active); });
     const auto &h = x0::hot::handoff::take();
     if (h.active || h.csave_store != 0)
     {

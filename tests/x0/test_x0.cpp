@@ -1519,8 +1519,8 @@ static void t_overlay(const std::wstring &dir)
     {
         const PakMeta ok = parse_nola_pak_meta("pak_schema=2\ns2p_folded=1\nloot_body_proto=1\nnode_count=138566\n"
                                                "file_count=19\nstatic_sha16=0123456789abcdef\n");
-        check(ok.schema == 2 && ok.s2p_folded && ok.loot_body_proto && ok.node_count == 138566 &&
-                  ok.file_count == 19 && ok.static_sha16 == "0123456789abcdef",
+        check(ok.schema == 2 && ok.s2p_folded && ok.loot_body_proto && ok.node_count == 138566 && ok.file_count == 19 &&
+                  ok.static_sha16 == "0123456789abcdef",
               "pak_meta parses the full schema-2 contract");
         check(parse_nola_pak_meta("").schema == 0, "pak_meta missing text -> schema 0");
         check(parse_nola_pak_meta("garbage without separator\n").schema == 0, "pak_meta corrupt line -> schema 0");
@@ -1797,9 +1797,10 @@ static void t_overlay(const std::wstring &dir)
             const std::string metaText = "pak_schema=2\ns2p_folded=1\nloot_body_proto=1\nnode_count=42\n"
                                          "file_count=2\nstatic_sha16=deadbeefdeadbeef\n";
             const bool packed = write_bin(stage + L"\\Stalker2\\Content\\NOLA\\pak_meta.txt", metaText, false) &&
-                                run_pack_cmd(L"\"" + repak + L"\" pack -q --version V3 --compression Zlib "
-                                                         L"--mount-point ../../../ \"" +
-                                       stage + L"\"");
+                                run_pack_cmd(L"\"" + repak +
+                                             L"\" pack -q --version V3 --compression Zlib "
+                                             L"--mount-point ../../../ \"" +
+                                             stage + L"\"");
             check(packed, "V3+Zlib fixture pak built with repak");
             if (packed)
             {

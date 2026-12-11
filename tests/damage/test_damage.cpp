@@ -1860,19 +1860,20 @@ int main(int argc, char **argv)
             const bool l6Mut =
                 s2m::damage::mutant_class("/Game/Characters/Poltergeist/BP_AI_E_Poltergeist.BP_AI_E_Poltergeist_C") &&
                 s2m::damage::mutant_class("/Game/Characters/Mutants/Snork/BP_AI_Snork.BP_AI_Snork_C") &&
-                s2m::damage::mutant_class("/Game/Characters/Mutants/Bloodsucker/BP_AI_Bloodsucker.BP_AI_Bloodsucker_C") &&
-                s2m::damage::mutant_class("/Game/Characters/Mutants/Poltergeist/BP_AI_Poltergeist.BP_AI_Poltergeist_C") &&
+                s2m::damage::mutant_class(
+                    "/Game/Characters/Mutants/Bloodsucker/BP_AI_Bloodsucker.BP_AI_Bloodsucker_C") &&
+                s2m::damage::mutant_class(
+                    "/Game/Characters/Mutants/Poltergeist/BP_AI_Poltergeist.BP_AI_Poltergeist_C") &&
                 s2m::damage::mutant_class("RatSwarm_C /Game:PersistentLevel.RatSwarm_C_1");
-            const bool l6Human =
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_Human.BP_AI_Human_C") &&
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_Human_PSYNPC.BP_AI_Human_PSYNPC_C") &&
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_Scar.BP_AI_Scar_C") &&
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_Faust.BP_AI_Faust_C") &&
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_Faust_Clone.BP_AI_Faust_Clone_C") &&
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_Korshunov.BP_AI_Korshunov_C") &&
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_Strelok.BP_AI_Strelok_C") &&
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_Supersoldier.BP_AI_Supersoldier_C") &&
-                !s2m::damage::mutant_class("/Game/AI/BP_AI_PsyPhantomHuman.BP_AI_PsyPhantomHuman_C");
+            const bool l6Human = !s2m::damage::mutant_class("/Game/AI/BP_AI_Human.BP_AI_Human_C") &&
+                                 !s2m::damage::mutant_class("/Game/AI/BP_AI_Human_PSYNPC.BP_AI_Human_PSYNPC_C") &&
+                                 !s2m::damage::mutant_class("/Game/AI/BP_AI_Scar.BP_AI_Scar_C") &&
+                                 !s2m::damage::mutant_class("/Game/AI/BP_AI_Faust.BP_AI_Faust_C") &&
+                                 !s2m::damage::mutant_class("/Game/AI/BP_AI_Faust_Clone.BP_AI_Faust_Clone_C") &&
+                                 !s2m::damage::mutant_class("/Game/AI/BP_AI_Korshunov.BP_AI_Korshunov_C") &&
+                                 !s2m::damage::mutant_class("/Game/AI/BP_AI_Strelok.BP_AI_Strelok_C") &&
+                                 !s2m::damage::mutant_class("/Game/AI/BP_AI_Supersoldier.BP_AI_Supersoldier_C") &&
+                                 !s2m::damage::mutant_class("/Game/AI/BP_AI_PsyPhantomHuman.BP_AI_PsyPhantomHuman_C");
             ck(l6Mut && l6Human, "L6: repfoe classifies Poltergeist/Snork/Bloodsucker/RatSwarm as mutants and "
                                  "Faust/Scar/Strelok/Korshunov/Supersoldier as humans");
         }
@@ -2259,8 +2260,7 @@ int main(int argc, char **argv)
             NOW = 943.6;
             SNAP.recv = 943.6;
             ROWS["lifeGuard"]();
-            bool f7RedownLocked =
-                s2m::damage::local_downed() && s2m::damage::life_frozen_now() && W[meCm].mm == 0;
+            bool f7RedownLocked = s2m::damage::local_downed() && s2m::damage::life_frozen_now() && W[meCm].mm == 0;
             X1["RV"] = "23,0";
             NOW = 943.7;
             SNAP.recv = 943.7;
