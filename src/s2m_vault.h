@@ -30,6 +30,8 @@ void vault_flush_sync();
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src);
 void host_save_payload(int view, const std::string &hguid, const std::string &ckey, const std::string &payload);
 void client_on_host_save_loaded(const std::string &hguid, int hs, int kh);
+// Loaded save kh of the client's current timeline (-1 while unknown); seeds the quest #EV cursor on rejoin.
+int client_loaded_kh();
 void client_push_now(const std::string &why);
 bool client_upload_busy();
 bool client_restore_pending();

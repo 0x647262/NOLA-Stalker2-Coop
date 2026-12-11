@@ -18,5 +18,5 @@ LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 LOG quest.camp_id act=create cid=c6553f1001234
-OUT #J:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234
-OUT #J:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234
+OUT #J:1@1:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234
+OUT #J:1@1:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234

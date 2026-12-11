@@ -18,10 +18,10 @@ LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 LOG quest.camp_id act=create cid=c6553f1001234
-OUT #J:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234
+OUT #J:1@1:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234
 STUB trig BA4592BE478CD77E23FA2CBCD5EEE2FC x
 LOG quest.qn_retry ok=0 act=retry rc=not_loaded sid=E06_MQ03_C03_Trigger_DataCenterExit_1 seq=1 next_try=3 max=3 wait_s=1.0
-OUT #J:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234
+OUT #J:1@1:1,H,E06_MQ03_C03_Trigger_DataCenterExit_1#B:0,1,c6553f1001234
 STUB trig BA4592BE478CD77E23FA2CBCD5EEE2FC x
 LOG quest.qn_retry ok=0 act=giveup rc=not_loaded sid=E06_MQ03_C03_Trigger_DataCenterExit_1 seq=1 tries=3
 OUT #B:0,1,c6553f1001234

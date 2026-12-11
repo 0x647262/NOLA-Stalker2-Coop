@@ -28,6 +28,11 @@
 
 namespace s2m_quest
 {
+void on_view_join(int v);
+} // namespace s2m_quest
+
+namespace s2m_quest
+{
 void set_allow_radio(void (*fn)(const char *));
 namespace
 {
@@ -635,6 +640,10 @@ struct ProdEnv final : Env
     {
         return s2m_save::applied();
     }
+    int client_loaded_kh() override
+    {
+        return s2m_vault::client_loaded_kh();
+    }
     int qb_force(const std::string &node, const std::string &q, const std::string &pin, bool fin,
                  std::string &err) override
     {
@@ -723,6 +732,7 @@ X0_MODULE(quest)
     x0::own_tag(x0::Mod::quest, "EV", [] { return s2m_quest::out_ev(); });
     x0::own_tag_hub(x0::Mod::quest, "EV", [](int v) { return s2m_quest::out_ev_v(v); });
     x0::own_tag(x0::Mod::quest, "EA", [] { return s2m_quest::out_ea(); });
+    x0::on_view_session(x0::Mod::quest, [](int v, const x0::Peer &) { s2m_quest::on_view_join(v); });
     x0::cmd(x0::Mod::quest, "s2q", [](const std::vector<std::string> &args) {
         std::string line;
         for (auto &a : args)

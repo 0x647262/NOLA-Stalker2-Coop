@@ -204,6 +204,11 @@ class Env
     {
         return false;
     }
+    // Loaded save kh of the client's current timeline (-1 while unknown); quest #EV rejoin seeds from it.
+    virtual int client_loaded_kh()
+    {
+        return -1;
+    }
     virtual int trig_enter(const std::string &, int, std::string &info)
     {
         info = "sem motor nativo";

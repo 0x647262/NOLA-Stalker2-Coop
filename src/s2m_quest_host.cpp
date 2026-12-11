@@ -3300,6 +3300,8 @@ void questCmd(std::string_view full)
         else
         {
             Q.log.push_back({gt, e, true});
+            if (!zk && !Q.list.empty() && Q.list.back().s == str)
+                Q.list.back().logSeq = Q.log.size();
             E->append(QLOG, F("%.1f\t%s\n", gt, e.c_str()));
         }
         if (kind == "J" && t[2] == "-" && t[3] == "Finish")
@@ -3421,7 +3423,11 @@ std::string questOutJ()
         if (t - e.t < 2)
         {
             keep.push_back(e);
-            parts.push_back(e.s);
+            // Indexed entries carry their host identity as "<seq>@<epoch>:<logSeq>,<event>"; see questIn.
+            std::string s = e.s;
+            if (e.logSeq > 0)
+                s.insert(s.find(','), "@" + std::to_string(S.evHost.epoch) + ":" + std::to_string(e.logSeq));
+            parts.push_back(s);
         }
     Q.list = keep;
     if (!parts.empty())
@@ -3814,17 +3820,20 @@ void rbDoneI(const std::string &why)
     size_t n = Q.rbQueue ? Q.rbQueue->size() : 0;
     int okN = 0;
     auto &ap = E->applied();
-    std::vector<std::string> queue = Q.rbQueue ? *Q.rbQueue : std::vector<std::string>();
-    for (auto &rest : queue)
+    std::vector<s2m_save::QEv> queue = Q.rbQueue ? *Q.rbQueue : std::vector<s2m_save::QEv>();
+    for (auto &qe : queue)
     {
-        if (ap.count(rest) && ap[rest] > 0)
+        // Unindexed entries keep the string-count dedupe; indexed ones dedupe on (epoch, seq).
+        if (qe.seq == 0 && ap.count(qe.ev) && ap[qe.ev] > 0)
             continue;
-        Applied r = questApplyEv(rest, false);
+        if (s2m_save::ev_covered(Q, qe.ev, qe.ep, qe.seq))
+            continue;
+        Applied r = questApplyEv(qe.ev, false);
         if (r.ok && r.r == 1)
             ++okN;
         if (r.ok && (r.r == 1 || r.r == -1))
         {
-            ap[rest] += 1;
+            s2m_save::ev_mark(Q, qe.ev, qe.ep, qe.seq);
             Q.csDirty = true;
             Q.csAt = now();
         }
@@ -3984,6 +3993,7 @@ void rbTick()
             auto &ap = E->applied();
             int had = static_cast<int>(ap.size());
             ap.clear();
+            SQ().evApplied.clear();
             log(F("quest.csave_reset why=campaign_changed from=%s to=%s dropped=%d", M.apCid->c_str(), bcid->c_str(),
                   had));
             M.apCid = *bcid;
@@ -5536,7 +5546,17 @@ void role_changed()
         S.qb->lcA = std::move(qbLcA);
     }
     if (E)
+    {
+        if (!host())
+        {
+            // The loaded save already holds events 1..kh, so the #EV cursor starts after them and the identity dedupe
+            // treats them as covered. An unknown kh (-1) keeps the string-count dedupe for every event.
+            const int kh = E->client_loaded_kh();
+            SQ().evBase = kh < 0 ? UINT64_MAX : static_cast<uint64_t>(kh);
+            S.evCli.reset(kh < 0 ? 0 : static_cast<uint64_t>(kh));
+        }
         log(std::string("quest.role to=") + (host() ? "host" : "client") + " reset=1");
+    }
 }
 
 void tick100()
@@ -5585,20 +5605,25 @@ void evStreamTick()
     }
     if (!rbReadyI())
         return;
+    // An autosave flush is pending (csWait) or queued (csQueue): hold #EV so quest events never apply mid-save.
+    auto &Q = SQ();
+    if (s2m_save::ev_held(Q))
+        return;
     std::string evp;
     if (!E->part("EV", evp) || evp.empty())
         return;
     uint64_t skh = 0;
     S.evCli.ingest(evp, skh);
-    auto &ap = E->applied();
+    E->applied(); // syncs Q.ap to the current pawn before the identity dedupe reads it
+    const uint64_t ep = S.evCli.epoch;
     S.evCli.drain(
-        [&](uint64_t /*seq*/, const std::string &ev, bool live) -> bool {
-            if (ap[ev] > 0)
+        [&](uint64_t seq, const std::string &ev, bool live) -> bool {
+            if (s2m_save::ev_covered(Q, ev, ep, seq))
                 return true;
             Applied r = questApplyEv(ev, live);
             if (r.ok && (r.r == 1 || r.r == -1))
             {
-                ap[ev] += 1;
+                s2m_save::ev_mark(Q, ev, ep, seq);
                 return true;
             }
             return false;
@@ -5620,6 +5645,13 @@ std::string eaOut()
     if (host() || fl("qevstream", 0) != 1 || fl("qsync", 0) != 1)
         return "";
     return S.evCli.ack();
+}
+
+// A joiner's view attached: hold #EV to that view until its loaded-save cursor arrives (see Host::on_join).
+void on_view_join(int v)
+{
+    if (host())
+        S.evHost.on_join(v);
 }
 
 void tick100_rb()

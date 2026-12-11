@@ -1409,7 +1409,7 @@ void beginRb(Id addr)
     w.addr = addr;
     w.n = -1;
     Q.rbWait = w;
-    Q.rbQueue = std::vector<std::string>{};
+    Q.rbQueue = std::vector<QEv>{};
 }
 
 void n7FollowImpl()
@@ -3418,6 +3418,7 @@ Counts &applied()
             L("save.applied act=reset why=new_pawn");
         Q.apAddr = pw;
         Q.ap.clear();
+        Q.evApplied.clear();
         if (Q.csWait && Q.csWait->emHeld)
         {
             Q.csWait->emHeld = false;
@@ -3717,6 +3718,44 @@ void kitTick()
         lf_q(join(given, ",")).c_str()));
 }
 
+// Parses "<seq>[@<ep>:<idx>],<event>"; untagged entries (older hosts, boot-time Q.pend) yield ep = idx = 0.
+static bool split_j(const std::string &ev, long long &seq, uint64_t &ep, uint64_t &idx, std::string &rest)
+{
+    size_t comma = ev.find(',');
+    if (comma == std::string::npos || comma == 0 || comma + 1 >= ev.size())
+        return false;
+    rest = ev.substr(comma + 1);
+    const std::string head = ev.substr(0, comma);
+    const auto digits = [](const std::string &s) {
+        return !s.empty() && std::all_of(s.begin(), s.end(), [](char ch) { return ch >= '0' && ch <= '9'; });
+    };
+    ep = idx = 0;
+    size_t at = head.find('@');
+    const std::string s = at == std::string::npos ? head : head.substr(0, at);
+    if (!digits(s))
+        return false;
+    seq = std::atoll(s.c_str());
+    if (at == std::string::npos)
+        return true;
+    const std::string t = head.substr(at + 1);
+    size_t colon = t.find(':');
+    if (colon == std::string::npos)
+        return false;
+    const std::string e = t.substr(0, colon), i = t.substr(colon + 1);
+    if (!digits(e) || !digits(i))
+        return false;
+    ep = std::strtoull(e.c_str(), nullptr, 10);
+    idx = std::strtoull(i.c_str(), nullptr, 10);
+    return true;
+}
+
+// Syncs the applied counts to the current pawn, then applies the dedupe for one delivered event (see ev_covered).
+static bool covered_now(const std::string &ev, uint64_t ep, uint64_t seq)
+{
+    applied();
+    return ev_covered(Q, ev, ep, seq);
+}
+
 void questIn()
 {
     if (fl("qsync") != 1 || !(client() || fl("qtest") == 1))
@@ -3745,13 +3784,11 @@ void questIn()
         p = e + 1;
         if (ev.empty())
             continue;
-        size_t q = 0;
-        while (q < ev.size() && isd(ev[q]))
-            ++q;
-        if (q == 0 || q >= ev.size() || ev[q] != ',' || q + 1 >= ev.size())
+        long long seq = 0;
+        uint64_t ep = 0, idx = 0;
+        std::string rest;
+        if (!split_j(ev, seq, ep, idx, rest))
             continue;
-        long long seq = std::atoll(ev.substr(0, q).c_str());
-        std::string rest = ev.substr(q + 1);
         Ev v = parseEv(rest);
         auto it = Q.seen.find(seq);
         bool seenBefore = it != Q.seen.end();
@@ -3764,7 +3801,7 @@ void questIn()
         {
             if (!Q.rbQueue)
                 Q.rbQueue.emplace();
-            Q.rbQueue->push_back(rest);
+            Q.rbQueue->push_back({rest, ep, idx});
             size_t n = Q.rbQueue->size();
             if (n == 1 || n % 25 == 0)
                 Ld(F("save.quest act=hold why=rb_wait seq=%lld q=%d held_s=%.0f ev=%s", seq, (int)n, t - Q.rbWait->at,
@@ -3774,26 +3811,22 @@ void questIn()
         {
             if (!Q.csQueue)
                 Q.csQueue.emplace();
-            Q.csQueue->push_back(rest);
+            Q.csQueue->push_back({rest, ep, idx});
             size_t n = Q.csQueue->size();
             if (n == 1 || n % 25 == 0)
                 Ld(F("save.quest act=hold why=cs_wait seq=%lld q=%d ev=%s", seq, (int)n, lf_q(rest).c_str()));
         }
-        else if (Q.csAhead && Q.csAhead->count(rest) && (*Q.csAhead)[rest] > 0)
+        else if (covered_now(rest, ep, idx))
         {
-            (*Q.csAhead)[rest] -= 1;
-            Counts &ap = applied();
-            ap[rest] += 1;
             Q.csDirty = true;
-            Ld(F("save.quest act=skip why=ahead seq=%lld ev=%s", seq, lf_q(rest).c_str()));
+            Ld(F("save.quest act=skip why=covered seq=%lld ev=%s", seq, lf_q(rest).c_str()));
         }
         else
         {
             QuestResult r = apply(v, true);
             if (r.ok && (r.r == 1 || r.r == -1))
             {
-                Counts &ap = applied();
-                ap[rest] += 1;
+                ev_mark(Q, rest, ep, idx);
                 Q.csDirty = true;
                 Q.csAt = now();
             }
@@ -3858,15 +3891,13 @@ void csTick()
     }
     if (!Q.csWait && Q.csQueue)
     {
-        Counts &ap = applied();
+        applied();
         int okN = 0;
-        for (auto &rest : *Q.csQueue)
+        for (auto &qe : *Q.csQueue)
         {
-            if (Q.csAhead && Q.csAhead->count(rest) && (*Q.csAhead)[rest] > 0)
+            if (ev_covered(Q, qe.ev, qe.ep, qe.seq))
             {
-                (*Q.csAhead)[rest] -= 1;
-                ap[rest] += 1;
-                Ld("save.quest act=skip why=ahead ev=" + lf_q(rest));
+                Ld("save.quest act=skip why=covered ev=" + lf_q(qe.ev));
             }
             else
             {
@@ -3874,9 +3905,9 @@ void csTick()
                 // so they are live events and must replay like any other
                 // in-flight event: live=false drops live-only nodes such as
                 // SequenceStart and TeleportCharacter.
-                QuestResult r = apply(parseEv(rest), true);
+                QuestResult r = apply(parseEv(qe.ev), true);
                 if (r.ok && (r.r == 1 || r.r == -1))
-                    ap[rest] += 1;
+                    ev_mark(Q, qe.ev, qe.ep, qe.seq);
                 if (r.ok && r.r == 1)
                 {
                     ++okN;
@@ -3886,7 +3917,7 @@ void csTick()
                     Q.skipped += 1;
                 std::string tail = r.ok ? (r.hasWhy ? " why=" + lf_q(r.why) : std::string()) : (" err=" + lf_q(r.why));
                 Ld(F("save.quest act=drain ok=%d res=%s ev=%s%s", r.ok ? 1 : 0, r.ok ? trv(r).c_str() : "err",
-                     lf_q(rest).c_str(), tail.c_str()));
+                     lf_q(qe.ev).c_str(), tail.c_str()));
             }
         }
         L(F("save.csave act=drain queued=%zu applied=%d", Q.csQueue->size(), okN));

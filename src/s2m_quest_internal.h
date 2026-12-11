@@ -305,6 +305,7 @@ struct ListE
 {
     double t = 0;
     std::string s;
+    uint64_t logSeq = 0; // host log index of this event once logged; 0 = not indexed (boot-time Q.pend)
 };
 struct Cu
 {

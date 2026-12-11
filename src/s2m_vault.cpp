@@ -4532,6 +4532,11 @@ void host_on_save(const std::string &hguid, double fileWriteTime)
     x0::logf("vault.host_save save=%s asked=%d", sub8(H.curGuid).c_str(), asked);
 }
 
+int client_loaded_kh()
+{
+    return H.curKh;
+}
+
 void client_on_host_save_loaded(const std::string &hguid, int hs, int kh)
 {
     if (!x0::is_client())

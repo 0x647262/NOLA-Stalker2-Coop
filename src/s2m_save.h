@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace s2m_save
@@ -69,6 +70,14 @@ struct BootRec
     bool done = false;
 };
 
+// A held quest event with its host identity; seq 0 = unindexed (no #J tag, boot-time Q.pend).
+struct QEv
+{
+    std::string ev;
+    uint64_t ep = 0;
+    uint64_t seq = 0;
+};
+
 struct QState
 {
     Counts ap;
@@ -80,7 +89,7 @@ struct QState
     bool csDirty = false;
     std::optional<Counts> csSnap;
     std::optional<CsWait> csWait;
-    std::optional<std::vector<std::string>> csQueue;
+    std::optional<std::vector<QEv>> csQueue;
     std::optional<Counts> csAhead;
     std::optional<int> csRefused;
     bool csBlind = false;
@@ -102,7 +111,12 @@ struct QState
     int gapN = 0;
     double gapAt = 0;
     std::optional<RbWait> rbWait;
-    std::optional<std::vector<std::string>> rbQueue;
+    std::optional<std::vector<QEv>> rbQueue;
+    // Host identity of applied quest events: log index `seq` in epoch `evAppliedEp`. Events at or below `evBase`
+    // are inside the loaded save (see ev_covered); evBase = UINT64_MAX when the loaded save's kh is unknown.
+    std::unordered_set<uint64_t> evApplied;
+    uint64_t evAppliedEp = 0;
+    uint64_t evBase = 0;
     int applied = 0;
     int skipped = 0;
     std::map<long long, double> seen;
@@ -117,6 +131,55 @@ struct QState
     bool lvOn = false;
     double lvAt = 0;
 };
+
+// Client autosave hold: quest events wait while a save flush is pending or queued.
+inline bool ev_held(const QState &Q)
+{
+    return Q.csWait || (Q.csQueue && !Q.csQueue->empty());
+}
+
+// A new host epoch renumbers the log, so the applied seqs of the old epoch are forgotten.
+inline void ev_sync_epoch(QState &Q, uint64_t ep)
+{
+    if (Q.evAppliedEp == ep)
+        return;
+    Q.evApplied.clear();
+    Q.evAppliedEp = ep;
+}
+
+// Records one applied event: the string count feeds qgap "have"; an indexed event above evBase also takes its seq.
+inline void ev_mark(QState &Q, const std::string &ev, uint64_t ep, uint64_t seq)
+{
+    Q.ap[ev] += 1;
+    if (seq > Q.evBase)
+    {
+        ev_sync_epoch(Q, ep);
+        Q.evApplied.insert(seq);
+    }
+}
+
+// True when this delivery must be skipped as already covered. Indexed events at or below evBase are inside the loaded
+// save, so the save's string counts decide. Above it each (ep, seq) applies once while the same string at another seq
+// applies again. A #S ahead-count, when present, covers one occurrence and is consumed here.
+// Callers must sync Q.ap to the current pawn (applied()) first.
+inline bool ev_covered(QState &Q, const std::string &ev, uint64_t ep, uint64_t seq)
+{
+    if (seq > 0 && seq <= Q.evBase)
+        return Q.ap[ev] > 0;
+    if (seq > 0)
+    {
+        ev_sync_epoch(Q, ep);
+        if (Q.evApplied.count(seq))
+            return true;
+    }
+    if (Q.csAhead && Q.csAhead->count(ev) && (*Q.csAhead)[ev] > 0)
+    {
+        (*Q.csAhead)[ev] -= 1;
+        ev_mark(Q, ev, ep, seq);
+        return true;
+    }
+    return false;
+}
 
 class Env
 {

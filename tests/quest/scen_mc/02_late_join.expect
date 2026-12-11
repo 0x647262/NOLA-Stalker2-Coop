@@ -17,7 +17,7 @@ LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 LOG quest.camp_id act=create cid=c6553f1001234
-OUT #J:1,J,ANCQ01,-,Start,-|2,J,ANCQ01,Stage1,Start,ANCQ01_SetJournal_1#B:0,2,c6553f1001234
+OUT #J:1@1:1,J,ANCQ01,-,Start,-|2@1:2,J,ANCQ01,Stage1,Start,ANCQ01_SetJournal_1#B:0,2,c6553f1001234
 LOG quest.catchup act=offer events=2 chunks=1
 VOUT 0 QD=#QD:h,-,0,-,0; S=#S:2,H64QL1~
 LOG quest.catchup act=open why=new_session pid=2 events=2 window_s=60
@@ -42,13 +42,13 @@ CMD vpart 2 N 0
 CMD vrun 2
 LOG quest.qn_reset why=session_changed
 LOG quest.qimirror act=base_ready native=0 items=566
-OUT #J:3,J,ANCQ02,-,Start,-#B:0,3,c6553f1001234#QI:v,1;
+OUT #J:3@1:3,J,ANCQ02,-,Start,-#B:0,3,c6553f1001234#QI:v,1;
 VOUT 0 QD=#QD:h,-,0,-,0; S=
 VOUT 1 QD=#QD:h,-,0,-,0; S=
 LOG quest.catchup act=open why=new_session pid=3 events=3 window_s=60
 LOG quest.catchup act=offer events=3 chunks=1 pid=3
 VOUT 2 QD=#QD:h,-,0,-,0; S=#S:3,H83QL1~
-OUT #J:3,J,ANCQ02,-,Start,-#B:0,3,c6553f1001234#QI:v,1;
+OUT #J:3@1:3,J,ANCQ02,-,Start,-#B:0,3,c6553f1001234#QI:v,1;
 VOUT 0 QD=#QD:h,-,0,-,0; S=
 VOUT 1 QD=#QD:h,-,0,-,0; S=
 VOUT 2 QD=#QD:h,-,0,-,0; S=

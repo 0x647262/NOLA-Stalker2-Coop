@@ -1,4 +1,5 @@
 #include "s2m_save.h"
+#include "s2m_evstream.h"
 #include "nola_fastcdc.h"
 #include "s2m_lshold_logic.h"
 #include "s2m_vault.h"
@@ -2138,6 +2139,70 @@ static int runUnitTests()
             "cs_wait drain: refused csave never drains SequenceStart with live=false");
         chk(out.find("save.csave act=drain queued=2 applied=2") != std::string::npos,
             "cs_wait drain: both held events applied on drain after refusal");
+    }
+    // Quest event identity: autosave gate, (epoch, seq) dedupe across #J/#EV/held queues, #S ahead-counts, rejoin seed.
+    {
+        s2m_save::QState q;
+        chk(!s2m_save::ev_held(q), "ev gate: idle save does not hold quest events");
+        q.csWait.emplace();
+        chk(s2m_save::ev_held(q), "ev gate: a pending autosave flush holds quest events");
+        q.csWait.reset();
+        q.csQueue = std::vector<s2m_save::QEv>{{"X", 5, 1}};
+        chk(s2m_save::ev_held(q), "ev gate: queued autosave events hold quest events");
+        q.csQueue->clear();
+        chk(!s2m_save::ev_held(q), "ev gate: a drained queue releases quest events");
+
+        q.evBase = 3400;
+        chk(!s2m_save::ev_covered(q, "A", 5, 3401), "identity: a new event above the save is not covered");
+        s2m_save::ev_mark(q, "A", 5, 3401);
+        chk(s2m_save::ev_covered(q, "A", 5, 3401), "identity: the same (epoch, seq) applies once across channels");
+        chk(!s2m_save::ev_covered(q, "A", 5, 3402), "identity: the same string at a distinct seq is not covered");
+        s2m_save::ev_mark(q, "A", 5, 3402);
+        chk(q.ap["A"] == 2, "identity: a repeated string at distinct seqs applies twice (qgap have exact)");
+        chk(!s2m_save::ev_covered(q, "A", 6, 3401), "identity: a new host epoch forgets the old seqs");
+
+        s2m_save::QState s;
+        s.evBase = 3400;
+        s.ap["Z"] = 1;
+        chk(s2m_save::ev_covered(s, "Z", 5, 3000), "identity: an indexed event inside the loaded save uses its counts");
+        chk(!s2m_save::ev_covered(s, "W", 5, 3000), "identity: inside the save, an uncounted string still applies");
+
+        s2m_save::QState a;
+        a.evBase = 3400;
+        a.csAhead = s2m_save::Counts{{"S", 1}};
+        chk(s2m_save::ev_covered(a, "S", 5, 3500), "ahead: a #S count covers the first delivery");
+        chk(!s2m_save::ev_covered(a, "S", 5, 3501), "ahead: the #S count is consumed once");
+        chk(a.ap["S"] == 1, "ahead: the covered occurrence is counted exactly once");
+
+        // Rejoin: host log holds 3405 events; the joiner's loaded save covers 1..3400.
+        s2m_evstream::Host hostLog;
+        hostLog.reset(5, 3400);
+        std::vector<std::string> items;
+        for (int i = 1; i <= 3405; ++i)
+            items.push_back("E" + std::to_string(i));
+        hostLog.sync_from_log(items, 5);
+        s2m_evstream::Client joiner;
+        joiner.reset(3400);
+        hostLog.on_join(0);
+        chk(hostLog.emit(0).empty(), "rejoin: nothing is emitted to a joined view before its seed");
+        const std::string seed = joiner.ack();
+        chk(seed == "#EA:0,3400", "rejoin: the joiner reports its loaded-save cursor before it knows the epoch");
+        hostLog.on_ack(0, std::string_view(seed).substr(4));
+        const std::string batch = hostLog.emit(0);
+        uint64_t skh = 0;
+        chk(joiner.ingest(batch, skh), "rejoin: the first #EV batch is accepted");
+        std::vector<uint64_t> got;
+        joiner.drain(
+            [&](uint64_t sq, const std::string &, bool) {
+                got.push_back(sq);
+                return true;
+            },
+            64);
+        chk(!got.empty() && got.front() == 3401, "rejoin: #EV starts at saveKh + 1, never replaying 1..3400");
+        chk(got.size() == 12 && got.back() == 3412, "rejoin: the batch serves 3401..3412 and nothing older");
+        chk(joiner.ack() == "#EA:5,3412", "rejoin: the joiner acks its drained cursor in the host epoch");
+        hostLog.on_ack(0, "5,3412");
+        chk(hostLog.emit(0).find("3413:") != std::string::npos, "rejoin: the next batch resumes at 3413");
     }
 
     fs::remove_all(base, ec);

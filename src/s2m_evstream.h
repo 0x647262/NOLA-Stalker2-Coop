@@ -21,6 +21,9 @@ struct Host
     uint64_t saveKh = 0;
     std::vector<Entry> log;
     uint64_t ackV[4] = {};
+    // Set when a view joins: the joiner's first ack seeds ackV[v] (assigned, not max-merged) and nothing is emitted
+    // to that view until it arrives, so a joiner is never replayed from the log top.
+    bool seedPending[4] = {};
 
     void reset(uint64_t newEpoch, uint64_t kh = 0)
     {
@@ -34,6 +37,12 @@ struct Host
     void set_save_kh(uint64_t kh)
     {
         saveKh = kh;
+    }
+
+    void on_join(int v)
+    {
+        if (v >= 0 && v < 4)
+            seedPending[v] = true;
     }
 
     void sync_from_log(const std::vector<std::string> &items, uint64_t newEpoch)
@@ -77,17 +86,25 @@ struct Host
         uint64_t ep = 0, ack = 0;
         if (!parse_u64(raw.substr(0, c), ep) || !parse_u64(raw.substr(c + 1), ack))
             return;
-        if (ep != epoch)
-            return;
         if (ack > log.size())
             ack = log.size();
+        if (seedPending[v])
+        {
+            // A joiner that has not heard an epoch reports 0; its loaded-save cursor is authoritative. A joiner
+            // holding a foreign epoch cannot be placed in this log, so it restarts from the top (string dedupe holds).
+            ackV[v] = (ep == 0 || ep == epoch) ? ack : 0;
+            seedPending[v] = false;
+            return;
+        }
+        if (ep != epoch)
+            return;
         if (ack > ackV[v])
             ackV[v] = ack;
     }
 
     std::string emit(int v, size_t maxBatch = 12, size_t maxBytes = 900) const
     {
-        if (v < 0 || v >= 4 || log.empty())
+        if (v < 0 || v >= 4 || log.empty() || seedPending[v])
             return {};
         uint64_t from = ackV[v];
         if (from >= log.size())
@@ -211,8 +228,6 @@ struct Client
 
     std::string ack() const
     {
-        if (epoch == 0)
-            return {};
         uint64_t acked = nextSeq > 0 ? nextSeq - 1 : 0;
         return "#EA:" + std::to_string(epoch) + "," + std::to_string(acked);
     }
