@@ -1,5 +1,7 @@
 #include "s2m_quest_internal.h"
 
+#include "s2m_solo_logic.h"
+
 namespace s2m_quest
 {
 namespace detail
@@ -243,6 +245,36 @@ bool qcTab(Qc &C)
     }
     C.loaded = 1;
     return true;
+}
+// The scene follow owns exactly the `V` rows of qmute_client.txt. A relayed or save.quest
+// copy of one of those nodes starts the same video the scene follow starts, so with
+// qscenevid on it must not be replayed here. The list is the same file solo loads, so the
+// two owners can never disagree; without it the old replay behaviour is kept.
+const std::set<std::string> *sceneVideoSids()
+{
+    static std::set<std::string> sids;
+    static bool loaded = false;
+    if (loaded)
+        return sids.empty() ? nullptr : &sids;
+    loaded = true;
+    std::string text;
+    if (!E->data("qmute_client.txt", text))
+        return nullptr;
+    for (auto &ln : lines(text))
+    {
+        auto c = split_keep(ln, '\t');
+        if (c.size() < 2 || c[0] != "V" || c[1].empty())
+            continue;
+        sids.insert(c[1]);
+    }
+    return sids.empty() ? nullptr : &sids;
+}
+bool playVideoSceneOwned(const std::optional<std::string> &sid)
+{
+    if (!sid || fl("qscene", 1) != 1 || fl("qscenevid", 1) != 1 || !solo::is_playvideo_node(*sid))
+        return false;
+    const std::set<std::string> *vs = sceneVideoSids();
+    return vs && vs->count(*sid) > 0;
 }
 void qcReach(const std::string &sid)
 {
@@ -1226,6 +1258,21 @@ Applied questApplyI(const std::string &kind, const std::optional<std::string> &a
         return ret(-1, std::string("listener_h_active_set"));
     if (qiSkip(sid))
         return ret(-1, std::string("quest_item_host_only"));
+    // Under natnpc the host arms its own encounter spawners and replicates the copies; a
+    // client that also started the arming signal spawns a duplicate wave for pop.alife to
+    // chase. Only arming receivers are filtered: despawn receivers and story signals relay.
+    if (fl("natnpc", 0) == 1 && sid && solo::is_npc_spawner_signal(*sid))
+    {
+        static int spawnSkips = 0;
+        ++spawnSkips;
+        if (spawnSkips <= 3 || spawnSkips % 25 == 0)
+            log(F("quest.natnpc_skip why=spawner_signal sid=%s count=%d", sid->c_str(), spawnSkips));
+        return ret(-1, std::string("natnpc_spawner_host_only"));
+    }
+    // With scene video follow on, `solo.scene_start` is the sole owner of a listed scene
+    // video. Replaying the relayed or save.quest copy here starts the same video twice.
+    if (kind == "V" && playVideoSceneOwned(sid))
+        return ret(-1, std::string("video_scene_owner"));
     if (fl("natnpc", 0) == 1 && sid)
     {
         auto g = E->qr_npc(*sid);

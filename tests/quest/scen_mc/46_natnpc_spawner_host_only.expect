@@ -1,0 +1,25 @@
+CMD role client
+CMD pawn 1
+CMD t 100
+CMD applylive N,E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.natnpc_skip why=spawner_signal sid=E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver count=1
+RET true nil natnpc_spawner_host_only
+CMD applylive N,E06_MQ02_C03_SendSignal_MonolithAfterSignal2EnableSpawnReceiver
+LOG quest.natnpc_skip why=spawner_signal sid=E06_MQ02_C03_SendSignal_MonolithAfterSignal2EnableSpawnReceiver count=2
+RET true nil natnpc_spawner_host_only
+CMD applylive N,E06_MQ02_C02_SendSignalIllusionVartaDespawnReceiver
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+STUB aa XStartQuestNodeBySID E06_MQ02_C02_SendSignalIllusionVartaDespawnReceiver_S2C
+RET true true node:E06_MQ02_C02_SendSignalIllusionVartaDespawnReceiver_S2C
+CMD applylive N,E06_MQ02_C02_SendSignal_VartaAfterSignal
+STUB aa XStartQuestNodeBySID E06_MQ02_C02_SendSignal_VartaAfterSignal_S2C
+RET true true node:E06_MQ02_C02_SendSignal_VartaAfterSignal_S2C
+CMD applylive V,E06_MQ02_C01_PlayVideo_ZoneMustGo
+RET true nil video_scene_owner
+CMD applylive V,Not_Listed_PlayVideo_Test
+STUB aa XStartQuestNodeBySID Not_Listed_PlayVideo_Test_S2C
+RET true true node:Not_Listed_PlayVideo_Test_S2C
+CMD applylive N,E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver
+STUB aa XStartQuestNodeBySID E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver_S2C
+RET true true node:E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver_S2C

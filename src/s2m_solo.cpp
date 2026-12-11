@@ -254,6 +254,8 @@ struct ScnRow
 std::unordered_map<std::wstring, ScnRow> g_scn;
 std::wstring g_scAllow;
 std::wstring g_scAllowQuest;
+std::wstring g_scQuestCut; // cutscene sub-quest owning the active scene
+volatile LONG g_scCut = 0; // g_scQuestCut is a cutscene sub-quest
 struct RadioAllow
 {
     std::wstring sid;
@@ -405,9 +407,10 @@ void sn_detour(int64_t sm, uint32_t *q, uint32_t *n)
         if (hit && sidOk && g_scActive)
         {
             AcquireSRWLockShared(&g_mlk);
-            bool al =
-                (s == g_scAllow) || (!g_scAllowQuest.empty() && s.size() > g_scAllowQuest.size() &&
-                                     s.compare(0, g_scAllowQuest.size(), g_scAllowQuest) == 0 && g_scn.count(s) > 0);
+            bool al = (s == g_scAllow) ||
+                      (!g_scAllowQuest.empty() && s.size() > g_scAllowQuest.size() &&
+                       s.compare(0, g_scAllowQuest.size(), g_scAllowQuest) == 0 && g_scn.count(s) > 0) ||
+                      solo::scene_helper_node(s, g_scQuestCut, g_scCut != 0);
             ReleaseSRWLockShared(&g_mlk);
             if (al)
                 hit = false;
@@ -853,12 +856,8 @@ struct Scene
 {
     int hSeq = 0;
     std::string hNode;
-    int hSt = 0;
-    double hAt = 0;
-    double hCloseAt = 0;
-    bool hClosed = false;
+    solo::SceneHostState hst;
     bool hPrev = false;
-    unsigned long long hView = 0;
     unsigned long long hPrevView = 0;
     bool vid = false;
     long long epoch = x0::wall_ms() / 1000;
@@ -931,13 +930,19 @@ void scene_end(const char *why)
             ok = c.run();
         }
         x0::logf("solo.scene_end ok=%d why=%s node=%s", ok ? 1 : 0, why, lf_q(w2u_solo(g_sc.node)).c_str());
-        if (!g_sc.vid && s2m_qbranch_dlg_active() && std::strcmp(why, "start_failed") != 0 && !s2m_lock_in_vendor() &&
+        // A superseded scene can leave its dialog widget behind while the qbranch tracker
+        // no longer reports the dialog (close_dlg=skip): close those residual widgets so a
+        // loudspeaker/NPC line does not play over the new scene. Activity is sampled once
+        // so the teardown never half-runs between two differing evaluations.
+        const bool superseded = std::strcmp(why, "host_new_scene") == 0;
+        const bool dlgActive = s2m_qbranch_dlg_active();
+        if (!g_sc.vid && (dlgActive || superseded) && std::strcmp(why, "start_failed") != 0 && !s2m_lock_in_vendor() &&
             !s2m_travel_cine_on())
         {
             bool clrOk = aa && x0::call0(aa, L"XClearDialogQueue");
             bool triedClose = false;
             bool closeOk = false;
-            if (s2m_qbranch_dlg_active())
+            if (dlgActive)
             {
                 triedClose = true;
                 closeOk = s2m_qbranch_close_active_dlg();
@@ -965,6 +970,8 @@ void scene_end(const char *why)
     AcquireSRWLockExclusive(&g_mlk);
     g_scAllow.clear();
     g_scAllowQuest.clear();
+    g_scQuestCut.clear();
+    InterlockedExchange(&g_scCut, 0);
     ReleaseSRWLockExclusive(&g_mlk);
     InterlockedExchange(&g_scActive, 0);
     InterlockedExchange(&g_scHostOpen, 0);
@@ -992,60 +999,39 @@ void scene_tick()
             char k = it == g_scn.end() ? 'S' : it->second.kind;
             if ((k == 'T' && SOLO_FI("qscenenpc", 1) != 1) || (k == 'V' && SOLO_FI("qscenevid", 1) != 1))
                 continue;
-            if (g_sc.hSt != 0 && lower_w(n) == lower_w(g_sc.hNode) && now - g_sc.hAt < 2.0)
+            if (g_sc.hst.st != solo::scClosed && lower_w(n) == lower_w(g_sc.hNode) && now - g_sc.hst.at < 2.0)
                 continue;
             ++g_sc.hSeq;
             g_sc.hNode = n;
-            g_sc.hSt = k == 'V' ? 0 : 1;
-            g_sc.hAt = now;
-            g_sc.hClosed = !g_sc.hPrev;
-            g_sc.hView = g_sc.hPrevView;
+            solo::scene_host_begin(g_sc.hst, now, k == 'V', g_sc.hPrev, g_sc.hst.st == solo::scOpen, g_sc.hPrevView);
             x0::logf("solo.scene_host act=open seq=%d node=%s", g_sc.hSeq, lf_q(g_sc.hNode).c_str());
         }
         g_sc.hPrev = shown;
         g_sc.hPrevView = view;
         const bool cine = SOLO_FI("qscenecine", 1) == 1 && s2m_travel_cine_on();
-        if (g_sc.hSt != 0)
+        solo::SceneHostCfg cfg;
+        cfg.wait = SOLO_FD("qscenewait", 8);
+        cfg.deb = SOLO_FD("qscenedeb", 0.7);
+        cfg.cap = SOLO_FD("qscenecap", 600);
+        cfg.viewChange = SOLO_FI("qsceneview", 1) == 1;
+        cfg.minOpen = g_sc.hst.vid ? 2.0 : 0.0; // a video needs a startup window before a close is accepted
+        const solo::SceneHostEv he = solo::scene_host_step(g_sc.hst, solo::SceneHostTick{now, shown, view, cine}, cfg);
+        if (he == solo::SceneHostEv::timeout)
         {
-            if (g_sc.hSt == 1)
-            {
-                if (!shown)
-                    g_sc.hClosed = true;
-                else if (g_sc.hClosed || (SOLO_FI("qsceneview", 1) == 1 && view != g_sc.hView))
-                    g_sc.hSt = 2;
-                if (g_sc.hSt == 1 && !cine && now - g_sc.hAt > SOLO_FD("qscenewait", 8))
-                {
-                    nola::diag::note("B4|host|" + std::to_string(g_sc.hSeq), "wait-expired", now, [&] {
-                        char b[160];
-                        std::snprintf(b, sizeof b, "solo.scene_timeout role=host seq=%d node=%s wait_s=%.1f", g_sc.hSeq,
-                                      lf_q(g_sc.hNode).c_str(), now - g_sc.hAt);
-                        return std::string(b);
-                    });
-                    g_sc.hSt = 0;
-                }
-            }
-            else if (!shown && !cine)
-            {
-                if (g_sc.hCloseAt <= 0)
-                    g_sc.hCloseAt = now;
-                if (now - g_sc.hCloseAt >= SOLO_FD("qscenedeb", 0.7))
-                {
-                    g_sc.hSt = 0;
-                    g_sc.hCloseAt = 0;
-                }
-            }
-            else
-                g_sc.hCloseAt = 0;
-            if (g_sc.hSt != 0 && now - g_sc.hAt > SOLO_FD("qscenecap", 600))
-                g_sc.hSt = 0;
+            nola::diag::note("B4|host|" + std::to_string(g_sc.hSeq), "wait-expired", now, [&] {
+                char b[160];
+                std::snprintf(b, sizeof b, "solo.scene_timeout role=host seq=%d node=%s wait_s=%.1f", g_sc.hSeq,
+                              lf_q(g_sc.hNode).c_str(), now - g_sc.hst.at);
+                return std::string(b);
+            });
         }
-        InterlockedExchange(&g_scHostOpen, g_sc.hSt == 2 ? 1 : 0);
-        if (g_sc.hSt != g_sc.logSt)
+        InterlockedExchange(&g_scHostOpen, g_sc.hst.st == solo::scOpen ? 1 : 0);
+        if (g_sc.hst.st != g_sc.logSt)
         {
             x0::logf("solo.scene_state role=host seq=%d node=%s from=%d to=%d shown=%d open=%d cine=%d elapsed_s=%.1f",
-                     g_sc.hSeq, lf_q(g_sc.hNode).c_str(), g_sc.logSt, g_sc.hSt, shown ? 1 : 0, g_sc.hSt == 2 ? 1 : 0,
-                     cine ? 1 : 0, now - g_sc.hAt);
-            g_sc.logSt = g_sc.hSt;
+                     g_sc.hSeq, lf_q(g_sc.hNode).c_str(), g_sc.logSt, g_sc.hst.st, shown ? 1 : 0,
+                     g_sc.hst.st == solo::scOpen ? 1 : 0, cine ? 1 : 0, now - g_sc.hst.at);
+            g_sc.logSt = g_sc.hst.st;
         }
         return;
     }
@@ -1168,16 +1154,31 @@ void scene_tick()
             return;
         }
         std::wstring lw = lower_w(a);
-        std::wstring qpfx;
+        std::wstring qpfx, qcut;
         size_t u1 = lw.find(L'_');
         if (u1 != std::wstring::npos)
         {
             size_t u2 = lw.find(L'_', u1 + 1);
             qpfx = (u2 != std::wstring::npos) ? lw.substr(0, u2 + 1) : lw.substr(0, u1 + 1);
         }
+        // The cutscene sub-quest owning this scene is a muted quest whose full name is a
+        // token prefix of the node. The chapter prefix above is too broad to tell a
+        // cutscene quest from its siblings, and helper nodes such as `_cutscene_start`
+        // are not scene-listed, so they need this narrower prefix to stay unmuted.
+        for (const auto &kv : g_mq)
+        {
+            const std::wstring &q = kv.first;
+            if (q.size() >= lw.size() || q.size() <= qcut.size())
+                continue;
+            if (lw.compare(0, q.size(), q) != 0 || lw[q.size()] != L'_' || !solo::is_cutscene_quest(q))
+                continue;
+            qcut = q;
+        }
         AcquireSRWLockExclusive(&g_mlk);
         g_scAllow = lw;
         g_scAllowQuest = qpfx;
+        g_scQuestCut = qcut;
+        InterlockedExchange(&g_scCut, qcut.empty() ? 0 : 1);
         ReleaseSRWLockExclusive(&g_mlk);
         g_sc.node = w;
         g_sc.at = now;
@@ -1232,10 +1233,14 @@ void scene_tick()
             g_sc.retryTries = 0;
             g_sc.retryAt = 0;
             g_sc.gaveUp = false;
-            if (g_sc.vid)
-                InterlockedExchange(&g_scActive, 0);
-            else
-                InterlockedExchange(&g_scHostOpen, open ? 1 : 0);
+            // XStartQuestNodeBySID dispatches asynchronously: XStartQuestNodeBySID returns
+            // before the video's own StartQuestNode reaches sn_detour. A video therefore
+            // keeps the take armed so the playvideo node is not muted a tick later; the
+            // host alive flag ends it. Dialogs mirror the host open flag as before.
+            const solo::SceneApplyPlan plan = solo::scene_apply_plan(g_sc.vid, true, open != 0);
+            if (plan.take)
+                InterlockedExchange(&g_scActive, 1);
+            InterlockedExchange(&g_scHostOpen, plan.hostOpen ? 1 : 0);
         }
         return;
     }
@@ -1252,7 +1257,11 @@ void scene_tick()
     }
     if (g_sc.vid)
     {
-        if (now - g_sc.at > SOLO_FD("qscenemax", 180))
+        if (alive == 1 || open)
+            g_sc.sawOpen = true;
+        if (solo::scene_video_dead(g_sc.sawOpen, alive, now, g_sc.at, 3.0))
+            scene_end(g_sc.sawOpen ? "host_closed_video" : "host_ended_no_video");
+        else if (now - g_sc.at > SOLO_FD("qscenemax", 180))
             scene_end("timeout");
         return;
     }
@@ -1285,13 +1294,13 @@ std::string scene_out()
         return {};
     char b[256];
     std::snprintf(b, sizeof b, "%lld,%d,%s,%d,%d", g_sc.epoch, g_sc.hSeq, g_sc.hNode.c_str(), g_scHostOpen ? 1 : 0,
-                  g_sc.hSt != 0 ? 1 : 0);
+                  g_sc.hst.st != 0 ? 1 : 0);
     static std::string last;
     if (last != b)
     {
         last = b;
         x0::logf("solo.scene_tx seq=%d node=%s open=%d alive=%d ep=%lld", g_sc.hSeq, lf_q(g_sc.hNode).c_str(),
-                 g_scHostOpen ? 1 : 0, g_sc.hSt != 0 ? 1 : 0, g_sc.epoch);
+                 g_scHostOpen ? 1 : 0, g_sc.hst.st != 0 ? 1 : 0, g_sc.epoch);
     }
     return b;
 }

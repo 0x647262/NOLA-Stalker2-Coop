@@ -1,0 +1,15 @@
+# natnpc: arming an NPC spawner is host-only on the client (the host replicates the copies), while a despawn receiver and ordinary story signals still start locally
+# scene video follow owns the listed PlayVideo nodes, so the relayed copy is not replayed; an unlisted video keeps the old replay
+role client
+pawn 1
+t 100
+flag natnpc 1
+flag qnode 1
+applylive N,E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver
+applylive N,E06_MQ02_C03_SendSignal_MonolithAfterSignal2EnableSpawnReceiver
+applylive N,E06_MQ02_C02_SendSignalIllusionVartaDespawnReceiver
+applylive N,E06_MQ02_C02_SendSignal_VartaAfterSignal
+applylive V,E06_MQ02_C01_PlayVideo_ZoneMustGo
+applylive V,Not_Listed_PlayVideo_Test
+flag natnpc 0
+applylive N,E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver

@@ -1,0 +1,161 @@
+// Offline tests for the pure scene state machines in src/s2m_solo_logic.h.
+// These cover the host dialog/cutscene lifecycle, the cutscene sub-quest exemption and the
+// natnpc spawner-signal policy without touching the Unreal engine.
+#include "s2m_solo_logic.h"
+
+#include <cstdio>
+
+static int g_fail = 0;
+static int g_pass = 0;
+
+static void check(bool ok, const char *expr, int line)
+{
+    if (ok)
+        ++g_pass;
+    else
+    {
+        ++g_fail;
+        std::printf("FAIL line %d: %s\n", line, expr);
+    }
+}
+
+#define CHECK(x) check((x), #x, __LINE__)
+
+static void test_chained_dialog()
+{
+    solo::SceneHostCfg cfg;
+    solo::SceneHostState s;
+
+    // Chained SetDialog: the previous scene was open and the new node reuses the same
+    // UDialogView, so shown stays true and the view pointer never changes. The handoff
+    // must promote to open instead of sitting at starting until qscenewait expires.
+    solo::scene_host_begin(s, 100.0, false, true, true, 7);
+    CHECK(s.st == solo::scStarting);
+    solo::SceneHostEv ev = solo::scene_host_step(s, solo::SceneHostTick{100.1, true, 7, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened);
+    CHECK(s.st == solo::scOpen);
+
+    // Shown never dropped but the previous scene was not open: promote after the grace.
+    solo::scene_host_begin(s, 200.0, false, true, false, 9);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{200.3, true, 9, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    CHECK(s.st == solo::scStarting);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{201.1, true, 9, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened);
+    CHECK(s.st == solo::scOpen);
+
+    // A new widget (closed then shown, or a different view) opens immediately.
+    solo::scene_host_begin(s, 250.0, false, false, false, 0);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{250.2, true, 12, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened);
+
+    // A genuinely failed dialog (never shown) still times out at qscenewait.
+    solo::scene_host_begin(s, 300.0, false, false, false, 0);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{307.9, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    CHECK(s.st == solo::scStarting);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{308.2, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::timeout);
+    CHECK(s.st == solo::scClosed);
+}
+
+static void test_video_lifecycle()
+{
+    solo::SceneHostCfg cfg;
+    cfg.minOpen = 2.0;
+    solo::SceneHostState s;
+
+    // A video never shows a dialog: it opens when the cinematic lock comes on.
+    solo::scene_host_begin(s, 500.0, true, false, false, 0);
+    solo::SceneHostEv ev = solo::scene_host_step(s, solo::SceneHostTick{500.5, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{501.5, false, 0, true}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened);
+    CHECK(s.st == solo::scOpen);
+
+    // Staying in cine keeps it open.
+    ev = solo::scene_host_step(s, solo::SceneHostTick{503.0, false, 0, true}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+
+    // Host exits/skips: cine drops, the debounce runs, but the startup window is honoured.
+    ev = solo::scene_host_step(s, solo::SceneHostTick{503.1, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{503.6, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    CHECK(s.st == solo::scOpen);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{503.9, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::closed);
+    CHECK(s.st == solo::scClosed);
+
+    // A video that never enters cine times out cleanly.
+    solo::scene_host_begin(s, 600.0, true, false, false, 0);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{608.1, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::timeout);
+    CHECK(s.st == solo::scClosed);
+}
+
+static void test_client_video()
+{
+    // The take survives the asynchronous StartNode dispatch for a video scene only.
+    solo::SceneApplyPlan v = solo::scene_apply_plan(true, true, false);
+    CHECK(v.take);
+    CHECK(!v.hostOpen);
+    solo::SceneApplyPlan d = solo::scene_apply_plan(false, true, true);
+    CHECK(!d.take);
+    CHECK(d.hostOpen);
+    solo::SceneApplyPlan off = solo::scene_apply_plan(true, false, false);
+    CHECK(!off.take);
+    CHECK(!off.hostOpen);
+
+    // The host alive flag closes the client video; before the first alive=1 tick only the
+    // startup grace may end it, and a missing field never ends it.
+    CHECK(!solo::scene_video_dead(false, 1, 10.0, 0.0, 3.0));
+    CHECK(!solo::scene_video_dead(true, 1, 10.0, 0.0, 3.0));
+    CHECK(solo::scene_video_dead(true, 0, 10.0, 0.0, 3.0));
+    CHECK(!solo::scene_video_dead(false, 0, 2.0, 0.0, 3.0));
+    CHECK(solo::scene_video_dead(false, 0, 3.5, 0.0, 3.0));
+    CHECK(!solo::scene_video_dead(false, -1, 100.0, 0.0, 3.0));
+}
+
+static void test_cutscene_helpers()
+{
+    constexpr std::wstring_view kQuest = L"c_e06_mq02_thecaribbeanexperiment_cutscene";
+    CHECK(solo::is_cutscene_quest(kQuest));
+    CHECK(solo::is_cutscene_quest(L"c_e06_mq02_signal_a_cutscene"));
+    CHECK(!solo::is_cutscene_quest(L"e11_mq03"));
+
+    // The internal start node of the cutscene sub-quest runs while its scene is active.
+    CHECK(solo::scene_helper_node(L"c_e06_mq02_thecaribbeanexperiment_cutscene_start", kQuest, true));
+    CHECK(solo::scene_helper_node(L"c_e06_mq02_thecaribbeanexperiment_cutscene_setdialog_dalin", kQuest, true));
+
+    // Unrelated quest nodes stay muted, as does anything when the owner is not a cutscene.
+    CHECK(!solo::scene_helper_node(L"e11_mq03_setdialog_vartaohr", kQuest, true));
+    CHECK(!solo::scene_helper_node(L"c_e06_mq02_other_quest_setdialog_x", kQuest, true));
+    CHECK(!solo::scene_helper_node(L"c_e06_mq02_thecaribbeanexperiment_cutscene_onplayerdeathevent", kQuest, true));
+    CHECK(!solo::scene_helper_node(L"c_e06_mq02_thecaribbeanexperiment_cutscene_start", kQuest, false));
+    CHECK(!solo::scene_helper_node(L"c_e06_mq02_thecaribbeanexperiment_cutscene", kQuest, true));
+}
+
+static void test_spawner_signals()
+{
+    CHECK(solo::is_npc_spawner_signal("E06_MQ02_C02_SendSignalIllusionVartaEnableSpawnReceiver"));
+    CHECK(solo::is_npc_spawner_signal("E06_MQ03_C03_SendSignal_MonolithAfterSignal2EnableSpawnReceiver"));
+    CHECK(solo::is_npc_spawner_signal("EQ166_EncounterNPCSpawner_EQ166EnableSpawnReceiver_200901"));
+    CHECK(!solo::is_npc_spawner_signal("E06_MQ02_C02_SendSignalIllusionVartaDespawnReceiver"));
+    CHECK(!solo::is_npc_spawner_signal("E11_MQ03_OnSignalReceived_Button"));
+    CHECK(!solo::is_npc_spawner_signal(""));
+
+    CHECK(solo::is_playvideo_node("E06_MQ02_C01_PlayVideo_ZoneMustGo"));
+    CHECK(!solo::is_playvideo_node("E06_MQ02_C01_ItemRemove_Gun"));
+}
+
+int main()
+{
+    test_chained_dialog();
+    test_video_lifecycle();
+    test_client_video();
+    test_cutscene_helpers();
+    test_spawner_signals();
+    std::printf("solo_logic: %d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
