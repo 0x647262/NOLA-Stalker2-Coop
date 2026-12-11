@@ -53,7 +53,7 @@ def main():
     counts = {}
     for x in got:
         counts[x.split("\t", 1)[0]] = counts.get(x.split("\t", 1)[0], 0) + 1
-    print("cpp rows: " + " ".join("%s=%d" % kv for kv in sorted(counts.items())))
+    print("cpp rows: " + " ".join("{}={}".format(*kv) for kv in sorted(counts.items())))
     miss = [x for x in want if x not in set(got)]
     extra = [x for x in got if x not in set(want)]
     for x in miss[:5]:
@@ -61,8 +61,7 @@ def main():
     for x in extra[:5]:
         print("only cpp: " + x[:200])
     print(
-        "TABLES %s lua=%d cpp=%d"
-        % (
+        "TABLES {} lua={} cpp={}".format(
             "OK" if not miss and not extra and len(want) == len(got) else "FAIL",
             len(want),
             len(got),

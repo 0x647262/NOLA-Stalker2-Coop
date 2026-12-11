@@ -43,8 +43,8 @@ def fresh(root: Path):
 bless = "--bless" in sys.argv
 only = [a for a in sys.argv[1:] if not a.startswith("--")]
 nums, strs = flag_defaults()
-pre = ["flag %s %s" % (k, v) for k, v in sorted(nums.items())] + [
-    "flags %s %s" % (k, v) for k, v in sorted(strs.items())
+pre = [f"flag {k} {v}" for k, v in sorted(nums.items())] + [
+    f"flags {k} {v}" for k, v in sorted(strs.items())
 ]
 loot_path = HERE / "out" / "loot_sids.txt"
 write_loot_sids(loot_path)
@@ -97,7 +97,9 @@ for sp in sorted((HERE / "scen_mc").glob("*.txt")):
         print(
             "PASS",
             sp.stem,
-            "(%d log lines)" % sum(1 for x in out.split("\n") if x.startswith("LOG ")),
+            "({} log lines)".format(
+                sum(1 for x in out.split("\n") if x.startswith("LOG "))
+            ),
         )
-print("%d/%d mc scenarios pass" % (total - fails, total))
+print(f"{total - fails}/{total} mc scenarios pass")
 sys.exit(1 if fails else 0)

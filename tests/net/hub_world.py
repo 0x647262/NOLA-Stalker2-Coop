@@ -14,7 +14,7 @@ fails = []
 
 
 def check(name, ok, detail=""):
-    print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
+    print("{} {} {}".format("PASS" if ok else "FAIL", name, detail), flush=True)
     if not ok:
         fails.append(name)
 
@@ -34,7 +34,7 @@ def run(role, listen, peer, d, seconds, extra=()):
         "--listen",
         str(listen),
         "--peer",
-        "127.0.0.1:%d" % peer,
+        f"127.0.0.1:{peer}",
         "--dir",
         d,
         "--seconds",
@@ -98,5 +98,5 @@ check(
     bool(r) and "w" not in r,
     json.dumps(r),
 )
-print("%d failed" % len(fails))
+print(f"{len(fails)} failed")
 sys.exit(1 if fails else 0)

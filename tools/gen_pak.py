@@ -114,8 +114,7 @@ def iter_cfg_lines(path, *, warn=True):
                     f"({ln.strip()[:80]!r}) -- splitting for vanilla parity",
                     file=sys.stderr,
                 )
-            for part in parts:
-                yield part
+            yield from parts
 
 
 def cfg_paths(*dirs_and_files):
@@ -1108,8 +1107,9 @@ def main():
     )
     if allow_mod_quests:
         print(
-            "Allowing %d custom mod QuestSID(s): %s"
-            % (len(allow_mod_quests), ", ".join(sorted(allow_mod_quests)[:10]))
+            "Allowing {} custom mod QuestSID(s): {}".format(
+                len(allow_mod_quests), ", ".join(sorted(allow_mod_quests)[:10])
+            )
         )
 
     if a.mods_dir:
@@ -1184,8 +1184,9 @@ def main():
             split_files=a.split_files,
         )
         print(
-            "Staged %d static cfgs, %d pak entries, %d nodes: %s"
-            % (st_n, stats["files"], stats["nodes"], dict(sorted(counts.items())))
+            "Staged {} static cfgs, {} pak entries, {} nodes: {}".format(
+                st_n, stats["files"], stats["nodes"], dict(sorted(counts.items()))
+            )
         )
 
         if not a.skip_verify:
@@ -1198,8 +1199,8 @@ def main():
             if fails:
                 for ln in fails:
                     print("  " + ln)
-                sys.exit("ERROR: check_pak_nodes failed (%d failures)" % len(fails))
-            print("PASS: check_pak_nodes (%d total nodes verified)" % len(nodes))
+                sys.exit(f"ERROR: check_pak_nodes failed ({len(fails)} failures)")
+            print(f"PASS: check_pak_nodes ({len(nodes)} total nodes verified)")
 
         r = subprocess.run(
             [
@@ -1225,8 +1226,7 @@ def main():
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         shutil.copy2(built, out_path)
         print(
-            "pak    %s (%d bytes, sha256 %s)"
-            % (out_path, os.path.getsize(out_path), sha256_file(out_path))
+            f"pak    {out_path} ({os.path.getsize(out_path)} bytes, sha256 {sha256_file(out_path)})"
         )
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -33,20 +33,20 @@ def validate_and_render(data_dir=DATA, rc_out=None):
     rc_out = os.path.abspath(rc_out or os.path.join(SRC, "s2x_data.rc"))
     head, rows = runtime_rows(data_dir)
     if tuple(head) != RUNTIME_COLS:
-        raise SystemExit("%s columns %s, expected %s" % (RUNTIME, head, RUNTIME_COLS))
+        raise SystemExit(f"{RUNTIME} columns {head}, expected {RUNTIME_COLS}")
     seen = set()
     bad = []
     for r in rows:
         r["rows"] = ""
         if r["kind"] not in ("file", "flag") or r["class"] not in ("a", "b", "c"):
-            bad.append("%s %s: kind/class" % (r["kind"], r["name"]))
+            bad.append("{} {}: kind/class".format(r["kind"], r["name"]))
         if (r["kind"], r["name"]) in seen:
-            bad.append("duplicate row %s %s" % (r["kind"], r["name"]))
+            bad.append("duplicate row {} {}".format(r["kind"], r["name"]))
         seen.add((r["kind"], r["name"]))
         if r["kind"] == "file" and r["class"] == "a":
             src = os.path.join(data_dir, r["name"])
             if not os.path.isfile(src):
-                bad.append("class a table %s is not in %s" % (r["name"], data_dir))
+                bad.append("class a table {} is not in {}".format(r["name"], data_dir))
     if bad:
         raise SystemExit("; ".join(bad))
     emb = sorted(r["name"] for r in rows if r["kind"] == "file" and r["class"] == "a")
@@ -59,7 +59,7 @@ def validate_and_render(data_dir=DATA, rc_out=None):
         except ValueError:
             rel = abs_t
         rel_rc = rel.replace("/", "\\").replace("\\", "\\\\")
-        rc_lines.append('%s RCDATA "%s"\n' % (rc_name(t), rel_rc))
+        rc_lines.append(f'{rc_name(t)} RCDATA "{rel_rc}"\n')
     return data_dir, rc_out, head, rows, emb, "".join(rc_lines)
 
 
@@ -69,18 +69,16 @@ def write_rc(data_dir=DATA, rc_out=None, check=False):
     )
     if check:
         if not os.path.isfile(rc_out):
-            raise SystemExit("missing rc file: %s" % rc_out)
+            raise SystemExit(f"missing rc file: {rc_out}")
         actual_rc = (
             open(rc_out, encoding="ascii", newline="").read().replace("\r\n", "\n")
         )
         if actual_rc != expected_rc:
             raise SystemExit(
-                "%s is out of date with %s (rerun tools/gen_x0_data.py)"
-                % (rc_out, RUNTIME)
+                f"{rc_out} is out of date with {RUNTIME} (rerun tools/gen_x0_data.py)"
             )
         print(
-            "PASS gen_x0_data --check: %d runtime rows, %d class-a entries match %s"
-            % (len(rows), len(emb), os.path.basename(rc_out))
+            f"PASS gen_x0_data --check: {len(rows)} runtime rows, {len(emb)} class-a entries match {os.path.basename(rc_out)}"
         )
         return
     with open(

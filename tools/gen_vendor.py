@@ -104,9 +104,13 @@ def build(
         if k.startswith("[") or "Template" in k:
             continue
         tp = s2cfg.resolve_get(objs, k, "TradePrototypeSID", default="")
-        if tp and tp in trade_counts and not tp.startswith("GeneralNPC_TradePrototype"):
-            if not (tp == "BasicTrader" and k.endswith("Boss")):
-                trade_objs[k] = tp
+        if (
+            tp
+            and tp in trade_counts
+            and not tp.startswith("GeneralNPC_TradePrototype")
+            and not (tp == "BasicTrader" and k.endswith("Boss"))
+        ):
+            trade_objs[k] = tp
 
         if s2cfg.resolve_get(objs, k, "AgentType", default="") != "EAgentType::Human":
             continue

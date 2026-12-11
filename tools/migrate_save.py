@@ -23,10 +23,9 @@ import ctypes
 import ctypes.wintypes
 import datetime
 import os
-from pathlib import Path
 import sys
-from typing import Callable
-
+from collections.abc import Callable
+from pathlib import Path
 
 CHUNK_BYTES = 64 * 1024
 SKIP_DIR_NAMES = {"host", "client", "nolameta"}
@@ -47,9 +46,7 @@ def valid_segment(seg: str, max_len: int = 48) -> bool:
             return False
     if seg[0] == " " or seg[-1] in (" ", "."):
         return False
-    if seg.lower() == "savegames":
-        return False
-    return True
+    return seg.lower() != "savegames"
 
 
 def _strip_inline_comment(line: str) -> str:
@@ -87,8 +84,7 @@ def read_coopsavedir_from_flags(saved_dir: Path) -> str:
     if not flags_path.is_file():
         return "SaveGamesNOLA"
     raw = flags_path.read_text(encoding="utf-8", errors="replace")
-    if raw.startswith("\ufeff"):
-        raw = raw[1:]
+    raw = raw.removeprefix("\ufeff")
     found: str | None = None
     for line in raw.splitlines():
         cleaned = _strip_inline_comment(line).strip()

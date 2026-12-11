@@ -227,8 +227,9 @@ def items(nodes, ev):
         if n["type"] == "OnPlayerGetItemEvent" and n.get("ItemPrototypeSID"):
             c = n.get("ExpectedItemsCount", "1")
             out.append(
-                "%s=%s:%s"
-                % (e, n["ItemPrototypeSID"], c if c.isdigit() and int(c) > 0 else "1")
+                "{}={}:{}".format(
+                    e, n["ItemPrototypeSID"], c if c.isdigit() and int(c) > 0 else "1"
+                )
             )
     return out
 
@@ -268,14 +269,12 @@ def main(argv=None):
     out = a.out or a.pos_out or OUT
     if not os.path.exists(gd):
         sys.exit(
-            "GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
-            % gd
+            f"GameData path not found: {gd} (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
         )
     paths = s2cfg.quest_paths(gd)
     if not paths:
         sys.exit(
-            "no QuestNodePrototypes found under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
-            % gd
+            f"no QuestNodePrototypes found under {gd} (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
         )
     nodes = {}
     for p in paths:
@@ -301,8 +300,7 @@ def main(argv=None):
             adds += add
             gets += len(it)
             rows.append(
-                "%s\t%s\t%s\t%s\t%s\n"
-                % (
+                "{}\t{}\t{}\t{}\t{}\n".format(
                     s,
                     nodes[s]["q"],
                     " ".join(ev) or "-",
@@ -317,14 +315,13 @@ def main(argv=None):
         k = r.split("\t", 1)[0]
         h = djb2(k)
         if h in hs:
-            raise SystemExit("djb2 collision: %s %s" % (hs[h], k))
+            raise SystemExit(f"djb2 collision: {hs[h]} {k}")
         hs[h] = k
     txt = "".join(rows)
     if s2cfg.write_or_check(out, txt, a.check):
         sys.exit(1)
     print(
-        "%d nodes, %d milestones, %d rows (%d ItemAdd to the player, %d item events), %d without, %d not in GameData -> %s"
-        % (len(nodes), len(mile), len(rows), adds, gets, none, miss, out)
+        f"{len(nodes)} nodes, {len(mile)} milestones, {len(rows)} rows ({adds} ItemAdd to the player, {gets} item events), {none} without, {miss} not in GameData -> {out}"
     )
 
 

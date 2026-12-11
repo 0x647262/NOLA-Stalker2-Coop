@@ -197,8 +197,7 @@ def main():
         for skel in sorted(rows):
             r = rows[skel]
             f.write(
-                'X("%s", "%s", %d, %.4f, %.3f, "%s", %.3f, %.3f)\n'
-                % (r[0], r[1], r[2], r[3], r[4], r[6], r[7], r[8])
+                f'X("{r[0]}", "{r[1]}", {r[2]}, {r[3]:.4f}, {r[4]:.3f}, "{r[6]}", {r[7]:.3f}, {r[8]:.3f})\n'
             )
     lines = []
     n_own = n_fb = n_none = 0
@@ -230,13 +229,13 @@ def main():
             gun = "-"
             n_none += 1
         lines.append(
-            "%s\t%s\t%s\t%s\t%s\t%s\t%s" % (sid, mp, sk or "-", fam, how, clip, gun)
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}".format(sid, mp, sk or "-", fam, how, clip, gun)
         )
     with open(rep, "w", encoding="utf-8", newline="\n") as f:
         f.write("sid\tmesh_sid\tskeleton\tfam\tshoot\tclip\tgun\n")
         f.write("\n".join(lines) + "\n")
     print(len(rows), "rows ->", dst)
-    print("sids own %d fallback %d none %d -> %s" % (n_own, n_fb, n_none, rep))
+    print(f"sids own {n_own} fallback {n_fb} none {n_none} -> {rep}")
     for s in skipped:
         print("skipped", s)
 

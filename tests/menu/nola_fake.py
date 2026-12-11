@@ -33,7 +33,7 @@ def host(port, name, n, mx, seconds, nonce_add=0):
     s.settimeout(0.2)
     end = time.time() + seconds
     got = 0
-    print("fake host %s on UDP %d (%d/%d players)" % (name, port, n, mx), flush=True)
+    print(f"fake host {name} on UDP {port} ({n}/{mx} players)", flush=True)
     while time.time() < end:
         try:
             d, a = s.recvfrom(4096)
@@ -41,14 +41,14 @@ def host(port, name, n, mx, seconds, nonce_add=0):
             continue
         t, o = unpack(d)
         if t != T_DISC or not isinstance(o, dict) or o.get("nola") != 1:
-            print("ignored %d bytes from %s:%d" % (len(d), a[0], a[1]), flush=True)
+            print(f"ignored {len(d)} bytes from {a[0]}:{a[1]}", flush=True)
             continue
         got += 1
         r = {
             "nola": 1,
             "nonce": int(o.get("nonce", 0)) + nonce_add,
             "name": name,
-            "id": "fake-%s-%d" % (name, port),
+            "id": f"fake-{name}-{port}",
             "n": n,
             "max": mx,
             "port": port,
@@ -56,11 +56,12 @@ def host(port, name, n, mx, seconds, nonce_add=0):
         }
         s.sendto(pack(T_DISCR, r), a)
         print(
-            "probe #%d from %s:%d nonce=%s -> reply"
-            % (got, a[0], a[1], o.get("nonce")),
+            "probe #{} from {}:{} nonce={} -> reply".format(
+                got, a[0], a[1], o.get("nonce")
+            ),
             flush=True,
         )
-    print("fake host %s done: %d probes" % (name, got), flush=True)
+    print(f"fake host {name} done: {got} probes", flush=True)
 
 
 def probe(ip, port, wait):
@@ -84,10 +85,10 @@ def probe(ip, port, wait):
             if k not in [f[0] for f in found]:
                 found.append((k, o))
                 print(
-                    "reply from %s:%d %s" % (a[0], a[1], json.dumps(o, sort_keys=True)),
+                    f"reply from {a[0]}:{a[1]} {json.dumps(o, sort_keys=True)}",
                     flush=True,
                 )
-    print("probe %s:%d: %d host(s)" % (ip, port, len(found)), flush=True)
+    print(f"probe {ip}:{port}: {len(found)} host(s)", flush=True)
     return 0 if found else 1
 
 

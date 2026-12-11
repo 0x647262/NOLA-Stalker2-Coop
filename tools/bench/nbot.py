@@ -17,12 +17,12 @@ def send(side, lines, timeout=10.0):
     if isinstance(lines, str):
         lines = [lines]
     d = os.path.join(IO, str(port_of(side)))
-    rid = "%d_%d" % (os.getpid(), next(_seq))
-    tmp = os.path.join(d, "req_%s.tmp" % rid)
+    rid = f"{os.getpid()}_{next(_seq)}"
+    tmp = os.path.join(d, f"req_{rid}.tmp")
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
-    os.replace(tmp, os.path.join(d, "req_%s.txt" % rid))
-    res = os.path.join(d, "res_%s.txt" % rid)
+    os.replace(tmp, os.path.join(d, f"req_{rid}.txt"))
+    res = os.path.join(d, f"res_{rid}.txt")
     end = time.time() + timeout
     while time.time() < end:
         if os.path.exists(res):
@@ -35,10 +35,10 @@ def send(side, lines, timeout=10.0):
                 except OSError:
                     time.sleep(0.02)
         time.sleep(0.03)
-    req = os.path.join(d, "req_%s.txt" % rid)
+    req = os.path.join(d, f"req_{rid}.txt")
     if os.path.exists(req):
         os.remove(req)
-    raise TimeoutError("nbot %s no reply in %.0f s to %s" % (side, timeout, lines))
+    raise TimeoutError(f"nbot {side} no reply in {timeout:.0f} s to {lines}")
 
 
 def wait_goal(side, timeout=120.0, poll=0.5):

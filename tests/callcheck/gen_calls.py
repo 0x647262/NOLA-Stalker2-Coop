@@ -256,7 +256,7 @@ def check_param(fnrec, name, how):
             base = i
             break
     if base is None:
-        return "WRONG", "no parameter '%s' (params: %s)" % (
+        return "WRONG", "no parameter '{}' (params: {})".format(
             path[0],
             ", ".join(p[0] for p in fnrec["params"]) or "none",
         )
@@ -264,12 +264,12 @@ def check_param(fnrec, name, how):
     cur = pr
     for seg in path[1:]:
         if cur[1] != "StructProperty" or cur[3] not in BYADDR:
-            return "WRONG", "'%s' is not a struct" % cur[0]
+            return "WRONG", f"'{cur[0]}' is not a struct"
         sp = BYADDR[cur[3]]
         found = None
         found = struct_member(sp, seg)
         if not found:
-            return "WRONG", "struct %s has no member '%s'" % (sname(sp), seg)
+            return "WRONG", f"struct {sname(sp)} has no member '{seg}'"
         cur = found
     kind = cur[1]
     desc = pdesc(cur)
@@ -285,32 +285,31 @@ def check_param(fnrec, name, how):
     if how in BUILD_OK or how in READ_OK:
         ok = BUILD_OK.get(how) or READ_OK.get(how)
         if kind not in ok:
-            return "WRONG", "%s builder .%s does not fit %s" % (name, how, desc)
+            return "WRONG", f"{name} builder .{how} does not fit {desc}"
         if how == "f" and size not in (4, None):
-            return "WRONG", "float builder needs size 4, real %s" % size
+            return "WRONG", f"float builder needs size 4, real {size}"
         if how == "o" and size not in (8, None):
-            return "WRONG", "object builder needs size 8, real %s" % size
-        return "OK", "%s size %s" % (desc, size)
+            return "WRONG", f"object builder needs size 8, real {size}"
+        return "OK", f"{desc} size {size}"
     if how in STRUCT_FOR or how in RSTRUCT_FOR:
         want = STRUCT_FOR.get(how) or RSTRUCT_FOR.get(how)
         if kind != "StructProperty":
-            return "WRONG", "builder .%s needs struct %s, real %s" % (how, want, desc)
+            return "WRONG", f"builder .{how} needs struct {want}, real {desc}"
         sp = BYADDR.get(cur[3], "")
         sz = struct_size(sp)
         if sz != 24:
-            return "WRONG", "builder .%s needs a 24-byte struct, real %s size %s" % (
-                how,
-                desc,
-                sz,
+            return (
+                "WRONG",
+                f"builder .{how} needs a 24-byte struct, real {desc} size {sz}",
             )
         if want == "Vector" and not (
             sname(sp).startswith("Vector")
             or sname(sp) in ("Vector", "Vector_NetQuantize", "Vector3d")
         ):
-            return "WRONG", "want Vector, real %s" % desc
+            return "WRONG", f"want Vector, real {desc}"
         if want == "Rotator" and sname(sp) != "Rotator":
-            return "WRONG", "want Rotator, real %s" % desc
-        return "OK", "%s size %s" % (desc, sz)
+            return "WRONG", f"want Rotator, real {desc}"
+        return "OK", f"{desc} size {sz}"
     return "OK", desc
 
 
@@ -509,7 +508,7 @@ def recv_class(lines, idx, expr):
 
 
 def add(mod, file, ln, cls, name, used, real, status, src=SRCNAME):
-    rows.append((mod, "%s:%d" % (file, ln), cls or "?", name, used, real, status, src))
+    rows.append((mod, f"{file}:{ln}", cls or "?", name, used, real, status, src))
 
 
 def eval_call(mod, file, lines, i, recv_expr, fn_expr, builders, readers, label):
@@ -570,38 +569,35 @@ def check_fn(
                 rcls,
                 fn,
                 label,
-                "not on %s chain; exists on: %s" % (rcls, near),
+                f"not on {rcls} chain; exists on: {near}",
                 "WRONG",
             )
             return
         q, f = cands[0]
         if rcls:
-            notes = (
-                " (class %s absent from dump: blueprint class not loaded at dump time; function exists on native %s)"
-                % (rcls, ", ".join(o.rsplit(".", 1)[-1] for o, _ in cands[:3]))
+            notes = " (class {} absent from dump: blueprint class not loaded at dump time; function exists on native {})".format(
+                rcls, ", ".join(o.rsplit(".", 1)[-1] for o, _ in cands[:3])
             )
             srcx = SRCNAME + " (native base only; BP class not in dump)"
         else:
             notes = " (receiver class unresolved; first candidate)"
-    realsig = "%s::%s(%s)" % (
+    realsig = "{}::{}({})".format(
         sname(q.split(":")[0]) if ":" in q else sname(q),
         fn,
-        ", ".join("%s:%s" % (p[0], pdesc(p)) for p in f["params"]),
+        ", ".join(f"{p[0]}:{pdesc(p)}" for p in f["params"]),
     )
     st, why = "OK", ""
     detail = []
     for how, pname in builders:
         s2, w2 = check_param(f, pname, how)
-        detail.append("%s=%s" % (pname, w2))
+        detail.append(f"{pname}={w2}")
         if s2 == "WRONG":
             st = "WRONG"
             why += w2 + "; "
     for how, pname in readers:
         s2, w2 = check_param(f, pname or "ReturnValue", how)
         detail.append(
-            "ret=%s" % w2
-            if not pname or pname == "ReturnValue"
-            else "%s=%s" % (pname, w2)
+            f"ret={w2}" if not pname or pname == "ReturnValue" else f"{pname}={w2}"
         )
         if s2 == "WRONG":
             st = "WRONG"
@@ -628,79 +624,78 @@ def scan_file(mod, path):
     i = 0
     for i, ln in enumerate(lines):
         m = CALL_DECL.search(ln)
-        if m and "x0::Call c(" not in ln.split("=")[0] or m:
-            if m:
-                var, recv, fnx = m.group(1), m.group(2), m.group(3)
-                end = n
-                for j in range(i + 1, min(n, i + 45)):
-                    if re.search(r"\bCall\s+" + re.escape(var) + r"\(", lines[j]):
-                        end = j
-                        break
-                    if (
-                        re.match(
-                            r"^\s{0,12}[\w:<>&\*\s]+\([^;]*\)\s*(override|const)?\s*$",
-                            lines[j],
-                        )
-                        and "return" not in lines[j]
-                        and j > i + 1
-                    ):
-                        end = j
-                        break
-                end = min(end, i + 30)
-                builders, readers = [], []
-                run_at = end
-                for j in range(i, end):
-                    if re.search(r"\b" + re.escape(var) + r"\s*\.\s*run\(\)", lines[j]):
-                        run_at = j
-                        break
-                bseg = lines[i + 1 : run_at + 1]
-                if run_at == i:
-                    bseg = [ln[m.end() :]]
-                for sl in bseg:
-                    for b in re.finditer(
-                        r'\.\s*(i|f|d|b|o|n|v|r|s|raw)\(\s*L"([^"]+)"', sl
-                    ):
-                        builders.append((b.group(1), b.group(2)))
-                rseg = (
-                    lines[run_at : min(end, run_at + 10)]
-                    if run_at < end
-                    else lines[i + 1 : end]
-                )
-                for sl in rseg:
-                    for r in re.finditer(
-                        r"\b"
-                        + re.escape(var)
-                        + r"\s*\.\s*(rb|ri|rf|rd|ro|rv|rr|rs|rarr|rraw)\(([^;)]*)",
-                        sl,
-                    ):
-                        pn = re.search(r'L"([^"]+)"', r.group(2))
-                        readers.append((r.group(1), pn.group(1) if pn else None))
-                builders = list(dict.fromkeys(builders))
-                readers = list(dict.fromkeys(readers))
-                label = ",".join("%s(%s)" % (h, p) for h, p in builders)
-                if readers:
-                    label += (" -> " if label else "-> ") + ",".join(
-                        "%s(%s)" % (h, p or "ReturnValue") for h, p in readers
+        if (m and "x0::Call c(" not in ln.split("=")[0] or m) and m:
+            var, recv, fnx = m.group(1), m.group(2), m.group(3)
+            end = n
+            for j in range(i + 1, min(n, i + 45)):
+                if re.search(r"\bCall\s+" + re.escape(var) + r"\(", lines[j]):
+                    end = j
+                    break
+                if (
+                    re.match(
+                        r"^\s{0,12}[\w:<>&\*\s]+\([^;]*\)\s*(override|const)?\s*$",
+                        lines[j],
                     )
-                eval_call(
-                    mod,
-                    path,
-                    lines,
-                    i,
-                    recv,
-                    fnx,
-                    builders,
-                    readers,
-                    label or "(no args)",
+                    and "return" not in lines[j]
+                    and j > i + 1
+                ):
+                    end = j
+                    break
+            end = min(end, i + 30)
+            builders, readers = [], []
+            run_at = end
+            for j in range(i, end):
+                if re.search(r"\b" + re.escape(var) + r"\s*\.\s*run\(\)", lines[j]):
+                    run_at = j
+                    break
+            bseg = lines[i + 1 : run_at + 1]
+            if run_at == i:
+                bseg = [ln[m.end() :]]
+            for sl in bseg:
+                for b in re.finditer(
+                    r'\.\s*(i|f|d|b|o|n|v|r|s|raw)\(\s*L"([^"]+)"', sl
+                ):
+                    builders.append((b.group(1), b.group(2)))
+            rseg = (
+                lines[run_at : min(end, run_at + 10)]
+                if run_at < end
+                else lines[i + 1 : end]
+            )
+            for sl in rseg:
+                for r in re.finditer(
+                    r"\b"
+                    + re.escape(var)
+                    + r"\s*\.\s*(rb|ri|rf|rd|ro|rv|rr|rs|rarr|rraw)\(([^;)]*)",
+                    sl,
+                ):
+                    pn = re.search(r'L"([^"]+)"', r.group(2))
+                    readers.append((r.group(1), pn.group(1) if pn else None))
+            builders = list(dict.fromkeys(builders))
+            readers = list(dict.fromkeys(readers))
+            label = ",".join(f"{h}({p})" for h, p in builders)
+            if readers:
+                label += (" -> " if label else "-> ") + ",".join(
+                    "{}({})".format(h, p or "ReturnValue") for h, p in readers
                 )
-                continue
+            eval_call(
+                mod,
+                path,
+                lines,
+                i,
+                recv,
+                fnx,
+                builders,
+                readers,
+                label or "(no args)",
+            )
+            continue
         for m in re.finditer(
             r'(?<![\w.])(?:x0::)?Call\(\s*([^,()]+?),\s*(L"[^"]*"|\w+)\s*\)((?:\s*\.\s*(?:i|f|d|b|o|n|v|r|s|raw)\(\s*L"[^"]*"[^;]*?)*)(?:\.run\(\)|;|\))',
             ln,
         ):
             recv, fnx, tail = m.group(1), m.group(2), m.group(3)
             builders = [(b.group(1), b.group(2)) for b in CHAINB.finditer(tail)]
-            label = ",".join("%s(%s)" % (h, p) for h, p in builders)
+            label = ",".join(f"{h}({p})" for h, p in builders)
             eval_call(
                 mod, path, lines, i, recv, fnx, builders, [], label or "(no args)"
             )
@@ -723,7 +718,7 @@ def scan_file(mod, path):
                 m.group(3),
                 [],
                 readers,
-                "%s -> %s" % (kind, readers[0][0] if readers else "-"),
+                "{} -> {}".format(kind, readers[0][0] if readers else "-"),
             )
         for m in PROP_RE.finditer(ln):
             kind, T, obj, pth = m.group(1), m.group(2), m.group(3), m.group(4)
@@ -799,7 +794,7 @@ def eval_prop(mod, path, lines, i, kind, T, obj, pth):
 def check_prop(mod, base, ln, ocls, kind, T, pth, extra_note="", extra_src=""):
     cps = [p for p in short.get(ocls or "", []) if p in CLASSES]
     segs = pth.split(".")
-    label = '%s<%s>("%s")' % (kind, T, pth)
+    label = f'{kind}<{T}>("{pth}")'
     if not ocls:
         add(
             mod,
@@ -821,7 +816,7 @@ def check_prop(mod, base, ln, ocls, kind, T, pth, extra_note="", extra_src=""):
             ocls,
             pth,
             label,
-            "class %s is not in the dump" % ocls,
+            f"class {ocls} is not in the dump",
             "NOT-FOUND",
             SRCNAME,
         )
@@ -840,8 +835,9 @@ def check_prop(mod, base, ln, ocls, kind, T, pth, extra_note="", extra_src=""):
             ocls,
             pth,
             label,
-            "no property '%s' on %s chain; exists on: %s"
-            % (segs[0], ocls, ",".join(alt[:6]) or "nowhere"),
+            "no property '{}' on {} chain; exists on: {}".format(
+                segs[0], ocls, ",".join(alt[:6]) or "nowhere"
+            ),
             "WRONG" if alt else "NOT-FOUND",
         )
         return
@@ -858,7 +854,7 @@ def check_prop(mod, base, ln, ocls, kind, T, pth, extra_note="", extra_src=""):
                     ocls,
                     pth,
                     label,
-                    "struct %s has no member %s" % (sname(sp), seg),
+                    f"struct {sname(sp)} has no member {seg}",
                     "WRONG",
                 )
                 return
@@ -873,7 +869,7 @@ def check_prop(mod, base, ln, ocls, kind, T, pth, extra_note="", extra_src=""):
                     ocls,
                     pth,
                     label,
-                    "class %s has no property %s" % (sname(BYADDR[cur[3]]), seg),
+                    f"class {sname(BYADDR[cur[3]])} has no property {seg}",
                     "WRONG",
                 )
                 return
@@ -886,7 +882,7 @@ def check_prop(mod, base, ln, ocls, kind, T, pth, extra_note="", extra_src=""):
                 ocls,
                 pth,
                 label,
-                "'%s' is %s, cannot descend" % (cur[0], pdesc(cur)),
+                f"'{cur[0]}' is {pdesc(cur)}, cannot descend",
                 "WRONG",
             )
             return
@@ -895,7 +891,7 @@ def check_prop(mod, base, ln, ocls, kind, T, pth, extra_note="", extra_src=""):
     why = pdesc(cur) + " @0x%x" % (cur[2] or 0)
     if ok is not None and cur[1] not in ok:
         st = "WRONG"
-        why = "C++ type %s does not fit %s" % (T, pdesc(cur))
+        why = f"C++ type {T} does not fit {pdesc(cur)}"
     if T in ("Ref", "x0::Ref") and cur[1] == "WeakObjectProperty":
         st = "WRONG"
         why = "WeakObjectProperty cannot be read as a raw UObject*"

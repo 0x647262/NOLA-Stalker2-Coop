@@ -513,10 +513,10 @@ def add_extra(g):
     add = g.add
     for mod, base, rx, cls, fn, bl, rl in FN_ROWS:
         ln = srcline(g, base, rx)
-        label = ",".join("%s(%s)" % (h, p) for h, p in bl)
+        label = ",".join(f"{h}({p})" for h, p in bl)
         if rl:
             label += (" -> " if label else "-> ") + ",".join(
-                "%s(%s)" % (h, p or "ReturnValue") for h, p in rl
+                "{}({})".format(h, p or "ReturnValue") for h, p in rl
             )
         g.check_fn(
             mod,
@@ -586,7 +586,7 @@ def add_extra(g):
         path = os.path.join(g.SRC, base)
         if not os.path.exists(path):
             continue
-        mod = [m for m, fl in g.MODFILES.items() if base in fl][0]
+        mod = next(m for m, fl in g.MODFILES.items() if base in fl)
         for i, ln in enumerate(
             open(path, encoding="utf-8", errors="replace").read().split("\n")
         ):
@@ -606,7 +606,7 @@ def add_extra(g):
                     tail,
                     pth,
                     "find_path",
-                    "class %s exists in dump; CDO line present" % tail
+                    f"class {tail} exists in dump; CDO line present"
                     if found
                     else "no such object in dump",
                     "OK" if found else "NOT-FOUND",
@@ -651,13 +651,11 @@ def add_extra(g):
         ln,
         "s2u_actions.tsv",
         "action fn names (son/soff/click fn)",
-        "%d fn + %d comp refs"
-        % (
+        "{} fn + {} comp refs".format(
             cnt["fn_found"] + cnt["fn_missing"] + cnt["fn_class_absent"],
             cnt["comp_found"] + cnt["comp_missing"] + cnt["comp_class_absent"],
         ),
-        "fn found on class chain %d, missing %d, class absent from dump (unverifiable offline) %d; comp prop found %d, missing %d, class absent %d"
-        % (
+        "fn found on class chain {}, missing {}, class absent from dump (unverifiable offline) {}; comp prop found {}, missing {}, class absent {}".format(
             cnt["fn_found"],
             cnt["fn_missing"],
             cnt["fn_class_absent"],
@@ -697,9 +695,8 @@ def add_extra(g):
         ln,
         "s2u_destruct.tsv",
         "asset(path) for fx/au/mesh",
-        "%d distinct asset paths" % len(ass),
-        "%d of them appear as loaded objects in the dump; asset() is find_path = StaticFindObject without load, so unloaded paths return null"
-        % found,
+        f"{len(ass)} distinct asset paths",
+        f"{found} of them appear as loaded objects in the dump; asset() is find_path = StaticFindObject without load, so unloaded paths return null",
         "NOT-FOUND" if found < len(ass) else "OK",
         "data/s2u_destruct.tsv x " + g.SRCNAME,
     )

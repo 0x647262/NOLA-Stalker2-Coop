@@ -191,11 +191,11 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
                     if ex:
                         t2 = True
                         continue
-                    if not cdlg:
-                        if vnt in ("ChangeRelationships", "SetGlobalVariable") or (
-                            vnt == "SetJournal" and vjact in ("Fail", "Cancel")
-                        ):
-                            t1 = True
+                    if not cdlg and (
+                        vnt in ("ChangeRelationships", "SetGlobalVariable")
+                        or (vnt == "SetJournal" and vjact in ("Fail", "Cancel"))
+                    ):
+                        t1 = True
                     step = (
                         0
                         if vnt in ("Technical", "Condition", "If", "BridgeEvent")
@@ -281,7 +281,7 @@ def build_choice(gd: str) -> tuple[str, dict[str, int]]:
         if ku in use_set:
             spawn_known_use.add(ku)
         if st == "Obj":
-            obj_info[ku] = (int(round(px)), int(round(py)), proto)
+            obj_info[ku] = (round(px), round(py), proto)
         elif st == "Squad" and ku in npc_set:
             mems: list[str] = []
             for ln in lines:

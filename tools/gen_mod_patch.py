@@ -119,7 +119,7 @@ def _mont_key(stem: str) -> str:
 
 def _clip_key(ue: str) -> str:
     low = ue.rsplit(".", 1)[-1].lower()
-    return low[len("as_tp_") :] if low.startswith("as_tp_") else low
+    return low.removeprefix("as_tp_")
 
 
 def _pair_tp_clip(key: str, tp_clips: list[str]) -> str:

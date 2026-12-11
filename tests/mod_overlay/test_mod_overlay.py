@@ -1332,7 +1332,7 @@ class TestPakGenerator(unittest.TestCase):
                 "S2QD",
                 "S2QI_Client",
             ):
-                self.assertIn("zzzzzz_%s.cfg" % fam, names)
+                self.assertIn(f"zzzzzz_{fam}.cfg", names)
             self.assertEqual([n for n in names if n.startswith("zzzzzz_S2Q_")], [])
             self.assertEqual([n for n in names if n.startswith("zzzzzz_S2P")], [])
 

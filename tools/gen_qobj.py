@@ -62,12 +62,11 @@ def main(argv=None):
     for p in paths:
         parse(p, rows)
     rows.sort()
-    txt = "guid\tquest\tnode\n" + "".join("%s\t%s\t%s\n" % r for r in rows)
+    txt = "guid\tquest\tnode\n" + "".join("{}\t{}\t{}\n".format(*r) for r in rows)
     if s2cfg.write_or_check(a.out, txt, a.check):
         sys.exit(1)
     print(
-        "%d objective rows (%d guids, %d quests) -> %s"
-        % (len(rows), len({r[0] for r in rows}), len({r[1] for r in rows}), a.out)
+        f"{len(rows)} objective rows ({len({r[0] for r in rows})} guids, {len({r[1] for r in rows})} quests) -> {a.out}"
     )
 
 

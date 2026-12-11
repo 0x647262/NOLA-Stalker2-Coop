@@ -297,9 +297,12 @@ def cache_stale_inputs(build_path: Path, mods_dir: str | None) -> bool:
             data_dir = REPO_ROOT / "data"
             if data_dir.is_dir():
                 for p in data_dir.iterdir():
-                    if p.is_file() and p.suffix.lower() in (".tsv", ".txt"):
-                        if p.stat().st_mtime > cache_mtime:
-                            return True
+                    if (
+                        p.is_file()
+                        and p.suffix.lower() in (".tsv", ".txt")
+                        and p.stat().st_mtime > cache_mtime
+                    ):
+                        return True
     except OSError:
         return True
     return False

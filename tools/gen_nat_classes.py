@@ -249,36 +249,35 @@ def main(argv=None):
     rows.sort(key=lambda r: (order[r[1]], r[0]))
     lines = ["k1\tk2\tt\tv"]
     for name, kind, sid, hp, n, sp, iv in rows:
-        lines.append("s%s\tskind\ts\t%s" % (name, kind))
+        lines.append(f"s{name}\tskind\ts\t{kind}")
         if sid:
-            lines.append("s%s\tssid\ts\t%s" % (name, sid))
-        lines.append("s%s\tshpmax\tf\t%g" % (name, hp))
+            lines.append(f"s{name}\tssid\ts\t{sid}")
+        lines.append(f"s{name}\tshpmax\tf\t{hp:g}")
         for (_, fld), v in zip(SPEEDS, sp):
             if v is not None:
-                lines.append("s%s\ts%s\tf\t%g" % (name, fld, v))
+                lines.append(f"s{name}\ts{fld}\tf\t{v:g}")
         if iv[0] is not None:
             for (_, fld), v in zip(INVIS, iv):
                 if v is not None:
-                    lines.append("s%s\ts%s\tf\t%g" % (name, fld, v))
+                    lines.append(f"s{name}\ts{fld}\tf\t{v:g}")
     rendered = "\n".join(lines) + "\n"
     if s2cfg.write_or_check(a.out, rendered, a.check):
         return 1
     if not a.check:
         for name, kind, sid, hp, n, sp, iv in rows:
-            inv = " invis=%g/%g" % (iv[0], iv[1] or 0) if iv[0] is not None else ""
+            inv = f" invis={iv[0]:g}/{iv[1] or 0:g}" if iv[0] is not None else ""
             print(
-                "%-34s %-15s %-40s hpmax=%-7g sids=%d %s%s"
-                % (
+                "{:<34} {:<15} {:<40} hpmax={:<7g} sids={} {}{}".format(
                     name,
                     kind,
                     sid or "-",
                     hp,
                     n,
-                    "/".join("-" if v is None else "%g" % v for v in sp),
+                    "/".join("-" if v is None else f"{v:g}" for v in sp),
                     inv,
                 )
             )
-        print("classes=%d out=%s" % (len(rows), a.out))
+        print(f"classes={len(rows)} out={a.out}")
     if not a.no_mont and not a.check:
         mont = set()
         for p in s2cfg.cfg_sources(gd, "AbilityPrototypes"):
@@ -292,10 +291,9 @@ def main(argv=None):
         with open(a.mont, "w", encoding="utf-8", newline="\n") as f:
             f.write("file\tmontage\n")
             for fn, p in sorted(mont):
-                f.write("%s\t%s\n" % (fn, p))
+                f.write(f"{fn}\t{p}\n")
         print(
-            "ability_montages=%d files=%d out=%s"
-            % (len(mont), len({m[0] for m in mont}), a.mont)
+            f"ability_montages={len(mont)} files={len({m[0] for m in mont})} out={a.mont}"
         )
     return 0
 

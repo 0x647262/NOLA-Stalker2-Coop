@@ -92,42 +92,39 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
             cnt = int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
             if isinstance(s, str) and s:
                 needed_counts[s] = max(needed_counts[s], cnt)
-        elif nt in ("Condition", "If"):
-            if any("ItemInInventory" in ln or "ItemInContainer" in ln for ln in lines):
-                d = s2cfg.parse_block(lines, attrs)
-                for sub in s2cfg.walk_dicts(d):
-                    ct = sub.get("ConditionType", "")
-                    if not isinstance(ct, str):
+        elif nt in ("Condition", "If") and any(
+            "ItemInInventory" in ln or "ItemInContainer" in ln for ln in lines
+        ):
+            d = s2cfg.parse_block(lines, attrs)
+            for sub in s2cfg.walk_dicts(d):
+                ct = sub.get("ConditionType", "")
+                if not isinstance(ct, str):
+                    continue
+                if ct.endswith(("::ItemInInventory", "::ItemInContainer")):
+                    tc = (
+                        (sub.get("TargetCharacter") or "").upper()
+                        if isinstance(sub.get("TargetCharacter"), str)
+                        else ""
+                    )
+                    if tc and tc != s2cfg.PLAYER_GUID:
                         continue
-                    if ct.endswith("::ItemInInventory") or ct.endswith(
-                        "::ItemInContainer"
-                    ):
-                        tc = (
-                            (sub.get("TargetCharacter") or "").upper()
-                            if isinstance(sub.get("TargetCharacter"), str)
-                            else ""
-                        )
-                        if tc and tc != s2cfg.PLAYER_GUID:
-                            continue
-                        ips = sub.get("ItemPrototypeSID")
-                        s = (
-                            ips.get("VariableValue", "")
-                            if isinstance(ips, dict)
-                            else (ips if isinstance(ips, str) else "")
-                        )
-                        ic = sub.get("ItemsCount")
-                        cnt_s = (
-                            ic.get("VariableValue", "1")
-                            if isinstance(ic, dict)
-                            else (ic if isinstance(ic, str) else "1")
-                        )
-                        cnt = (
-                            int(cnt_s)
-                            if isinstance(cnt_s, str) and cnt_s.isdigit()
-                            else 1
-                        )
-                        if s and cnt > needed_counts[s]:
-                            needed_counts[s] = cnt
+                    ips = sub.get("ItemPrototypeSID")
+                    s = (
+                        ips.get("VariableValue", "")
+                        if isinstance(ips, dict)
+                        else (ips if isinstance(ips, str) else "")
+                    )
+                    ic = sub.get("ItemsCount")
+                    cnt_s = (
+                        ic.get("VariableValue", "1")
+                        if isinstance(ic, dict)
+                        else (ic if isinstance(ic, str) else "1")
+                    )
+                    cnt = (
+                        int(cnt_s) if isinstance(cnt_s, str) and cnt_s.isdigit() else 1
+                    )
+                    if s and cnt > needed_counts[s]:
+                        needed_counts[s] = cnt
 
     # 3. Also scan DialogPrototypes for GiveItem/GetItem/ItemInInventory counts & refs
     if dp_paths:
@@ -250,9 +247,9 @@ def build_qitems(gd: str, out_dir: str) -> tuple[str, str, dict[str, int]]:
                 found_pos_guids.add(ku)
                 pos_rows.append(
                     (
-                        int(round(px)),
-                        int(round(py)),
-                        int(round(pz)),
+                        round(px),
+                        round(py),
+                        round(pz),
                         ku,
                         st,
                         ",".join(sorted(target_sids[ku])),

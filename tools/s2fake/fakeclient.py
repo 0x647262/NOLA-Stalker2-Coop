@@ -31,14 +31,14 @@ ap.add_argument(
 a = ap.parse_args()
 check_transport_args(ap, a)
 tr = Transport(a)
-nonce = "fake-%d" % int(time.time())
+nonce = f"fake-{int(time.time())}"
 n = 0
 for step in a.script.split(a.sep):
     if not step:
         continue
     secs, _, x1add = step.partition(":")
     t0 = time.time()
-    print("step %ss x1=%r" % (secs, x1add), flush=True)
+    print(f"step {secs}s x1={x1add!r}", flush=True)
     while time.time() - t0 < float(secs):
         now = time.time()
         body = None
@@ -48,10 +48,7 @@ for step in a.script.split(a.sep):
             x1 = m.get("x1", "")
             x1 = re.sub(
                 r"#H:host,([^,]*),([^,]*),([^,#]*),[^#]*",
-                lambda g: (
-                    "#H:client,%s,%s,%s,%s"
-                    % (g.group(1), g.group(2), g.group(3), nonce)
-                ),
+                lambda g: f"#H:client,{g.group(1)},{g.group(2)},{g.group(3)},{nonce}",
                 x1,
             )
             x1 = re.sub(

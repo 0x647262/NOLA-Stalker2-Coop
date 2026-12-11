@@ -49,7 +49,7 @@ def _parse_int(val: object, default: int) -> int:
     if not s:
         return default
     try:
-        return int(round(float(s)))
+        return round(float(s))
     except ValueError:
         return default
 

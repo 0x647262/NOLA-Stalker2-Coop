@@ -189,7 +189,7 @@ def select_changed(suites, files):
     for f in files:
         hit = False
         for s in suites:
-            for g in s["globs"] + ["tests/%s/*" % d for d in s["dirs"]]:
+            for g in s["globs"] + [f"tests/{d}/*" for d in s["dirs"]]:
                 if fnmatch.fnmatchcase(f, g) or (
                     g.endswith("/*") and f.startswith(g[:-1])
                 ):
@@ -370,21 +370,23 @@ def run_suite(s, timeout, base_env=None):
             rc = r.returncode
         except subprocess.TimeoutExpired:
             text, rc = "", -999
-            res["crash"] = "timeout %ds in step: %s" % (timeout, step)
+            res["crash"] = f"timeout {timeout}s in step: {step}"
         log.append(text)
         if rc == SKIP_RC:
             why = [
                 m.group(1).strip() for m in map(SKIP_RE.match, text.splitlines()) if m
             ]
             res["skipsteps"].append(
-                "%s (%s)" % (step, why[-1] if why else "external dependency missing")
+                "{} ({})".format(
+                    step, why[-1] if why else "external dependency missing"
+                )
             )
             continue
         f, p = parse(text)
         res["fails"] += f
         res["passes"] += p
         if rc != 0 and not f and not res["crash"]:
-            res["crash"] = "exit %d in step: %s" % (rc, step)
+            res["crash"] = f"exit {rc} in step: {step}"
         if rc == -999:
             break
     os.makedirs(RUNDIR, exist_ok=True)
@@ -423,8 +425,7 @@ def main():
     if args.list:
         for s in suites:
             print(
-                "%-12s %-5s w=%-4d steps=%d needs=%s globs=%s"
-                % (
+                "{:<12} {:<5} w={:<4} steps={} needs={} globs={}".format(
                     s["name"],
                     s["group"],
                     s["weight"],
@@ -453,11 +454,10 @@ def main():
         files = changed_files(base)
         pick = select_changed([s for s in suites if s["group"] != "full"], files)
         print(
-            "changed mode: base %s (%s), %d changed files, %d suites (full run: --full)"
-            % (base[:10], parent, len(files), len(pick))
+            f"changed mode: base {base[:10]} ({parent}), {len(files)} changed files, {len(pick)} suites (full run: --full)"
         )
         for n in sorted(pick):
-            print("  %-12s <- %s" % (n, "; ".join(pick[n])))
+            print("  {:<12} <- {}".format(n, "; ".join(pick[n])))
         suites = [s for s in suites if s["name"] in pick]
         if not suites:
             print("no suite maps to these changes")
@@ -539,14 +539,16 @@ def main():
         )
     print()
     print(
-        "%-12s %-6s %6s %6s %6s %8s"
-        % ("suite", "status", "pass", "new", "known", "secs")
+        "{:<12} {:<6} {:>6} {:>6} {:>6} {:>8}".format(
+            "suite", "status", "pass", "new", "known", "secs"
+        )
     )
     print("-" * 52)
     for n, st, p, nf, kn, secs, sk, nfl, knl in lines:
         print(
-            "%-12s %-6s %6d %6d %6d %8.1f%s"
-            % (n, st, p, nf, kn, secs, ("  " + sk) if sk else "")
+            "{:<12} {:<6} {:>6} {:>6} {:>6} {:>8.1f}{}".format(
+                n, st, p, nf, kn, secs, ("  " + sk) if sk else ""
+            )
         )
         for c in nfl:
             print("    NEW   " + c)
@@ -559,11 +561,10 @@ def main():
         and any(l[0] == b["suite"] and not l[6] for l in lines)
     ]
     for b in fixed:
-        print("FIXED (remove from baseline.tsv): %s | %s" % (b["suite"], b["case"]))
+        print("FIXED (remove from baseline.tsv): {} | {}".format(b["suite"], b["case"]))
     print("-" * 52)
     print(
-        "mode %s, suites %d, new failures %d, known failures %d, stale baseline rows %d, wall %.1f s (%d jobs)"
-        % (mode, len(lines), new_fail, known, len(fixed), wall, args.jobs)
+        f"mode {mode}, suites {len(lines)}, new failures {new_fail}, known failures {known}, stale baseline rows {len(fixed)}, wall {wall:.1f} s ({args.jobs} jobs)"
     )
     print(datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     if new_fail:

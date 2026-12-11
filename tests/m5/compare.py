@@ -40,7 +40,7 @@ def write_flags():
             parts = ln.split("\t")
             k, t, v = parts[0], parts[1], parts[2]
             if t in ("i", "f"):
-                rows.append("%s %s" % (k, S2CORE_OVERRIDES.get(k, v)))
+                rows.append(f"{k} {S2CORE_OVERRIDES.get(k, v)}")
     with open(FLAGS, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(sorted(rows)) + "\n")
 
@@ -55,9 +55,13 @@ def run_cpp(scn):
 def cpp_only(scn, show):
     cpp_out, rc = run_cpp(scn)
     for ln in cpp_out.split("\n"):
-        if ln.startswith("EXPECT FAIL") or ln.startswith("BAD SCENARIO"):
+        if ln.startswith(("EXPECT FAIL", "BAD SCENARIO")):
             print("    " + ln)
-    print("%s %s (C++ inline)" % ("OK  " if rc == 0 else "FAIL", os.path.basename(scn)))
+    print(
+        "{} {} (C++ inline)".format(
+            "OK  " if rc == 0 else "FAIL", os.path.basename(scn)
+        )
+    )
     if show:
         print(cpp_out)
     return rc == 0
@@ -73,20 +77,20 @@ def compare(scn, show, bless):
     if rc != 0:
         print("  C++ expectations failed:")
         for ln in cpp_out.split("\n"):
-            if ln.startswith("EXPECT FAIL") or ln.startswith("BAD SCENARIO"):
+            if ln.startswith(("EXPECT FAIL", "BAD SCENARIO")):
                 print("    " + ln)
 
     if bless:
         if rc != 0:
-            print("FAIL %s (rc=%d, not blessed)" % (base, rc))
+            print(f"FAIL {base} (rc={rc}, not blessed)")
             return False
         with open(ep, "w", encoding="utf-8", newline="\n") as f:
             f.write(cpp_out)
-        print("BLESS %s (%d lines)" % (base, len(cpp_out.splitlines())))
+        print(f"BLESS {base} ({len(cpp_out.splitlines())} lines)")
         return True
 
     if not os.path.exists(ep):
-        print("FAIL %s (missing %s; run with --bless)" % (base, os.path.basename(ep)))
+        print(f"FAIL {base} (missing {os.path.basename(ep)}; run with --bless)")
         return False
 
     with open(ep, encoding="utf-8") as f:
@@ -101,8 +105,9 @@ def compare(scn, show, bless):
 
     ticks = sum(1 for ln in b if ln.startswith("TICK"))
     print(
-        "%s %s lines=%d ticks=%d"
-        % ("OK  " if not bad and rc == 0 else "FAIL", base, len(b), ticks)
+        "{} {} lines={} ticks={}".format(
+            "OK  " if not bad and rc == 0 else "FAIL", base, len(b), ticks
+        )
     )
     if show:
         print(cpp_out)
@@ -120,7 +125,7 @@ def main():
     for s in scns:
         if compare(s, show, bless):
             ok += 1
-    print("%d/%d scenarios pass" % (ok, len(scns)))
+    print(f"{ok}/{len(scns)} scenarios pass")
     sys.exit(0 if ok == len(scns) else 1)
 
 

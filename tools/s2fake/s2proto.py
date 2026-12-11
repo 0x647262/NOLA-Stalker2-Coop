@@ -35,9 +35,9 @@ def pack(typ, obj):
 
 def unpack(data):
     if len(data) < 5 or data[:2] != MAGIC:
-        raise ValueError("not an S2 datagram (%d bytes)" % len(data))
+        raise ValueError(f"not an S2 datagram ({len(data)} bytes)")
     if data[2] != PROTO:
-        raise ValueError("protocol v%d, this tool v%d" % (data[2], PROTO))
+        raise ValueError(f"protocol v{data[2]}, this tool v{PROTO}")
     typ = data[3]
     if typ == T_SXC:
         return typ, {
@@ -96,7 +96,7 @@ def filter_x1(x1, keep):
     o = lead(x1) if "@W" in keep else ""
     for t, v in tags(x1):
         if t in keep:
-            o += "#%s:%s" % (t, v)
+            o += f"#{t}:{v}"
     return o
 
 
@@ -174,7 +174,7 @@ class Log:
         self.f = open(path, "a", encoding="utf-8") if path else None
 
     def __call__(self, msg):
-        line = "%8.2f %s%s" % (time.time() - self.t0, self.prefix, msg)
+        line = f"{time.time() - self.t0:8.2f} {self.prefix}{msg}"
         print(line, flush=True)
         if self.f:
             self.f.write(line + "\n")
@@ -209,4 +209,4 @@ def drain(sock, cap=4096):
 
 
 def short(v, n=90):
-    return v if len(v) <= n else v[:n] + "..(%d)" % len(v)
+    return v if len(v) <= n else v[:n] + f"..({len(v)})"

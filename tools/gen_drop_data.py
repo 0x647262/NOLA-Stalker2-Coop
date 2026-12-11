@@ -87,7 +87,7 @@ def main(argv=None):
     )
     rc = s2cfg.write_or_check(a.out, txt, a.check)
     if not a.check and rc == 0:
-        print("%s: %d rows" % (a.out, len(rows)))
+        print(f"{a.out}: {len(rows)} rows")
     return rc
 
 

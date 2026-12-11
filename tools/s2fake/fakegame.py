@@ -12,7 +12,7 @@ MAXV = 4
 
 
 def view_path(d, v):
-    return os.path.join(d, "in.json" if v == 0 else "in_v%d.json" % v)
+    return os.path.join(d, "in.json" if v == 0 else f"in_v{v}.json")
 
 
 def main(argv=None):
@@ -26,9 +26,9 @@ def main(argv=None):
     ap.add_argument("--log")
     ap.add_argument("--summary")
     a = ap.parse_args(argv)
-    log = P.Log(a.log, "[game-%s] " % a.role)
-    nonce = "%x%x" % (int(time.time()) % 0xFFFFFF, random.randint(1, 0xFFFFF))
-    sid = "%d-%d" % (int(time.time()), random.randint(1, 99999))
+    log = P.Log(a.log, f"[game-{a.role}] ")
+    nonce = f"{int(time.time()) % 0xFFFFFF:x}{random.randint(1, 0xFFFFF):x}"
+    sid = f"{int(time.time())}-{random.randint(1, 99999)}"
     out_p, tmp = os.path.join(a.dir, "out.json"), os.path.join(a.dir, "out.json.tmp")
     ros_p = os.path.join(a.dir, "roster.json")
     t0 = time.time()
@@ -43,7 +43,7 @@ def main(argv=None):
     while time.time() - t0 < a.seconds:
         now = time.time()
         f += 1
-        x1 = "W1~~#H:%s,v37-b53,b205,Medium,%s#L:a,100,100" % (a.role, nonce)
+        x1 = f"W1~~#H:{a.role},v37-b53,b205,Medium,{nonce}#L:a,100,100"
         m = P.snapshot(
             sid, f, now, 100.0, 200.0, 300.0, 0.0, 0.0, 0.0, 43200.0, 43200.0, 0, x1
         )
@@ -81,10 +81,9 @@ def main(argv=None):
                     st["flips"] += 1
                 if st["flips"] <= 10 or st["flips"] % 50 == 0:
                     log(
-                        "view %d (in%s.json) now from pid=%s sid=%s nonce=%s (session change #%d, like NOLA PEER SESSION in the game)"
-                        % (
+                        "view {} (in{}.json) now from pid={} sid={} nonce={} (session change #{}, like NOLA PEER SESSION in the game)".format(
                             v,
-                            "" if v == 0 else "_v%d" % v,
+                            "" if v == 0 else f"_v{v}",
                             pid,
                             rs,
                             h.get("nonce"),
@@ -107,8 +106,7 @@ def main(argv=None):
                 roster_changes += 1
                 roster = r
                 log(
-                    "roster seq=%s you=%s max=%s full=%s peers=%s"
-                    % (
+                    "roster seq={} you={} max={} full={} peers={}".format(
                         r.get("seq"),
                         r.get("you"),
                         r.get("max"),

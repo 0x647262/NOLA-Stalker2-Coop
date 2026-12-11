@@ -162,14 +162,14 @@ def stage_rows(nodes, trig):
                 st,
                 ",".join(ss),
                 ",".join(finishes.get(st, [])) or "-",
-                "%.1f" % m[0],
-                "%.1f" % m[1],
-                "%.1f" % m[2],
+                f"{m[0]:.1f}",
+                f"{m[1]:.1f}",
+                f"{m[2]:.1f}",
                 g[0],
                 g[1],
-                "%.1f" % g[2][0],
-                "%.1f" % g[2][1],
-                "%.1f" % g[2][2],
+                f"{g[2][0]:.1f}",
+                f"{g[2][1]:.1f}",
+                f"{g[2][2]:.1f}",
                 ",".join(evs) or "-",
             ]
         )
@@ -194,7 +194,7 @@ def main():
     kinds = {}
     for r in rows:
         kinds[r[7]] = kinds.get(r[7], 0) + 1
-    print("stages=%d %s -> %s" % (len(rows), kinds, out))
+    print(f"stages={len(rows)} {kinds} -> {out}")
 
 
 if __name__ == "__main__":

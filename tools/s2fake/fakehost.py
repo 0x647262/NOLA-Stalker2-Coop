@@ -50,7 +50,7 @@ def djb2(s):  # main.lua P2.hash
     h = 5381
     for b in s.encode("utf-8"):
         h = (h * 33 + b) & 0xFFFFFFFF
-    return "%08x" % h
+    return f"{h:08x}"
 
 
 def look_hash(text):
@@ -58,26 +58,23 @@ def look_hash(text):
 
 
 def app_entry(text):
-    return '{"a":"%s","mesh":"@x","parts":"%s","mats":"","statics":""}' % (
-        look_hash(text),
-        text,
-    )
+    return f'{{"a":"{look_hash(text)}","mesh":"@x","parts":"{text}","mats":"","statics":""}}'
 
 
 def hello(role, mod, core, diff, nonce):
-    return "#H:%s,%s,%s,%s,%s" % (role, mod, core, diff, nonce)
+    return f"#H:{role},{mod},{core},{diff},{nonce}"
 
 
 def life(st="a", hp=100, mx=100):
-    return "#L:%s,%.0f,%.0f" % (st, hp, mx)
+    return f"#L:{st},{hp:.0f},{mx:.0f}"
 
 
 def cine(on, tseq):
-    return "#V:%d,%d" % (1 if on else 0, tseq)
+    return f"#V:{1 if on else 0},{tseq}"
 
 
 def emission(on, n):
-    return "#E:%d,%d" % (1 if on else 0, n)
+    return f"#E:{1 if on else 0},{n}"
 
 
 def art_places(places):
@@ -85,13 +82,13 @@ def art_places(places):
 
 
 def rollback(gen, n, cid=None):
-    return "#B:%d,%d" % (gen, n) + (
+    return f"#B:{gen},{n}" + (
         ("," + cid) if cid else ""
     )  # core b32: third field = the host's campaign id
 
 
 def damage(events):
-    return "#D:" + "|".join("%d,%.1f" % (s, a) for s, a in events)  # [(seq, amount)]
+    return "#D:" + "|".join(f"{s},{a:.1f}" for s, a in events)  # [(seq, amount)]
 
 
 def lock(held):
@@ -104,7 +101,7 @@ def taken(keys):
 
 def quest_live(events):
     return (
-        ("#J:" + "|".join("%d,%s" % (s, e) for s, e in events)) if events else ""
+        ("#J:" + "|".join(f"{s},{e}" for s, e in events)) if events else ""
     )  # [(seq, "X,sid")]
 
 
@@ -118,18 +115,18 @@ def catchup_chunks(events):  # NOLA catchupOut: 1,200-byte chunks, text "QL<i>~e
         size += len(e) + 1
     if cur:
         chunks.append(";".join(cur))
-    return ["QL%d~%s" % (i + 1, c) for i, c in enumerate(chunks)]
+    return [f"QL{i + 1}~{c}" for i, c in enumerate(chunks)]
 
 
 def catchup_tag(n, texts):
-    return "#S:%d,%s" % (n, ".".join(look_hash(t) for t in texts))
+    return "#S:{},{}".format(n, ".".join(look_hash(t) for t in texts))
 
 
 def snapshot(sid, f, t, x, y, z, yaw, gt, wt, wx, x1, apps):
     return (
-        '{"v":%d,"sid":"%s","f":%d,"t":%.3f,"x":%.1f,"y":%.1f,"z":%.1f,"vx":0.0,"vy":0.0,"yaw":%.1f,"gt":%.1f,"wt":%.1f,"wx":%d,"avmesh":"","avparts":"",'
-        '"x1":"%s","shots":"","need":"","apps":[%s],"npcs":[]}'
-    ) % (PROTO_VER, sid, f, t, x, y, z, yaw, gt, wt, wx, x1, ",".join(apps))
+        '{{"v":{},"sid":"{}","f":{},"t":{:.3f},"x":{:.1f},"y":{:.1f},"z":{:.1f},"vx":0.0,"vy":0.0,"yaw":{:.1f},"gt":{:.1f},"wt":{:.1f},"wx":{},"avmesh":"","avparts":"",'
+        '"x1":"{}","shots":"","need":"","apps":[{}],"npcs":[]}}'
+    ).format(PROTO_VER, sid, f, t, x, y, z, yaw, gt, wt, wx, x1, ",".join(apps))
 
 
 def read_quest_log(path, n=None):
@@ -145,11 +142,11 @@ def parse_client(text):  # the client's out.json -> numbers and x1 tags
     head = text.split('"apps"')[0]
 
     def num(k):
-        m = re.search(r'"%s"\s*:\s*([-\d.eE+]+)' % k, head)
+        m = re.search(rf'"{k}"\s*:\s*([-\d.eE+]+)', head)
         return float(m.group(1)) if m else None
 
     def s(k):
-        m = re.search(r'"%s"\s*:\s*"(.*?)"' % k, head)
+        m = re.search(rf'"{k}"\s*:\s*"(.*?)"', head)
         return m.group(1) if m else ""
 
     x1 = s("x1")
@@ -208,7 +205,7 @@ class FakeHost:
         self.new_session(now)
 
     def new_session(self, now):
-        self.sid = "fakehost-%d" % int(now * 1000)
+        self.sid = f"fakehost-{int(now * 1000)}"
         self.nonce = "fh%08x" % (int(now * 1000) & 0xFFFFFFFF)
         self.offer(now)
 
@@ -228,8 +225,7 @@ class FakeHost:
             )
             self.offer(now)
             self.out(
-                "log: %d events, catch-up offered in %d chunks for %d s"
-                % (len(self.log), len(self.cu or []), self.cusecs)
+                f"log: {len(self.log)} events, catch-up offered in {len(self.cu or [])} chunks for {self.cusecs} s"
             )
         elif cmd == "quest":
             self.jseq += 1
@@ -309,7 +305,7 @@ class FakeHost:
             v = c["tags"].get(k, "")
             if v != self.seen.get(k, ""):
                 self.seen[k] = v
-                self.out("client #%s: %s" % (k, v if v != "" else "(empty)"))
+                self.out("client #{}: {}".format(k, v if v != "" else "(empty)"))
         if c["tags"].get("K"):
             self.last_k = c["tags"]["K"]
         if c["shots"] and c["shots"] != self.seen.get("shots"):
@@ -331,7 +327,7 @@ class FakeHost:
         )  # like catchupOut: the client loaded a save -> offer the catch-up again
         if nl is not None and self.cu_loads is not None and nl != self.cu_loads:
             self.offer(now)
-            self.out("the client loaded a save (#N %s): catch-up offered again" % nl)
+            self.out(f"the client loaded a save (#N {nl}): catch-up offered again")
         if nl is not None:
             self.cu_loads = nl
         if now < self.silent_until:
@@ -406,7 +402,7 @@ def read_scenario(path):
             delay = float(p[0])
         except ValueError:
             raise ValueError(
-                "%s line %d: the line must start with the seconds to wait" % (path, i)
+                f"{path} line {i}: the line must start with the seconds to wait"
             )
         cmd, args = p[1], (p[2] if len(p) > 2 else "")
         if cmd == "log":
@@ -443,7 +439,7 @@ def dg_pack(typ, obj):
 
 def dg_unpack(data):
     if data[:2] != RELAY_MAGIC or len(data) < 5 or data[2] != PROTO_VER:
-        raise ValueError("not a relay v%d datagram" % PROTO_VER)
+        raise ValueError(f"not a relay v{PROTO_VER} datagram")
     if KEY:
         if len(data) < 13 or not hmac.compare_digest(dg_tag(data[:-8]), data[-8:]):
             raise ValueError("wrong shared-secret tag")
@@ -654,7 +650,7 @@ def main():
     t0 = time.time()
 
     def out(msg):
-        line = "%7.1f  %s" % (time.time() - t0, msg)
+        line = f"{time.time() - t0:7.1f}  {msg}"
         print(line, flush=True)
         lf.write(line + "\n")
         lf.flush()
@@ -668,11 +664,8 @@ def main():
         fh.do(time.time(), "log", a.quest_log)
     steps = read_scenario(a.scenario) if a.scenario else []
     out(
-        "fake host started (%s): session %s, campaign %s, %d scenario steps%s"
-        % (
-            "UDP listen %d, peer %s" % (a.listen, a.peer)
-            if a.net
-            else "files in " + a.dir,
+        "fake host started ({}): session {}, campaign {}, {} scenario steps{}".format(
+            f"UDP listen {a.listen}, peer {a.peer}" if a.net else "files in " + a.dir,
             fh.sid,
             fh.cid,
             len(steps),
@@ -716,7 +709,7 @@ def main():
                     now = time.time()
                     out("Enter")
                 else:
-                    out("step: %s %s" % (cmd, args))
+                    out(f"step: {cmd} {args}")
                     fh.do(now, cmd, args)
                 due = now + (steps[i][0] if i < len(steps) else 0)
             pump(now)
@@ -737,8 +730,9 @@ def main():
             )
         )
     out(
-        "fake host sent %d snapshots; simulated loss: %d out, %d in"
-        % (st["n"], tr.tx.dropped, tr.rx.dropped)
+        "fake host sent {} snapshots; simulated loss: {} out, {} in".format(
+            st["n"], tr.tx.dropped, tr.rx.dropped
+        )
     )
 
 

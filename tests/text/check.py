@@ -81,7 +81,7 @@ for fn in sinkfiles:
     for n, line in enumerate(txt.splitlines(), 1):
         for rx, name in sinks:
             if rx.search(line):
-                hits.append("%s:%d %s" % (fn, n, name))
+                hits.append(f"{fn}:{n} {name}")
     check(
         not hits,
         "no hard-coded player text in " + fn + (": " + ", ".join(hits) if hits else ""),
@@ -108,5 +108,5 @@ check(
     + (": " + ", ".join(legacy) if legacy else ""),
 )
 
-print("%d failed" % fails)
+print(f"{fails} failed")
 sys.exit(1 if fails else 0)

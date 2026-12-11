@@ -101,17 +101,15 @@ def build(gd):
     for sid in sids:
         fx = resolve(items, sid, "EffectPrototypeSIDs", "lists") or []
         if not fx:
-            raise SystemExit("%s has no EffectPrototypeSIDs" % sid)
+            raise SystemExit(f"{sid} has no EffectPrototypeSIDs")
         total = 0.0
         for i, e in enumerate(fx, 1):
             if e not in effects:
-                raise SystemExit(
-                    "%s: effect %s not found in EffectPrototypes.cfg" % (sid, e)
-                )
-            heal.append(("s" + sid, "i%d" % i, "s", e))
+                raise SystemExit(f"{sid}: effect {e} not found in EffectPrototypes.cfg")
+            heal.append(("s" + sid, f"i{i}", "s", e))
             if resolve(effects, e, "Type", "kv") == "EEffectType::Health":
                 total += num(resolve(effects, e, "ValueMin", "kv"))
-        heal.append(("s" + sid, "shp", "f", "%.1f" % total))
+        heal.append(("s" + sid, "shp", "f", f"{total:.1f}"))
     return sids, heal
 
 
@@ -124,10 +122,8 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
     sids, heal = build(a.gamedata)
-    items_txt = "k1\tt\tv\n" + "".join(
-        "i%d\ts\t%s\n" % (i, s) for i, s in enumerate(sids, 1)
-    )
-    heal_txt = "k1\tk2\tt\tv\n" + "".join("%s\t%s\t%s\t%s\n" % r for r in heal)
+    items_txt = "k1\tt\tv\n" + "".join(f"i{i}\ts\t{s}\n" for i, s in enumerate(sids, 1))
+    heal_txt = "k1\tk2\tt\tv\n" + "".join("{}\t{}\t{}\t{}\n".format(*r) for r in heal)
     files = {"revive_items.tsv": items_txt, "revive_heal.tsv": heal_txt}
     bad = 0
     for name, txt in files.items():
@@ -136,7 +132,7 @@ def main(argv=None):
         if rc:
             bad += 1
         elif not a.check:
-            print("wrote %s (%d rows)" % (p, txt.count("\n") - 1))
+            print("wrote {} ({} rows)".format(p, txt.count("\n") - 1))
     return 1 if bad else 0
 
 

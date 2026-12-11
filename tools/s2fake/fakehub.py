@@ -40,8 +40,8 @@ class Hub:
         self.slots = {}
         self.by_addr = {}
         self.refused = {}
-        self.nonce = "%x%x" % (int(time.time()) % 0xFFFFFF, random.randint(1, 0xFFFFF))
-        self.sid = "hub-%d" % int(time.time() * 1000)
+        self.nonce = f"{int(time.time()) % 0xFFFFFF:x}{random.randint(1, 0xFFFFF):x}"
+        self.sid = f"hub-{int(time.time() * 1000)}"
         self.f = 0
         self.t0 = None
         self.go = []
@@ -71,13 +71,13 @@ class Hub:
         try:
             typ, obj = P.unpack(data)
         except Exception as e:
-            self.log("bad datagram from %s:%d: %s" % (addr[0], addr[1], e))
+            self.log(f"bad datagram from {addr[0]}:{addr[1]}: {e}")
             return out
         s = self.by_addr.get(addr)
         if typ == P.T_BYE:
             if s and s.state != "left":
                 self.log(
-                    "S2HUB PEER LEFT pid=%d (BYE, sid=%s)" % (s.pid, obj.get("sid"))
+                    "S2HUB PEER LEFT pid={} (BYE, sid={})".format(s.pid, obj.get("sid"))
                 )
                 self.drop(s)
             return out
@@ -92,8 +92,7 @@ class Hub:
             for o in self.slots.values():
                 if o.sid and o.sid == obj.get("sid"):
                     self.log(
-                        "S2HUB pid=%d moved %s:%d -> %s:%d"
-                        % (o.pid, o.addr[0], o.addr[1], addr[0], addr[1])
+                        f"S2HUB pid={o.pid} moved {o.addr[0]}:{o.addr[1]} -> {addr[0]}:{addr[1]}"
                     )
                     del self.by_addr[o.addr]
                     o.addr = addr
@@ -106,8 +105,7 @@ class Hub:
                 if now - self.refused.get(addr, -1e9) >= 1:
                     if addr not in self.refused:
                         self.log(
-                            "S2HUB FULL: %s:%d refused (max %d clients)"
-                            % (addr[0], addr[1], self.a.max)
+                            f"S2HUB FULL: {addr[0]}:{addr[1]} refused (max {self.a.max} clients)"
                         )
                     self.refused[addr] = now
                     out.append((P.pack(P.T_FULL, {"max": self.a.max}), addr))
@@ -130,8 +128,7 @@ class Hub:
             s.qseen = set()
             s.rv = None
             self.log(
-                "S2HUB PEER SESSION pid=%d #%d sid=%s role=%s mod=%s core=%s diff=%s nonce=%s addr=%s:%d"
-                % (
+                "S2HUB PEER SESSION pid={} #{} sid={} role={} mod={} core={} diff={} nonce={} addr={}:{}".format(
                     s.pid,
                     s.sessions,
                     s.sid,
@@ -145,11 +142,10 @@ class Hub:
                 )
             )
             if h.get("role") == "host":
-                self.log("S2HUB PEER ERRO pid=%d: role=host (two hosts)" % s.pid)
+                self.log(f"S2HUB PEER ERRO pid={s.pid}: role=host (two hosts)")
         if s.state != "up":
             self.log(
-                "S2HUB PEER UP pid=%d%s; players: %d of %d clients"
-                % (
+                "S2HUB PEER UP pid={}{}; players: {} of {} clients".format(
                     s.pid,
                     " (back after %.0f s silent)" % (now - s.silent_at)
                     if s.state == "silent"
@@ -173,8 +169,9 @@ class Hub:
             v = cur.get(t)
             if v != s.tags.get(t):
                 self.log(
-                    "pid=%d #%s: %s"
-                    % (s.pid, t, "(gone)" if v is None else P.short(v, self.a.width))
+                    "pid={} #{}: {}".format(
+                        s.pid, t, "(gone)" if v is None else P.short(v, self.a.width)
+                    )
                 )
                 if t == "QN" and v:
                     for e in v.split("|"):
@@ -182,13 +179,10 @@ class Hub:
                         if len(f) == 3 and f[0] == "c" and (f[1], f[2]) not in s.qseen:
                             s.qseen.add((f[1], f[2]))
                             self.log(
-                                "S2HUB qn: origem c pid=%d %s seq=%s (key %d:%s:%s)"
-                                % (s.pid, f[2], f[1], s.pid, f[2], f[1])
+                                f"S2HUB qn: origem c pid={s.pid} {f[2]} seq={f[1]} (key {s.pid}:{f[2]}:{f[1]})"
                             )
                 if t == "G" and v:
-                    self.log(
-                        "S2HUB ground take pid=%d %s -> host taken list" % (s.pid, v)
-                    )
+                    self.log(f"S2HUB ground take pid={s.pid} {v} -> host taken list")
         s.tags = cur
         lf = cur.get("L", "a,100,100")
         s.life = lf[:1] if lf else "a"
@@ -205,11 +199,11 @@ class Hub:
             return
         if rev > s.rv[0]:
             s.rv[0] = rev
-            self.log("S2HUB REVIVE pid=%d -> pid %d (#RV:%s)" % (s.pid, tpid, v))
+            self.log(f"S2HUB REVIVE pid={s.pid} -> pid {tpid} (#RV:{v})")
             self.revives.append((s.pid, tpid))
             if tpid == 0 and self.host_down_now():
                 self.host_revived = True
-                self.log("S2HUB HOST REVIVED by pid=%d" % s.pid)
+                self.log(f"S2HUB HOST REVIVED by pid={s.pid}")
         if die > s.rv[1]:
             s.rv[1] = die
             self.raise_go("bleed", s.pid, now)
@@ -220,22 +214,18 @@ class Hub:
     def raise_go(self, kind, pid, now):
         if self.go_latch:
             self.log(
-                "S2HUB GAME OVER #%d already sent; %s pid=%s ignored"
-                % (self.go_seq, kind, pid)
+                f"S2HUB GAME OVER #{self.go_seq} already sent; {kind} pid={pid} ignored"
             )
             return
         self.go_latch = True
         self.go_at = now
         self.go_seq += 1
-        txt = (
-            "%d,%s" % (self.go_seq, kind)
-            if pid is None
-            else "%d,%s,%d" % (self.go_seq, kind, pid)
-        )
+        txt = f"{self.go_seq},{kind}" if pid is None else f"{self.go_seq},{kind},{pid}"
         self.go = [(now + self.a.gosend, txt)]
         self.log(
-            "S2HUB GAME OVER #%d (%s): every player dies now, the host loads, clients follow"
-            % (self.go_seq, txt.split(",", 1)[1])
+            "S2HUB GAME OVER #{} ({}): every player dies now, the host loads, clients follow".format(
+                self.go_seq, txt.split(",", 1)[1]
+            )
         )
         self.host_dead = True
 
@@ -263,7 +253,7 @@ class Hub:
             self.go_latch = False
         if hl == "d" and not self.host_dead:
             self.host_rv[1] += 1
-            self.log("S2HUB HOST DIED (#RV die %d)" % self.host_rv[1])
+            self.log(f"S2HUB HOST DIED (#RV die {self.host_rv[1]})")
             if any(s.state == "up" for s in self.slots.values()):
                 self.raise_go("bleed", 0, now)
             self.host_dead = True
@@ -294,32 +284,27 @@ class Hub:
             if s.state == "up" and age >= a.silent:
                 s.state = "silent"
                 s.silent_at = now
-                self.log(
-                    "S2HUB PEER SILENT pid=%d: no snapshot for %.0f s" % (s.pid, age)
-                )
+                self.log(f"S2HUB PEER SILENT pid={s.pid}: no snapshot for {age:.0f} s")
             if s.state == "silent" and now - s.silent_at >= a.left:
                 self.log(
-                    "S2HUB PEER LEFT pid=%d (no answer for %.0f s): slot freed"
-                    % (s.pid, a.left)
+                    f"S2HUB PEER LEFT pid={s.pid} (no answer for {a.left:.0f} s): slot freed"
                 )
                 self.drop(s)
         hl = self.host_life(el)
         self.hl = hl
         for i, (at, pid) in enumerate(a.host_revive or []):
-            if ("hr%d" % i) not in self.done and el >= at:
-                self.done.add("hr%d" % i)
+            if (f"hr{i}") not in self.done and el >= at:
+                self.done.add(f"hr{i}")
                 self.host_rv[0] += 1
                 self.host_rv[2] = pid
-                self.log(
-                    "S2HUB HOST SEND revive #%d -> pid %d" % (self.host_rv[0], pid)
-                )
+                self.log(f"S2HUB HOST SEND revive #{self.host_rv[0]} -> pid {pid}")
         self.rules(now, hl)
         hl = self.host_life(el)
         self.hl = hl
         self.go = [g for g in self.go if now < g[0]]
         ang = 2 * math.pi * el / 30.0
         hx, hy, hz = a.x + 200 * math.cos(ang), a.y + 200 * math.sin(ang), a.z
-        base = "W1~~#H:host,%s,%s,%s,%s#L:%s#MV:0,0,0#FH:88.0" % (
+        base = "W1~~#H:host,{},{},{},{}#L:{}#MV:0,0,0#FH:88.0".format(
             a.mod,
             a.core,
             a.diff,
@@ -327,16 +312,16 @@ class Hub:
             {"w": "w,15,100", "d": "d,0,100"}.get(hl, "a,100,100"),
         )
         base += (
-            ("#RV:%d,%d,%d" % tuple(self.host_rv))
+            ("#RV:{},{},{}".format(*tuple(self.host_rv)))
             if a.max > 1
-            else ("#RV:%d,%d" % tuple(self.host_rv[:2]))
+            else ("#RV:{},{}".format(*tuple(self.host_rv[:2])))
         )
         if self.go:
             base += "#GO:" + "|".join(g[1] for g in self.go)
         self.f += 1
         live = [s for s in self.slots.values() if s.state in ("up", "silent")]
         for s in live:
-            x1 = base + "#D:#AS:%s.%d%s" % (self.nonce, self.rel, s.ack)
+            x1 = base + f"#D:#AS:{self.nonce}.{self.rel}{s.ack}"
             m = P.snapshot(
                 self.sid,
                 self.f,
@@ -398,12 +383,11 @@ class Hub:
         if now - self.stat_at >= 10:
             self.stat_at = now
             self.log(
-                "S2HUB peers up=%d of %d: %s host_life=%s peer_dg=%d"
-                % (
+                "S2HUB peers up={} of {}: {} host_life={} peer_dg={}".format(
                     sum(1 for s in self.slots.values() if s.state == "up"),
                     a.max,
                     [
-                        "%d:%s:%s" % (s.pid, s.state, s.life)
+                        f"{s.pid}:{s.state}:{s.life}"
                         for s in sorted(self.slots.values(), key=lambda q: q.pid)
                     ],
                     hl,
@@ -490,8 +474,9 @@ def main(argv=None):
     s = P.udp(a.listen, a.bind)
     hub = Hub(a, log)
     log(
-        "hub host up: UDP %s:%d max=%d clients, relay tags=%s"
-        % (a.bind, a.listen, a.max, ",".join(sorted(hub.relay)))
+        "hub host up: UDP {}:{} max={} clients, relay tags={}".format(
+            a.bind, a.listen, a.max, ",".join(sorted(hub.relay))
+        )
     )
     t0 = time.time()
     nxt = t0
@@ -507,7 +492,7 @@ def main(argv=None):
                     try:
                         s.sendto(dg, dst)
                     except OSError as e:
-                        log("sendto %s:%d failed: %s" % (dst[0], dst[1], e))
+                        log(f"sendto {dst[0]}:{dst[1]} failed: {e}")
             time.sleep(0.005)
     except KeyboardInterrupt:
         pass

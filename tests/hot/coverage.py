@@ -30,7 +30,7 @@ fails = 0
 
 def check(ok, what):
     global fails
-    print("%s %s" % ("PASS" if ok else "FAIL", what))
+    print("{} {}".format("PASS" if ok else "FAIL", what))
     if not ok:
         fails += 1
 
@@ -99,16 +99,16 @@ for f, t in files():
     if f in ("s2x_hot.cpp", "s2x_hot.h", "s2x_hot_reg.h"):
         continue
     for m in re.finditer(r"new\s+PLH::\w+Detour\s*\(", t):
-        raw_det.append("%s:%d" % (f, line(t, m.start())))
+        raw_det.append(f"{f}:{line(t, m.start())}")
     for m in re.finditer(r"Hook::Register\w+Callback\s*\(", t):
         if "x0::hot::cb(" not in t[max(0, m.start() - 40) : m.start()]:
-            raw_cb.append("%s:%d" % (f, line(t, m.start())))
+            raw_cb.append(f"{f}:{line(t, m.start())}")
     for m in re.finditer(r"(?<![A-Za-z0-9_])RegisterHook\s*\(", t):
         if "x0::hot::ufn(" not in t[max(0, m.start() - 60) : m.start()]:
-            raw_hook.append("%s:%d" % (f, line(t, m.start())))
+            raw_hook.append(f"{f}:{line(t, m.start())}")
     for reg_start, reg_text in on_shutdown_regions(t):
         for m in re.finditer(r"->unHook\s*\(", reg_text):
-            raw_unhook.append("%s:%d" % (f, line(t, reg_start + m.start())))
+            raw_unhook.append(f"{f}:{line(t, reg_start + m.start())}")
     sites = [
         line(t, m.start())
         for m in re.finditer(r"\b(VirtualProtect(Ex)?|WriteProcessMemory)\s*\(", t)
@@ -133,50 +133,46 @@ for f, t in files():
 
 check(
     not raw_det,
-    "every PolyHook detour is a tracked x0::hot::Detour (unhooked on reload) %s"
-    % raw_det,
+    f"every PolyHook detour is a tracked x0::hot::Detour (unhooked on reload) {raw_det}",
 )
 check(
     not raw_unhook,
-    "zero direct ->unHook() inside x0::hot::on_shutdown (must use unhook_safe/unHookHot) %s"
-    % raw_unhook,
+    f"zero direct ->unHook() inside x0::hot::on_shutdown (must use unhook_safe/unHookHot) {raw_unhook}",
 )
 check(
     not raw_cb,
-    "every UE4SS Hook::Register*Callback id goes through x0::hot::cb (unregistered on reload) %s"
-    % raw_cb,
+    f"every UE4SS Hook::Register*Callback id goes through x0::hot::cb (unregistered on reload) {raw_cb}",
 )
 check(
     not raw_hook,
-    "every RegisterHook (qualified or bare) goes through x0::hot::ufn (unregistered on reload) %s"
-    % raw_hook,
+    f"every RegisterHook (qualified or bare) goes through x0::hot::ufn (unregistered on reload) {raw_hook}",
 )
 src_text = dict(files())
 bad_vp = sorted(
-    "%s:%s" % (f, ",".join(map(str, l)))
+    "{}:{}".format(f, ",".join(map(str, l)))
     for f, l in uncovered.items()
     if f not in PATCHES
 )
 check(
     not bad_vp,
-    "every raw VirtualProtect/WriteProcessMemory (code or vtable write) call site has x0::hot::on_shutdown within 15 lines or its file is listed (new: %s)"
-    % bad_vp,
+    f"every raw VirtualProtect/WriteProcessMemory (code or vtable write) call site has x0::hot::on_shutdown within 15 lines or its file is listed (new: {bad_vp})",
 )
 for f in sorted(vp):
     how = PATCHES.get(f) or (
         "restored by x0::hot::on_shutdown" if f not in uncovered else "UNKNOWN"
     )
-    print("  patch site %s x%d: %s" % (f, len(vp[f]), how))
+    print(f"  patch site {f} x{len(vp[f])}: {how}")
 unknown = sorted(set(thr) - set(THREADS))
 check(
-    not unknown, "every thread site has a known stop path on reload (new: %s)" % unknown
+    not unknown,
+    f"every thread site has a known stop path on reload (new: {unknown})",
 )
 check(
     not jthreads,
-    "zero std::jthread in src/ (Loader Lock deadlock hazard) %s" % jthreads,
+    f"zero std::jthread in src/ (Loader Lock deadlock hazard) {jthreads}",
 )
 for f in sorted(thr):
-    print("  thread site %s x%d: %s" % (f, thr[f], THREADS.get(f, "UNKNOWN")))
+    print("  thread site {} x{}: {}".format(f, thr[f], THREADS.get(f, "UNKNOWN")))
 hot = open(os.path.join(SRC, "s2x_hot.cpp"), encoding="utf-8").read()
 for need in (
     "s2m_items_hot_flush()",
@@ -188,8 +184,8 @@ for need in (
     "UnregisterHook",
     "unhook_safe()",
 ):
-    check(need in hot, "hot::shutdown_all calls %s" % need)
+    check(need in hot, f"hot::shutdown_all calls {need}")
 hl = open(os.path.join(SRC, "s2x_hot_logic.h"), encoding="utf-8").read()
 check("bool on = false;" in hl, "hotreload defaults off (opt-in via flags.txt)")
-print("%s hot reload coverage: %d failures" % ("FAIL" if fails else "PASS", fails))
+print("{} hot reload coverage: {} failures".format("FAIL" if fails else "PASS", fails))
 sys.exit(1 if fails else 0)

@@ -203,8 +203,7 @@ def act_tokens(t, qitems):
             p = p or ""
             if k == "SetGlobalVariable":
                 toks.add(
-                    "gv:%s:%s:%s"
-                    % (
+                    "gv:{}:{}:{}".format(
                         get(a, "GlobalVariablePrototypeSID") or "",
                         (get(a, "ChangeValueMode") or "").split("::")[-1],
                         get(a, "VariableValue") or "",
@@ -214,7 +213,7 @@ def act_tokens(t, qitems):
                 toks.add("act:" + k)
             elif k in ITEM_ACTS:
                 if p in qitems:
-                    toks.add("item:%s:%s" % (k, p))
+                    toks.add(f"item:{k}:{p}")
             elif k not in FREE_ACTS:
                 toks.add("unknown:" + k)
     return toks, kinds
@@ -270,7 +269,7 @@ def sig_id(sig):
     h = 5381
     for c in "\n".join(sorted(sig)).encode():
         h = (h * 33 + c) & 0xFFFFFFFF
-    return "%08x" % h
+    return f"{h:08x}"
 
 
 def is_if(d):
@@ -331,7 +330,7 @@ def main(argv=None):
             if not any(v for v in succ[s].values()):
                 cnt["T no successor"] += 1
                 continue
-            rows.append("N\t%s\tT\t%s\t-\n" % (s, n["q"]))
+            rows.append("N\t{}\tT\t{}\t-\n".format(s, n["q"]))
             cnt["T"] += 1
             continue
         named = {p: frozenset(v) for p, v in succ[s].items() if p}
@@ -353,7 +352,7 @@ def main(argv=None):
             continue
         if read and not split:
             cnt["D pin read by bridge"] += 1
-        rows.append("N\t%s\t%s\t%s\t%s\n" % (s, k, n["q"], " ".join(sorted(named))))
+        rows.append("N\t{}\t{}\t{}\t{}\n".format(s, k, n["q"], " ".join(sorted(named))))
         cnt[k] += 1
 
     by_chain = defaultdict(list)
@@ -380,7 +379,7 @@ def main(argv=None):
     for ch, ss in by_chain.items():
         for s in ss:
             for f, last, nxt in N[s]["last"]:
-                tok = "pin:%s:%s" % (s, pin_name(last, nxt))
+                tok = f"pin:{s}:{pin_name(last, nxt)}"
                 if nxt:
                     edge_tok[last][nxt].add(tok)
                     nxt_of[last].add(nxt)
@@ -474,8 +473,7 @@ def main(argv=None):
                 g = a in gated
                 why = " ".join(sorted(x.split(":")[0] for x in sig[a])) or "-"
                 covrows.append(
-                    "%s\t%s\t%s\t%s\t%s\t%s\t%s\n"
-                    % (
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\n".format(
                         fam,
                         ch,
                         u,
@@ -486,7 +484,7 @@ def main(argv=None):
                     )
                 )
                 if g:
-                    ans.append("A\t%s\t%s\t%s\n" % (a, home, u))
+                    ans.append(f"A\t{a}\t{home}\t{u}\n")
     seen = set()
     uniq = []
     for a in ans:
@@ -508,10 +506,9 @@ def main(argv=None):
     if bad:
         sys.exit(1)
     print(
-        "%d quest nodes, %d phrases -> %d branch nodes, %d gated answers -> %s"
-        % (len(N), len(P), len(rows), len(uniq), out)
+        f"{len(N)} quest nodes, {len(P)} phrases -> {len(rows)} branch nodes, {len(uniq)} gated answers -> {out}"
     )
-    print(" ".join("%s=%d" % kv for kv in sorted(cnt.items())))
+    print(" ".join("{}={}".format(*kv) for kv in sorted(cnt.items())))
 
 
 if __name__ == "__main__":

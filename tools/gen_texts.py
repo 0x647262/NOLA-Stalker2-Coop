@@ -47,30 +47,26 @@ def load():
         c = line.split("\t")
         if len(c) != 1 + len(LANGS):
             raise SystemExit(
-                "nola_texts.tsv:%d: %d columns, need %d" % (n, len(c), 1 + len(LANGS))
+                f"nola_texts.tsv:{n}: {len(c)} columns, need {1 + len(LANGS)}"
             )
         if not re.fullmatch(r"[a-z][a-z0-9_]*", c[0]):
-            raise SystemExit("nola_texts.tsv:%d: bad id %r" % (n, c[0]))
+            raise SystemExit(f"nola_texts.tsv:{n}: bad id {c[0]!r}")
         if c[0] in seen:
-            raise SystemExit("nola_texts.tsv:%d: duplicate id %s" % (n, c[0]))
+            raise SystemExit(f"nola_texts.tsv:{n}: duplicate id {c[0]}")
         seen.add(c[0])
         for l, t in zip(LANGS, c[1:]):
             if not t.strip():
-                raise SystemExit(
-                    "nola_texts.tsv:%d: empty %s text for %s" % (n, l, c[0])
-                )
+                raise SystemExit(f"nola_texts.tsv:{n}: empty {l} text for {c[0]}")
             m = BAD_PCT.search(t)
             if m:
                 raise SystemExit(
-                    "nola_texts.tsv:%d: printf specifier %r banned in %s for %s"
-                    % (n, m.group(0), l, c[0])
+                    f"nola_texts.tsv:{n}: printf specifier {m.group(0)!r} banned in {l} for {c[0]}"
                 )
         base = sorted(PH.findall(c[1]))
         for l, t in zip(LANGS[1:], c[2:]):
             if sorted(PH.findall(t)) != base:
                 raise SystemExit(
-                    "nola_texts.tsv:%d: %s placeholders differ from en for %s: %s vs %s"
-                    % (n, l, c[0], sorted(PH.findall(t)), base)
+                    f"nola_texts.tsv:{n}: {l} placeholders differ from en for {c[0]}: {sorted(PH.findall(t))} vs {base}"
                 )
         rows.append(c)
     return rows
@@ -92,7 +88,7 @@ def lit(s):
             o.append(chr(b))
             prev_oct = False
         else:
-            o.append("\\%03o" % b)
+            o.append(f"\\{b:03o}")
             prev_oct = True
     o.append('"')
     return "".join(o)
@@ -100,7 +96,7 @@ def lit(s):
 
 def render(rows):
     return "".join(
-        "X(%s, %s)\n" % (c[0], ", ".join(lit(t) for t in c[1:])) for c in rows
+        "X({}, {})\n".format(c[0], ", ".join(lit(t) for t in c[1:])) for c in rows
     )
 
 
@@ -118,13 +114,14 @@ def main():
             )
             return 1
         print(
-            "ok s2m_text_tab.inc matches nola_texts.tsv (%d ids, %d langs)"
-            % (text.count("\n"), len(LANGS))
+            "ok s2m_text_tab.inc matches nola_texts.tsv ({} ids, {} langs)".format(
+                text.count("\n"), len(LANGS)
+            )
         )
         return 0
     with open(OUT, "w", encoding="ascii", newline="") as f:
         f.write(text)
-    print("wrote %s (%d ids, %d langs)" % (OUT, text.count("\n"), len(LANGS)))
+    print("wrote {} ({} ids, {} langs)".format(OUT, text.count("\n"), len(LANGS)))
     return 0
 
 

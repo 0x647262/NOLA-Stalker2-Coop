@@ -124,7 +124,7 @@ class Node:
         self._raw_literals[str(key)] = raw
 
     # serialization -----------------------------------------------------
-    def to_string(self, known_roots: dict = None) -> str:
+    def to_string(self, known_roots: dict | None = None) -> str:
         if known_roots is None:
             known_roots = {}
         text = f"{self.__internal__.rawName} : " if self.__internal__.isRoot else ""

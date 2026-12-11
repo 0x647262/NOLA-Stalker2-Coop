@@ -235,12 +235,10 @@ def is_item_refurl(refurl: str) -> bool:
         return True
     if "/gamedata/itemprototypes/" in low or low.startswith("gamedata/itemprototypes/"):
         return True
-    if (
+    return bool(
         low.endswith("/gamedata/itemprototypes.cfg")
         or low == "gamedata/itemprototypes.cfg"
-    ):
-        return True
-    return False
+    )
 
 
 def parse_attrs(attr_str: str | None) -> dict[str, Any]:
@@ -270,9 +268,15 @@ def strip_comment(val: str) -> str:
             in_sq = not in_sq
         elif c == '"' and not in_sq:
             in_dq = not in_dq
-        elif c == "/" and i + 1 < n and val[i + 1] == "/" and not in_sq and not in_dq:
-            if i == 0 or val[i - 1] != ":":
-                return val[:i].strip()
+        elif (
+            c == "/"
+            and i + 1 < n
+            and val[i + 1] == "/"
+            and not in_sq
+            and not in_dq
+            and (i == 0 or val[i - 1] != ":")
+        ):
+            return val[:i].strip()
         i += 1
     return val.strip()
 
@@ -333,9 +337,10 @@ def iter_top_blocks(
                         else:
                             buf.append(s)
                         continue
-                    if ": struct.begin" in code or ":struct.begin" in code:
-                        if _OPEN_RE.match(code):
-                            depth += 1
+                    if (
+                        ": struct.begin" in code or ":struct.begin" in code
+                    ) and _OPEN_RE.match(code):
+                        depth += 1
                     buf.append(s)
             if key is not None and warn:
                 print(

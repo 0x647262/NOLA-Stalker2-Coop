@@ -23,7 +23,7 @@ RES = []
 
 def check(name, ok, detail=""):
     RES.append((name, bool(ok), detail))
-    print("%s %s %s" % ("PASS" if ok else "FAIL", name, detail), flush=True)
+    print("{} {} {}".format("PASS" if ok else "FAIL", name, detail), flush=True)
 
 
 def free_port():
@@ -59,7 +59,7 @@ def t_netcap(d):
         and len(recs) > 100
         and recs[-1].seq == 3001
         and tail_ok,
-        "%d recs kept of 3001, first seq %d" % (len(recs), recs[0].seq),
+        f"{len(recs)} recs kept of 3001, first seq {recs[0].seq}",
     )
     with open(path, "r+b") as f:
         b = bytearray(f.read())
@@ -87,7 +87,7 @@ def t_netcap(d):
     check(
         "netcap crc: a corrupt record cuts the tail after it",
         c2["recs"][0].seq == mid.seq + 1 and c2["recs"][-1].seq == 3001,
-        "first kept seq %d (corrupt %d)" % (c2["recs"][0].seq, mid.seq),
+        "first kept seq {} (corrupt {})".format(c2["recs"][0].seq, mid.seq),
     )
 
 
@@ -117,7 +117,7 @@ def t_tap(d):
             "--tap",
             str(tap),
             "--upstream",
-            "127.0.0.1:%d" % hub,
+            f"127.0.0.1:{hub}",
             "--cap",
             cap,
             "--capmb",
@@ -138,7 +138,7 @@ def t_tap(d):
         + [
             os.path.join(HERE, "fakepeer.py"),
             "--peer",
-            "127.0.0.1:%d" % tap,
+            f"127.0.0.1:{tap}",
             "--listen",
             "0",
             "--bind",
@@ -182,7 +182,7 @@ def t_tap(d):
         and k.get(("h2c", "HDR"), 0) > 20
         and kseen
         and c["closed"],
-        json.dumps({"%s %s" % kk: v for kk, v in k.items()}),
+        json.dumps({"{} {}".format(*kk): v for kk, v in k.items()}),
     )
     check(
         "tap mark file line becomes a MARK record",
@@ -257,7 +257,7 @@ def synth(d, pkg_size=50000):
     events = {50: "#K:BP_Box_C@1,2,3", 80: "#QN:Node_A c"}
     for f in range(1, 101):
         tt = a1 + (f - 1) * 0.1
-        x1 = "#H:client,m,c,Medium,cn1#AS:cn1.%d#AK:hn1.%d" % (f, f)
+        x1 = f"#H:client,m,c,Medium,cn1#AS:cn1.{f}#AK:hn1.{f}"
         for ef, ev in events.items():
             if ef <= f < ef + 20:
                 x1 += ev
@@ -267,7 +267,7 @@ def synth(d, pkg_size=50000):
             hdr(
                 host_sid,
                 f + 1,
-                "#H:host,m,c,Medium,hn1#AS:hn1.%d#AK:cn1.%d" % (f + 1, f),
+                f"#H:host,m,c,Medium,hn1#AS:hn1.{f + 1}#AK:cn1.{f}",
                 ids=[5],
             ),
             cli,
@@ -388,7 +388,7 @@ def session(cap, d, name, extra, send_world_after=2.0, events=None, secs=14.0):
             f += 1
             if first_hdr_t is None:
                 first_hdr_t = el
-            x1 = "#H:client,m,c,Medium,%s#AS:%s.%d" % (c.nonce, c.nonce, f)
+            x1 = f"#H:client,m,c,Medium,{c.nonce}#AS:{c.nonce}.{f}"
             for (a, b), ev in (events or {}).items():
                 if a <= el - send_world_after < b:
                     x1 += ev
@@ -457,7 +457,7 @@ def t_replay(d):
     check(
         "SX: live request id served from the recorded package (relay_v2 SaveXfer client)",
         got == pkg and sm["sx"]["ids"] == ["91792616075780"],
-        "got %d B of %d, sx %s" % (len(got), len(pkg), sm["sx"]),
+        "got {} B of {}, sx {}".format(len(got), len(pkg), sm["sx"]),
     )
     hs = h2c_hdr_times(c, first)
     host = [(t, f) for t, f, x in hs if f >= 2]
@@ -465,8 +465,7 @@ def t_replay(d):
     check(
         "socket replay timing at scale 1 (loose under machine load; exact timing is the sim clock test): host snapshot k arrives (k-2)*0.1 s after snapshot 2",
         len(host) == 100 and pct(errs, 0.5) < 0.05 and pct(errs, 0.95) < 0.3,
-        "n=%d p50 %.3f p95 %.3f max %.3f s"
-        % (len(host), pct(errs, 0.5), pct(errs, 0.95), max(errs) if errs else -1),
+        f"n={len(host)} p50 {pct(errs, 0.5):.3f} p95 {pct(errs, 0.95):.3f} max {max(errs) if errs else -1:.3f} s",
     )
     aks = [x for t, f, x in hs if f >= 2]
     okak = all(("#AK:ln7." in x) for x in aks[3:]) and not any(
@@ -497,11 +496,12 @@ def t_replay(d):
         sm["divergence"] is None
         and sm["stopped"] == "end of recording"
         and sm["stream_sent"] == sm["stream_total"],
-        "stopped=%s div=%s sent %d/%d"
-        % (sm["stopped"], sm["divergence"], sm["stream_sent"], sm["stream_total"]),
+        "stopped={} div={} sent {}/{}".format(
+            sm["stopped"], sm["divergence"], sm["stream_sent"], sm["stream_total"]
+        ),
     )
     byes = sum(1 for t, data in c.rx if data[3] == G.T_BYE)
-    check("recorded host BYE replayed only with --bye", byes == 1, "BYE x%d" % byes)
+    check("recorded host BYE replayed only with --bye", byes == 1, f"BYE x{byes}")
 
     sm2, lg2, c2, first2, _ = session(
         cap, d, "s2", ["--no-hold", "--scale", "2"], secs=32.0
@@ -511,17 +511,10 @@ def t_replay(d):
     check(
         "socket replay timing at scale 2 (twice as slow, loose)",
         len(hs2) == 100 and pct(errs2, 0.5) < 0.05 and pct(errs2, 0.95) < 0.3,
-        "n=%d p50 %.3f p95 %.3f max %.3f s, last at %.2f s"
-        % (
-            len(hs2),
-            pct(errs2, 0.5),
-            pct(errs2, 0.95),
-            max(errs2) if errs2 else -1,
-            hs2[-1][0] if hs2 else -1,
-        ),
+        f"n={len(hs2)} p50 {pct(errs2, 0.5):.3f} p95 {pct(errs2, 0.95):.3f} max {max(errs2) if errs2 else -1:.3f} s, last at {hs2[-1][0] if hs2 else -1:.2f} s",
     )
     nb = sum(1 for t, data in c2.rx if data[3] == G.T_BYE)
-    check("host BYE skipped by default", nb == 0, "BYE x%d" % nb)
+    check("host BYE skipped by default", nb == 0, f"BYE x{nb}")
 
     sm3, lg3, c3, first3, _ = session(
         cap, d, "s3", [], events={(2.0, 4.0): "#K:BP_Other_C@9,9,9"}, secs=9.0
@@ -540,7 +533,7 @@ def t_replay(d):
     check(
         "hold after the stop: last host snapshot resent ~10 Hz",
         sm3["holds"] > 20 and len(late) > 15,
-        "holds %d, hdr after 3.5 s: %d" % (sm3["holds"], len(late)),
+        "holds {}, hdr after 3.5 s: {}".format(sm3["holds"], len(late)),
     )
     check(
         "divergence logged in plain words",
@@ -555,7 +548,7 @@ def t_replay(d):
     check(
         "--stop-at-mark stops at the recorded mark time",
         sm4["stopped"].startswith("stop-at 6.90") and hs4 and hs4[-1][1] == 70,
-        "stopped=%s last host f=%s" % (sm4["stopped"], hs4[-1][1] if hs4 else None),
+        "stopped={} last host f={}".format(sm4["stopped"], hs4[-1][1] if hs4 else None),
     )
 
     sm5, lg5, c5, first5, _ = session(
@@ -570,7 +563,7 @@ def t_replay(d):
         "--div log: divergence recorded, replay continues to the end",
         (sm5["divergence"] or {}).get("tag") == "K"
         and sm5["stopped"] == "end of recording",
-        "stopped=%s" % sm5["stopped"],
+        "stopped={}".format(sm5["stopped"]),
     )
 
 
@@ -591,7 +584,9 @@ def t_simclock(d):
             if t >= nh:
                 f += 1
                 g.feed(
-                    hdr("LIVE9", f, "#H:client,m,c,Medium,ln7#AS:ln7.%d" % f), addr, t
+                    hdr("LIVE9", f, f"#H:client,m,c,Medium,ln7#AS:ln7.{f}"),
+                    addr,
+                    t,
                 )
                 nh += 0.1
             for dg, _ in g.tick(t):
@@ -606,18 +601,15 @@ def t_simclock(d):
         holds = [tt for tt, ff in hs if tt > 10.3 * scale]
         out[scale] = (len(main), err, g.stopped, len(holds), p1[0] if p1 else None)
         check(
-            "sim clock scale %.1f: 100 host snapshots at scale*(k*0.1+0.03) s after the client's first snapshot, then 10 Hz hold"
-            % scale,
+            f"sim clock scale {scale:.1f}: 100 host snapshots at scale*(k*0.1+0.03) s after the client's first snapshot, then 10 Hz hold",
             len(main) == 100
             and err < 0.0021
             and g.stopped == "end of recording"
             and abs(len(holds) - 10 * (40 * scale - 2 - 10.3 * scale)) < 3,
-            "n=%d max err %.4f s, stopped=%s, hold hdrs %d"
-            % (len(main), err, g.stopped, len(holds)),
+            f"n={len(main)} max err {err:.4f} s, stopped={g.stopped}, hold hdrs {len(holds)}",
         )
         check(
-            "sim clock scale %.1f: phase-1 roster at scale*(0.5) s after the client's first datagram"
-            % scale,
+            f"sim clock scale {scale:.1f}: phase-1 roster at scale*(0.5) s after the client's first datagram",
             p1 and abs(p1[0] - 100.0 - scale * 0.5) < 0.002,
             "roster at +%.3f s" % (p1[0] - 100.0),
         )
@@ -638,7 +630,7 @@ def t_hold_stamp(d):
         and n1 == "t3500;632,0,1;m632,b,1"
         and G.x1_tags(x[1]).get("AK") == "ln7.9"
         and G.x1_tags(x[1]).get("S") == "x",
-        "%s | %s | %s" % (n0, n1, x[1]),
+        f"{n0} | {n1} | {x[1]}",
     )
     g2 = G.Ghost(rec, G.args([cap]), lambda m: None)
     g2.last_hdr = hdr("HOST1", 7, "#S:x")
@@ -682,7 +674,7 @@ def main():
     t_hold_stamp(d)
     t_replay(d)
     bad = [r for r in RES if not r[1]]
-    print("\n%d/%d PASS" % (len(RES) - len(bad), len(RES)), flush=True)
+    print(f"\n{len(RES) - len(bad)}/{len(RES)} PASS", flush=True)
     return 1 if bad else 0
 
 

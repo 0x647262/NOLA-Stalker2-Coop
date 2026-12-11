@@ -41,16 +41,13 @@ def main():
             want = {lua[k]}
             tag = "lua"
         else:
-            print("MISSING in Lua FLAGS: %s %s" % (k, sorted(vals)))
+            print(f"MISSING in Lua FLAGS: {k} {sorted(vals)}")
             bad += 1
             continue
         if vals != want:
-            print(
-                "DEFAULT MISMATCH %s: cpp=%s %s=%s"
-                % (k, sorted(vals), tag, sorted(want))
-            )
+            print(f"DEFAULT MISMATCH {k}: cpp={sorted(vals)} {tag}={sorted(want)}")
             bad += 1
-    print("FLAGS %s checked=%d" % ("OK" if not bad else "FAIL", len(seen)))
+    print("FLAGS {} checked={}".format("OK" if not bad else "FAIL", len(seen)))
     sys.exit(1 if bad else 0)
 
 

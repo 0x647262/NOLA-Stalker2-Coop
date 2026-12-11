@@ -176,7 +176,7 @@ def t_classify():
 def t_rows():
     nodes = {}
     g.parse_text(SAMPLE, nodes)
-    check(len(nodes) == 8, "8 nodes parsed (%d)" % len(nodes))
+    check(len(nodes) == 8, f"8 nodes parsed ({len(nodes)})")
     check(
         nodes["E03_MQ02_SendSignal_CloseLabDoor"]["from"]
         == ["E03_MQ02_Trigger_ToLockDoor", "E03_MQ02_EnteredFirstCodelock"],
@@ -262,5 +262,5 @@ def t_real():
 t_classify()
 t_rows()
 t_real()
-print("test_gen_lockbehind: %s" % ("ok" if fail == 0 else "%d fail" % fail))
+print("test_gen_lockbehind: %s" % ("ok" if fail == 0 else f"{fail} fail"))
 sys.exit(1 if fail else 0)

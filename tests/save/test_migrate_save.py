@@ -1,15 +1,15 @@
 import datetime
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools"))
 
-import migrate_save  # noqa: E402
+import migrate_save
 
 
 def write_bytes(path: Path, data: bytes, mtime: float | None = None) -> None:

@@ -108,13 +108,13 @@ for r in C:
     for f in r[0].split(","):
         fam[f] += 1
 for f in FAMILIES:
-    check(fam[f] > 0, "dialog family %s is covered (%d answers)" % (f, fam[f]))
+    check(fam[f] > 0, f"dialog family {f} is covered ({fam[f]} answers)")
 check(
     all(r[4] == "free" for r in C if r[0] in ("hub", "trade") and r[5] == "-"),
     "trade and info answers stay free",
 )
 for g in GATED:
-    check(g in A, "radio dialog answer %s is gated" % g)
+    check(g in A, f"radio dialog answer {g} is gated")
 check(
     HELD in N and N[HELD][2] == "D", "Herman ArtOrDetector exits are held for the host"
 )
@@ -123,7 +123,6 @@ check(
     "Herman ArtOrDetector has no player choice to gate",
 )
 print(
-    "%d answers classified (%d gated, %d free), %d families"
-    % (len(C), len(gate), len(free), len(fam))
+    f"{len(C)} answers classified ({len(gate)} gated, {len(free)} free), {len(fam)} families"
 )
 sys.exit(1 if fails else 0)

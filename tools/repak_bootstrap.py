@@ -51,12 +51,12 @@ def ensure_repak(cache_dir):
         cache_dir,
     ]
     print(
-        "Building repak_cli via cargo (one-time cache in %s)..." % cache_dir,
+        f"Building repak_cli via cargo (one-time cache in {cache_dir})...",
         file=sys.stderr,
     )
     r = subprocess.run(cmd)
     if r.returncode != 0:
-        sys.exit("ERROR: cargo install repak_cli failed (%d)" % r.returncode)
+        sys.exit(f"ERROR: cargo install repak_cli failed ({r.returncode})")
     found = find_repak(cache_dir)
     if not found:
         sys.exit("ERROR: repak.exe not found after cargo install in " + cache_dir)

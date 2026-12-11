@@ -20,10 +20,10 @@ def main():
     names = [n for n in names if not n.startswith("Import")]
     with open(os.path.join(OUT, "ue4ss_stub.def"), "w", newline="\n") as f:
         f.write("LIBRARY UE4SS\nEXPORTS\n")
-        f.writelines("    %s=stub_fn\n" % n for n in names)
+        f.writelines(f"    {n}=stub_fn\n" for n in names)
     with open(os.path.join(OUT, "ue4ss_stub.c"), "w", newline="\n") as f:
         f.write("static char z[256];\nvoid* stub_fn(void) { return z; }\n")
-    print("stub exports: %d" % len(names))
+    print(f"stub exports: {len(names)}")
     return 0
 
 

@@ -66,7 +66,7 @@ class Seg:
         if len(pts) < 2 and to is None:
             return
         dest = pts[-1]
-        via = [list(map(lambda v: round(v), q)) for q in pts[1:-1]]
+        via = [[round(v) for v in q] for q in pts[1:-1]]
         if (
             self.goals
             and self.goals[-1].get("do") == "nav"
@@ -93,7 +93,7 @@ def compile_rec(events):
             cur.add_track(e["p"])
         elif k == "mark":
             cur.flush_nav()
-            cur = Seg(e.get("text") or "seg%d" % len(segs))
+            cur = Seg(e.get("text") or f"seg{len(segs)}")
             segs.append(cur)
             if e.get("p"):
                 cur.track = [e["p"]]
@@ -137,7 +137,7 @@ def compile_rec(events):
                             "do": "traverse",
                             "kind": "ladder"
                             if ladder["mode"] in (5, 6)
-                            else "mode%d" % ladder["mode"],
+                            else "mode{}".format(ladder["mode"]),
                         },
                         **ladder,
                     )
@@ -215,9 +215,9 @@ def compile_rec(events):
 
 def dumps(res):
     head = {k: v for k, v in res.items() if k != "segments"}
-    lines = ["{", '"meta": %s,' % json.dumps(head), '"segments": [']
+    lines = ["{", f'"meta": {json.dumps(head)},', '"segments": [']
     for i, s in enumerate(res["segments"]):
-        lines.append(' {"seg": %s, "goals": [' % json.dumps(s["seg"]))
+        lines.append(' {{"seg": {}, "goals": ['.format(json.dumps(s["seg"])))
         lines.append(",\n".join("  " + json.dumps(g) for g in s["goals"]))
         lines.append(" ]}" + ("," if i + 1 < len(res["segments"]) else ""))
     lines.append("]}")
@@ -237,7 +237,7 @@ def main():
     with open(dst, "w", encoding="utf-8", newline="\n") as f:
         f.write(dumps(res))
     n = sum(len(s["goals"]) for s in res["segments"])
-    print("%s: %d segments, %d goals" % (dst, len(res["segments"]), n))
+    print("{}: {} segments, {} goals".format(dst, len(res["segments"]), n))
     return 0
 
 

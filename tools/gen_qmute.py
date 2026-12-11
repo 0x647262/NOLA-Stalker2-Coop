@@ -108,15 +108,13 @@ def main(argv=None):
     gd = s2cfg.normalize_gamedata(gd_raw)
     if not os.path.exists(gd):
         sys.exit(
-            "GameData path not found: %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
-            % gd
+            f"GameData path not found: {gd} (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
         )
     paksrc = a.paksrc if a.paksrc is not None else s2cfg.default_paksrc()
     nodes = load(gd)
     if not nodes:
         sys.exit(
-            "no GameData quest nodes under %s (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
-            % gd
+            f"no GameData quest nodes under {gd} (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
         )
     byq = defaultdict(list)
     for s, d in nodes.items():
@@ -189,18 +187,18 @@ def main(argv=None):
 
     rows = []
     for q in sorted(muted):
-        rows.append("Q\t%s\t%s\n" % (q, muted[q]))
+        rows.append(f"Q\t{q}\t{muted[q]}\n")
     for s in sorted(frontier):
-        rows.append("N\t%s\tabre %s\n" % (s, frontier[s]))
+        rows.append(f"N\t{s}\tabre {frontier[s]}\n")
     for s in sorted(set(seed) - set(frontier)):
-        rows.append("N\t%s\tabertura (lista antiga)\n" % s)
+        rows.append(f"N\t{s}\tabertura (lista antiga)\n")
     for x in REPORT:
-        rows.append("P\t%s\trelato de evento ao host\n" % x)
+        rows.append(f"P\t{x}\trelato de evento ao host\n")
     dlg = sorted(
         s for s, d in nodes.items() if d["t"] == "SetDialog" and d["q"] in muted
     )
     for s in dlg:
-        rows.append("D\t%s\tSetDialog de missao so do host\n" % s)
+        rows.append(f"D\t{s}\tSetDialog de missao so do host\n")
     scn = {}
     for s in dlg:
         d = nodes[s]
@@ -227,40 +225,21 @@ def main(argv=None):
         "V": "cutscene de video ou sequencia, o host inicia e os clientes seguem",
     }
     for s in sorted(scn):
-        rows.append("%s\t%s\t%s\n" % (scn[s], s, desc[scn[s]]))
+        rows.append(f"{scn[s]}\t{s}\t{desc[scn[s]]}\n")
     out_txt = "".join(rows)
     if s2cfg.write_or_check(a.out, out_txt, a.check):
         sys.exit(1)
 
     fam = Counter(v if not v.startswith("dentro") else "dentro" for v in muted.values())
     print(
-        "%d quest nodes, %d quests, live %d, muted %d %s, frontier containers %d, SetDialog %d, scenes %s -> %s"
-        % (
-            len(nodes),
-            len(quests),
-            len(live),
-            len(muted),
-            dict(fam),
-            len(frontier),
-            len(dlg),
-            dict(Counter(scn.values())),
-            a.out,
-        )
+        f"{len(nodes)} quest nodes, {len(quests)} quests, live {len(live)}, muted {len(muted)} {dict(fam)}, frontier containers {len(frontier)}, SetDialog {len(dlg)}, scenes {dict(Counter(scn.values()))} -> {a.out}"
     )
     print(
-        "seed %d: covered %d, uncovered %d %s; frontier not in seed %d %s"
-        % (
-            len(seed),
-            len(seed) - len(uncovered),
-            len(uncovered),
-            uncovered[:8],
-            len(extra_front),
-            extra_front[:8],
-        )
+        f"seed {len(seed)}: covered {len(seed) - len(uncovered)}, uncovered {len(uncovered)} {uncovered[:8]}; frontier not in seed {len(extra_front)} {extra_front[:8]}"
     )
     print(
         "NOLA paksrc nodes inside muted quests (dir, suffix): "
-        + " ".join("%s/%s=%d" % (k[0], k[1], v) for k, v in sorted(inside.items()))
+        + " ".join(f"{k[0]}/{k[1]}={v}" for k, v in sorted(inside.items()))
     )
 
 

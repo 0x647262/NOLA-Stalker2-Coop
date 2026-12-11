@@ -78,5 +78,5 @@ for s in ok:
     print("ok   " + s)
 for s in bad:
     print("FAIL " + s)
-print("%s %d/%d" % ("PASS" if not bad else "FAIL", len(ok), len(ok) + len(bad)))
+print("{} {}/{}".format("PASS" if not bad else "FAIL", len(ok), len(ok) + len(bad)))
 sys.exit(1 if bad else 0)

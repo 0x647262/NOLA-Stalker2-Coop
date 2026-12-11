@@ -63,30 +63,30 @@ def build_tables(gd: str) -> tuple[list[str], list[tuple[str, str]]]:
             s = d.get("ItemPrototypeSID", "")
             if isinstance(s, str) and s:
                 referenced.add(s)
-        elif nt in ("Condition", "If"):
-            if any("ItemInInventory" in ln or "ItemInContainer" in ln for ln in lines):
-                d = s2cfg.parse_block(lines, attrs)
-                for sub in s2cfg.walk_dicts(d):
-                    ct = sub.get("ConditionType", "")
-                    if isinstance(ct, str) and (
-                        ct.endswith("::ItemInInventory")
-                        or ct.endswith("::ItemInContainer")
-                    ):
-                        tc = (
-                            (sub.get("TargetCharacter") or "").upper()
-                            if isinstance(sub.get("TargetCharacter"), str)
-                            else ""
-                        )
-                        if tc and tc != s2cfg.PLAYER_GUID:
-                            continue
-                        ips = sub.get("ItemPrototypeSID")
-                        s = (
-                            ips.get("VariableValue", "")
-                            if isinstance(ips, dict)
-                            else (ips if isinstance(ips, str) else "")
-                        )
-                        if s:
-                            referenced.add(s)
+        elif nt in ("Condition", "If") and any(
+            "ItemInInventory" in ln or "ItemInContainer" in ln for ln in lines
+        ):
+            d = s2cfg.parse_block(lines, attrs)
+            for sub in s2cfg.walk_dicts(d):
+                ct = sub.get("ConditionType", "")
+                if isinstance(ct, str) and (
+                    ct.endswith(("::ItemInInventory", "::ItemInContainer"))
+                ):
+                    tc = (
+                        (sub.get("TargetCharacter") or "").upper()
+                        if isinstance(sub.get("TargetCharacter"), str)
+                        else ""
+                    )
+                    if tc and tc != s2cfg.PLAYER_GUID:
+                        continue
+                    ips = sub.get("ItemPrototypeSID")
+                    s = (
+                        ips.get("VariableValue", "")
+                        if isinstance(ips, dict)
+                        else (ips if isinstance(ips, str) else "")
+                    )
+                    if s:
+                        referenced.add(s)
 
     undef = {
         s

@@ -57,7 +57,7 @@ class Writer:
         self.recs = []
 
     def put(self, t_true, kind, fam, tag, seq=0, h=0, size=0, aux=0, peer=-1, text=""):
-        qpc = self.qpc0 + int(round((t_true - self.start) * self.freq))
+        qpc = self.qpc0 + round((t_true - self.start) * self.freq)
         self.recs.append(
             (
                 qpc,
@@ -150,7 +150,7 @@ def scenario(folder, handled_bug, offset=3.217, seed=7):
         t = T0 + 1.0 + k * 0.8
         f = (k + 1) * 8
         lat = 0.02 + rnd.random() * 0.04
-        host.put(t, "tx_snap", "net", "snap", seq=f, size=900, text="f=%d x1=600B" % f)
+        host.put(t, "tx_snap", "net", "snap", seq=f, size=900, text=f"f={f} x1=600B")
         cli.put(
             t + lat,
             "rx_snap",
@@ -160,11 +160,11 @@ def scenario(folder, handled_bug, offset=3.217, seed=7):
             h=fnv(host.sid),
             size=900,
             peer=0,
-            text="sid=%s f=%d t=%.3f" % (host.sid, f, t - T0),
+            text=f"sid={host.sid} f={f} t={t - T0:.3f}",
         )
         lat2 = 0.02 + rnd.random() * 0.04
         t2 = t + 0.37
-        cli.put(t2, "tx_snap", "net", "snap", seq=f, size=700, text="f=%d x1=400B" % f)
+        cli.put(t2, "tx_snap", "net", "snap", seq=f, size=700, text=f"f={f} x1=400B")
         host.put(
             t2 + lat2,
             "rx_snap",
@@ -174,7 +174,7 @@ def scenario(folder, handled_bug, offset=3.217, seed=7):
             h=fnv(cli.sid),
             size=700,
             peer=1,
-            text="sid=%s f=%d t=%.3f" % (cli.sid, f, t2 - T0),
+            text=f"sid={cli.sid} f={f} t={t2 - T0:.3f}",
         )
 
     def send(t, tag, val, handled):
@@ -286,7 +286,7 @@ def main():
     scenario(bug, True)
     scenario(fix, False)
     srcs, info, idx = fm.prepare([bug], 10.0)
-    cli = [s for s in srcs if s.hdr["role"] == "client"][0]
+    cli = next(s for s in srcs if s.hdr["role"] == "client")
     check(
         info["method"] == "snap pairs" and info["pairs"] == 120,
         "clock alignment uses the send/receive snapshot pairs",
@@ -298,13 +298,13 @@ def main():
         cli.offset,
     )
     for off in (-7.5, 0.0, 0.9):
-        sub = os.path.join(OUT, "align_%s" % off)
+        sub = os.path.join(OUT, f"align_{off}")
         scenario(sub, False, offset=off, seed=11)
         s2, i2, _ = fm.prepare([sub], 10.0)
-        c2 = [s for s in s2 if s.hdr["role"] == "client"][0]
+        c2 = next(s for s in s2 if s.hdr["role"] == "client")
         check(
             abs(c2.offset - off) < 0.01,
-            "clock alignment: offset %+.3f s recovered" % off,
+            f"clock alignment: offset {off:+.3f} s recovered",
             c2.offset,
         )
         shutil.rmtree(sub, ignore_errors=True)
@@ -402,7 +402,7 @@ def main():
         rc == 0 and len(json.loads(out)) == 3,
         "events CLI filter for scripts (tag + kind, JSON)",
     )
-    print("%d passed, %d failed" % (len(PASSES), len(FAILS)))
+    print(f"{len(PASSES)} passed, {len(FAILS)} failed")
     return 1 if FAILS else 0
 
 

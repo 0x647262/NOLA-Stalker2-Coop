@@ -219,10 +219,13 @@ def write_overlay_diff(
             continue
         staged_bytes = _read_norm_lf(src)
         vanilla_path = os.path.join(vanilla_dir, fn)
-        if diff_only and os.path.isfile(vanilla_path):
-            if staged_bytes == _read_norm_lf(vanilla_path):
-                unchanged.append(fn)
-                continue
+        if (
+            diff_only
+            and os.path.isfile(vanilla_path)
+            and staged_bytes == _read_norm_lf(vanilla_path)
+        ):
+            unchanged.append(fn)
+            continue
         dst = os.path.join(overlay_out, fn)
         with open(dst, "wb") as fh:
             fh.write(staged_bytes)
@@ -243,7 +246,7 @@ def write_overlay_diff(
 def run(cmd, cwd=None, check=True):
     r = subprocess.run(cmd, cwd=cwd)
     if check and r.returncode != 0:
-        sys.exit("ERROR: command failed (%d): %s" % (r.returncode, " ".join(cmd)))
+        sys.exit("ERROR: command failed ({}): {}".format(r.returncode, " ".join(cmd)))
     return r.returncode
 
 
@@ -268,7 +271,7 @@ def run_generator_wave(wave_cmds):
             (name, ex.submit(_run_generator_captured, cmd)) for name, cmd in wave_cmds
         ]
         for name, fut in futures:
-            print("Running %s..." % name)
+            print(f"Running {name}...")
             r = fut.result()
             if r.stdout:
                 sys.stdout.write(r.stdout)
@@ -300,7 +303,7 @@ def unpack_and_decode(repak, game_dir, work_dir):
     if not paks:
         sys.exit("ERROR: no pakchunk*-Windows.pak files found in " + paks_dir)
 
-    print("Unpacking %d game pak(s) with repak..." % len(paks))
+    print(f"Unpacking {len(paks)} game pak(s) with repak...")
     for pak in paks:
         print("  unpack", os.path.basename(pak))
         run(
@@ -339,8 +342,7 @@ def unpack_and_decode(repak, game_dir, work_dir):
                 plain_count += 1
 
     print(
-        "Decoding %d .cfg.bin files with tools/bin2cfg.py (plus %d plain .cfg)..."
-        % (bin_count, plain_count)
+        f"Decoding {bin_count} .cfg.bin files with tools/bin2cfg.py (plus {plain_count} plain .cfg)..."
     )
     if bin_count > 0:
         run(
@@ -640,7 +642,7 @@ def main():
 
     pak_sig, pak_count = compute_pak_sig(a.mods_dir) if a.mods_dir else ("vanilla", 0)
     if a.mods_dir or overlay_out:
-        print("pak_sig=%s (paks=%d)" % (pak_sig, pak_count))
+        print(f"pak_sig={pak_sig} (paks={pak_count})")
 
     merged_meta_dir = ""
     touched_subtables = []
@@ -703,7 +705,9 @@ def main():
             failed.extend(run_generator_wave(wave2))
 
         if failed:
-            sys.exit("FAILED generators: " + ", ".join("%s(%d)" % x for x in failed))
+            sys.exit(
+                "FAILED generators: " + ", ".join("{}({})".format(*x) for x in failed)
+            )
 
         if overlay_out and not a.check:
             diff_res = write_overlay_diff(
@@ -714,7 +718,7 @@ def main():
                 denylist=OVERLAY_DENYLIST,
             )
             if a.emit_rc:
-                print("Updating %s..." % rc_out)
+                print(f"Updating {rc_out}...")
                 run(
                     [
                         sys.executable,
@@ -727,12 +731,11 @@ def main():
                     ],
                     cwd=REPO,
                 )
-            print("subtables_touched=%s" % ",".join(touched_subtables))
-            print("quest_vanilla_mutated=%d" % (1 if quest_vanilla_mutated else 0))
-            print("changed_tables=%s" % ",".join(diff_res["written"]))
+            print("subtables_touched={}".format(",".join(touched_subtables)))
+            print(f"quest_vanilla_mutated={1 if quest_vanilla_mutated else 0}")
+            print("changed_tables={}".format(",".join(diff_res["written"])))
             print(
-                "PASS: overlay pak_sig=%s wrote %d changed table(s) into %s (unchanged=%d, denied=%d)"
-                % (
+                "PASS: overlay pak_sig={} wrote {} changed table(s) into {} (unchanged={}, denied={})".format(
                     pak_sig,
                     len(diff_res["written"]),
                     overlay_out,
@@ -743,7 +746,7 @@ def main():
             return
 
         if not a.check:
-            print("Updating %s..." % rc_out)
+            print(f"Updating {rc_out}...")
             run(
                 [
                     sys.executable,
@@ -757,7 +760,7 @@ def main():
                 cwd=REPO,
             )
 
-        print("PASS: refreshed %d generators into %s" % (len(cmds), out_data))
+        print(f"PASS: refreshed {len(cmds)} generators into {out_data}")
     finally:
         if stage_tmp and os.path.isdir(stage_tmp):
             shutil.rmtree(stage_tmp, ignore_errors=True)

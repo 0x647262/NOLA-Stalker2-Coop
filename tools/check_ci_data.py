@@ -28,43 +28,41 @@ HEX32_RE = re.compile(r"^[0-9A-F]{32}$")
 
 def check_flags_tsv(path):
     if not os.path.isfile(path):
-        return ["missing %s" % path]
+        return [f"missing {path}"]
     raw = open(path, encoding="utf-8", newline="").read()
     lines = [l.rstrip("\r") for l in raw.split("\n") if l.strip()]
     if not lines:
-        return ["%s is empty" % path]
+        return [f"{path} is empty"]
     head = tuple(lines[0].split("\t"))
     if head != FLAGS_COLS:
-        return ["%s header %s, expected %s" % (path, head, FLAGS_COLS)]
+        return [f"{path} header {head}, expected {FLAGS_COLS}"]
     if len(lines) < 2:
-        return ["%s has no data rows" % path]
+        return [f"{path} has no data rows"]
     errs = []
     seen = set()
     prev_key = None
     for lineno, line in enumerate(lines[1:], 2):
         cols = line.split("\t")
         if len(cols) != 7:
-            errs.append("%s:%d expected 7 columns, got %d" % (path, lineno, len(cols)))
+            errs.append(f"{path}:{lineno} expected 7 columns, got {len(cols)}")
             continue
         key, typ, default, role_host, role_client, scope, hc = cols
         if not key:
-            errs.append("%s:%d empty key" % (path, lineno))
+            errs.append(f"{path}:{lineno} empty key")
             continue
         if key in seen:
-            errs.append("%s:%d duplicate key %r" % (path, lineno, key))
+            errs.append(f"{path}:{lineno} duplicate key {key!r}")
         seen.add(key)
         if prev_key is not None and key < prev_key:
-            errs.append(
-                "%s:%d keys not sorted (%r after %r)" % (path, lineno, key, prev_key)
-            )
+            errs.append(f"{path}:{lineno} keys not sorted ({key!r} after {prev_key!r})")
         prev_key = key
         if typ not in ("i", "f", "s"):
-            errs.append("%s:%d invalid type %r for %s" % (path, lineno, typ, key))
+            errs.append(f"{path}:{lineno} invalid type {typ!r} for {key}")
             continue
         if scope not in FLAGS_SCOPES:
-            errs.append("%s:%d invalid scope %r for %s" % (path, lineno, scope, key))
+            errs.append(f"{path}:{lineno} invalid scope {scope!r} for {key}")
         if hc not in ("0", "1"):
-            errs.append("%s:%d invalid hc %r for %s" % (path, lineno, hc, key))
+            errs.append(f"{path}:{lineno} invalid hc {hc!r} for {key}")
         for colname, val in (
             ("default", default),
             ("role_host", role_host),
@@ -73,8 +71,7 @@ def check_flags_tsv(path):
             if val == "":
                 if colname == "default" and typ in ("i", "f"):
                     errs.append(
-                        "%s:%d empty numeric default for %s (%s)"
-                        % (path, lineno, key, typ)
+                        f"{path}:{lineno} empty numeric default for {key} ({typ})"
                     )
                 continue
             if typ == "i":
@@ -82,102 +79,93 @@ def check_flags_tsv(path):
                     int(val)
                 except ValueError:
                     errs.append(
-                        "%s:%d invalid int in %s=%r for %s"
-                        % (path, lineno, colname, val, key)
+                        f"{path}:{lineno} invalid int in {colname}={val!r} for {key}"
                     )
             elif typ == "f":
                 try:
                     fv = float(val)
                     if not math.isfinite(fv):
                         errs.append(
-                            "%s:%d non-finite float in %s=%r for %s"
-                            % (path, lineno, colname, val, key)
+                            f"{path}:{lineno} non-finite float in {colname}={val!r} for {key}"
                         )
                 except ValueError:
                     errs.append(
-                        "%s:%d invalid float in %s=%r for %s"
-                        % (path, lineno, colname, val, key)
+                        f"{path}:{lineno} invalid float in {colname}={val!r} for {key}"
                     )
     if not errs:
-        print("PASS flags.tsv: %d rows valid, sorted, unique" % (len(lines) - 1))
+        print(f"PASS flags.tsv: {len(lines) - 1} rows valid, sorted, unique")
     return errs
 
 
 def check_artspawn_tsv(path):
     if not os.path.isfile(path):
-        return ["missing %s" % path]
+        return [f"missing {path}"]
     raw = open(path, encoding="utf-8", newline="").read()
     lines = [l.rstrip("\r") for l in raw.split("\n") if l.strip()]
     if not lines:
-        return ["%s is empty" % path]
+        return [f"{path} is empty"]
     head = tuple(lines[0].split("\t"))
     if head != ARTSPAWN_COLS:
-        return ["%s header %s, expected %s" % (path, head, ARTSPAWN_COLS)]
+        return [f"{path} header {head}, expected {ARTSPAWN_COLS}"]
     if len(lines) < 2:
-        return ["%s has no data rows" % path]
+        return [f"{path} has no data rows"]
     errs = []
     seen = set()
     for lineno, line in enumerate(lines[1:], 2):
         cols = line.split("\t")
         if len(cols) != 6:
-            errs.append("%s:%d expected 6 columns, got %d" % (path, lineno, len(cols)))
+            errs.append(f"{path}:{lineno} expected 6 columns, got {len(cols)}")
             continue
         sid, proto, x, y, z, onstart = cols
         if not HEX32_RE.match(sid):
-            errs.append("%s:%d invalid sid %r" % (path, lineno, sid))
+            errs.append(f"{path}:{lineno} invalid sid {sid!r}")
         if sid in seen:
-            errs.append("%s:%d duplicate sid %r" % (path, lineno, sid))
+            errs.append(f"{path}:{lineno} duplicate sid {sid!r}")
         seen.add(sid)
         if not proto:
-            errs.append("%s:%d empty proto for %s" % (path, lineno, sid))
+            errs.append(f"{path}:{lineno} empty proto for {sid}")
         for axis, val in (("x", x), ("y", y), ("z", z)):
             try:
                 fv = float(val)
                 if not math.isfinite(fv):
-                    errs.append(
-                        "%s:%d non-finite %s=%r for %s" % (path, lineno, axis, val, sid)
-                    )
+                    errs.append(f"{path}:{lineno} non-finite {axis}={val!r} for {sid}")
             except ValueError:
-                errs.append(
-                    "%s:%d invalid float %s=%r for %s" % (path, lineno, axis, val, sid)
-                )
+                errs.append(f"{path}:{lineno} invalid float {axis}={val!r} for {sid}")
         if onstart not in ("true", "false"):
-            errs.append(
-                "%s:%d invalid onstart %r for %s" % (path, lineno, onstart, sid)
-            )
+            errs.append(f"{path}:{lineno} invalid onstart {onstart!r} for {sid}")
     if not errs:
-        print("PASS s2u_artspawn.tsv: %d unique valid rows" % (len(lines) - 1))
+        print(f"PASS s2u_artspawn.tsv: {len(lines) - 1} unique valid rows")
     return errs
 
 
 def check_detector_tsv(path):
     if not os.path.isfile(path):
-        return ["missing %s" % path]
+        return [f"missing {path}"]
     raw = open(path, encoding="utf-8", newline="").read()
     lines = [l.rstrip("\r") for l in raw.split("\n") if l.strip()]
     if not lines:
-        return ["%s is empty" % path]
+        return [f"{path} is empty"]
     head = tuple(lines[0].split("\t"))
     if head != DETECTOR_COLS:
-        return ["%s header %s, expected %s" % (path, head, DETECTOR_COLS)]
+        return [f"{path} header {head}, expected {DETECTOR_COLS}"]
     if len(lines) < 2:
-        return ["%s has no data rows" % path]
+        return [f"{path} has no data rows"]
     errs = []
     seen = set()
     for lineno, line in enumerate(lines[1:], 2):
         cols = line.split("\t")
         if len(cols) != 5:
-            errs.append("%s:%d expected 5 columns, got %d" % (path, lineno, len(cols)))
+            errs.append(f"{path}:{lineno} expected 5 columns, got {len(cols)}")
             continue
         sid, det_type, work_rad, show_rad, min_rad = cols
         if not sid:
-            errs.append("%s:%d empty sid" % (path, lineno))
+            errs.append(f"{path}:{lineno} empty sid")
             continue
         if sid in seen:
-            errs.append("%s:%d duplicate sid %r" % (path, lineno, sid))
+            errs.append(f"{path}:{lineno} duplicate sid {sid!r}")
         seen.add(sid)
         if not det_type:
-            errs.append("%s:%d empty detector_type for %s" % (path, lineno, sid))
+            errs.append(f"{path}:{lineno} empty detector_type for {sid}")
         for colname, val in (
             ("work_radius", work_rad),
             ("show_radius", show_rad),
@@ -185,39 +173,36 @@ def check_detector_tsv(path):
         ):
             if val.endswith(("f", "F")):
                 errs.append(
-                    "%s:%d unstripped float suffix in %s=%r for %s"
-                    % (path, lineno, colname, val, sid)
+                    f"{path}:{lineno} unstripped float suffix in {colname}={val!r} for {sid}"
                 )
                 continue
             try:
                 fv = float(val)
                 if not math.isfinite(fv) or fv < 0:
-                    errs.append(
-                        "%s:%d invalid %s=%r for %s" % (path, lineno, colname, val, sid)
-                    )
+                    errs.append(f"{path}:{lineno} invalid {colname}={val!r} for {sid}")
             except ValueError:
                 errs.append(
-                    "%s:%d invalid float %s=%r for %s"
-                    % (path, lineno, colname, val, sid)
+                    f"{path}:{lineno} invalid float {colname}={val!r} for {sid}"
                 )
     if not errs:
-        print("PASS s2u_detector.tsv: %d unique valid rows" % (len(lines) - 1))
+        print(f"PASS s2u_detector.tsv: {len(lines) - 1} unique valid rows")
     return errs
 
 
 def check_mc_tags_tsv(d1_path):
     if not os.path.isfile(d1_path):
-        return ["missing %s" % d1_path]
+        return [f"missing {d1_path}"]
     errs = []
 
     d1_raw = open(d1_path, encoding="utf-8", newline="").read()
     d1_lines = [ln.rstrip("\r") for ln in d1_raw.split("\n") if ln.strip()]
     if not d1_lines:
-        return ["%s is empty" % d1_path]
+        return [f"{d1_path} is empty"]
     if tuple(d1_lines[0].split("\t")) != MC_TAGS_COLS:
         return [
-            "%s header %s, expected %s"
-            % (d1_path, tuple(d1_lines[0].split("\t")), MC_TAGS_COLS)
+            "{} header {}, expected {}".format(
+                d1_path, tuple(d1_lines[0].split("\t")), MC_TAGS_COLS
+            )
         ]
 
     expected_types = {
@@ -232,45 +217,43 @@ def check_mc_tags_tsv(d1_path):
     for lineno, line in enumerate(d1_lines[1:], 2):
         cols = line.split("\t")
         if len(cols) != 4:
-            errs.append(
-                "%s:%d expected 4 columns, got %d" % (d1_path, lineno, len(cols))
-            )
+            errs.append(f"{d1_path}:{lineno} expected 4 columns, got {len(cols)}")
             continue
         k1, k2, typ, val = cols
         if len(k1) < 2 or not k1.startswith("s"):
-            errs.append("%s:%d invalid k1 %r" % (d1_path, lineno, k1))
+            errs.append(f"{d1_path}:{lineno} invalid k1 {k1!r}")
             continue
         tag = k1[1:]
         if k2 not in expected_types:
-            errs.append("%s:%d unexpected k2 %r for %s" % (d1_path, lineno, k2, tag))
+            errs.append(f"{d1_path}:{lineno} unexpected k2 {k2!r} for {tag}")
             continue
         if typ != expected_types[k2]:
             errs.append(
-                "%s:%d type %r != %r for %s.%s"
-                % (d1_path, lineno, typ, expected_types[k2], tag, k2)
+                f"{d1_path}:{lineno} type {typ!r} != {expected_types[k2]!r} for {tag}.{k2}"
             )
         ent = d1_tags.setdefault(tag, {})
         if k2 in ent:
-            errs.append("%s:%d duplicate %s.%s" % (d1_path, lineno, tag, k2))
+            errs.append(f"{d1_path}:{lineno} duplicate {tag}.{k2}")
         ent[k2] = val
 
     for tag, ent in sorted(d1_tags.items()):
         missing_cols = sorted(set(expected_types.keys()) - set(ent.keys()))
         if missing_cols:
-            errs.append("mc_tags.tsv %s missing columns: %s" % (tag, missing_cols))
+            errs.append(f"mc_tags.tsv {tag} missing columns: {missing_cols}")
             continue
         if ent["sfrom"] not in ("both", "host", "client"):
-            errs.append("mc_tags.tsv %s invalid sfrom %r" % (tag, ent["sfrom"]))
+            errs.append("mc_tags.tsv {} invalid sfrom {!r}".format(tag, ent["sfrom"]))
         if ent["sscope"] not in ("peer", "host", "personal"):
-            errs.append("mc_tags.tsv %s invalid sscope %r" % (tag, ent["sscope"]))
+            errs.append("mc_tags.tsv {} invalid sscope {!r}".format(tag, ent["sscope"]))
         if ent["srelay"] not in ("0", "1"):
-            errs.append("mc_tags.tsv %s invalid srelay %r" % (tag, ent["srelay"]))
+            errs.append("mc_tags.tsv {} invalid srelay {!r}".format(tag, ent["srelay"]))
         if ent["slane"] not in ("0", "1", "2"):
-            errs.append("mc_tags.tsv %s invalid slane %r" % (tag, ent["slane"]))
+            errs.append("mc_tags.tsv {} invalid slane {!r}".format(tag, ent["slane"]))
         if ent["srelay"] == "1" and ent["sfrom"] != "both":
             errs.append(
-                "mc_tags.tsv %s has srelay=1 but sfrom=%r (must be 'both')"
-                % (tag, ent["sfrom"])
+                "mc_tags.tsv {} has srelay=1 but sfrom={!r} (must be 'both')".format(
+                    tag, ent["sfrom"]
+                )
             )
 
     if "GT" in d1_tags:
@@ -280,7 +263,7 @@ def check_mc_tags_tsv(d1_path):
 
     for tag in ("H", "CK", "CR", "ND", "TH", "RVA", "Dv", "DB"):
         if tag not in d1_tags or d1_tags[tag].get("slane") != "0":
-            errs.append("mc_tags.tsv %s must have slane=0" % tag)
+            errs.append(f"mc_tags.tsv {tag} must have slane=0")
     if "VS" not in d1_tags or d1_tags["VS"].get("slane") != "2":
         errs.append("mc_tags.tsv VS must have slane=2")
 
@@ -288,7 +271,9 @@ def check_mc_tags_tsv(d1_path):
     bridge_path = os.path.join(ROOT, "src", "s2x_bridge.cpp")
     if os.path.isfile(bridge_path):
         bridge_src = open(bridge_path, encoding="utf-8", errors="replace").read()
-        m_nr = re.search(r"bool\s+nr_tag\s*\([^)]*\)\s*\{(.*?)\n\}", bridge_src, re.S)
+        m_nr = re.search(
+            r"bool\s+nr_tag\s*\([^)]*\)\s*\{(.*?)\n\}", bridge_src, re.DOTALL
+        )
         if m_nr:
             for tm in re.finditer(r'"([A-Z0-9_@]+)"', m_nr.group(1)):
                 tname = tm.group(1)
@@ -296,12 +281,12 @@ def check_mc_tags_tsv(d1_path):
                     nr_tags.add(tname)
     for tag in sorted(nr_tags):
         if tag not in d1_tags or d1_tags[tag].get("slane") != "1":
-            errs.append("mc_tags.tsv nr_tag/netrel %s must have slane=1" % tag)
+            errs.append(f"mc_tags.tsv nr_tag/netrel {tag} must have slane=1")
 
     src_dir = os.path.join(ROOT, "src")
     src_tags = set()
     for fn in sorted(os.listdir(src_dir)):
-        if not (fn.endswith(".cpp") or fn.endswith(".inc")):
+        if not (fn.endswith((".cpp", ".inc"))):
             continue
         src = open(os.path.join(src_dir, fn), encoding="utf-8", errors="replace").read()
         for m in re.finditer(r'own_tag(?:_view|_hub)?\s*\([^,]+,\s*"([^"]+)"', src):
@@ -314,12 +299,11 @@ def check_mc_tags_tsv(d1_path):
                 src_tags.add(tm.group(1))
     missing_src = sorted(src_tags - set(d1_tags.keys()))
     if missing_src:
-        errs.append("mc_tags.tsv missing own_tag* tags from src/: %s" % missing_src)
+        errs.append(f"mc_tags.tsv missing own_tag* tags from src/: {missing_src}")
 
     if not errs:
         print(
-            "PASS mc_tags.tsv: %d tags valid, %d src own_tag* covered"
-            % (len(d1_tags), len(src_tags))
+            f"PASS mc_tags.tsv: {len(d1_tags)} tags valid, {len(src_tags)} src own_tag* covered"
         )
     return errs
 
@@ -332,8 +316,8 @@ def check_gen_x0_data():
     if r.stdout.strip():
         print(r.stdout.strip())
     if r.returncode != 0:
-        msg = (r.stderr or r.stdout).strip() or ("exit %d" % r.returncode)
-        return ["gen_x0_data.py --check failed: %s" % msg]
+        msg = (r.stderr or r.stdout).strip() or (f"exit {r.returncode}")
+        return [f"gen_x0_data.py --check failed: {msg}"]
     return []
 
 
@@ -345,8 +329,8 @@ def check_gen_texts():
     if r.stdout.strip():
         print(r.stdout.strip())
     if r.returncode != 0:
-        msg = (r.stderr or r.stdout).strip() or ("exit %d" % r.returncode)
-        return ["gen_texts.py --check failed: %s" % msg]
+        msg = (r.stderr or r.stdout).strip() or (f"exit {r.returncode}")
+        return [f"gen_texts.py --check failed: {msg}"]
     return []
 
 
@@ -354,7 +338,7 @@ def check_logfmt_lint():
     script = os.path.join(TOOLS, "log_audit.py")
     spec = importlib.util.spec_from_file_location("log_audit", script)
     if spec is None or spec.loader is None:
-        return ["unable to load %s" % script]
+        return [f"unable to load {script}"]
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)
@@ -378,21 +362,17 @@ def check_logfmt_lint():
         n, viols = mod.lint_file(full)
         checked_lines += n
         for v in viols:
-            errs.append(
-                "logfmt %s:%d [%s:%s] %s"
-                % (rel, v.lineno, v.kind, v.detail, v.line[:120])
-            )
+            errs.append(f"logfmt {rel}:{v.lineno} [{v.kind}:{v.detail}] {v.line[:120]}")
     if not errs:
         print(
-            "PASS logfmt_lint: %d .expect files, %d LOG lines valid"
-            % (len(files), checked_lines)
+            f"PASS logfmt_lint: {len(files)} .expect files, {checked_lines} LOG lines valid"
         )
     return errs
 
 
 def check_mod_meta_tsv(path):
     if not os.path.isfile(path):
-        return ["missing %s" % path]
+        return [f"missing {path}"]
     raw = open(path, encoding="utf-8", newline="").read()
     errs = []
     seen = set()
@@ -403,30 +383,28 @@ def check_mod_meta_tsv(path):
             continue
         cols = line.split("\t")
         if len(cols) not in (3, 4):
-            errs.append(
-                "%s:%d expected 3-4 columns, got %d" % (path, lineno, len(cols))
-            )
+            errs.append(f"{path}:{lineno} expected 3-4 columns, got {len(cols)}")
             continue
         kind, target, mode = cols[0], cols[1], cols[2]
         if kind == "subsystem":
             if mode not in ("player", "world"):
-                errs.append("%s:%d invalid subsystem mode %r" % (path, lineno, mode))
+                errs.append(f"{path}:{lineno} invalid subsystem mode {mode!r}")
         elif kind == "quest":
             if mode not in ("host_only", "mirror", "local"):
-                errs.append("%s:%d invalid quest mode %r" % (path, lineno, mode))
+                errs.append(f"{path}:{lineno} invalid quest mode {mode!r}")
         else:
-            errs.append("%s:%d invalid kind %r" % (path, lineno, kind))
+            errs.append(f"{path}:{lineno} invalid kind {kind!r}")
             continue
         if not target:
-            errs.append("%s:%d empty target" % (path, lineno))
+            errs.append(f"{path}:{lineno} empty target")
             continue
         key = (kind, target)
         if key in seen:
-            errs.append("%s:%d duplicate %r" % (path, lineno, key))
+            errs.append(f"{path}:{lineno} duplicate {key!r}")
         seen.add(key)
         rows += 1
     if not errs:
-        print("PASS mod_meta.tsv: %d rows valid" % rows)
+        print(f"PASS mod_meta.tsv: {rows} rows valid")
     return errs
 
 
@@ -442,7 +420,7 @@ def main():
     errs.extend(check_logfmt_lint())
     if errs:
         for e in errs:
-            print("FAIL %s" % e, file=sys.stderr)
+            print(f"FAIL {e}", file=sys.stderr)
         return 1
     print("PASS check_ci_data: all checks ok")
     return 0

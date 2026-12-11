@@ -76,11 +76,9 @@ def unpack(data):
             "peer relay speaks protocol v1 (plain JSON datagram): update the other PC's relay and main.lua"
         )
     if data[:2] != MAGIC or len(data) < 5:
-        raise ProtoError("unknown datagram (%d bytes)" % len(data))
+        raise ProtoError(f"unknown datagram ({len(data)} bytes)")
     if data[2] != PROTO:
-        raise ProtoError(
-            "peer relay speaks protocol v%d, this relay v%d" % (data[2], PROTO)
-        )
+        raise ProtoError(f"peer relay speaks protocol v{data[2]}, this relay v{PROTO}")
     return data[3], json.loads(zlib.decompress(data[4:]).decode("utf-8"))
 
 
@@ -100,7 +98,7 @@ class SaveXfer:
         self.info, self.got, self.asked, self.part = None, None, {}, None
         self.next_want, self.map_at, self.last_info_ask = 0.0, 0.0, 0.0
         self.pkg, self.pkg_key, self.pkg_id = None, None, None
-        self.stats = dict(sent=0, recv=0, done=0, crcbad=0, req=0)
+        self.stats = {"sent": 0, "recv": 0, "done": 0, "crcbad": 0, "req": 0}
 
     def _load_pkg(self):
         try:
@@ -141,7 +139,10 @@ class SaveXfer:
                     f.write(wid + "\n")
                 os.replace(self.p("sx_req.txt") + ".tmp", self.p("sx_req.txt"))
                 self.stats["req"] += 1
-                print("net.sx act=req_written req=%s file=sx_req.txt" % wid, flush=True)
+                print(
+                    f"net.sx act=req_written req={wid} file=sx_req.txt",
+                    flush=True,
+                )
             send(pack(T_SXI, {"id": wid, "st": "wait"}))
             return
         n = (len(self.pkg) + SX_CH - 1) // SX_CH
@@ -179,7 +180,7 @@ class SaveXfer:
     def _start(self, info):
         size, crc, ch = int(info["size"]), int(info["crc"]), int(info["ch"])
         n = (size + ch - 1) // ch
-        head = "%s %d %d %d\n" % (self.want_id, size, crc, ch)
+        head = f"{self.want_id} {size} {crc} {ch}\n"
         got = bytearray(n)
         try:
             with open(self.p("sx_in.map"), "rb") as f:
@@ -192,8 +193,7 @@ class SaveXfer:
             ):
                 got = bytearray(m[nl + 1 :])
                 print(
-                    "net.sx act=resume req=%s got=%d total=%d"
-                    % (self.want_id, sum(got), n),
+                    f"net.sx act=resume req={self.want_id} got={sum(got)} total={n}",
                     flush=True,
                 )
         except OSError:
@@ -203,7 +203,7 @@ class SaveXfer:
                 f.truncate(size)
         self.part = open(self.p("sx_in.part"), "r+b")
         self.info, self.got, self.head, self.n = (
-            dict(size=size, crc=crc, ch=ch),
+            {"size": size, "crc": crc, "ch": ch},
             got,
             head,
             n,
@@ -214,7 +214,7 @@ class SaveXfer:
             f.write(self.head.encode("ascii") + bytes(self.got))
         os.replace(self.p("sx_in.map") + ".tmp", self.p("sx_in.map"))
         with open(self.p("sx_in.prog") + ".tmp", "w", encoding="utf-8") as f:
-            f.write("%s %d/%d\n" % (self.want_id, sum(self.got), self.n))
+            f.write(f"{self.want_id} {sum(self.got)}/{self.n}\n")
         os.replace(self.p("sx_in.prog") + ".tmp", self.p("sx_in.prog"))
 
     def _finish(self):
@@ -224,7 +224,7 @@ class SaveXfer:
             b = f.read()
         if (zlib.crc32(b) & 0xFFFFFFFF) != self.info["crc"]:
             self.stats["crcbad"] += 1
-            print("net.sx act=crc_bad req=%s" % self.want_id, flush=True)
+            print(f"net.sx act=crc_bad req={self.want_id}", flush=True)
             self.got = bytearray(self.n)
             self.asked = {}
             self.part = open(self.p("sx_in.part"), "r+b")
@@ -236,10 +236,11 @@ class SaveXfer:
             except OSError:
                 pass
         with open(self.p("sx_in.prog"), "w", encoding="utf-8") as f:
-            f.write("%s %d/%d done\n" % (self.want_id, self.n, self.n))
+            f.write(f"{self.want_id} {self.n}/{self.n} done\n")
         self.stats["done"] += 1
         print(
-            "net.sx act=complete req=%s size_b=%d" % (self.want_id, len(b)), flush=True
+            f"net.sx act=complete req={self.want_id} size_b={len(b)}",
+            flush=True,
         )
         self._reset()
         self.want_id = "done:" + self.want_id
@@ -291,7 +292,7 @@ class SaveXfer:
                     self._save_map()
                 self._reset()
                 self.want_id = wid
-                print("net.sx act=ask req=%s" % wid, flush=True)
+                print(f"net.sx act=ask req={wid}", flush=True)
         if (
             self.want_id is None
             or str(self.want_id).startswith("done:")
@@ -349,8 +350,9 @@ class Sender:
         m = json.loads(txt)
         if m.get("v") != PROTO:
             raise ProtoError(
-                "local main.lua writes snapshot v=%r, this relay needs v=%d: update main.lua (or use the v1 relay)"
-                % (m.get("v"), PROTO)
+                "local main.lua writes snapshot v={!r}, this relay needs v={}: update main.lua (or use the v1 relay)".format(
+                    m.get("v"), PROTO
+                )
             )
         npcs, apps = m.pop("npcs", []), m.pop("apps", [])
         need = [h for h in str(m.get("need", "")).split(",") if h]
@@ -429,7 +431,7 @@ class Assembler:
                 for k in list(self.apps)[:64]:
                     del self.apps[k]
         else:
-            raise ProtoError("unknown datagram type %r" % typ)
+            raise ProtoError(f"unknown datagram type {typ!r}")
         return typ
 
     def render(self, local_need, now, dx=0.0):
@@ -529,22 +531,22 @@ def main(argv=None):
         try:
             s.sendto(dg, (host, int(port)))
         except OSError as e:
-            warn("sxsend", "sx sendto failed: %s" % e)
+            warn("sxsend", f"sx sendto failed: {e}")
 
-    st = dict(
-        sent=0,
-        bytes=0,
-        rx_bytes=0,
-        rx_max_b=0,
-        big=0,
-        maxlen=0,
-        recv=0,
-        lost=0,
-        senderr=0,
-        badlocal=0,
-        badpeer=0,
-        written=0,
-    )
+    st = {
+        "sent": 0,
+        "bytes": 0,
+        "rx_bytes": 0,
+        "rx_max_b": 0,
+        "big": 0,
+        "maxlen": 0,
+        "recv": 0,
+        "lost": 0,
+        "senderr": 0,
+        "badlocal": 0,
+        "badpeer": 0,
+        "written": 0,
+    }
     last, last_need, last_warn, last_stat, t_start = (
         None,
         None,
@@ -556,11 +558,10 @@ def main(argv=None):
     def warn(key, msg):
         if time.time() - last_warn.get(key, 0) >= 5:
             last_warn[key] = time.time()
-            print("net.err act=%s err=%s" % (key, lf_quote(msg)), flush=True)
+            print(f"net.err act={key} err={lf_quote(msg)}", flush=True)
 
     print(
-        "net.listen proto=%d listen=%d peer=%s dir=%s"
-        % (PROTO, a.listen, a.peer, lf_quote(d)),
+        f"net.listen proto={PROTO} listen={a.listen} peer={a.peer} dir={lf_quote(d)}",
         flush=True,
     )
     while True:
@@ -582,7 +583,10 @@ def main(argv=None):
                                 st["big"] += 1
                         except OSError as e:
                             st["senderr"] += 1
-                            warn("send", "sendto failed (%d bytes): %s" % (len(dg), e))
+                            warn(
+                                "send",
+                                f"sendto failed ({len(dg)} bytes): {e}",
+                            )
                     if a.record:
                         with open(a.record, "a", encoding="utf-8") as rf:
                             rf.write(txt + "\n")
@@ -633,7 +637,7 @@ def main(argv=None):
                         zlib.error,
                         struct.error,
                     ) as e:
-                        warn("sx", "save transfer: %r" % (e,))
+                        warn("sx", f"save transfer: {e!r}")
                     continue
                 try:
                     asm.feed(data, now)
@@ -644,13 +648,13 @@ def main(argv=None):
                     warn("peer", str(e))
                 except (ValueError, KeyError, zlib.error) as e:
                     st["badpeer"] += 1
-                    warn("peer", "corrupt datagram: %r" % (e,))
+                    warn("peer", f"corrupt datagram: {e!r}")
         except (BlockingIOError, ConnectionResetError):
             pass
         try:
             sx.tick(now, sx_send)
         except (OSError, ValueError) as e:
-            warn("sx", "save transfer: %r" % (e,))
+            warn("sx", f"save transfer: {e!r}")
         if dirty:
             m = asm.render(snd.local_need, now, a.dx)
             if m is not None:
@@ -672,39 +676,35 @@ def main(argv=None):
                 if (st["recv"] + st["lost"]) > 0
                 else 0.0
             )
-            r10 = (
-                "net.relay10 tx=%d tx_b=%d tx_kbps=%.1f max_b=%d rx=%d rx_b=%d rx_kbps=%.1f rx_max_b=%d rtt_ms=-1.0 loss_pct=%.1f iat_max_ms=0 jit_ms=0.0 stale=%d in_writes=%d apps=%d npcs=%d"
-                % (
-                    st["sent"],
-                    st["bytes"],
-                    tx_kbps,
-                    st["maxlen"],
-                    st["recv"],
-                    st["rx_bytes"],
-                    rx_kbps,
-                    st["rx_max_b"],
-                    loss_pct,
-                    asm.stale,
-                    st["written"],
-                    len(asm.apps),
-                    len(asm.npcs),
-                )
+            r10 = "net.relay10 tx={} tx_b={} tx_kbps={:.1f} max_b={} rx={} rx_b={} rx_kbps={:.1f} rx_max_b={} rtt_ms=-1.0 loss_pct={:.1f} iat_max_ms=0 jit_ms=0.0 stale={} in_writes={} apps={} npcs={}".format(
+                st["sent"],
+                st["bytes"],
+                tx_kbps,
+                st["maxlen"],
+                st["recv"],
+                st["rx_bytes"],
+                rx_kbps,
+                st["rx_max_b"],
+                loss_pct,
+                asm.stale,
+                st["written"],
+                len(asm.apps),
+                len(asm.npcs),
             )
             if st["big"]:
-                r10 += " over_mtu=%d" % st["big"]
+                r10 += " over_mtu={}".format(st["big"])
             if st["senderr"]:
-                r10 += " send_err=%d" % st["senderr"]
+                r10 += " send_err={}".format(st["senderr"])
             if st["badlocal"]:
-                r10 += " bad_local=%d" % st["badlocal"]
+                r10 += " bad_local={}".format(st["badlocal"])
             if st["badpeer"]:
-                r10 += " bad_peer=%d" % st["badpeer"]
+                r10 += " bad_peer={}".format(st["badpeer"])
             if st["lost"]:
-                r10 += " dropped_test=%d" % st["lost"]
+                r10 += " dropped_test={}".format(st["lost"])
             print(r10, flush=True)
             if any(sx.stats.values()):
                 print(
-                    "net.sx10 sent=%d recv=%d done=%d crc_bad=%d req=%d"
-                    % (
+                    "net.sx10 sent={} recv={} done={} crc_bad={} req={}".format(
                         sx.stats["sent"],
                         sx.stats["recv"],
                         sx.stats["done"],

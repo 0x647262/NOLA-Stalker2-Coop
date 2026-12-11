@@ -10,19 +10,18 @@ OUT = os.path.join(HERE, "out")
 
 
 def tag(block, name):
-    m = re.search(r"<%s>(.*?)</%s>" % (name, name), block, re.DOTALL)
+    m = re.search(rf"<{name}>(.*?)</{name}>", block, re.DOTALL)
     return m.group(1).strip() if m else ""
 
 
 def main():
     if not os.path.exists(PROJ):
-        print("missing %s: build the worktree first (tools/wt.ps1 build)" % PROJ)
+        print(f"missing {PROJ}: build the worktree first (tools/wt.ps1 build)")
         return 2
     text = open(PROJ, encoding="utf-8").read()
     group = None
     for m in re.finditer(
-        r'<ItemDefinitionGroup Condition="[^"]*%s\|x64\'?"[^>]*>(.*?)</ItemDefinitionGroup>'
-        % CONFIG,
+        rf'<ItemDefinitionGroup Condition="[^"]*{CONFIG}\|x64\'?"[^>]*>(.*?)</ItemDefinitionGroup>',
         text,
         re.DOTALL,
     ):
@@ -36,7 +35,7 @@ def main():
             if CONFIG in m.group(1):
                 group = m.group(2)
     if group is None:
-        print("no %s group in %s" % (CONFIG, PROJ))
+        print(f"no {CONFIG} group in {PROJ}")
         return 2
     cl = re.search(r"<ClCompile>(.*?)</ClCompile>", group, re.DOTALL).group(1)
     ln = re.search(r"<Link>(.*?)</Link>", group, re.DOTALL).group(1)
@@ -55,12 +54,12 @@ def main():
     rsp = []
     for d in defs:
         rsp.append(
-            '/D"%s"' % d.replace('\\"', '"').replace('"', '\\"')
+            '/D"{}"'.format(d.replace('\\"', '"').replace('"', '\\"'))
             if '"' in d
-            else "/D%s" % d
+            else f"/D{d}"
         )
     for i in incs:
-        rsp.append('/I"%s"' % i.rstrip(chr(92) + "."))
+        rsp.append('/I"{}"'.format(i.rstrip(chr(92) + ".")))
     rsp += [
         "/I" + chr(34) + x + chr(34)
         for x in re.findall(r"/external:I\s+\"([^\"]+)\"", opts)
@@ -102,11 +101,9 @@ def main():
         if l not in seen:
             seen.append(l)
     open(os.path.join(OUT, "link.rsp"), "w", encoding="utf-8", newline="\n").write(
-        "\n".join('"%s"' % l if os.sep in l else l for l in seen) + "\n"
+        "\n".join(f'"{l}"' if os.sep in l else l for l in seen) + "\n"
     )
-    print(
-        "rsp ok: %d defines, %d includes, %d libs" % (len(defs), len(incs), len(seen))
-    )
+    print(f"rsp ok: {len(defs)} defines, {len(incs)} includes, {len(seen)} libs")
     return 0
 
 

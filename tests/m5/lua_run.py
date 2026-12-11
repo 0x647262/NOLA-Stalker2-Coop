@@ -27,9 +27,7 @@ def segment(lines, parts):
     out = []
     for a, b, head in parts:
         if not lines[a - 1].startswith(head):
-            raise SystemExit(
-                "core anchor moved at line %d: %r" % (a, lines[a - 1][:60])
-            )
+            raise SystemExit(f"core anchor moved at line {a}: {lines[a - 1][:60]!r}")
         out.extend(lines[a - 1 : b])
     return "\n".join(out)
 
@@ -58,7 +56,7 @@ def build(core_path, bridge_dir):
     with open(os.path.join(HERE, "lua_ref.lua"), encoding="utf-8") as f:
         src = f.read()
     for i, parts in enumerate(SEGMENTS, 1):
-        src = src.replace("--[[SEG%d]]" % i, segment(lines, parts))
+        src = src.replace(f"--[[SEG{i}]]", segment(lines, parts))
     return lua, lua.execute(src), ftext
 
 
@@ -68,7 +66,7 @@ def write_flags(lua, ftext, path):
     for k in sorted(tbl.keys()):
         v = tbl[k]
         if isinstance(v, (int, float)) and not isinstance(v, bool):
-            rows.append("%s %r" % (k, v))
+            rows.append(f"{k} {v!r}")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(rows) + "\n")
 

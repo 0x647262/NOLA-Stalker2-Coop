@@ -278,7 +278,9 @@ class Peer(unittest.TestCase):
             ),
             0.0,
         )
-        x1 = lambda o: [P.unpack(d)[1] for d in o if P.unpack(d)[0] == P.T_HDR][0]["x1"]
+        x1 = lambda o: next(P.unpack(d)[1] for d in o if P.unpack(d)[0] == P.T_HDR)[
+            "x1"
+        ]
         self.assertIn("#L:w,15,100", x1(fp.tick(0.1)))
         self.assertIn("#RV:0,0,0", x1(fp.tick(0.2)))
         for rv in ("0,0,0", "1,0,3"):
@@ -331,7 +333,9 @@ class Peer(unittest.TestCase):
             P.pack(P.T_ROSTER, {"you": 1, "max": 4, "peers": [{"pid": 1, "st": "up"}]}),
             0.0,
         )
-        x1 = lambda o: [P.unpack(d)[1] for d in o if P.unpack(d)[0] == P.T_HDR][0]["x1"]
+        x1 = lambda o: next(P.unpack(d)[1] for d in o if P.unpack(d)[0] == P.T_HDR)[
+            "x1"
+        ]
         fp.tick(0.0)
         self.assertIn("#RV:1,0,3", x1(fp.tick(0.6)))
         self.assertIn("#RV:1,1,3", x1(fp.tick(1.2)))
@@ -374,12 +378,7 @@ class Peer(unittest.TestCase):
 
 class HubT(unittest.TestCase):
     def client(self, hub, addr, name, now, life="a,100,100", extra=""):
-        x1 = "W1~~#H:client,v,c,Medium,%s#L:%s#MV:0,0,0#QN:c,1,Node_%s%s" % (
-            name,
-            life,
-            name,
-            extra,
-        )
+        x1 = f"W1~~#H:client,v,c,Medium,{name}#L:{life}#MV:0,0,0#QN:c,1,Node_{name}{extra}"
         m = P.snapshot(
             "sid-" + name, int(now * 10), now, 10, 20, 30, 0, 0, 0, 1.0, 1.0, 0, x1
         )
@@ -398,9 +397,9 @@ class HubT(unittest.TestCase):
     def test_four_clients_fanout(self):
         logs = []
         hub = fakehub.Hub(hub_args(max=4), mklog(logs))
-        addrs = [("10.0.0.%d" % i, 7778) for i in range(1, 5)]
+        addrs = [(f"10.0.0.{i}", 7778) for i in range(1, 5)]
         for i, ad in enumerate(addrs):
-            self.client(hub, ad, "n%d" % i, 1.0)
+            self.client(hub, ad, f"n{i}", 1.0)
         out = self.decode(hub.tick(1.0))
         self.assertEqual(set(out), set(addrs))
         for ad in addrs:
@@ -415,7 +414,7 @@ class HubT(unittest.TestCase):
                 self.assertNotIn("#QN:", p["x1"])
                 self.assertIn("#L:", p["x1"])
                 self.assertIn("#H:client", p["x1"])
-            ro = [o for t, o in out[ad] if t == P.T_ROSTER][0]
+            ro = next(o for t, o in out[ad] if t == P.T_ROSTER)
             self.assertEqual(ro["you"], mine)
             self.assertEqual(len(ro["peers"]), 4)
         self.assertEqual(sorted(s.pid for s in hub.slots.values()), [1, 2, 3, 4])
@@ -467,7 +466,7 @@ class HubT(unittest.TestCase):
         hub.tick(0.5)
         self.assertEqual(hub.go_seq, 1)
         out = self.decode(hub.tick(0.6))
-        h = [o for t, o in out[("a", 1)] if t == P.T_HDR][0]
+        h = next(o for t, o in out[("a", 1)] if t == P.T_HDR)
         self.assertIn("#GO:1,alldown", h["x1"])
         hub2 = fakehub.Hub(hub_args(max=4), mklog(logs))
         self.client(hub2, ("a", 1), "a", 0.0, extra="#RV:0,0,0")
@@ -488,13 +487,13 @@ class HubT(unittest.TestCase):
         self.client(hub, ("b", 2), "b", 1.0, extra="#RV:0,1,0")
         self.client(hub, ("c", 3), "c", 1.1, extra="#RV:0,1,0")
         out = self.decode(hub.tick(1.2))
-        h = [o for t, o in out[("a", 1)] if t == P.T_HDR][0]
+        h = next(o for t, o in out[("a", 1)] if t == P.T_HDR)
         self.assertIn("#GO:1,bleed,2#", h["x1"])
         self.assertEqual(hub.go_seq, 1)
         self.assertIn("#L:d,0,100", h["x1"])
         self.assertTrue(any("already sent; bleed pid=3 ignored" in m for m in logs))
         out = self.decode(hub.tick(11.5))
-        h = [o for t, o in out[("a", 1)] if t == P.T_HDR][0]
+        h = next(o for t, o in out[("a", 1)] if t == P.T_HDR)
         self.assertNotIn("#GO:", h["x1"])
 
     def test_silent_blocks_alldown(self):
@@ -521,7 +520,7 @@ class HubT(unittest.TestCase):
         hub.tick(0.0)
         self.client(hub, ("b", 2), "b", 0.5, extra="#RV:1,0,0")
         out = self.decode(hub.tick(0.6))
-        h = [o for t, o in out[("a", 1)] if t == P.T_HDR][0]
+        h = next(o for t, o in out[("a", 1)] if t == P.T_HDR)
         self.assertTrue(hub.host_revived)
         self.assertIn("#L:a,100,100", h["x1"])
         self.assertEqual(hub.revives, [(2, 0)])
@@ -557,10 +556,10 @@ class Cpp(unittest.TestCase):
         for k in range(6):
             t = 1.0 + k * 0.1
             lines += [
-                "F\t%.1f\t%s" % (t, a.tick(t)[0].hex()),
-                "R\t%.1f" % t,
-                "F\t%.1f\t%s" % (t, b.tick(t)[0].hex()),
-                "R\t%.1f" % t,
+                f"F\t{t:.1f}\t{a.tick(t)[0].hex()}",
+                f"R\t{t:.1f}",
+                f"F\t{t:.1f}\t{b.tick(t)[0].hex()}",
+                f"R\t{t:.1f}",
             ]
         rs = [
             json.loads(bytes.fromhex(l.split("\t")[1]).decode())["sid"]

@@ -20,7 +20,7 @@ fails = 0
 
 def check(ok, what):
     global fails
-    print("%s %s" % ("PASS" if ok else "FAIL", what))
+    print("{} {}".format("PASS" if ok else "FAIL", what))
     if not ok:
         fails += 1
 
@@ -35,11 +35,11 @@ def run_cpp(path, want, first="-", sub=""):
     out = r.stdout + r.stderr
     for line in out.splitlines():
         if line.startswith(("PASS ", "FAIL ")):
-            print("%s [cpp] %s" % (line[:4], line[5:]))
+            print(f"{line[:4]} [cpp] {line[5:]}")
         elif line.startswith("  "):
             print(line)
     if r.returncode not in (0, 1):
-        check(False, "test_buildchk.exe exit %d on %s" % (r.returncode, path))
+        check(False, f"test_buildchk.exe exit {r.returncode} on {path}")
     return out
 
 
@@ -89,8 +89,9 @@ def main():
     _, mrows = G.read_manifest(G.MANIFEST)
     check(
         g["manifest"] == len(mrows) and g["manifest"] >= 97 and g["extra"] > 0,
-        "table has the %d hook manifest rows and %d source rows"
-        % (len(mrows), g["extra"]),
+        "table has the {} hook manifest rows and {} source rows".format(
+            len(mrows), g["extra"]
+        ),
     )
     with tempfile.TemporaryDirectory() as td:
         t1, t2 = os.path.join(td, "buildchk.tsv"), os.path.join(td, "tab.inc")
@@ -121,13 +122,13 @@ def main():
     pe = G.Pe(data)
     check(
         py_mismatch(pe, rows) == [],
-        "python matcher: all %d rows match the retail exe" % len(rows),
+        f"python matcher: all {len(rows)} rows match the retail exe",
     )
     run_cpp(RETAIL, "ok")
     if os.path.isfile(DEV):
         run_cpp(DEV, "ok")
     else:
-        print("  note: dev exe %s missing, case not run" % DEV)
+        print(f"  note: dev exe {DEV} missing, case not run")
     os.makedirs(SYNTH_DIR, exist_ok=True)
     buf = bytearray(data)
     e = struct.unpack_from("<I", buf, 0x3C)[0]
@@ -147,15 +148,17 @@ def main():
         exp = py_mismatch(G.Pe(bytes(buf)), rows)
         check(
             exp == [tgt["name"]],
-            "synth byte change: python sees only %s differ (%s)"
-            % (tgt["name"], exp[:3]),
+            "synth byte change: python sees only {} differ ({})".format(
+                tgt["name"], exp[:3]
+            ),
         )
         run_cpp(
             SYNTH,
             "fail",
             tgt["name"],
-            "why=sig_mismatch bad=1 total=%d first=%s@%x"
-            % (len(rows), tgt["name"], tgt["at"]),
+            "why=sig_mismatch bad=1 total={} first={}@{:x}".format(
+                len(rows), tgt["name"], tgt["at"]
+            ),
         )
         buf[fo] ^= 0x01
 
@@ -166,8 +169,9 @@ def main():
             SYNTH,
             "fail",
             "-",
-            "why=ident_mismatch bad=0 total=%d found_ver=%s found_ts=%08x expect_ver=%s expect_ts=%08x expect_build=%s"
-            % (len(rows), g["ver"], ts ^ 0x00010000, g["ver"], ts, g["build"]),
+            "why=ident_mismatch bad=0 total={} found_ver={} found_ts={:08x} expect_ver={} expect_ts={:08x} expect_build={}".format(
+                len(rows), g["ver"], ts ^ 0x00010000, g["ver"], ts, g["build"]
+            ),
         )
         struct.pack_into("<I", buf, e + 8, ts)
 
@@ -182,16 +186,16 @@ def main():
         exp = py_mismatch(G.Pe(bytes(buf)), rows)
         check(
             src["name"] in exp,
-            "synth shift: python sees %s@%x differ (%d rows: %s)"
-            % (src["name"], src["at"], len(exp), exp[:4]),
+            "synth shift: python sees {}@{:x} differ ({} rows: {})".format(
+                src["name"], src["at"], len(exp), exp[:4]
+            ),
         )
         if exp:
             run_cpp(
                 SYNTH,
                 "fail",
                 exp[0],
-                "why=sig_mismatch bad=%d total=%d first=%s@"
-                % (len(exp), len(rows), exp[0]),
+                f"why=sig_mismatch bad={len(exp)} total={len(rows)} first={exp[0]}@",
             )
         buf[lo : lo + n + 1] = saved
 
@@ -210,5 +214,5 @@ def main():
 
 if __name__ == "__main__":
     main()
-    print("buildchk run.py: %d fail" % fails)
+    print(f"buildchk run.py: {fails} fail")
     sys.exit(1 if fails else 0)

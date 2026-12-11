@@ -72,7 +72,7 @@ def main():
             rows.append((c, o))
     with open(sys.argv[2], "w", encoding="ascii", newline="\r\n") as f:
         for c, o in rows:
-            f.write("X0_ORDER(%s, %d)\n" % (c, o))
+            f.write(f"X0_ORDER({c}, {o})\n")
     print(len(rows))
 
 

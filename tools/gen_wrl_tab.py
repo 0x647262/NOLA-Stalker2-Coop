@@ -92,8 +92,7 @@ def main():
         for skel in sorted(rows):
             r = rows[skel]
             f.write(
-                'X("%s", "%s", "%s", %d, %.4f, %.3f)\n'
-                % (r[0], r[1], r[2], r[3], r[4], r[5])
+                f'X("{r[0]}", "{r[1]}", "{r[2]}", {r[3]}, {r[4]:.4f}, {r[5]:.3f})\n'
             )
     print(len(rows), "rows ->", dst)
     for s in skipped:

@@ -366,7 +366,7 @@ def main():
     sums_path = os.path.join(os.path.dirname(out_root), "SHA256SUMS.txt")
     with open(sums_path, "w", encoding="ascii", newline="\n") as fh:
         for rel, _, _, h in staged:
-            fh.write("%s  %s\n" % (h, rel))
+            fh.write(f"{h}  {rel}\n")
 
     if os.path.isfile(mod_manifest):
         shutil.copy2(
@@ -383,13 +383,11 @@ def main():
             for rel, full, _, _ in staged:
                 z.write(full, rel)
         print(
-            "zip    %s (%d files, %d bytes, sha256 %s)"
-            % (zp, len(staged), os.path.getsize(zp), sha256_file(zp))
+            f"zip    {zp} ({len(staged)} files, {os.path.getsize(zp)} bytes, sha256 {sha256_file(zp)})"
         )
 
     print(
-        "staged %s (%d files, %d embedded tables verified, paks=%s)"
-        % (
+        "staged {} ({} files, {} embedded tables verified, paks={})".format(
             out_root,
             len(staged),
             emb_count,

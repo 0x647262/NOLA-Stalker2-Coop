@@ -8,7 +8,7 @@ import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import s2cfg  # noqa: E402  (tools/ is not on sys.path under python -I)
+import s2cfg
 
 PAKSRC = s2cfg.default_paksrc()
 DATA = os.path.join(REPO, "data")
@@ -96,14 +96,18 @@ def check_meta(roots, nodes, fails, info):
         return
     meta = read_meta(path)
     missing = [k for k in META_KEYS if k not in meta]
-    need(not missing, "pak_meta.txt carries every required key", "missing %s" % missing)
+    need(
+        not missing,
+        "pak_meta.txt carries every required key",
+        f"missing {missing}",
+    )
     need(
         meta.get("pak_schema") == str(META_SCHEMA),
-        "pak_meta.txt pak_schema=%d (S2P folded)" % META_SCHEMA,
+        f"pak_meta.txt pak_schema={META_SCHEMA} (S2P folded)",
         meta.get("pak_schema", ""),
     )
     for k in ("s2p_folded", "loot_body_proto"):
-        need(meta.get(k) == "1", "pak_meta.txt %s=1" % k, meta.get(k, ""))
+        need(meta.get(k) == "1", f"pak_meta.txt {k}=1", meta.get(k, ""))
     need(
         len(meta.get("static_sha16", "")) == 16,
         "pak_meta.txt static_sha16 is 16 hex chars",
@@ -122,7 +126,7 @@ def check_meta(roots, nodes, fails, info):
     need(
         node_count == gen,
         "pak_meta.txt node_count matches generated blocks",
-        "have=%s want=%d" % (meta.get("node_count"), gen),
+        "have={} want={}".format(meta.get("node_count"), gen),
     )
     cfgs = 0
     for root in roots:
@@ -134,14 +138,14 @@ def check_meta(roots, nodes, fails, info):
         file_count = -1
     need(
         file_count == cfgs + 1,
-        "pak_meta.txt file_count matches %d cfgs + itself" % cfgs,
-        "have=%s" % meta.get("file_count"),
+        f"pak_meta.txt file_count matches {cfgs} cfgs + itself",
+        "have={}".format(meta.get("file_count")),
     )
     dead = sorted(s for s in nodes if s.endswith("_S2L") or "_S2D" in s)
     need(
         not dead,
         "no dead S2P nodes (_S2L/_S2D) in the pak",
-        "%d e.g. %s" % (len(dead), dead[:3]),
+        f"{len(dead)} e.g. {dead[:3]}",
     )
 
 
@@ -214,7 +218,7 @@ def check(nodes, data, fails, info):
 
     for name, pred, least in FAMILIES:
         n = sum(1 for s, d in nodes.items() if pred(s, d))
-        need(n >= least, "%s: %d nodes (need >= %d)" % (name, n, least))
+        need(n >= least, f"{name}: {n} nodes (need >= {least})")
 
     ev = {}
     for r in read_tsv(os.path.join(data, "s2u_qevent.tsv")):
@@ -226,14 +230,13 @@ def check(nodes, data, fails, info):
     extra = sorted(set(have) - set(ev))
     need(
         not miss,
-        "s2u_qevent.tsv: every one of %d event SIDs has its <sid>_S2E relay node"
-        % len(ev),
-        "%d missing, e.g. %s" % (len(miss), miss[:3]),
+        f"s2u_qevent.tsv: every one of {len(ev)} event SIDs has its <sid>_S2E relay node",
+        f"{len(miss)} missing, e.g. {miss[:3]}",
     )
     need(
         not extra,
         "every _S2E node is listed in s2u_qevent.tsv",
-        "%d not listed, e.g. %s" % (len(extra), extra[:3]),
+        f"{len(extra)} not listed, e.g. {extra[:3]}",
     )
     bad = []
     for base, sid in have.items():
@@ -250,7 +253,7 @@ def check(nodes, data, fails, info):
     need(
         not bad,
         "every _S2E node: SID, launcher = event node, 'ConsoleCommand = s2q E <sid>', QuestSID and Repeatable match s2u_qevent.tsv",
-        "%d wrong, e.g. %s" % (len(bad), bad[:3]),
+        f"{len(bad)} wrong, e.g. {bad[:3]}",
     )
 
     qd = {
@@ -262,8 +265,8 @@ def check(nodes, data, fails, info):
         m = sorted(s for s in qd if pfx + s not in nodes)
         need(
             not m,
-            "s2u_qdrop.tsv: every one of %d items has its %s node" % (len(qd), pfx),
-            "%d missing, e.g. %s" % (len(m), m[:3]),
+            f"s2u_qdrop.tsv: every one of {len(qd)} items has its {pfx} node",
+            f"{len(m)} missing, e.g. {m[:3]}",
         )
 
     qi = read_tsv(os.path.join(data, "s2u_qitems.tsv"))
@@ -272,9 +275,8 @@ def check(nodes, data, fails, info):
     m = sorted(s for s in qs if "S2QI_" + s not in nodes)
     need(
         not m,
-        "s2u_qitems.tsv: every one of %d removable quest items has its S2QI_ node"
-        % len(qs),
-        "%d missing, e.g. %s" % (len(m), m[:3]),
+        f"s2u_qitems.tsv: every one of {len(qs)} removable quest items has its S2QI_ node",
+        f"{len(m)} missing, e.g. {m[:3]}",
     )
 
     obs = set()
@@ -288,7 +290,7 @@ def check(nodes, data, fails, info):
     need(
         not m,
         "every SID a host observer reports (s2q J/G/N/W) has its <sid>_S2C client replay",
-        "%d missing, e.g. %s" % (len(m), m[:3]),
+        f"{len(m)} missing, e.g. {m[:3]}",
     )
 
 
@@ -335,11 +337,11 @@ def main():
     else:
         what = a.paksrc or PAKSRC
         nodes, fails, info = check_tree(paksrc_roots(what), a.data)
-    print("pak node check: %s (%d nodes), data %s" % (what, len(nodes), a.data))
+    print(f"pak node check: {what} ({len(nodes)} nodes), data {a.data}")
     for ln in info + fails:
         print("  " + ln)
     if fails:
-        print("FAIL: %d required node sets missing or wrong" % len(fails))
+        print(f"FAIL: {len(fails)} required node sets missing or wrong")
         sys.exit(1)
     print("PASS: all required node sets present")
 

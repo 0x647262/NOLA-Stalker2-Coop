@@ -84,8 +84,7 @@ for k in ("py", "cpp"):
     n, log, fo = one(k)
     st = [l for l in log.splitlines() if l.startswith("net.relay10")]
     print(
-        "%s relay: in.json distinct f from fakehost = %d; %s; bad lines %d; fakehost tail: %s"
-        % (
+        "{} relay: in.json distinct f from fakehost = {}; {}; bad lines {}; fakehost tail: {}".format(
             k,
             n,
             st[-1] if st else "no stats",

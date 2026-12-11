@@ -183,7 +183,7 @@ def main(argv=None):
                 if t and is_enter_trigger(t):
                     succ[n["type"]] += 1
         for k, v in succ.most_common():
-            print("%6d %s" % (v, k))
+            print(f"{v:>6} {k}")
         return
     rows = rows_of(nodes, geo, full=a.full)
     txt = "quest\ttrigger\tnode\ttrigguid\treceiver\tkind\tgeo\n" + "".join(
@@ -193,8 +193,7 @@ def main(argv=None):
         sys.exit(1)
     kinds = Counter(r[5] for r in rows)
     print(
-        "%d lock-behind rows (%d quests, %d triggers) -> %s; close=%d restrictor=%d ambiguous=%d unknown=%d; without trigger geometry=%d"
-        % (
+        "{} lock-behind rows ({} quests, {} triggers) -> {}; close={} restrictor={} ambiguous={} unknown={}; without trigger geometry={}".format(
             len(rows),
             len({r[0] for r in rows}),
             len({r[1] for r in rows}),

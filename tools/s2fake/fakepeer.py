@@ -11,7 +11,7 @@ import s2proto as P
 
 
 def hexnonce(rnd):
-    return "%x%x" % (int(time.time()) % 0xFFFFFF, rnd.randint(1, 0xFFFFF))
+    return f"{int(time.time()) % 0xFFFFFF:x}{rnd.randint(1, 0xFFFFF):x}"
 
 
 class FakePeer:
@@ -20,7 +20,7 @@ class FakePeer:
         self.log = log
         self.rnd = rnd or random.Random()
         self.nonce = a.nonce or hexnonce(self.rnd)
-        self.sid = "%d-%d" % (int(time.time()), self.rnd.randint(1, 99999))
+        self.sid = f"{int(time.time())}-{self.rnd.randint(1, 99999)}"
         self.f = 0
         self.t_start = None
         self.anchor = tuple(float(v) for v in a.anchor.split(",")) if a.anchor else None
@@ -89,13 +89,15 @@ class FakePeer:
         if rev > old[0]:
             mine = tpid is not None and tpid == self.slot
             self.log(
-                "REVIVE pid=%s -> pid %s (%s)" % (pid, tpid, "me" if mine else "other")
+                "REVIVE pid={} -> pid {} ({})".format(
+                    pid, tpid, "me" if mine else "other"
+                )
             )
             if mine and self.downed_now and self.revived_by is None:
                 self.revived_by = pid
-                self.log("REVIVED by pid=%s: #L back to a" % pid)
+                self.log(f"REVIVED by pid={pid}: #L back to a")
         if die > old[1]:
-            self.log("pid=%s died (#RV die %d)" % (pid, die))
+            self.log(f"pid={pid} died (#RV die {die})")
 
     def go_watch(self, v):
         f = (v or "").split(",")
@@ -114,10 +116,10 @@ class FakePeer:
             and who.isdigit()
             and int(who) == self.slot
         ):
-            self.log("GAME OVER #GO:%s is my own death" % v)
+            self.log(f"GAME OVER #GO:{v} is my own death")
             return
         self.go_dead = v
-        self.log("GAME OVER #GO:%s: I die too and follow the host load" % v)
+        self.log(f"GAME OVER #GO:{v}: I die too and follow the host load")
 
     def feed(self, data, now):
         try:
@@ -125,7 +127,7 @@ class FakePeer:
         except Exception as e:
             self.bad += 1
             if self.bad <= 5:
-                self.log("bad datagram: %s" % e)
+                self.log(f"bad datagram: {e}")
             return
         self.cnt[P.NAMES.get(typ, str(typ))] = (
             self.cnt.get(P.NAMES.get(typ, str(typ)), 0) + 1
@@ -144,8 +146,7 @@ class FakePeer:
                 self.roster = r
                 self.slot = obj.get("you")
                 self.log(
-                    "ROSTER you=%s max=%s peers=%s"
-                    % (
+                    "ROSTER you={} max={} peers={}".format(
                         obj.get("you"),
                         obj.get("max"),
                         [(p.get("pid"), p.get("st")) for p in obj.get("peers", [])],
@@ -154,12 +155,15 @@ class FakePeer:
         elif typ == P.T_FULL:
             if not self.full:
                 self.log(
-                    "HOST FULL: max %s clients, this client was not admitted"
-                    % obj.get("max")
+                    "HOST FULL: max {} clients, this client was not admitted".format(
+                        obj.get("max")
+                    )
                 )
             self.full = True
         elif typ == P.T_BYE:
-            self.log("host BYE (sid=%s): the host game is closing" % obj.get("sid"))
+            self.log(
+                "host BYE (sid={}): the host game is closing".format(obj.get("sid"))
+            )
             self.host_up = False
 
     def on_host(self, m, now):
@@ -177,12 +181,13 @@ class FakePeer:
             self.host_sessions += 1
             self.host_tags = {}
             self.go_last = None
-            self.log("HOST SESSION #%d sid=%s hello=%s" % (self.host_sessions, sid, h))
+            self.log(f"HOST SESSION #{self.host_sessions} sid={sid} hello={h}")
         if not self.host_up:
             self.host_up = True
             self.log(
-                "PEER UP: host at %.0f,%.0f,%.0f"
-                % (m.get("x", 0), m.get("y", 0), m.get("z", 0))
+                "PEER UP: host at {:.0f},{:.0f},{:.0f}".format(
+                    m.get("x", 0), m.get("y", 0), m.get("z", 0)
+                )
             )
         self.host = m
         self.host_rx = now
@@ -202,8 +207,9 @@ class FakePeer:
             self.go_last = int(g[0]) if g[0].isdigit() else 0
             if self.go_last:
                 self.log(
-                    "GAME OVER #GO:%s was already up when I joined: ignored"
-                    % cur.get("GO")
+                    "GAME OVER #GO:{} was already up when I joined: ignored".format(
+                        cur.get("GO")
+                    )
                 )
         for t, v in cur.items():
             s = self.tlen.setdefault(t, [0, 0, 0])
@@ -221,8 +227,9 @@ class FakePeer:
             v = cur.get(t)
             if v != self.host_tags.get(t):
                 self.log(
-                    "host #%s: %s"
-                    % (t, "(gone)" if v is None else P.short(v, self.a.width))
+                    "host #{}: {}".format(
+                        t, "(gone)" if v is None else P.short(v, self.a.width)
+                    )
                 )
                 if t == "SL" and v:
                     self.sleep_ask(v, now)
@@ -247,12 +254,12 @@ class FakePeer:
         self.sl_log.append({"seq": int(f[0]), "ts": f[3], "answer": ans or "-"})
         if not ans:
             self.log(
-                "SLEEP ask #SL %s from the host: no answer (--sl-answer not set)" % f[0]
+                f"SLEEP ask #SL {f[0]} from the host: no answer (--sl-answer not set)"
             )
             return
-        self.sl_ans = "0,-,0.00,0,%s,%s,%s,0" % (f[0], f[3], ans)
+        self.sl_ans = f"0,-,0.00,0,{f[0]},{f[3]},{ans},0"
         self.sl_until = now + max(self.a.sl_hold, 1.0)
-        self.log("SLEEP ask #SL %s from the host: answering %s" % (f[0], ans))
+        self.log(f"SLEEP ask #SL {f[0]} from the host: answering {ans}")
 
     def item_tag(self, t, v):
         if t in ("KH", "GH", "CLH"):
@@ -260,11 +267,12 @@ class FakePeer:
             self.holders[t] = cur
             for key, pid in sorted(cur.items()):
                 self.log(
-                    "ITEM %s: %s held by pid %d (%s)"
-                    % (t, key, pid, "me" if pid == self.slot else "other")
+                    "ITEM {}: {} held by pid {} ({})".format(
+                        t, key, pid, "me" if pid == self.slot else "other"
+                    )
                 )
             if not cur:
-                self.log("ITEM %s: no holder" % t)
+                self.log(f"ITEM {t}: no holder")
         elif t in ("GR", "UR", "YR"):
             for e in [x for x in v.split("|") if x]:
                 tok = e.split(";" if t == "GR" else ",", 1)[0]
@@ -274,8 +282,7 @@ class FakePeer:
                 if e not in self.relayed:
                     self.relayed.append(e)
                     self.log(
-                        "ITEM %s relayed by the host from pid %d (%s): %s"
-                        % (
+                        "ITEM {} relayed by the host from pid {} ({}): {}".format(
                             t,
                             pid,
                             "me" if pid == self.slot else "other",
@@ -286,8 +293,9 @@ class FakePeer:
             f = v.split(",", 1)[0]
             self.lead_owner = int(f) if f.isdigit() else None
             self.log(
-                "LEAD owner pid %s (%s)"
-                % (self.lead_owner, "me" if self.lead_owner == self.slot else "other")
+                "LEAD owner pid {} ({})".format(
+                    self.lead_owner, "me" if self.lead_owner == self.slot else "other"
+                )
             )
 
     def on_peer(self, o, now):
@@ -297,13 +305,14 @@ class FakePeer:
         life = P.first(x1, "L")
         if p is None or p["sid"] != o.get("sid"):
             self.log(
-                "OTHER PLAYER pid=%s sid=%s hello=%s at %.0f,%.0f"
-                % (pid, o.get("sid"), P.hello(x1), o.get("x", 0), o.get("y", 0))
+                "OTHER PLAYER pid={} sid={} hello={} at {:.0f},{:.0f}".format(
+                    pid, o.get("sid"), P.hello(x1), o.get("x", 0), o.get("y", 0)
+                )
             )
             p = {"sid": o.get("sid"), "life": None, "n": 0}
             self.peers[pid] = p
         if life != p["life"]:
-            self.log("other pid=%s #L: %s" % (pid, life))
+            self.log(f"other pid={pid} #L: {life}")
             p["life"] = life
         rv = P.first(x1, "RV")
         if rv:
@@ -356,21 +365,21 @@ class FakePeer:
             (hh["mod"], hh["core"], hh["diff"]) if hh else (a.mod, a.core, a.diff)
         )
         crouch = 1 if a.crouch_every > 0 and int(el / a.crouch_every) % 2 == 1 else 0
-        x1 = "W1~~#H:client,%s,%s,%s,%s" % (mod, core, diff, self.nonce)
+        x1 = f"W1~~#H:client,{mod},{core},{diff},{self.nonce}"
         x1 += "#L:" + self.life(el)
         if self.due("die", a.dead_at, el) and not self.go_dead:
             self.rv[1] += 1
         for i, (at, pid) in enumerate(self.revives):
-            if self.due("rv%d" % i, at, el):
+            if self.due(f"rv{i}", at, el):
                 self.rv[0] += 1
                 self.rv[2] = pid
-                self.log("SEND revive #RV %d -> pid %d" % (self.rv[0], pid))
+                self.log(f"SEND revive #RV {self.rv[0]} -> pid {pid}")
         rv = (
-            ("%d,%d,%d" % tuple(self.rv))
+            ("{},{},{}".format(*tuple(self.rv)))
             if self.slot is not None
-            else ("%d,%d" % tuple(self.rv[:2]))
+            else ("{},{}".format(*tuple(self.rv[:2])))
         )
-        x1 += "#MV:%d,0,0#FH:88.0#RV:%s" % (crouch, rv)
+        x1 += f"#MV:{crouch},0,0#FH:88.0#RV:{rv}"
         if self.due("take", a.take_at, el):
             self.g_seq += 1
             self.rel += 1
@@ -381,17 +390,17 @@ class FakePeer:
                 )
             )
             rest = a.ground.split(";", 1)[1] if a.ground else "S2FakeItem;SM_S2Fake"
-            self.g_entry = "%d;%d,%d,%d;%s" % (self.g_seq, gx, gy, gz, rest)
+            self.g_entry = f"{self.g_seq};{gx},{gy},{gz};{rest}"
             self.g_until = now + 4
-            self.log("SEND ground take #G:%s" % self.g_entry)
+            self.log(f"SEND ground take #G:{self.g_entry}")
         if now < self.g_until:
             x1 += "#G:" + self.g_entry
         if self.due("quest", a.quest_at, el):
             self.q_seq += 1
             self.rel += 1
-            self.q_entry = "c,%d,%s" % (self.q_seq, a.quest_sid)
+            self.q_entry = f"c,{self.q_seq},{a.quest_sid}"
             self.q_until = now + 12
-            self.log("SEND quest signal #QN:%s" % self.q_entry)
+            self.log(f"SEND quest signal #QN:{self.q_entry}")
         if now < self.q_until:
             x1 += "#QN:" + self.q_entry
         for name, at, msg in (
@@ -402,17 +411,17 @@ class FakePeer:
             if self.due(name, at, el):
                 self.log(msg)
         for i, (at, tag, pay, hold) in enumerate(self.sends):
-            if self.due("send%d" % i, at, el):
+            if self.due(f"send{i}", at, el):
                 self.rel += 1
                 self.send_until[i] = now + hold
-                self.log("SEND #%s:%s (%.0f s)" % (tag, pay, hold))
+                self.log(f"SEND #{tag}:{pay} ({hold:.0f} s)")
             if now < self.send_until.get(i, -1.0):
-                x1 += "#%s:%s" % (tag, pay)
+                x1 += f"#{tag}:{pay}"
         if a.x1:
             x1 += a.x1
         if now < self.sl_until:
             x1 += "#SL:" + self.sl_ans
-        x1 += "#AS:%s.%d" % (self.nonce, self.rel)
+        x1 += f"#AS:{self.nonce}.{self.rel}"
         x1 += self.host_ack
         hm = self.host or {}
         self.f += 1
@@ -442,14 +451,7 @@ class FakePeer:
         if now - self.stat_at >= 10:
             self.stat_at = now
             self.log(
-                "stats: rx %s bad=%d others=%s sent=%d host_up=%s"
-                % (
-                    {k: v for k, v in self.cnt.items() if v},
-                    self.bad,
-                    sorted(self.peers),
-                    self.sent,
-                    self.host_up,
-                )
+                f"stats: rx { ({k: v for k, v in self.cnt.items() if v}) } bad={self.bad} others={sorted(self.peers)} sent={self.sent} host_up={self.host_up}"
             )
         return out
 
@@ -614,14 +616,13 @@ def args(argv=None):
 
 def main(argv=None):
     a = args(argv)
-    log = P.Log(a.log, "[%s] " % a.name)
+    log = P.Log(a.log, f"[{a.name}] ")
     host, port = a.peer.rsplit(":", 1)
     dst = (host, int(port))
     s = P.udp(a.listen, a.bind)
     fp = FakePeer(a, log)
     log(
-        "fake client up: UDP %s:%d -> host %s:%d, sid=%s nonce=%s"
-        % (a.bind, s.getsockname()[1], dst[0], dst[1], fp.sid, fp.nonce)
+        f"fake client up: UDP {a.bind}:{s.getsockname()[1]} -> host {dst[0]}:{dst[1]}, sid={fp.sid} nonce={fp.nonce}"
     )
     t0 = time.time()
     nxt = t0
@@ -636,7 +637,7 @@ def main(argv=None):
                     try:
                         s.sendto(dg, dst)
                     except OSError as e:
-                        log("sendto failed: %s" % e)
+                        log(f"sendto failed: {e}")
             time.sleep(0.005)
     except KeyboardInterrupt:
         pass
@@ -650,8 +651,7 @@ def main(argv=None):
     sm = fp.summary()
     if fp.host is None:
         log(
-            "NO host snapshot was ever received: is the host relay running, does it send to this PC's IP and UDP port %d, is the port open?"
-            % s.getsockname()[1]
+            f"NO host snapshot was ever received: is the host relay running, does it send to this PC's IP and UDP port {s.getsockname()[1]}, is the port open?"
         )
     log("SUMMARY " + json.dumps(sm, sort_keys=True))
     if a.summary:

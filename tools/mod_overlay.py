@@ -110,9 +110,15 @@ def strip_inline_comment(line):
             in_sq = not in_sq
         elif c == '"' and not in_sq:
             in_dq = not in_dq
-        elif c == "/" and not in_sq and not in_dq and i + 1 < n and line[i + 1] == "/":
-            if i == 0 or line[i - 1] != ":":
-                return line[:i].rstrip()
+        elif (
+            c == "/"
+            and not in_sq
+            and not in_dq
+            and i + 1 < n
+            and line[i + 1] == "/"
+            and (i == 0 or line[i - 1] != ":")
+        ):
+            return line[:i].rstrip()
         i += 1
     return line.rstrip()
 
@@ -436,7 +442,7 @@ def extract_pak_nola_target(entry_path, mount_point=""):
 
     def strip_rel(p):
         p = (p or "").replace("\\", "/")
-        while p.startswith("./") or p.startswith("../") or p.startswith("/"):
+        while p.startswith(("./", "../", "/")):
             if p.startswith("../"):
                 p = p[3:]
             elif p.startswith("./"):
@@ -493,7 +499,7 @@ def iter_non_nola_paks(mods_dir):
             if not fn.lower().endswith(".pak"):
                 continue
             low = fn.lower()
-            if low.startswith("zzzzzz_nola") or low.startswith("zzzzzzz_nola"):
+            if low.startswith(("zzzzzz_nola", "zzzzzzz_nola")):
                 continue
             paks.append(os.path.join(root, fn))
     paks.sort(key=pak_sort_key)
@@ -594,8 +600,7 @@ def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
         )
         if r.returncode != 0:
             sys.exit(
-                "ERROR: repak unpack failed on %s: %s"
-                % (pname, (r.stderr or r.stdout).strip()[:200])
+                f"ERROR: repak unpack failed on {pname}: {(r.stderr or r.stdout).strip()[:200]}"
             )
 
         has_bin = any(
@@ -608,10 +613,7 @@ def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
                 text=True,
             )
             if br.returncode != 0:
-                msg = "bin2cfg failed on %s: %s" % (
-                    pname,
-                    (br.stderr or br.stdout).strip()[-200:],
-                )
+                msg = f"bin2cfg failed on {pname}: {(br.stderr or br.stdout).strip()[-200:]}"
                 if skip_bad_bin:
                     print("WARN:", msg, file=sys.stderr)
                 else:
@@ -702,9 +704,7 @@ def is_template_or_patch_sid(sid):
     low = sid.lower()
     if "template" in low:
         return True
-    if low.endswith("patch") or low.endswith("_patch") or "basepatch" in low:
-        return True
-    return False
+    return bool(low.endswith(("patch", "_patch")) or "basepatch" in low)
 
 
 def resolve_refkey_scoped(node, subtable, db, patch_templates=None, depth=0):
@@ -785,7 +785,7 @@ def write_subtable(out_gamedata, subtable, store):
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     lines = []
-    for _, node in store.items():
+    for node in store.values():
         lines.extend(render_struct(node, 0))
     with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
