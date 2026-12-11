@@ -33,6 +33,18 @@
 #include <utility>
 #include <vector>
 
+// Optional vault cloud hooks. When the vault module is absent the linker aliases these to the
+// no-op stubs defined by the module that owns the item state.
+extern "C"
+{
+    void s2m_vault_cloud_mirror_file(const char *rel);
+    void s2m_vault_cloud_ensure_restored();
+}
+#if defined(_MSC_VER)
+#pragma comment(linker, "/alternatename:s2m_vault_cloud_mirror_file=s2m_items_no_cloud_mirror")
+#pragma comment(linker, "/alternatename:s2m_vault_cloud_ensure_restored=s2m_items_no_cloud_restore")
+#endif
+
 namespace s2m_items
 {
 
@@ -45,6 +57,15 @@ std::string qgKey(const char *kind, const std::string &src, const std::string &s
                   const std::string &who);
 bool qgParse(const std::string &k, std::string &kind, std::string &src, std::string &sid, long long &n, long long &tot,
              std::string &who);
+std::vector<XItem> xItems(const std::string &s);
+std::vector<SignItem> signItems(const std::string &s);
+std::vector<XItem> starItems(const std::string &s);
+std::string stripGuid(const std::string &op);
+bool idCoords(const std::string &id, double &x, double &y, double &z);
+void ssOps(Counts &led, const std::string &ops);
+std::string ssText(const Counts &led);
+std::vector<std::string> nodeBits(const std::string &prefix, const std::string &sid, long long n);
+std::vector<std::string> ylChunks(std::string txt);
 } // namespace pure
 
 namespace detail
@@ -72,6 +93,7 @@ double F(const char *k, double d);
 long long FI(const char *k, double d);
 bool FON(const char *k);
 bool HOST();
+const char *ROLE();
 inline const char *qgMineFile()
 {
     return HOST() ? "qshare_mine.txt" : "client_qshare_mine.txt";
@@ -121,6 +143,8 @@ constexpr const char *inv_ui_state_name(int s)
 using nola::lf_q;
 void LOG(const std::string &s);
 void LOGW(const std::string &s);
+void LOGD(const std::string &s);
+void LOGE(const std::string &s);
 double NOW();
 std::string ST();
 bool VAL(Obj o);
@@ -295,6 +319,14 @@ struct Ls
     double ckAt = 0;
     std::map<std::string, CkRow> ck;
 };
+struct ClW
+{
+    double x = 0, y = 0, z = 0;
+    std::string str;
+    long long ver = 0;
+    bool block = false;
+};
+
 struct Lock
 {
     Obj widget = 0;
@@ -901,5 +933,93 @@ std::string dropOutS();
 void qgReset(const char* why);
 void qgClaim(const std::string& k, int pid);
 void qgTick();
+// Cross-translation-unit entry points shared by the focused item translation units.
+template <class Fn> std::string outGuard(Fn fn)
+{
+    try
+    {
+        return fn();
+    }
+    catch (const std::exception &)
+    {
+        return "";
+    }
+}
+void apAddHopPoint(std::vector<V3> &hops, const V3 &q);
+void apAuthClear(Ap &P, const char *why, bool restoreParked);
+void apBeforeSave();
+void apHostAuthTick();
+void apModeSwitch(Ap &P, int newMode);
+void apTick();
+void apUpdateInspectActor(Ap &P, Obj pw, const V3 &ppv, bool hasPp, double now);
+bool artAuthClaim(const std::string &hostKey, const std::string &sid, int pid);
+bool artTaken(int i, const std::string &who);
+bool clByClient(const Cl &C, const std::string &hid);
+bool clByOther(const std::string &hid);
+Obj clGet(Cl &C, double now, uint64_t ad, const std::string &nm);
+bool clIs(Obj pw);
+void clOff(Cl &C);
+void clTick();
+void lootHotOut(Loot &L);
+void lootTick();
+std::optional<std::string> lsBody(const std::string &id);
+bool lsHold(const std::string &k);
+void lsOpen(const std::string &id, Obj pw);
+void lsTick();
+Rot3 nlerpRot(const Rot3 &a, const Rot3 &b, double t);
+void notifyLootLocked(double now);
+void ssTick();
+bool sstashOn();
+const std::vector<ContRow> &ensureContParsed();
+Ls &lsScan();
+Ap &apInit();
+bool itemSendI(const std::string &kind, const std::string &a, const std::string &b, const std::string &c, bool hasC);
+double numOr(const std::string &s, double d);
+bool numPrefix(const std::string &f, double &v);
+bool MC();
+bool aliveOr(Obj o, bool def);
+bool b164on();
+bool contGenOn();
+std::optional<std::string> contSidXYZ(double x, double y, double z);
+std::string corpseKey(Obj o);
+bool depOn();
+bool exactXN(const std::string &ent, std::string &sid, long long &n);
+Obj findPawnByName(const std::string &id);
+std::string firstTok(const std::string &s);
+bool genSid(const std::string &sid);
+std::optional<std::string> humanName(const std::string &full);
+Obj interacted(Obj pw);
+Counts invSnapI(Obj pw, long long &m);
+void isFix(const std::string &name, Obj o, InvWhere where, const std::vector<s2x_is::IState> &want,
+           std::vector<std::string> &lg);
+bool isHumanId(const std::string &s);
+void isNet(const std::string &sid, std::vector<s2x_is::IState> &want, std::vector<s2x_is::IState> &gone);
+bool isX(char c);
+int keyCdelta(const std::string &k, std::string &sid, std::string &items);
+bool keyCtake(const std::string &k, std::string &sid, std::string &items);
+bool keyCtakeSid(const std::string &k, std::string &sid);
+bool keyLsc(const std::string &k, std::string &sid, std::string &rest);
+bool keyLsl(const std::string &k, std::string &sid, std::string &rest);
+std::vector<s2x_is::IState> keyStates(const std::string &k);
+std::string luaF(double v);
+void mcArb(std::vector<McHold> &H, std::vector<std::pair<int, std::string>> claims, bool hostWins, const char *what);
+std::vector<McHold> mcHoldIn(const std::string &s);
+std::string mcHoldOut(const std::vector<McHold> &H);
+std::optional<int> mcHolder(const std::vector<McHold> &H, const std::string &id);
+bool mcHostOut();
+std::string mcRelIn(const char *tag);
+bool qtOk();
+void rmC(const std::string &sid, const std::string &it, long long n);
+bool sameHolds(const std::vector<McHold> &a, const std::vector<McHold> &b);
+bool startsWith(const std::string &s, const char *p);
+bool syncableSid(const std::string &s);
+bool tIn(const std::string &k, int pid);
+bool tabText(const char *name, std::string &out);
+bool takenHas(const std::string &k);
+void tkReset(const std::string &why);
+std::string tkTag(const std::string &s, std::vector<std::string> &keys);
+int tokPid(const std::string &t);
+std::optional<double> tonum(const std::string &s);
+std::string uidStr(const std::optional<long long> &u);
 } // namespace detail
 } // namespace s2m_items
