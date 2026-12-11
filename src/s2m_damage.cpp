@@ -337,6 +337,21 @@ bool plain_damage(const Ref &o, double dmg, const wchar_t *bone)
 
 int g_sv = 0;
 
+struct SvScope
+{
+    int prev;
+    explicit SvScope(int v) : prev(g_sv)
+    {
+        g_sv = v;
+    }
+    ~SvScope()
+    {
+        g_sv = prev;
+    }
+    SvScope(const SvScope &) = delete;
+    SvScope &operator=(const SvScope &) = delete;
+};
+
 bool tgt_uid(int64_t &out, int view = -1)
 {
     auto u = m01::target_uid(view >= 0 ? view : g_sv);
@@ -1085,6 +1100,30 @@ bool is_wounded(const Ref &o)
     return x0::call_b(o, L"IsWounded", false) || x0::call_b(o, L"IsFallingWounded", false);
 }
 
+// Human NPC archetypes (data/nat_classes.tsv kind=human). Every other BP_AI_*
+// class — BP_AI_E_Poltergeist_C, BP_AI_Snork_C, BP_AI_Bloodsucker_C, ... — is a
+// mutant. A bare "BP_AI_ and not BP_AI_Human" test also mislabels quest humans
+// (Faust/Scar/Strelok/Korshunov/Supersoldier) as mutants, so the human set is
+// explicit and everything else named like a mutant wins.
+bool human_archetype(const std::string &full)
+{
+    static const char *const kHuman[] = {"BP_AI_Human_C",       "BP_AI_Human_PSYNPC_C", "BP_AI_Faust_C",
+                                         "BP_AI_Faust_Clone_C", "BP_AI_Korshunov_C",    "BP_AI_PsyPhantomHuman_C",
+                                         "BP_AI_Scar_C",        "BP_AI_Strelok_C",      "BP_AI_Supersoldier_C"};
+    for (const char *h : kHuman)
+        if (contains(full, h))
+            return true;
+    return false;
+}
+
+bool mutant_archetype(const std::string &full)
+{
+    if (human_archetype(full))
+        return false;
+    return contains(full, "BP_AI_") || contains(full, "RatSwarm") || contains(full, "Poltergeist") ||
+           contains(full, "Mutant");
+}
+
 bool shot_ray_hit(const Ref &o, double ox, double oy, double oz, double dx, double dy, double dz, double &bt,
                   double &bh)
 {
@@ -1136,7 +1175,7 @@ bool shot_ray_hit(const Ref &o, double ox, double oy, double oz, double dx, doub
             }
         }
     }
-    if (found && !contains(x0::full_name(o), "BP_AI_Human"))
+    if (found && !human_archetype(x0::full_name(o)))
         bh = 0;
     return found;
 }
@@ -1272,30 +1311,6 @@ int rel_kind(const Ref &pawn, const Ref &best, std::string &txt)
         return 1;
     }
     return 0;
-}
-
-// Human NPC archetypes (data/nat_classes.tsv kind=human). Every other BP_AI_*
-// class — BP_AI_E_Poltergeist_C, BP_AI_Snork_C, BP_AI_Bloodsucker_C, ... — is a
-// mutant. A bare "BP_AI_ and not BP_AI_Human" test also mislabels quest humans
-// (Faust/Scar/Strelok/Korshunov/Supersoldier) as mutants, so the human set is
-// explicit and everything else named like a mutant wins.
-bool human_archetype(const std::string &full)
-{
-    static const char *const kHuman[] = {"BP_AI_Human_C",       "BP_AI_Human_PSYNPC_C", "BP_AI_Faust_C",
-                                         "BP_AI_Faust_Clone_C", "BP_AI_Korshunov_C",    "BP_AI_PsyPhantomHuman_C",
-                                         "BP_AI_Scar_C",        "BP_AI_Strelok_C",      "BP_AI_Supersoldier_C"};
-    for (const char *h : kHuman)
-        if (contains(full, h))
-            return true;
-    return false;
-}
-
-bool mutant_archetype(const std::string &full)
-{
-    if (human_archetype(full))
-        return false;
-    return contains(full, "BP_AI_") || contains(full, "RatSwarm") || contains(full, "Poltergeist") ||
-           contains(full, "Mutant");
 }
 
 bool foe_uid(const Ref &pawn, const Ref &best, double dmg, double h0, int64_t &out)
@@ -1974,10 +1989,9 @@ void shots_in()
             vl_session(v);
             if (!s.ok || s.shots.empty())
                 return;
-            g_sv = v;
+            SvScope sv(v);
             for (auto &one : pieces(s.shots, '|'))
                 shot_resolve(one, hostPawn);
-            g_sv = 0;
         });
         return;
     }
@@ -4638,10 +4652,9 @@ void rel_mir_tick()
     std::vector<Ref> pawns = x0::all_of(L"Pawn");
     for (int v = 0; v < nv; ++v)
     {
-        g_sv = v;
+        SvScope sv(v);
         rel_mir_one(now, pw, hu, hasHp, hp, pawns);
     }
-    g_sv = 0;
 }
 
 void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &hp, const std::vector<Ref> &pawns)
@@ -4784,6 +4797,15 @@ void host_events()
     CH.lastDrop = D.dropped;
 }
 
+bool any_peer_up()
+{
+    if (!x0::is_host())
+        return x0::peer().state == x0::Peer::up;
+    bool up = false;
+    x0::each_view([&](int, const x0::Snap &, const x0::Peer &p) { up = up || p.state == x0::Peer::up; });
+    return up;
+}
+
 void chain_tick()
 {
     if (F_dmgchain.i() != 1)
@@ -4792,13 +4814,13 @@ void chain_tick()
     if (x0::is_host())
     {
         host_events();
-        if (x0::peer().state == x0::Peer::up && (F_dmgfoco.i() == 1 || nola::diag::enabled()))
+        if (any_peer_up() && (F_dmgfoco.i() == 1 || nola::diag::enabled()))
             foco_scan(now);
     }
     if (now - CH.logAt < 10)
         return;
     CH.logAt = now;
-    if (x0::peer().state == x0::Peer::up)
+    if (any_peer_up())
     {
         const char *rota = route_nd() ? "natdmg" : "D";
         if (x0::is_host())
@@ -5529,7 +5551,7 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
             const double ry = snapRs.o.y + snapRs.d.y * t;
             const double rz = snapRs.o.z + snapRs.d.z * t;
             const double dh = std::hypot(q.x - rx, q.y - ry);
-            const bool isMut = contains(full, "BP_AI_") && !contains(full, "BP_AI_Human");
+            const bool isMut = mutant_archetype(full);
             const double coneFloor = isMut ? 800.0 : 600.0;
             const double cone = std::max(coneFloor, tPos * 0.18);
             if (dh > cone)
@@ -5618,10 +5640,12 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
             }
         }
     }
-    g_sv = v;
     int64_t uid = 0;
-    bool has = pick_attacker(pawn, npc, h.f[0], h0, uid);
-    g_sv = 0;
+    bool has;
+    {
+        SvScope sv(v);
+        has = pick_attacker(pawn, npc, h.f[0], h0, uid);
+    }
     static bool rawpathLogged = false;
     if (!rawpathLogged && bullet)
     {

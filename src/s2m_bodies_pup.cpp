@@ -993,12 +993,8 @@ void pup_wpn_vis(Body &P, double now)
         for (const Ref &c : P.wcomps)
             if (valid(c))
                 addrs.push_back(c.address());
-        if (P.wsComp != 0 && std::find(addrs.begin(), addrs.end(), P.wsComp) == addrs.end())
-        {
-            Ref root = Ref::addr(P.wsComp);
-            if (valid(root))
-                addrs.push_back(P.wsComp);
-        }
+        if (valid(P.wsComp) && std::find(addrs.begin(), addrs.end(), P.wsComp.address()) == addrs.end())
+            addrs.push_back(P.wsComp.address());
         const uint64_t sig = lg::wpn_addr_sig(addrs);
         // A rebuild installs fresh meshes; the component count alone is not proof that the ones in
         // hand are the components already hidden, so re-scan whenever the address signature moves.
@@ -1008,12 +1004,12 @@ void pup_wpn_vis(Body &P, double now)
         for (const Ref &c : P.wcomps)
             if (hide_comp(c))
                 ++n;
-        if (P.wsComp != 0)
+        if (valid(P.wsComp))
         {
             bool inList = false;
             for (const Ref &c : P.wcomps)
-                inList = inList || (valid(c) && c.address() == P.wsComp);
-            if (!inList && hide_comp(Ref::addr(P.wsComp)))
+                inList = inList || (valid(c) && c.same(P.wsComp));
+            if (!inList && hide_comp(P.wsComp))
                 ++n;
         }
         P.wHidSeen = sig;
@@ -1068,6 +1064,7 @@ void drop_body(Body &B)
         B.oldW.insert(B.oldW.end(), B.wcomps.begin(), B.wcomps.end());
     B.rlAmmo = false;
     B.wcomps.clear();
+    B.wsComp.reset();
     B.wstr.reset();
     B.pendFam.clear();
     B.wskel.clear();
@@ -2492,9 +2489,9 @@ void rl_set(Body &P, bool force)
 void rl_hand(Body &P)
 {
     const Ref &wc = P.wcomps[0];
-    if (wc.address() != P.wsComp)
+    if (!P.wsComp.same(wc))
     {
-        P.wsComp = wc.address();
+        P.wsComp = wc;
         P.wsHand = false;
     }
     std::string fam = P.wstr ? lg::pa_famc(C, *P.wstr) : (!P.pendFam.empty() ? P.pendFam : std::string("bh"));
@@ -3247,7 +3244,7 @@ void pup_gun(Body &P, const std::string &x1)
     P.wsock = sock;
     bolt_place(P);
     knife_place(P);
-    P.wsComp = wc.address();
+    P.wsComp = wc;
     P.wsHand = false;
     std::map<std::string, Ref> byName;
     byName[wp.pname] = wc;

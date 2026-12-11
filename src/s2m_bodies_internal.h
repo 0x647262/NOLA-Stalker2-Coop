@@ -284,7 +284,7 @@ struct Body
     lg::WdWatch ww;
     double wsnap = 0;
     std::string wsock;
-    uint64_t wsComp = 0;
+    Ref wsComp;
     bool wsHand = false, rlWant = false, wBolt = false, wKnife = false;
     std::string bKey;
     Vec3 rlLast{};

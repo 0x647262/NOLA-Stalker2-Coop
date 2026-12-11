@@ -971,7 +971,7 @@ auto reset_identity(int32_t oldKey, Ent &e, int32_t oldUid, const std::string &o
         K.hq.erase(k);
     }
     for (auto it = K.pkLogged.begin(); it != K.pkLogged.end();)
-        it = ((*it >> 2) == (uint64_t)(uint32_t)oldUid) ? K.pkLogged.erase(it) : std::next(it);
+        it = ((*it >> 3) == (uint64_t)(uint32_t)oldUid) ? K.pkLogged.erase(it) : std::next(it);
     logl("npc.identity_reset old_key=" + std::to_string(oldKey) + " uid=" + std::to_string(oldUid) +
          " gen=" + std::to_string(oldGen) + " nm=" + oldName + (newerByUid ? " newer_by_uid=kept" : ""));
     e = Ent{};
@@ -3748,7 +3748,7 @@ auto pick_real(Ent &e, UObject *me, UObject *pup, UObject *tgt, UObject *&a, flo
         if (!s2nat::pick_species_ok(e.h.mut(), e.h.sid, cls_mut(ci), cand_sid))
         {
             ++K.pkSpW;
-            uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(e.h.uid)) << 2) | 5u;
+            uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(e.h.uid)) << 3) | 5u;
             if (K.pkLogged.insert(k).second)
             {
                 char sb[320];
@@ -3787,7 +3787,7 @@ auto pick_note(Ent &e, int p, UObject *a, float mh, const char *where) -> void
         ++K.pkWaitW;
     if (p != PK_DEAD && p != PK_REFUSE)
         return;
-    uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(e.h.uid)) << 2) | static_cast<uint64_t>(p);
+    uint64_t k = (static_cast<uint64_t>(static_cast<uint32_t>(e.h.uid)) << 3) | static_cast<uint64_t>(p);
     if (!K.pkLogged.insert(k).second)
         return;
     char b[360];
