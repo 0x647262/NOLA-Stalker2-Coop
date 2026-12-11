@@ -1901,8 +1901,11 @@ std::string World::dg_apply(Ref o, const std::string &name, const std::string &k
         return "kind=" + c.k + " " + rep + " no_loot=1";
     }
     int m = (int)env_.flag("dobjfx", 0);
-    if (c.k == "explode" && env_.flag("dobjexp", 0) != 1)
-        m = 2;
+    // An explosive barrel's native destruction is the only path that plays the blast VFX/SFX and applies
+    // the area damage on the host; the replay reproduces neither. dobjexp=0 is the kill-switch, and a
+    // failed StartDestructActions call falls back to dg_replay below.
+    if (c.k == "explode")
+        m = env_.flag("dobjexp", 1) != 0 ? 1 : 2;
     if (m == 1)
     {
         int p0;

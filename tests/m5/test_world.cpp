@@ -1751,6 +1751,8 @@ int run_throttle_selftest(const std::string &datadir)
             "ConcretePlant_Hub_SendSignal_BP_DoorView.CloseDoorReceiver_1",
             "ConcretePlant_Hub_SendSignal_BP_DoorView.OpenDoorReceiver",
             "Shevchenko_Hub_SendSignal_BP_DoorView.CloseDoorReceiver",
+            "Cordon_Hub_SendSignal_BP_BunkerDoor_06_hub_door_2.ReceiverOn",
+            "Yanov_Hub_SendSignal_Proximity_hub_door_3.ReceiverOff",
         };
         for (const char *s : yes)
             check(is_hub_autodoor_node_sid(s), s);
@@ -1769,9 +1771,70 @@ int run_throttle_selftest(const std::string &datadir)
             "IKARCamp_Hub_SendSignal_BP_DoorView.ForceCloseDoorReceiver",
             "E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver",
             "SQ01_SendSignal_BP_DoorView.CloseDoorReceiver_1",
+            "E06_MQ01_SendSignal_5_2_BP_BunkerDoor_07_hub_door_4.ReceiverOn",
         };
         for (const char *s : no)
             check(!is_hub_autodoor_node_sid(s), s);
+    }
+
+    // Explosive barrels received from a peer: the host runs the native destruction by default (blast VFX/
+    // SFX and area damage on the authoritative side), dobjexp=0 is the kill-switch, and a destructible
+    // whose native call is unavailable falls back to the mesh replay without echoing the break back.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role host",
+            "flag dobj 1",
+            "flag dobjgen 1",
+            "flag dobjsec 1",
+            "flag dobjfx 1",
+            "flag dobjexp 1",
+            "flag meshsafe 1",
+            "level LvlA",
+            "gate k1 1",
+            "pawn 0 0 0",
+            "obj P_EX BP_DestructibleObject_C DestructibleObject destr 300 0 0",
+            "mesh P_EX SM_gen_explosive_barrel_01_a",
+            "obj P_OFF BP_DestructibleObject_C DestructibleObject destr 900 0 0",
+            "mesh P_OFF SM_gen_explosive_barrel_01_a",
+            "obj P_FAIL BP_DestructibleObject_C DestructibleObject inter 1500 0 0",
+            "mesh P_FAIL SM_gen_explosive_barrel_01_a",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("time 2");
+        r.exec("remote Z 30,0,0");
+        r.exec("tick");
+        check(r.any_since("CALL P_EX.StartDestructActions()"), "received explode runs StartDestructActions");
+        check(r.any_since("world.dobj_recv ok=1 ent=30,0,0 fx=1 kind=explode act=sda act_ok=1"),
+              "received explode reports the native destruction path by default");
+        // The applied break stays inside the quiet window and is never echoed back to the sender.
+        r.exec("hook_post -");
+        r.exec("hook_post P_EX");
+        check(!r.any_since("OUT #Z:30,0,0") && !r.any_since("world.dobj_broken dry=0 key=30,0,0"),
+              "applied explode is quiet and does not echo back");
+        // dobjexp=0 keeps the mesh-swap replay path.
+        r.exec("flag dobjexp 0");
+        r.exec("time 4");
+        r.exec("remote Z 90,0,0");
+        r.exec("tick");
+        check(!r.any_since("CALL P_OFF.StartDestructActions()"), "dobjexp=0 keeps the kill-switch");
+        check(r.any_since("world.dobj_recv ok=1 ent=90,0,0 fx=1 kind=explode mode=replay"),
+              "dobjexp=0 replays the mesh swap");
+        // A destructible without StartDestructActions falls back to the replay cleanly.
+        r.exec("flag dobjexp 1");
+        r.exec("time 5");
+        r.exec("remote Z 150,0,0");
+        r.exec("tick");
+        check(r.any_since("world.dobj_sda ok=0 act=fallback_replay"),
+              "failed StartDestructActions falls back to the replay");
+        check(r.any_since("world.dobj_recv ok=1 ent=150,0,0 fx=1 kind=explode mode=replay"),
+              "fallback replay swaps the mesh instead of hiding the barrel");
     }
 
     // 9. dobjhookr=9000 hook radius vs dobjr=2500 poll radius + note_ixtap edge flush.

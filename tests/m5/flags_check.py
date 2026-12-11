@@ -13,7 +13,14 @@ NEW = {
     "lockbrk": 1,
     "qobjsync": 1,
 }
-SITE = {"dobjnear": 120, "dobjquiet": 6, "dobjrot": 10, "doorfix": 1, "ienecho": 10}
+SITE = {
+    "dobjnear": 120,
+    "dobjquiet": 6,
+    "dobjrot": 10,
+    "doorfix": 1,
+    "ienecho": 10,
+    "dobjexp": 1,
+}
 
 
 def main():

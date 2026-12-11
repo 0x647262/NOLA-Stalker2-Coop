@@ -56,6 +56,13 @@ CMD applylive W,NoonBase_Radio_SendSignal_Lodochka_BunkerDoor_06.ReceiverOff
 RET true nil hub_autodoor_local
 CMD applylive W,RookieVillage_DoorOpener_SendSignal_BP_BunkerDoor_06.ReceiverOn
 RET true nil hub_autodoor_local
+CMD applylive W,Cordon_Hub_SendSignal_BP_BunkerDoor_06_hub_door_2.ReceiverOn
+RET true nil hub_autodoor_local
+CMD applylive W,Yanov_Hub_SendSignal_Proximity_hub_door_3.ReceiverOff
+RET true nil hub_autodoor_local
+CMD applylive W,E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver
+STUB aa XStartQuestNodeBySID E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver_S2C
+RET true true node:E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver_S2C
 CMD applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.CloseDoorReceiver_1
 RET true nil hub_autodoor_local
 CMD applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.OpenDoorReceiver
@@ -95,5 +102,8 @@ CMD s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver
 LOG quest.host ev=2,W,ConcretePlant_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver
 CMD s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.ForceOpenDoorReceiver
 LOG quest.host ev=3,W,ConcretePlant_Hub_SendSignal_BP_DoorView.ForceOpenDoorReceiver
+CMD s2q W Cordon_Hub_SendSignal_BP_BunkerDoor_06_hub_door_2.ReceiverOn
+CMD s2q W E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver
+LOG quest.host ev=4,W,E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver
 CMD out
-OUT #J:1,W,ConcretePlant_Hub_SendSignal_BP_DoorView.LockDoorReceiver|2,W,ConcretePlant_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver|3,W,ConcretePlant_Hub_SendSignal_BP_DoorView.ForceOpenDoorReceiver#B:0,0,c6553f1001234
+OUT #J:1,W,ConcretePlant_Hub_SendSignal_BP_DoorView.LockDoorReceiver|2,W,ConcretePlant_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver|3,W,ConcretePlant_Hub_SendSignal_BP_DoorView.ForceOpenDoorReceiver|4,W,E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver#B:0,0,c6553f1001234

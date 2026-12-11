@@ -1,0 +1,11 @@
+# qdiv: an emission warning is a per-player notification, so it is excluded from the client's divergence
+# report while the ordinary trigger relay still carries it to the host.
+role client
+flag qsync 1
+flag qdivroll 1
+peer up 1 0
+pawn 100
+t 100
+pos 671669 469411 2888
+run 2
+out

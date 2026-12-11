@@ -188,7 +188,15 @@ class Env
     }
     virtual void qf_arm(const char *why) = 0;
     virtual bool n7_idle() = 0;
-    virtual void n7_follow() = 0;
+    // True when the follow was accepted and a save reload/rebind is now under way. A host save reload
+    // re-arms lshold while the save layer still reports idle until the engine starts deserializing, so
+    // idle alone cannot tell "reload started" from "follow deferred".
+    virtual bool n7_follow() = 0;
+    // lshold is holding or splicing a save (reload armed/in flight).
+    virtual bool lshold_busy()
+    {
+        return false;
+    }
     virtual bool n7_rw(const std::string &quest) = 0;
     virtual std::string n7_b() = 0;
     virtual bool ql_settled() = 0;

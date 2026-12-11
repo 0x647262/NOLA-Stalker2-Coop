@@ -1,0 +1,44 @@
+CMD role client
+CMD peer up 1 0
+CMD pawn 1
+CMD t 100
+CMD followto -
+CMD part QD h,-,1,SQX_1,2;
+CMD run 1
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+OUT #QD:c,-,1;
+CMD n7follow defer
+CMD part QD h,-,2,SQX_2,2;
+CMD run 2
+LOG quest.qdiv act=roll_start sid=SQX_2 rn=2
+STUB n7Follow
+OUT #QD:c,-,1;
+STUB n7Follow
+OUT #QD:c,-,1;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=1 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+CMD n7follow ok
+CMD run 2
+STUB n7Follow
+LOG quest.qdiv_stat state=repaired interval_s=2 rep=0 roll=1 peer=1
+OUT #QD:c,-,2;
+LOG quest.qimirror act=base_ready native=0 items=566
+OUT #QD:c,-,2;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=1 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+CMD t 140
+CMD part QD h,-,2,SQX_2,2;
+CMD run 4
+LOG quest.qdiv_stat state=in_sync interval_s=2 rep=0 roll=1 peer=1
+OUT #QD:c,-,2;
+OUT #QD:c,-,2;
+OUT #QD:c,-,2;
+LOG quest.qdiv_stat state=in_sync interval_s=2 rep=0 roll=1 peer=1
+OUT #QD:c,-,2;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=1 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

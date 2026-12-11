@@ -492,6 +492,7 @@ int qiCount(Id obj, const std::string &sid)
 State S;
 std::optional<double> g_qlogBase;
 std::optional<std::string> g_qdropKey;
+uint64_t g_qdEpoch = 0;
 
 s2m_save::QState &SQ()
 {
@@ -515,6 +516,14 @@ bool isDist(const std::string &sid)
 bool isExitTriggerSid(std::string_view sid)
 {
     return sid.find("OnTriggerExit") != std::string_view::npos;
+}
+
+// Emission warnings are per-player notifications: only the peer whose pawn walks into the box sees the
+// line, so a client-only sighting is not a quest divergence. Excluded from the qdiv report while the
+// ordinary trigger relay still hands the node to the host when it does fire.
+bool isLocalNotifyTrigger(std::string_view sid)
+{
+    return sid.find("EmissionWarning") != std::string_view::npos;
 }
 
 bool isHubAutoDoorQuest(std::string_view q)
@@ -568,6 +577,12 @@ bool isHubAutoDoorNodeSid(std::string_view sid)
                 return true;
         }
     }
+    // Proximity autodoor receivers use the _hub_door_<n> suffix in every hub; their quest-graph
+    // SendSignal must stay local so each peer's own trigger box drives the door. Story bunker doors do
+    // not carry that suffix, and hub_door_4 is the quest-locked Skadovsk interior door that must relay.
+    if (sid.find("SendSignal") != std::string_view::npos && sid.find("_hub_door_") != std::string_view::npos &&
+        sid.find("_hub_door_4") == std::string_view::npos)
+        return true;
     if (sid.find("BunkerDoor") == std::string_view::npos)
         return false;
     if (starts(sid, "Skadovsk_Radio_SendSignal_"))
@@ -2107,14 +2122,23 @@ void qdRoll(Qd &D, double t)
         }
         return;
     }
+    // A follow issued on an earlier tick can arm lshold while the save layer still reports idle (a host
+    // reload resets the stage before the engine deserializes). That reload IS the rollback: keeping the
+    // roll pending would re-arm the same reload as soon as the save layer's load cooldown expires.
+    if (R.said && E->lshold_busy())
+    {
+        D.roll.reset();
+        D.rollAt = t;
+        return;
+    }
     if (!R.said)
     {
         R.said = true;
         log(F("quest.qdiv act=roll_start sid=%s rn=%lld", sid.c_str(), R.rn));
     }
     double at = R.at;
-    E->n7_follow();
-    if (!E->n7_idle())
+    bool armed = E->n7_follow();
+    if (armed || !E->n7_idle() || E->lshold_busy())
     {
         D.roll.reset();
         D.rollAt = t;
@@ -2171,6 +2195,8 @@ void qdBuild(Qd &D, double t)
         {
             for (auto &[sid, at] : S.trig->sent)
             {
+                if (isLocalNotifyTrigger(sid))
+                    continue;
                 double age = t - at;
                 if (age >= 0 && age <= fl("qdivkeep", 600))
                     arr.push_back({sid, age});
@@ -2781,6 +2807,17 @@ void qdTick()
         return;
     Qd &D = qdSt();
     double t = now();
+    // A world/epoch transition (save reload, level change) moves the quest baseline: a roll still pending
+    // belongs to the previous timeline and must not re-arm a reload on the new one.
+    const uint64_t epoch = E->localEpoch();
+    if (epoch && g_qdEpoch && epoch != g_qdEpoch && D.roll)
+    {
+        log("quest.qdiv act=roll_drop why=epoch sid=" + lf_q(D.roll->sid));
+        D.roll.reset();
+        D.rollAt = t;
+    }
+    if (epoch)
+        g_qdEpoch = epoch;
     bool up = E->peer_state() == 1;
     for (int v = 1, NV = nv(); v < NV && !up; ++v)
         up = E->peer_state_v(v) == 1;

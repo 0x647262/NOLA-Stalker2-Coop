@@ -188,7 +188,7 @@ dmgscale	i	1			internal	0
 dmgspawn	i	3			internal	0
 dmgtest	i	0			dev	0
 dobj	i	1			internal	1
-dobjexp	i	0			internal	0
+dobjexp	i	1			internal	0
 dobjfast	i	1			internal	0
 dobjfmiss	i	1			internal	0
 dobjfsec	f	0.15			internal	0

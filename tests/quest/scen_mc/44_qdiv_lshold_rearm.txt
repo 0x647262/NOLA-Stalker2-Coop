@@ -1,0 +1,31 @@
+# qdRoll: a follow that arms lshold while the save layer still reports idle ends the pending roll, and the
+# same peer order cannot re-arm a reload after the save layer's load cooldown.
+role client
+flag lead 1
+flag qsync 1
+flag qdivroll 1
+flag n7 1
+flag csave 1
+flag qrollback 1
+flag qdivgap 0
+flag qdivlog 2
+peer up 1 0
+pawn 1
+t 100
+followto -
+part QD h,-,1,SQX_1,2;
+run 1
+# The save layer defers the follow: the roll stays pending and retries on later ticks.
+n7follow defer
+part QD h,-,2,SQX_2,2;
+run 2
+status
+# The save layer accepts and arms lshold, but still reports idle: that reload is the rollback.
+n7follow ok
+run 2
+status
+# Past the 25 s load cooldown the same peer order must not reload again.
+t 140
+part QD h,-,2,SQX_2,2;
+run 4
+status

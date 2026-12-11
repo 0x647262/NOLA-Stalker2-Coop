@@ -8,6 +8,7 @@
 #include "s2m_items.h"
 #include "s2m_lock.h"
 #include "s2m_lockbehind_api.h"
+#include "s2m_lshold_api.h"
 #include "s2m_pop.h"
 #include "s2m_qbranch.h"
 #include "s2m_solo_api.h"
@@ -589,9 +590,17 @@ struct ProdEnv final : Env
     {
         return s2m_save::n7Idle();
     }
-    void n7_follow() override
+    bool n7_follow() override
     {
         s2m_save::n7Follow();
+        // The follow can be accepted and still leave the save layer reporting idle: a host save reload
+        // resets the stage before the engine deserializes, so lshold holding/splicing is the only signal
+        // that the reload actually started. Deferred follows (busy/cooldown) arm nothing.
+        return !s2m_save::n7Idle() || s2m_lshold_busy();
+    }
+    bool lshold_busy() override
+    {
+        return s2m_lshold_busy();
     }
     bool n7_rw(const std::string &quest) override
     {

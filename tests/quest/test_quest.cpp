@@ -62,6 +62,8 @@ struct World
     std::vector<std::pair<bool, bool>> dlgViews;
     std::string n7stage = "idle";
     std::string followTo;
+    bool n7ok = true;    // n7_follow() accepts the reload
+    bool lshold = false; // lshold is holding/splicing a reload
     Id hv = 0, inter = 0;
     std::string role = "client";
     std::map<std::string, std::string> flags;
@@ -467,11 +469,16 @@ struct FakeEnv final : Env
     {
         return Wd.n7stage == "idle";
     }
-    void n7_follow() override
+    bool n7_follow() override
     {
         stub("n7Follow");
         if (!Wd.followTo.empty())
             Wd.n7stage = Wd.followTo;
+        return Wd.n7ok;
+    }
+    bool lshold_busy() override
+    {
+        return Wd.lshold;
     }
     bool n7_rw(const std::string &) override
     {
@@ -817,6 +824,10 @@ int main(int argc, char **argv)
             Wd.n7stage = a[0];
         else if (c == "followto")
             Wd.followTo = a[0] == "-" ? std::string() : a[0];
+        else if (c == "n7follow")
+            Wd.n7ok = a[0] != "defer";
+        else if (c == "lshold")
+            Wd.lshold = a[0] != "0";
         else if (c == "dead")
             Wd.dead = a[0] != "0";
         else if (c == "keyd")

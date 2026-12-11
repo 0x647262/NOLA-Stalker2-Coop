@@ -5,6 +5,7 @@ flag dobjfast 0
 flag dobjsec 1
 flag dobjmiss 3
 flag dobjfx 0
+flag dobjexp 0
 flag meshsafe 1
 flag dobjstat 1
 level LvlA

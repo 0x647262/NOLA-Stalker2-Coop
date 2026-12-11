@@ -1,0 +1,26 @@
+CMD role client
+CMD peer up 1 0
+CMD pawn 100
+CMD t 100
+CMD pos 671669 469411 2888
+CMD run 2
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+STUB ldTrig E06_MQ01_Trigger_EmissionWarning
+LOG quest.trig_enter sid=E06_MQ01_Trigger_EmissionWarning quest=E06_MQ01 dist_cm=1
+STUB ldTrig E06_MQ02_Trigger_SystemFlaff1
+LOG quest.trig_enter sid=E06_MQ02_Trigger_SystemFlaff1 quest=E06_MQ02 dist_cm=3844
+STUB ldTrig E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden
+LOG quest.trig_enter sid=E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden quest=E06_MQ03_Audio dist_cm=3036
+LOG quest.trig_cond act=enter sid=E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_3 quest=E06_MQ01
+LOG quest.trig_cond act=enter sid=E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_5 quest=E06_MQ01
+LOG quest.trig_cond act=enter sid=E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_6 quest=E06_MQ01
+LOG quest.trig_cond act=enter sid=E06_MQ03_SetJournal_E06_MQ03_TakeInfo_Start_CondTrigger_11 quest=E06_MQ03
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+OUT #QN:c,1,E06_MQ01_Trigger_EmissionWarning|c,2,E06_MQ02_Trigger_SystemFlaff1|c,3,E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden|c,4,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_3|c,5,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_5|c,6,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_6|c,7,E06_MQ03_SetJournal_E06_MQ03_TakeInfo_Start_CondTrigger_11#QD:c,-,0;E06_MQ02_Trigger_SystemFlaff1:0|E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden:0
+OUT #QN:c,1,E06_MQ01_Trigger_EmissionWarning|c,2,E06_MQ02_Trigger_SystemFlaff1|c,3,E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden|c,4,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_3|c,5,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_5|c,6,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_6|c,7,E06_MQ03_SetJournal_E06_MQ03_TakeInfo_Start_CondTrigger_11#QD:c,-,0;E06_MQ02_Trigger_SystemFlaff1:0|E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden:0
+CMD out
+OUT #QN:c,1,E06_MQ01_Trigger_EmissionWarning|c,2,E06_MQ02_Trigger_SystemFlaff1|c,3,E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden|c,4,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_3|c,5,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_5|c,6,E06_MQ01_SetJournal_GoLIA_Start_CondTrigger_6|c,7,E06_MQ03_SetJournal_E06_MQ03_TakeInfo_Start_CondTrigger_11#QD:c,-,0;E06_MQ02_Trigger_SystemFlaff1:0|E06_MQ03_Audio_OnTriggerEnterEvent_SIRCAA_Garden:0

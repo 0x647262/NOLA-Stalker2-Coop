@@ -21,6 +21,10 @@ applylive W,Skadovsk_Radio_SendSignal_5_2_BP_BunkerDoor_07_hub_door_1.ReceiverOf
 applylive W,Shevchenko_Radio_SendSignal_5_4_BP_BunkerDoor_07_hub_door_1.ReceiverOn
 applylive W,NoonBase_Radio_SendSignal_Lodochka_BunkerDoor_06.ReceiverOff
 applylive W,RookieVillage_DoorOpener_SendSignal_BP_BunkerDoor_06.ReceiverOn
+# Generic hub proximity autodoors stay local in any hub; a regular story door still relays.
+applylive W,Cordon_Hub_SendSignal_BP_BunkerDoor_06_hub_door_2.ReceiverOn
+applylive W,Yanov_Hub_SendSignal_Proximity_hub_door_3.ReceiverOff
+applylive W,E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver
 # ConcretePlant_Hub BP_DoorView: Open/Close receivers skipped locally, Lock/Unlock/Force NOT skipped
 applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.CloseDoorReceiver_1
 applylive W,ConcretePlant_Hub_SendSignal_BP_DoorView.OpenDoorReceiver
@@ -43,4 +47,7 @@ s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.OpenDoorReceiver
 s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.LockDoorReceiver
 s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.UnlockDoorReceiver
 s2q W ConcretePlant_Hub_SendSignal_BP_DoorView.ForceOpenDoorReceiver
+# Generic hub proximity autodoor stays out of the host relay; a regular story door still logs.
+s2q W Cordon_Hub_SendSignal_BP_BunkerDoor_06_hub_door_2.ReceiverOn
+s2q W E02_MQ02_SendSignal_BP_DoorView.CloseDoorReceiver
 out
