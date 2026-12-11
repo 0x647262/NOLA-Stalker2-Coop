@@ -29,7 +29,7 @@ SUMMARY_COUNT_RES = (
     re.compile(r"\b(\d+)\s+ok\b(?=\s*(?:,|$|\())", re.IGNORECASE),
     re.compile(r"\b(\d+)\s+checks?\b(?=\s*(?:,|$|\())", re.IGNORECASE),
     re.compile(r"\bpass=(\d+)\b", re.IGNORECASE),
-    re.compile(r"\bok=(\d+)\b", re.IGNORECASE),
+    re.compile(r"\bok=(\d+)\s+fail=\d+\b", re.IGNORECASE),
     re.compile(r"\bRan\s+(\d+)\s+tests?\b", re.IGNORECASE),
     re.compile(r"\bOK\s*\(\s*(\d+)", re.IGNORECASE),
     re.compile(r"\bPASS:\s*(\d+)\b", re.IGNORECASE),

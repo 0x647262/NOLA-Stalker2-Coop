@@ -1,3 +1,5 @@
+// Excluded from the orphans suite (console-only) until rewritten for the
+// frame-rate wshotFast / ioRxFast pipeline; do not re-add it before then.
 #include "fake_or.h"
 #include "s2m_wshot.h"
 #include "s2x_extern.h"

@@ -23,6 +23,7 @@ __pycache__/
 *.pyc
 tests/**/out/work/
 tests/*/out/
+tests/*/out_glue/
 tests/**/build/
 tests/.run/
 tests/natlayer/out/

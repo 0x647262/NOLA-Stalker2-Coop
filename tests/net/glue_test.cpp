@@ -254,6 +254,11 @@ bool steam_proxy_active()
 {
     return false;
 }
+
+uint64_t steam_lobby_id()
+{
+    return 0;
+}
 } // namespace s2r
 
 namespace x0::hot::handoff

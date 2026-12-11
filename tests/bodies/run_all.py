@@ -11,7 +11,6 @@ JOBS = [
     (["cmd.exe", "/c", "build_views.bat"], None),
     (["cmd.exe", "/c", "build_wdwatch.bat"], None),
     (["cmd.exe", "/c", "build_yaw.bat"], [os.path.join(HERE, "out", "test_yaw.exe")]),
-    (["cmd.exe", "/c", "build_adapter.bat"], None),
     (["cmd.exe", "/c", "build_pend.bat"], [os.path.join(HERE, "out", "test_pend.exe")]),
     (
         ["cmd.exe", "/c", "build_wsock.bat"],

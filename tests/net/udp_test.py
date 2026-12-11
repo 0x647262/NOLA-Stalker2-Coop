@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 import random
@@ -11,17 +12,26 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOL = os.path.join(HERE, "out", "net_tool.exe")
 RELAY = os.path.join(HERE, "fixtures", "relay_v2.py")
 BASE_A = os.path.join(HERE, "fixtures", "A_out.json")
 BASE_B = os.path.join(HERE, "fixtures", "B_out.json")
-POSITIONAL = [a for a in sys.argv[1:] if not a.startswith("--")]
-WORK = POSITIONAL[0] if POSITIONAL else os.path.join(HERE, "out", "udp")
-NO_GLUE = "--no-glue" in sys.argv[1:]
-PORT0 = 27900
+ap = argparse.ArgumentParser()
+ap.add_argument("work", nargs="?", default=os.path.join(HERE, "out", "udp"))
+mode = ap.add_mutually_exclusive_group()
+mode.add_argument("--no-glue", action="store_true")
+mode.add_argument("--only-glue", action="store_true")
+ap.add_argument("--glue-exe", default=os.path.join(HERE, "out", "glue_test.exe"))
+ap.add_argument("--tool-exe", default=os.path.join(HERE, "out", "net_tool.exe"))
+ap.add_argument("--port", type=int, default=27900)
+ARGS = ap.parse_args()
+WORK = os.path.abspath(ARGS.work)
+TOOL = os.path.abspath(ARGS.tool_exe)
+GLUE = os.path.abspath(ARGS.glue_exe)
+NO_GLUE = ARGS.no_glue
+ONLY_GLUE = ARGS.only_glue
+PORT0 = ARGS.port
 fails = []
 REF = {}
-GLUE = os.path.join(HERE, "out", "glue_test.exe")
 report = []
 
 
@@ -250,13 +260,17 @@ class Proxy(threading.Thread):
                 self.passed += 1
 
 
+def set_ref(run):
+    REF["b"] = run["by_f"]
+    REF["a"] = run["by_f_a"]
+
+
 def test_pairings():
     runs = {}
     for ka, kb in (("py", "py"), ("cpp", "cpp"), ("cpp", "py"), ("py", "cpp")):
         runs[(ka, kb)] = pair_run(ka, kb, f"{ka}_{kb}")
-    ref = runs[("py", "py")]["by_f"]
-    REF["b"] = ref
-    REF["a"] = runs[("py", "py")]["by_f_a"]
+    set_ref(runs[("py", "py")])
+    ref = REF["b"]
     for k, r in runs.items():
         common = [f for f in r["by_f"] if f in ref]
         same = [f for f in common if r["by_f"][f] == ref[f]]
@@ -525,16 +539,23 @@ def test_glue():
 
 
 def main():
-    if not os.path.exists(TOOL):
+    if not ONLY_GLUE and not os.path.exists(TOOL):
         print("net_tool.exe missing: run build_test.bat")
         return 2
+    if not NO_GLUE and not os.path.exists(GLUE):
+        print("glue_test.exe missing: run build_test.bat glue")
+        return 2
     os.makedirs(WORK, exist_ok=True)
-    test_pairings()
-    if not NO_GLUE:
+    if ONLY_GLUE:
+        set_ref(pair_run("py", "py", "py_py"))
         test_glue()
-    test_loss_reorder()
-    test_stats_format()
-    test_sx()
+    else:
+        test_pairings()
+        if not NO_GLUE:
+            test_glue()
+        test_loss_reorder()
+        test_stats_format()
+        test_sx()
     print("RESULT {} ({} fail)".format("PASS" if not fails else "FAIL", len(fails)))
     return 1 if fails else 0
 
