@@ -711,9 +711,21 @@ Counts invSnapI(Obj pw, long long &m)
     return t;
 }
 
+uint64_t wallEpochSeed()
+{
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count());
+}
+void hostEpochBump(Taken &T)
+{
+    T.epoch = T.epoch > 0 ? T.epoch + 1 : wallEpochSeed();
+}
+
 void takenLoad()
 {
     Taken &T = S().tk;
+    const bool reload = T.loaded;
     T.loaded = true;
     T.set.clear();
     T.list.clear();
@@ -736,6 +748,16 @@ void takenLoad()
             }
         }
     ++T.gen;
+    if (reload)
+    {
+        hostEpochBump(T);
+        Loot &L = S().loot;
+        L.xUrgent.clear();
+        L.xWinAt = -1e9;
+        L.xFastUntil = NOW() + 5.0;
+    }
+    else if (T.epoch == 0)
+        T.epoch = wallEpochSeed();
     S().pt.base = T.set;
     LOG("items.taken_load ok=1 file=taken.txt keys=" + std::to_string(T.list.size()));
 }
@@ -842,6 +864,7 @@ void tkReset(const std::string &why)
     st.tk.list.clear();
     ++st.tk.gen;
     st.tk.loaded = true;
+    st.tk.peerEpoch = 0;
     st.tk.mine.clear();
     st.tk.mineLoaded = true;
     if (HOST())
@@ -897,14 +920,20 @@ void tkReset(const std::string &why)
     st.ap.myPend.clear();
     LOG(sf("items.taken_reset why=%s dropped=%d", lf_q(why).c_str(), (int)n));
 }
-std::string tkTag(const std::string &s, std::vector<std::string> &keys)
+std::string tkTag(const std::string &s, std::vector<std::string> &keys, uint64_t &epoch)
 {
     keys = splitNE(s, '|');
+    epoch = 0;
     std::string tag;
     if (!keys.empty() && keys[0].size() > 1 && keys[0][0] == '=')
     {
         tag = keys[0].substr(1);
         keys.erase(keys.begin());
+        if (!keys.empty() && keys[0].size() > 2 && keys[0].compare(0, 2, "g=") == 0 && allOf(keys[0].substr(2), isD))
+        {
+            epoch = std::strtoull(keys[0].c_str() + 2, nullptr, 10);
+            keys.erase(keys.begin());
+        }
     }
     return tag;
 }
@@ -1790,12 +1819,21 @@ void groundTick()
         std::string xyz[3], cls, mesh;
         if (!gParse(ent.substr(sc + 1), xyz, cls, mesh))
             continue;
-        if (MC() && HOST())
+        const std::string tkey = "item@" + xyz[0] + "," + xyz[1] + "," + xyz[2] + ";" + cls + ";" + mesh;
+        if (MC() && HOST() && !mcGOwnTake(gi.pid, numOr(xyz[0], 0), numOr(xyz[1], 0), numOr(xyz[2], 0), cls, mesh, ent))
+            continue;
+        if (FON("taken") && HOST())
         {
-            if (!mcGOwnTake(gi.pid, numOr(xyz[0], 0), numOr(xyz[1], 0), numOr(xyz[2], 0), cls, mesh, ent))
+            if (!S().tk.loaded)
+                takenLoad();
+            if (takenHas(tkey))
+            {
+                LOGW(sf("items.ground_take ok=0 why=already_taken pid=%d key=%s", gi.pid, lf_q(tkey).c_str()));
                 continue;
-            S().mc.gr.push_back(McRel{now, gi.tok + ";" + ent});
+            }
         }
+        if (MC() && HOST())
+            S().mc.gr.push_back(McRel{now, gi.tok + ";" + ent});
         else if (gi.pid > 0)
         {
             S().mc.grIn += 1;
@@ -1812,7 +1850,7 @@ void groundTick()
         p.nextT = 0;
         G.pend.push_back(p);
         if (FON("taken") && HOST())
-            takenAdd("item@" + xyz[0] + "," + xyz[1] + "," + xyz[2] + ";" + cls + ";" + mesh);
+            takenAdd(tkey);
     }
     for (auto it = G.seen.begin(); it != G.seen.end();)
         if (now - it->second > 60)
@@ -4347,10 +4385,15 @@ void roleChanged()
     T.set.clear();
     T.list.clear();
     ++T.gen;
+    T.peerEpoch = 0;
+    if (HOST())
+        hostEpochBump(T);
     T.mineLoaded = false;
     T.mine.clear();
     T.cid.reset();
     st.loot = Loot{};
+    if (HOST())
+        st.loot.xFastUntil = NOW() + 5.0;
     st.tList.clear();
     st.tOut.reset();
     st.ls.canon.clear();

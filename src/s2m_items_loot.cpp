@@ -86,6 +86,44 @@ void lootHotOut(Loot &L)
 
 void lootTickRun();
 
+void tkXIntake(State &st, Loot &L, double now)
+{
+    std::string xs;
+    PART("X", xs);
+    std::vector<std::string> xk;
+    uint64_t epoch = 0;
+    std::string xc = tkTag(xs, xk, epoch);
+    if (!xc.empty())
+    {
+        if (st.tk.cid && *st.tk.cid != xc)
+            tkReset("host_campaign_changed:" + *st.tk.cid + "->" + xc);
+        st.tk.cid = xc;
+        if (epoch > 0)
+        {
+            if (st.tk.peerEpoch > 0 && epoch != st.tk.peerEpoch)
+            {
+                LOG(sf("items.taken_resync act=host_gen_changed prev=%llu cur=%llu",
+                       (unsigned long long)st.tk.peerEpoch, (unsigned long long)epoch));
+                st.tk.set.clear();
+                st.tk.list.clear();
+            }
+            st.tk.peerEpoch = epoch;
+        }
+    }
+    int tkAdded = 0;
+    for (auto &k : xk)
+        if (!takenHas(k) && takenAdd(k))
+            ++tkAdded;
+    if (tkAdded > 0)
+        L.tkLogBatch += tkAdded;
+    if (L.tkLogBatch > 0 && now - L.tkLogAt >= 1.0)
+    {
+        LOG(sf("items.taken_sync count=%d total=%zu", L.tkLogBatch, st.tk.list.size()));
+        L.tkLogAt = now;
+        L.tkLogBatch = 0;
+    }
+}
+
 void lootTick()
 {
     lootHotIn(S().loot);
@@ -102,6 +140,8 @@ void lootTickRun()
     double now = NOW();
     if (!st.tk.loaded)
         takenLoad();
+    if (!HOST())
+        tkXIntake(st, L, now);
     Obj lp = E().pawn();
     if (!VAL(lp))
         return;
@@ -254,28 +294,6 @@ void lootTickRun()
             if (d < F("lootr", 700) && (!near || d < near->second))
                 near = std::make_pair(id, d);
         }
-        std::string xs;
-        PART("X", xs);
-        std::vector<std::string> xk;
-        std::string xc = tkTag(xs, xk);
-        if (!xc.empty())
-        {
-            if (st.tk.cid && *st.tk.cid != xc)
-                tkReset("host_campaign_changed:" + *st.tk.cid + "->" + xc);
-            st.tk.cid = xc;
-        }
-        int tkAdded = 0;
-        for (auto &k : xk)
-            if (!takenHas(k) && takenAdd(k))
-                ++tkAdded;
-        if (tkAdded > 0)
-            L.tkLogBatch += tkAdded;
-        if (L.tkLogBatch > 0 && now - L.tkLogAt >= 1.0)
-        {
-            LOG(sf("items.taken_sync count=%d total=%zu", L.tkLogBatch, st.tk.list.size()));
-            L.tkLogAt = now;
-            L.tkLogBatch = 0;
-        }
         bool down = E().keyDownG();
         auto latch = E().keyLatch();
         bool latched = latch && (now - *latch) < 1.0 && (!L.latchUsed || *L.latchUsed != *latch);
@@ -381,6 +399,9 @@ std::string lootOutI()
                     std::string cp = "=" + cid;
                     bytes += cp.size();
                     part.push_back(std::move(cp));
+                    std::string gp = "g=" + std::to_string(st.tk.epoch);
+                    bytes += gp.size() + 1;
+                    part.push_back(std::move(gp));
                 }
                 std::set<std::string> included;
                 long long emitted = 0;
@@ -3066,7 +3087,13 @@ bool clTakeNat(Cl &C, const std::string &hid, ClE &E_, const std::string &list)
                lf_q(clEnc(clAdd(t, q))).c_str()));
     return true;
 }
-void clTake(Cl &C, const std::string &hid, long long ver, const std::string &list)
+void clAckAdd(ClE &E_, const std::string &id)
+{
+    E_.acks.push_back(id);
+    if (E_.acks.size() > 4)
+        E_.acks.erase(E_.acks.begin());
+}
+void clTake(Cl &C, const std::string &hid, long long ver, const std::string &list, const std::string &id)
 {
     auto f = C.K.find(hid);
     if (f == C.K.end() || ver != f->second.ver)
@@ -3078,10 +3105,14 @@ void clTake(Cl &C, const std::string &hid, long long ver, const std::string &lis
     }
     ClE &E_ = f->second;
     if (clNatOn() && !E_.sw && clTakeNat(C, hid, E_, list))
+    {
+        clAckAdd(E_, id);
         return;
+    }
     E_.canon = clDec(list);
     E_.str = clEnc(E_.canon);
     E_.ver += 1;
+    clAckAdd(E_, id);
     if (b164on())
     {
         E_.q.clear();
@@ -3179,6 +3210,22 @@ bool clByClient(const Cl &C, const std::string &hid)
     auto w = mcHolder(S().mc.co, hid);
     return w && *w != 0;
 }
+bool clAckIds(const std::string &s, std::vector<std::string> &ids)
+{
+    ids.clear();
+    if (s == "-")
+        return true;
+    for (auto &id : splitAll(s, '+'))
+    {
+        if (id.empty())
+            return false;
+        for (char c : id)
+            if (!(isD(c) || c == '.'))
+                return false;
+        ids.push_back(id);
+    }
+    return true;
+}
 bool clByOther(const std::string &hid)
 {
     if (!MC())
@@ -3262,7 +3309,7 @@ void clLight(Cl &C, Obj lp, double now)
                 if (C.done.count(f[0]))
                     continue;
                 C.done[f[0]] = now;
-                clTake(C, f[1], (long long)numOr(f[2], 0), f[3]);
+                clTake(C, f[1], (long long)numOr(f[2], 0), f[3], f[0]);
             }
     }
     else
@@ -3285,7 +3332,7 @@ void clLight(Cl &C, Obj lp, double now)
             for (auto &ent : splitNE(raw, ';'))
             {
                 auto f = splitAll(ent, ',');
-                if (f.size() != 8)
+                if (f.size() != 8 && f.size() != 9)
                     continue;
                 double x, y, z;
                 bool uidOk = !f[4].empty();
@@ -3300,6 +3347,10 @@ void clLight(Cl &C, Obj lp, double now)
                 if (!allOf(f[0], isW) || !fullNum(f[1], x) || !fullNum(f[2], y) || !fullNum(f[3], z) || !uidOk ||
                     !allOf(f[5], isD) || (f[6] != "0" && f[6] != "1") || !clList(f[7]))
                     continue;
+                std::vector<std::string> acks;
+                const bool hasAck = f.size() == 9;
+                if (hasAck && !clAckIds(f[8], acks))
+                    continue;
                 bool fresh = !C.R.count(f[0]);
                 ClR &R = C.R[f[0]];
                 if (fresh)
@@ -3311,6 +3362,8 @@ void clLight(Cl &C, Obj lp, double now)
                 R.ver = (long long)numOr(f[5], 0);
                 R.o = f[6] == "1";
                 R.str = f[7].empty() ? std::string("-") : f[7];
+                R.hasAck = hasAck;
+                R.ack = acks;
                 R.gone.reset();
                 seen.insert(f[0]);
             }
@@ -3340,6 +3393,10 @@ void clLight(Cl &C, Obj lp, double now)
             auto R = C.R.find(tk.hid);
             if (R != C.R.end() && R->second.ver > tk.ver)
             {
+                const std::vector<std::string> &ack = R->second.ack;
+                if (R->second.hasAck && std::find(ack.begin(), ack.end(), tk.id) == ack.end())
+                    LOGW("loot.cl_take_rejected ok=0 why=competing_take id=" + tk.id + " hid=" + tk.hid +
+                         " ver=" + lld(R->second.ver));
             }
             else if (R == C.R.end() || now - tk.at > 20)
                 LOGW("loot.cl_take_timeout ok=0 why=no_host_ack id=" + tk.id + " hid=" + tk.hid);
@@ -4214,8 +4271,11 @@ std::string clOutI()
             const ClE &e = *l[i].second;
             int o = (C.open && *C.open == hid && hk) ? 1 : 0;
             std::string list = b164on() ? clEnc(clAdd(e.canon, e.q)) : e.str;
-            t.push_back(
-                sf("%s,%.0f,%.0f,%.0f,%lld,%lld,%d,%s", hid.c_str(), e.x, e.y, e.z, e.uid, e.ver, o, list.c_str()));
+            std::string row =
+                sf("%s,%.0f,%.0f,%.0f,%lld,%lld,%d,%s", hid.c_str(), e.x, e.y, e.z, e.uid, e.ver, o, list.c_str());
+            if (e.ver > 1 || !e.acks.empty())
+                row += "," + (e.acks.empty() ? std::string("-") : join(e.acks, "+"));
+            t.push_back(row);
         }
         std::string x;
         if (clGcOn() && !C.X.empty())

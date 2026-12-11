@@ -276,6 +276,8 @@ struct Taken
     std::set<std::string> set;
     std::vector<std::string> list;
     uint64_t gen = 0;
+    uint64_t epoch = 0;     // host: bumped on every taken.txt reload; mirrored on #X as g=<epoch>
+    uint64_t peerEpoch = 0; // client: last host epoch seen on #X (0 = none yet)
     bool mineLoaded = false;
     std::set<std::string> mine;
     std::optional<std::string> cid;
@@ -655,6 +657,7 @@ struct ClE
     double x = 0, y = 0, z = 0, d2 = 0;
     bool hasD2 = false;
     bool sw = false, off = false;
+    std::vector<std::string> acks; // host: last accepted client take ids (<=4), mirrored on CL as 9th field
 };
 struct ClZ
 {
@@ -672,6 +675,8 @@ struct ClR
     std::optional<double> gone;
     int twTry = 0, cpTry = 0;
     double first = 0;
+    bool hasAck = false;
+    std::vector<std::string> ack;
 };
 struct ClB
 {
@@ -1138,7 +1143,7 @@ bool tIn(const std::string &k, int pid);
 bool tabText(const char *name, std::string &out);
 bool takenHas(const std::string &k);
 void tkReset(const std::string &why);
-std::string tkTag(const std::string &s, std::vector<std::string> &keys);
+std::string tkTag(const std::string &s, std::vector<std::string> &keys, uint64_t &epoch);
 int tokPid(const std::string &t);
 std::optional<double> tonum(const std::string &s);
 std::string uidStr(const std::optional<long long> &u);

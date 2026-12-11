@@ -19,6 +19,8 @@ extern "C" void s2m_items_before_save();
 #include <vector>
 
 using namespace s2m_items;
+using s2m_items::detail::ClTk;
+using s2m_items::detail::S;
 
 namespace
 {
@@ -1875,6 +1877,14 @@ std::string slurp(const std::string &p)
     return ss.str();
 }
 
+static bool loggedSince(size_t mark, const std::string &sub)
+{
+    for (size_t i = mark; i < g_out.size(); ++i)
+        if (g_out[i].find(sub) != std::string::npos)
+            return true;
+    return false;
+}
+
 int roleSwitch()
 {
     std::filesystem::path rp = std::filesystem::temp_directory_path() / "nola_items_role";
@@ -1978,6 +1988,65 @@ int roleSwitch()
         bind(nullptr);
         std::filesystem::remove_all(iso, ec);
     }
+
+    // #X epoch (g=) change: the client replaces only the replicated taken ledger; the mine ledger stays intact.
+    {
+        std::filesystem::path gp = std::filesystem::temp_directory_path() / "nola_items_taken_gen";
+        std::error_code ec;
+        std::filesystem::create_directories(gp, ec);
+        g_root = gp.string() + "\\";
+        Fake F;
+        F.isHost = true;
+        F.fl["taken"] = FlagV{true, 1, ""};
+        F.fl["loot"] = FlagV{true, 1, ""};
+        bind(&F);
+        reset();
+        F.t = 1.0;
+        tick100();
+        F.isHost = false;
+        roleChanged();
+        F.parts["X"] = "=campE|g=5|item@10,20,30;BP_ItemContainer_C;Bread";
+        F.t = 2.0;
+        tick100();
+        S().tk.mine.insert("item@sentinel");
+        const size_t mark = g_out.size();
+        F.parts["X"] = "=campE|g=6|item@40,50,60;BP_ItemContainer_C;Vodka";
+        F.t = 3.0;
+        tick100();
+        check(loggedSince(mark, "items.taken_resync act=host_gen_changed prev=5 cur=6"),
+              "gen: a host epoch change on #X logs items.taken_resync");
+        check(!loggedSince(mark, "items.taken_reset"), "gen: a host epoch change does not call tkReset");
+        check(S().tk.set.count("item@10,20,30;BP_ItemContainer_C;Bread") == 0 &&
+                  S().tk.set.count("item@40,50,60;BP_ItemContainer_C;Vodka") == 1,
+              "gen: a host epoch change replaces the replicated taken set");
+        check(S().tk.mine.count("item@sentinel") == 1, "gen: a host epoch change keeps the client mine ledger");
+        reset();
+        bind(nullptr);
+        std::filesystem::remove_all(gp, ec);
+    }
+
+    // Host roleChanged (save load / rollback) bumps the ledger epoch so the next #X carries a fresh g=.
+    {
+        Fake F;
+        F.isHost = true;
+        F.cid = "campR";
+        F.fl["taken"] = FlagV{true, 1, ""};
+        F.fl["loot"] = FlagV{true, 1, ""};
+        bind(&F);
+        reset();
+        F.t = 1.0;
+        tick100();
+        const uint64_t e0 = S().tk.epoch;
+        roleChanged();
+        check(S().tk.epoch > e0 && S().tk.peerEpoch == 0, "rollback: host roleChanged bumps the ledger epoch");
+        F.t = 2.0;
+        tick100();
+        check(outLoot().find("#X:=campR|g=" + std::to_string(S().tk.epoch)) != std::string::npos,
+              "rollback: the next host #X carries the bumped g= epoch");
+        reset();
+        bind(nullptr);
+    }
+
     std::printf("role: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
@@ -2574,6 +2643,39 @@ static int run4Fixes()
         check(clOut.find("#CLT:") != std::string::npos && clOut.find("BP_AI_Human_C_host1") != std::string::npos &&
                   clOut.find("A919D*5") != std::string::npos && clOut.find("Bread") == std::string::npos,
               "R4-2: client passive corpse recount detects local take without InventoryNew and emits #CLT");
+
+        // Corpse take ack identity: the host echoes accepted take ids in the 9th CL field.
+        const std::string hid = "BP_AI_Human_C_host1";
+        auto pendingId = [&](const std::string &id) {
+            for (const auto &t : S().cl->T)
+                if (t.id == id)
+                    return true;
+            return false;
+        };
+        const std::vector<ClTk> pending = S().cl->T;
+        check(pending.size() == 1, "corpse ack: the client take stays pending until the host acks or rejects it");
+        if (pending.size() == 1)
+        {
+            const ClTk tk = pending[0];
+            size_t mk = g_out.size();
+            w.parts["CL"] = hid + ",5100,100,0,2798," + std::to_string(tk.ver + 1) + ",0,A919D*5," + tk.id;
+            w.step(5.0);
+            check(!pendingId(tk.id) && !loggedSince(mk, "loot.cl_take_rejected"),
+                  "corpse ack: host ack echoing the client take id accepts it silently");
+            S().cl->T.push_back(ClTk{"8.1", hid, "Bread*1", 10, 0.0});
+            mk = g_out.size();
+            w.parts["CL"] = hid + ",5100,100,0,2798,11,0,A919D*5,9.9";
+            w.step(6.0);
+            check(!pendingId("8.1") &&
+                      loggedSince(mk, "loot.cl_take_rejected ok=0 why=competing_take id=8.1 hid=" + hid + " ver=11"),
+                  "corpse ack: a host ack without the client take id rejects it as a competing take");
+            S().cl->T.push_back(ClTk{"8.2", hid, "Bread*1", 20, 0.0});
+            mk = g_out.size();
+            w.parts["CL"] = hid + ",5100,100,0,2798,21,0,A919D*5";
+            w.step(7.0);
+            check(!pendingId("8.2") && !loggedSince(mk, "loot.cl_take_rejected"),
+                  "corpse ack: a legacy 8-field CL entry accepts the take as before");
+        }
     }
 
     // Run5 Fix 1: wornExtra excludes equipped weapons already in backpack container so drop does not double-count x2.
@@ -2890,6 +2992,26 @@ static int lootAndArtifactRegressions()
         w.acts[a].pos.x = 5229; // shifted 25 cm (> G_RADIUS = 15) while visible
         w.step(7.0);
         check(w.acts[a].hid, "R3.1-#14b2: gFindSweep re-hides visible G.gone actor even when displaced > G_RADIUS");
+    }
+
+    // Host G intake rejects a ground take whose item@ key is already in the taken ledger (crash-rejoin duplicate).
+    {
+        R31World w;
+        w.isHost = true;
+        w.mcWorld = false;
+        w.files["taken.txt"] = "item@5200,300,10;BP_ItemContainer_C;Bandage\n";
+        w.parts["G"] = "1;5200,300,10;BP_ItemContainer_C;Bandage";
+        w.step(1.0);
+        check(w.hasLog("items.ground_take ok=0 why=already_taken"),
+              "G-dedupe: host rejects a ground take whose item@ key is already taken");
+    }
+    {
+        R31World w;
+        w.isHost = true;
+        w.mcWorld = false;
+        w.parts["G"] = "1;5200,300,10;BP_ItemContainer_C;Bandage";
+        w.step(1.0);
+        check(!w.hasLog("already_taken"), "G-dedupe: an untaken ground key is not rejected");
     }
 
     // A1 #2: dropClaimPending skips pre-existing world ground containers recorded in L.before.
