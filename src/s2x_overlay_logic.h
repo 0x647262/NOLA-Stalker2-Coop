@@ -4,6 +4,7 @@
 
 #include "nola_hash.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -1089,5 +1090,218 @@ inline bool apply_overlay(std::string_view name, std::string_view base, std::str
     }
     out.assign(base.data(), base.size());
     return false;
+}
+
+// Detector radius overrides carried by an ItemPrototypes `.cfg` patch. Detector prototypes expose
+// `ShowArtifactRadius` (the distance at which an artifact becomes visible) and `DetectorWorkRadius`
+// (the detector's pickup/suppress radius), so a mod pak that ships `{bpatch}` blocks changes both
+// without touching the shipped `s2u_detector.tsv`.
+struct DetCfgOv
+{
+    std::string sid;
+    bool hasShow = false;
+    double showRad = 0.0;
+    bool hasWork = false;
+    double workRad = 0.0;
+};
+
+// True for `GameData/ItemPrototypes*.cfg` entries at any mount depth.
+// `.../GameData/ItemPrototypes.cfg` and `.../GameData/ItemPrototypes/<file>.cfg` both match.
+inline bool is_item_proto_cfg_path(std::string_view relpath)
+{
+    std::string low = normalize_relpath(strip_rel_prefix(relpath));
+    if (low.size() <= 4 || low.compare(low.size() - 4, 4, ".cfg") != 0)
+        return false;
+    auto at_segment = [&](std::string_view pat, bool must_end) {
+        size_t p = low.find(pat);
+        while (p != std::string::npos)
+        {
+            const bool head_ok = (p == 0 || low[p - 1] == '/');
+            const bool tail_ok = !must_end || (p + pat.size() == low.size());
+            if (head_ok && tail_ok)
+                return true;
+            p = low.find(pat, p + 1);
+        }
+        return false;
+    };
+    if (at_segment(std::string_view("gamedata/itemprototypes.cfg"), true))
+        return true;
+    return at_segment(std::string_view("gamedata/itemprototypes/"), false);
+}
+
+namespace detcfg_detail
+{
+// `//` starts a comment only at line start or after whitespace, so quoted asset paths inside a
+// value survive; the parser never needs to understand quoting beyond that.
+inline std::string_view strip_comment(std::string_view line)
+{
+    for (size_t i = 0; i + 1 < line.size(); ++i)
+        if (line[i] == '/' && line[i + 1] == '/' && (i == 0 || line[i - 1] == ' ' || line[i - 1] == '\t'))
+            return line.substr(0, i);
+    return line;
+}
+
+inline bool number(std::string_view v, double &out)
+{
+    std::string s(v);
+    while (!s.empty() && (s.back() == 'f' || s.back() == 'F' || s.back() == ';' || s.back() == ' ' ||
+                          s.back() == '\t'))
+        s.pop_back();
+    if (s.empty())
+        return false;
+    char *end = nullptr;
+    const double d = std::strtod(s.c_str(), &end);
+    if (!end || *end != '\0' || !std::isfinite(d))
+        return false;
+    out = d;
+    return true;
+}
+
+inline bool block_open(std::string_view line, std::string &name)
+{
+    size_t sb = line.find("struct.begin");
+    if (sb != std::string_view::npos)
+    {
+        std::string_view head = trim_view(line.substr(0, sb));
+        size_t colon = head.find(':');
+        if (colon != std::string_view::npos)
+            head = trim_view(head.substr(0, colon));
+        name.assign(head);
+        return true;
+    }
+    if (line.back() != '{')
+        return false;
+    std::string_view head = trim_view(line.substr(0, line.size() - 1));
+    if (head.empty() || head.find('=') != std::string_view::npos)
+        return false;
+    size_t colon = head.find(':');
+    if (colon != std::string_view::npos)
+        head = trim_view(head.substr(0, colon));
+    name.assign(head);
+    return true;
+}
+} // namespace detcfg_detail
+
+// Reads the outermost block's own `SID` / `ShowArtifactRadius` / `DetectorWorkRadius` keys from an
+// ItemPrototypes `.cfg` body, appending one entry per detector block. Nested `struct.begin` /
+// `{ ... }` sub-blocks, `[i]` array rows and comments are skipped so a nested effect list cannot
+// shadow a detector value. `SID = X` wins over the block key when both are present.
+inline void parse_det_cfg(std::string_view text, std::vector<DetCfgOv> &out)
+{
+    int depth = 0;
+    std::string block;
+    std::string sid;
+    bool hasShow = false, hasWork = false;
+    double showRad = 0.0, workRad = 0.0;
+
+    auto flush = [&]() {
+        DetCfgOv e;
+        e.sid = sid.empty() ? block : sid;
+        e.hasShow = hasShow;
+        e.showRad = showRad;
+        e.hasWork = hasWork;
+        e.workRad = workRad;
+        if (!e.sid.empty() && (e.hasShow || e.hasWork))
+            out.push_back(e);
+        block.clear();
+        sid.clear();
+        hasShow = hasWork = false;
+        showRad = workRad = 0.0;
+    };
+
+    size_t pos = 0;
+    while (pos < text.size())
+    {
+        size_t nl = text.find('\n', pos);
+        std::string_view line = detcfg_detail::strip_comment(
+            text.substr(pos, nl == std::string_view::npos ? std::string_view::npos : nl - pos));
+        pos = (nl == std::string_view::npos) ? text.size() : nl + 1;
+        line = trim_view(line);
+        if (line.empty())
+            continue;
+        if (line.compare(0, 10, "struct.end") == 0)
+        {
+            if (depth > 0 && --depth == 0)
+                flush();
+            continue;
+        }
+        std::string name;
+        if (detcfg_detail::block_open(line, name))
+        {
+            if (depth == 0)
+                block = std::move(name);
+            ++depth;
+            continue;
+        }
+        if (line == "}")
+        {
+            if (depth > 0 && --depth == 0)
+                flush();
+            continue;
+        }
+        if (depth != 1)
+            continue;
+        size_t eq = line.find('=');
+        if (eq == std::string_view::npos)
+            continue;
+        std::string_view k = trim_view(line.substr(0, eq));
+        std::string_view v = trim_view(line.substr(eq + 1));
+        if (k == "SID")
+        {
+            std::string s(v);
+            if (!s.empty() && (s.front() == '\'' || s.front() == '"') && s.back() == s.front())
+                s = s.substr(1, s.size() - 2);
+            if (!s.empty())
+                sid = std::move(s);
+        }
+        else if (k == "ShowArtifactRadius")
+        {
+            double d = 0.0;
+            if (detcfg_detail::number(v, d) && d > 0.0)
+            {
+                hasShow = true;
+                showRad = d;
+            }
+        }
+        else if (k == "DetectorWorkRadius")
+        {
+            double d = 0.0;
+            if (detcfg_detail::number(v, d) && d > 0.0)
+            {
+                hasWork = true;
+                workRad = d;
+            }
+        }
+    }
+    if (!block.empty() || hasShow || hasWork)
+        flush();
+}
+
+// Merges one cfg body into the accumulated override list: per field, the last cfg applied wins, so
+// callers feed files in UE5 mount order (non-`_P` paks first, then `_P`, alphabetical within each
+// class) and the result matches the loader's last-write-wins behavior.
+inline void det_cfg_apply(std::vector<DetCfgOv> &acc, std::string_view text)
+{
+    std::vector<DetCfgOv> parsed;
+    parse_det_cfg(text, parsed);
+    for (const auto &e : parsed)
+    {
+        auto it = std::find_if(acc.begin(), acc.end(), [&](const DetCfgOv &a) { return a.sid == e.sid; });
+        if (it == acc.end())
+        {
+            acc.push_back(e);
+            continue;
+        }
+        if (e.hasShow)
+        {
+            it->hasShow = true;
+            it->showRad = e.showRad;
+        }
+        if (e.hasWork)
+        {
+            it->hasWork = true;
+            it->workRad = e.workRad;
+        }
+    }
 }
 } // namespace x0::overlay

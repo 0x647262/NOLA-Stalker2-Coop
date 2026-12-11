@@ -1,0 +1,14 @@
+TICK 1
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
+LOG world.aa_scan ok=1 actors=0 probes=8
+TICK 2
+TICKINT AN1 0
+TICKFLUSH AN1
+LOG world.anom_wake cls=BP_ElectroAnomaly_C src=rx ok=1 before=2.00 after=0.00 flush=1
+CALL AN1.ForceActivateOnce()
+LOG world.anom_rx ok=1 act=force_activate ent=1;BP_ElectroAnomaly_C;10,0,0 dist_cm=10
+TICK 3
+TICK 4
+TICKINT AN1 2
+QUIET 10,0,500,5
+END fails=0 flushes=0

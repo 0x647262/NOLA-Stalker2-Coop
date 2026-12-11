@@ -1,0 +1,10 @@
+TICK 1
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
+LOG world.aa_scan ok=1 actors=0 probes=8
+TICK 2
+CALL BB1/ExplosionParticle.Activate(true)
+CALL BB1/SplashParticle.Activate(true)
+LOG world.anom_bubble_rx cls=BP_SoapBubbleAnomaly_C ok=1 acts=2 prim_vis=2 dist_cm=6862
+LOG world.anom_rx ok=1 act=bubble_pop ent=1;BP_SoapBubbleAnomaly_C;300,0,0;B dist_cm=0
+QUIET 300,0,700,5
+END fails=0 flushes=0

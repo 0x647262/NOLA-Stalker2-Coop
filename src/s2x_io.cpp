@@ -1,4 +1,5 @@
 #include "s2x_int.h"
+#include "s2x_io.h"
 #include "s2x_overlay_logic.h"
 #include <algorithm>
 #include "s2x_fr.h"
@@ -571,6 +572,7 @@ struct OverlaySnap
     bool pack_hit = false;
     std::wstring pack_dir;
     std::vector<PakNolaOverlay> pak_overlays;
+    std::vector<overlay::DetCfgOv> det_cfgs;
     std::vector<std::pair<std::string, std::wstring>> mod_dirs;
 };
 
@@ -1030,7 +1032,8 @@ bool read_pak_entry_payload(HANDLE fh, const PakInfoParsed &info, uint64_t entry
 }
 
 void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOverlay> &out,
-                            std::string *meta_out = nullptr)
+                            std::string *meta_out = nullptr,
+                            std::vector<overlay::DetCfgOv> *det_out = nullptr)
 {
     UniqueFileHandle f{CreateFileW(pak_path.c_str(), GENERIC_READ,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -1111,8 +1114,10 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                     full_entry.push_back('/');
                 full_entry += fname;
                 const bool meta_entry = overlay::is_nola_pak_meta_path(full_entry);
+                const bool det_cfg = (det_out != nullptr) && overlay::is_item_proto_cfg_path(full_entry);
                 std::string mod_name, file_out;
-                if (!meta_entry && !overlay::extract_pak_nola_target(mount_point, full_entry, mod_name, file_out))
+                if (!meta_entry && !det_cfg &&
+                    !overlay::extract_pak_nola_target(mount_point, full_entry, mod_name, file_out))
                     continue;
                 if (enc_off < 0 || static_cast<size_t>(enc_off) >= enc_len)
                     continue;
@@ -1157,6 +1162,8 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                         if (meta_out)
                             *meta_out = std::move(text);
                     }
+                    else if (det_cfg)
+                        overlay::det_cfg_apply(*det_out, text);
                     else
                         found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
                 }
@@ -1206,8 +1213,10 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
             if ((flags & 3u) != 0 || entry_off < 0 || uncomp_sz <= 0)
                 continue;
             const bool meta_entry = overlay::is_nola_pak_meta_path(entry_path);
+            const bool det_cfg = (det_out != nullptr) && overlay::is_item_proto_cfg_path(entry_path);
             std::string mod_name, file_out;
-            if (!meta_entry && !overlay::extract_pak_nola_target(mount_point, entry_path, mod_name, file_out))
+            if (!meta_entry && !det_cfg &&
+                !overlay::extract_pak_nola_target(mount_point, entry_path, mod_name, file_out))
                 continue;
             std::string text;
             const auto *blk_ptr = method_idx != 0 ? &blocks : nullptr;
@@ -1219,6 +1228,8 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                     if (meta_out)
                         *meta_out = std::move(text);
                 }
+                else if (det_cfg)
+                    overlay::det_cfg_apply(*det_out, text);
                 else
                     found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
             }
@@ -1403,7 +1414,9 @@ OverlaySnap overlay_snapshot()
                 std::string rel_low = overlay::normalize_relpath(sp.entry.relpath);
                 if (!overlay::is_pak_ext(rel_low) || overlay::is_nola_self_pak(rel_low))
                     continue;
-                extract_pak_nola_files(sp.full_path, s.pak_overlays);
+                // `scanned` is already in mount order, so accumulating here gives the same
+                // last-write-wins precedence the game's pak loader applies.
+                extract_pak_nola_files(sp.full_path, s.pak_overlays, nullptr, &s.det_cfgs);
             }
             check_nola_pak(scanned, s);
             if (!mod_dir.empty() && s.pak_sig != "vanilla")
@@ -1458,6 +1471,11 @@ void reset_overlay_for_test()
 std::string overlay_pak_sig()
 {
     return overlay_snapshot().pak_sig;
+}
+
+std::vector<overlay::DetCfgOv> detector_cfg_overrides()
+{
+    return overlay_snapshot().det_cfgs;
 }
 
 int nola_pak_schema()

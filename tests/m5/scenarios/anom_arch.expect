@@ -1,0 +1,8 @@
+TICK 1
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
+LOG world.aa_scan ok=1 actors=1 probes=8
+OUT #AA:1;BP_FireBreathArchiAnomaly_C;3000,0,0;T;0.500;0.250
+TICK 2
+TICK 3
+OUT #AA:2;BP_FireBreathArchiAnomaly_C;3000,0,0;T;0.750;0.500
+END fails=0 flushes=2

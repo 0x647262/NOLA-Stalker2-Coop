@@ -172,6 +172,21 @@ See [Mod support](docs/MOD_SUPPORT.md) for the full guide to modpacks, overlays,
 | `flightrec` | `0` | Opt-in binary flight recorder (memory-mapped ring under `%LOCALAPPDATA%\Stalker2\Saved\NOLA\nola_debug\`, Ctrl+F11 dump). | `0` (default) = off, zero disk/memory overhead. |
 | `hotreload` | `0` | Opt-in developer DLL hot-reload stub (requires restart after setting in `flags.txt`). | `0` (default) = off. |
 
+### Internal diagnostics (not player-facing)
+
+These are `internal`-scope entries in `data/flags.tsv`, the table whose defaults are embedded in `main.dll`. They are hidden from `nola config list` (use `nola config list all` to see them) and exist for field debugging; they are listed here because they are the switches a bug report may ask for.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `nattalk` | `1` | Host marks ambient A-Life humans that expose a dialogue interaction (bit 20 of the NPC sync flags) so a client spawns a talkable `Nola_NpcTalkCopy` instead of a plain puppet. `0` = no talk marking, ambient humans stay non-interactive on clients. |
+| `tgtpose` | `1` | Hit-proxy posing: `0` off, `1` mirror the puppet clip on the proxy's own AnimInstance, `2` legacy leader pose (an A/B switch only — the engine refuses physics state on a leader-posed mesh). |
+| `tgtbones` | `1` | Logs proxy-puppet head, hand and thigh socket deltas every `10 s`. |
+| `tgtchan` | `1` | Applies per-channel collision responses to hit-proxy meshes; `0` = the collision profile name is only resolved and logged, never applied. |
+| `tgthbprof` | *(empty)* | Explicit fallback collision profile for a hit proxy when no live human NPC mesh can be read. |
+| `clsid` | `Nola_LootBody` | Class used when a client spawns its local loot body (`Nola_RemoteTarget` is the automatic fallback when that prototype is missing). |
+
+Retired keys such as `ionly1` and `ssremove` no longer exist and are skipped silently if they are still in `flags.txt`. The two historically replaced keys (`net`, `hostcoopsave`) log `flags.deprecated key=<k> action=ignored` once per session.
+
 ## If something goes wrong
 
 - **Reset all settings:** Close the game and delete or rename `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt`. Built-in defaults apply immediately and your saves are never touched.

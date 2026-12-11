@@ -26,6 +26,17 @@ namespace s2m_items
 using Obj = uint64_t;
 using Counts = std::map<std::string, long long>;
 
+// One detector radius override read from a mod pak's ItemPrototypes `.cfg` (`{bpatch}` blocks).
+// Missing fields keep the shipped `s2u_detector.tsv` value.
+struct DetCfgOverride
+{
+    std::string sid;
+    bool hasShow = false;
+    double showRad = 0.0;
+    bool hasWork = false;
+    double workRad = 0.0;
+};
+
 struct V3
 {
     double x = 0, y = 0, z = 0;
@@ -204,6 +215,12 @@ class Env
         (void)pw;
         outSid.clear();
         return false;
+    }
+    // Detector radius overrides from active mod paks, in mount order. The host/OS layer fills this
+    // from its pak scan; offline tests inject a fixed list.
+    virtual void detectorCfgOverrides(std::vector<DetCfgOverride> &out)
+    {
+        out.clear();
     }
     virtual void ioUrgent(const char *why)
     {
@@ -408,6 +425,23 @@ std::vector<std::string> nodeBits(const std::string &prefix, const std::string &
 bool keyParts(const std::string &k, std::string &p, long long &x, long long &y, long long &z);
 bool keyClose(const std::string &a, const std::string &b, bool keyfix, long long tol);
 std::optional<std::string> keyGet(const std::set<std::string> &map, const std::string &k, bool keyfix, long long tol);
+// Client mirror hop: `hopSeconds()` is how long one correction of `len` cm takes (short hops finish
+// faster), `hopAdvance()` moves progress `t` by `dt`, and `hopAt()` eases the horizontal path while
+// lifting it mid-flight so a long correction reads as a hop instead of a teleport.
+double hopSeconds(double len);
+double hopAdvance(double t, double len, double dt);
+V3 hopAt(const V3 &from, const V3 &to, double t);
+// Artifact movement classification for the `#AR` wake-up cadence: a real jump (native hop or
+// teleport) keeps the 10 Hz cadence, while a continuously carried `AArtifactWeirdBolt` drops to
+// 5 Hz and logs at most once per 5 s.
+struct ArtMove
+{
+    bool jump = false; // discontinuity large enough to be a hop, not a carry
+    bool carry = false;
+};
+ArtMove artMoveOf(const std::string &sid, double dist);
+double artMoveLogGap(const ArtMove &m);
+double artMoveUrgentGap(const ArtMove &m);
 bool tokOk(const std::string &v);
 bool idCoords(const std::string &id, double &x, double &y, double &z);
 std::string stripWs(const std::string &s);

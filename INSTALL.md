@@ -24,7 +24,7 @@
 - For item, balance, weapon, armor, stash, vendor, or quest mods, see the [Mod support guide](docs/MOD_SUPPORT.md) for zero-rebuild syncing via `python tools/sync_modpack.py` and ZoneKit subsystem isolation.
 
 **One pak, one copy**
-- NOLA ships a single `Stalker2\Content\Paks\~mods\zzzzzz_Nola_P.pak`. If an older install left `zzzzzzz_NolaNpcCopy_P.pak` (7 `z`s) next to it, **delete it**: the 7-`z` name mounts later and shadows the current NOLA prototypes. `python tools/sync_modpack.py` removes it automatically when it rebuilds the pak.
+- NOLA ships a single compressed `Stalker2\Content\Paks\~mods\zzzzzz_Nola_P.pak` (`~4.2 MB`, schema v2: every NOLA prototype node lives inside it, including the NPC-copy and loot-body prototypes). If an older install left `zzzzzzz_NolaNpcCopy_P.pak` (7 `z`s) next to it, **delete it**: the 7-`z` name mounts later and shadows the current NOLA prototypes. `python tools/sync_modpack.py` removes it automatically when it rebuilds the pak.
 
 **Uninstall**
 - Delete `Stalker2\Binaries\Win64\ue4ss\Mods\NolaNative\` and `Stalker2\Content\Paks\~mods\zzzzzz_Nola_P.pak` (plus any legacy `zzzzzzz_NolaNpcCopy_P.pak`) and remove `NolaNative : 1` from `mods.txt`, or delete `dwmapi.dll` + `ue4ss\` if you have no other UE4SS mods. Your solo saves are never touched.

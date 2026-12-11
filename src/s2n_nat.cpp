@@ -332,8 +332,11 @@ struct Cfg
     std::wstring natsid = L"GeneralNPC_Bandit_Stormtrooper";
     std::wstring natcls = L"BP_AI_Human_C";
     std::wstring natcopysid = L"Nola_NpcCopy";
+    std::wstring nattalksid = L"Nola_NpcTalkCopy";
+    int nattalk = 1;
 } C;
 const x0::Flag f_natfloor("natfloor", int64_t{1});
+const x0::Flag f_nattalk("nattalk", int64_t{1});
 
 auto pe_seh(UObject *o, UFunction *f, void *p) -> bool
 {
@@ -729,6 +732,8 @@ auto rd_u8_seh(const uint8_t *p) -> int;
 auto rd_p_seh(const uint8_t *p) -> UObject *;
 auto mem_eq_seh(const uint8_t *p, const uint8_t *b, size_t n) -> bool;
 auto off_of(UObject *o, const wchar_t *n) -> int;
+auto wr_v3_seh(uint8_t *p, double x, double y, double z) -> bool;
+auto stop_death_velocity(UObject *a) -> bool;
 
 struct FastFn
 {
@@ -1635,7 +1640,10 @@ auto cc_uid(WRef &r, const wchar_t *cls, const wchar_t *fnName, const wchar_t *a
 }
 constexpr uint32_t kHostZombie = 1u << 14;
 constexpr uint32_t kHostZombFake = 1u << 15;
+constexpr uint32_t kHostTalkable = s2nat::kHostTalkable;
 long g_killGun = 0, g_killFall = 0;
+int g_noImpulseN = 0;
+int g_talkMarkN = 0;
 int g_zSyncN = 0, g_zKillN = 0, g_zClrN = 0;
 thread_local int t_killBypass = 0;
 thread_local uintptr_t t_killEnt = 0;
@@ -1730,9 +1738,29 @@ auto kill_gun(UObject *a, bool forceZombie = false, bool allowFake = false, bool
     return ok;
 }
 auto kill_copy(WRef &r, UObject *a, int32_t uid, bool retry = false, bool forceZombie = false,
-               bool silentNoImpulse = false) -> bool
+               bool silentNoImpulse = false, bool mutantHint = false) -> bool
 {
     const bool zombie = forceZombie || is_zombie_seh(a);
+    if (a && !silentNoImpulse)
+    {
+        double vx = 0, vy = 0, vz = 0;
+        static FastFn ffVelKill;
+        ffVelKill.call_vec(a, STR("GetVelocity"), vx, vy, vz);
+        const double spd = std::hypot(vx, vy);
+        if (s2nat::kill_needs_no_impulse(mutantHint, spd))
+        {
+            const bool damped = stop_death_velocity(a);
+            silentNoImpulse = true;
+            if (C.natlog && g_noImpulseN < 40)
+            {
+                ++g_noImpulseN;
+                char nb[220];
+                snprintf(nb, sizeof nb, "npc.kill_noimpulse uid=%d mut=%d speed_cm=%.0f damped=%d", (int)uid,
+                         mutantHint ? 1 : 0, spd, damped ? 1 : 0);
+                logl(nb);
+            }
+        }
+    }
     bool shot = !retry && kill_gun(a, zombie, false, silentNoImpulse);
     char kb[160];
     if (shot)
@@ -2163,6 +2191,19 @@ auto has_active_interaction(UObject *a) -> bool
         return false;
     std::vector<UObject *> l;
     comps_of(a, STR("/Script/Stalker2.DeadBody"), l);
+    for (UObject *c : l)
+        if (c && prop_bool(c, STR("bIsInteractionActive"), false))
+            return true;
+    return false;
+}
+// Ambient stalkers expose Talk/Trade only while their interaction component is
+// active. That state lives only on the host actor, so the client has to be told.
+auto interaction_live(UObject *a) -> bool
+{
+    if (!a)
+        return false;
+    std::vector<UObject *> l;
+    comps_of(a, STR("/Script/Stalker2.InteractionComponent"), l);
     for (UObject *c : l)
         if (c && prop_bool(c, STR("bIsInteractionActive"), false))
             return true;
@@ -4878,6 +4919,8 @@ struct HSel
     int own = -1;
     double d2 = 0;
     bool vend = false, fixed = false, hid = false;
+    bool talkable = false;
+    double talkAt = -100;
     struct HMon
     {
         UObject *m = nullptr;
@@ -6145,6 +6188,31 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
         }
         else
             ++H.nRand;
+        // Ambient stalkers stay talkable on the host until they are drawn into
+        // a fight. The component probe allocates, so it runs at most every 2 s
+        // and only for candidates that already look idle and friendly. Bit 16 of
+        // fl is shared with the movement-behaviour value, so the threat check
+        // reads the property instead of the packed flag.
+        const bool talkThreat = al && !s.mut && ffThreat.call_bool(o, STR("IsInThreat"), false);
+        const bool talkIdle =
+            s2nat::host_talkable(al, s.mut, s.vend, !s.qg.empty(), talkThreat, (fl & 8) != 0, (fl & (32 | 64)) != 0,
+                                 true);
+        if (!C.nattalk || !talkIdle)
+            s.talkable = false;
+        else if (now - s.talkAt >= 2.0)
+        {
+            s.talkAt = now;
+            const bool wasTalkable = s.talkable;
+            s.talkable = interaction_live(o);
+            if (s.talkable && !wasTalkable && C.natlog && g_talkMarkN < 40)
+            {
+                ++g_talkMarkN;
+                logl("npc.talkable uid=" + std::to_string(s.uid) + " nm=" + s.nm +
+                     " n=" + std::to_string(g_talkMarkN));
+            }
+        }
+        if (s.talkable)
+            fl |= kHostTalkable;
         int eq = -1, ls = 0, cb = 0, bs = 0, ws = 0, fx = 0, fy = 0, fz = 0;
         if (C.natmab && al && s.mut)
         {
@@ -7810,6 +7878,9 @@ struct CliSt
 
 std::unordered_set<std::wstring> g_badSid;
 bool g_copyOkLogged = false;
+// Set once the dialog-enabled copy prototype fails to spawn: the content pak
+// predates it, so every later ambient talker uses the plain copy instead.
+bool g_talkSidBad = false;
 
 auto dm_key(const Ent &e) -> ActorKey
 {
@@ -12803,15 +12874,16 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
              how == CopyHow::kAdoptSoft || e.vend ? "untouched" : (uk ? "ok" : "fail"), e.vend ? 1 : 0,
              (e.h.fl & 256) ? 1 : 0, qa ? " qg=" : "", qa ? e.h.qg.c_str() : "");
     logl(b);
-    // Ambient A-Life talkers ("Stepko Mender" by the Circus, uid=2477) are
-    // neither vendors nor quest guides, so they arrive as generic spawned
-    // puppets without Talk/dialog components and cannot be talked to on the
-    // client. Log the uncovered case; widening adoption needs a live probe.
+    // Ambient A-Life talkers are neither vendors nor quest guides. When the
+    // host marks one talkable the copy comes from the dialog-enabled prototype,
+    // so the client can open the same ambient conversation and trade dock.
     if (how == CopyHow::kSpawned && e.h.uid && !e.vend && e.h.qg.empty() && !e.h.mut() && K.ambientLog < 40)
     {
+        const bool talk = (e.h.fl & kHostTalkable) != 0;
         ++K.ambientLog;
         logl("npc.ambient_puppet uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " sid=" +
-             (e.h.sid.empty() ? std::string("-") : e.h.sid) + " vend=0 qg=0 why=no_local_talker");
+             (e.h.sid.empty() ? std::string("-") : e.h.sid) + " vend=0 qg=0 talk=" + (talk ? "1" : "0") +
+             " copy=" + (s2nat::talk_copy_wanted(talk, e.vend, false, false) && !g_talkSidBad ? "talk" : "plain"));
     }
     if (e.h.uid)
         nola::diag::note("L1|client|" + std::to_string(e.h.uid), "readopt", now, [&] {
@@ -12845,6 +12917,40 @@ auto wr_v3_seh(uint8_t *p, double x, double y, double z) -> bool
     }
 }
 int g_mbRoot = 0, g_mbRootOff = 0;
+// Drops the movement state of a body that is about to die. A mutant caught
+// mid-lunge keeps ~900 cm/s in CharacterMovement and the death impulse turns
+// that charge into a ragdoll launch, so the corpse lands metres away from the
+// spot the host actor died on. Stop the controller and zero the cached
+// velocities first, then kill without an impulse.
+auto stop_death_velocity(UObject *a) -> bool
+{
+    if (!a)
+        return false;
+    bool ok = false;
+    if (UObject *ctl = obj_at(a, STR("Controller")))
+    {
+        Call c(ctl, STR("StopMovement"));
+        ok = c.run() || ok;
+    }
+    UObject *cmc = obj_at(a, STR("CharacterMovement"));
+    if (!cmc)
+        return ok;
+    auto *b = reinterpret_cast<uint8_t *>(cmc);
+    const int orv = off_of(cmc, STR("RequestedVelocity"));
+    const int ov = off_of(cmc, STR("Velocity"));
+    const int ob = off_of(cmc, STR("bHasRequestedVelocity"));
+    if (orv >= 0)
+        ok = wr_v3_seh(b + orv, 0.0, 0.0, 0.0) || ok;
+    if (ov >= 0)
+        ok = wr_v3_seh(b + ov, 0.0, 0.0, 0.0) || ok;
+    if (ob >= 0)
+    {
+        const int v = rd_u8_seh(b + ob);
+        if (v >= 0)
+            ok = wr_u8_seh(b + ob, v & ~1) || ok;
+    }
+    return ok;
+}
 auto root_lock(Ent &e, UObject *a, bool on) -> void
 {
     if (!on && e.rms0 < 0)
@@ -14387,7 +14493,12 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
         e.failUntil = now + 5;
         return;
     }
-    std::wstring ssid = (C.natcopy && !e.h.mut() && sid == C.natsid && !C.natcopysid.empty()) ? C.natcopysid : sid;
+    std::wstring copySid = C.natcopysid;
+    if (!g_talkSidBad &&
+        s2nat::talk_copy_wanted((e.h.fl & kHostTalkable) != 0, (e.h.fl & 512) != 0, !e.h.qg.empty(), e.h.mut()) &&
+        !C.nattalksid.empty())
+        copySid = C.nattalksid;
+    std::wstring ssid = (C.natcopy && !e.h.mut() && sid == C.natsid && !copySid.empty()) ? copySid : sid;
     if (ssid != sid && g_badSid.count(ssid))
         ssid = sid;
     if (g_badSid.count(ssid))
@@ -14406,7 +14517,7 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
     K.pend.z = e.h.zg;
     K.pend.at = now;
     K.pend.ci = cls_by_sid(sid);
-    K.pend.isCopy = (ssid == C.natcopysid && !C.natcopysid.empty());
+    K.pend.isCopy = (ssid == C.natcopysid || ssid == C.nattalksid) && !C.natcopysid.empty();
     K.pend.before = K.idxList;
     bool ok = spawn_sid(ssid, e.h.x, e.h.y, e.h.zg + ((e.h.fl & 1) ? 140.0 : (std::max(e.hh, 30.0) + 50.0)), e.h.yaw);
     if (ok && ssid != sid)
@@ -14451,8 +14562,19 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
         ++K.spawnFail;
         ++K.errs;
         K.lastErr = "spawn_sid_failed_" + w2u(ssid);
-        g_badSid.insert(ssid);
-        if (ssid != sid && ssid == C.natcopysid && C.natcopy)
+        if (ssid != C.nattalksid)
+            g_badSid.insert(ssid);
+        if (ssid != sid && ssid == C.nattalksid)
+        {
+            // Older content pak without the dialog-enabled copy: keep the plain
+            // copy for this and every later ambient talker.
+            g_talkSidBad = true;
+            e.failUntil = now + 0.5;
+            logl(x0::LogLevel::Warn, "npc.spawn_fail ok=0 uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                                         " sid=" + w2u(ssid) + " mut=" + std::to_string(e.h.mut() ? 1 : 0) +
+                                         " act=fallback_talkcopy_off next_sid=" + w2u(C.natcopysid) + ST());
+        }
+        else if (ssid != sid && ssid == C.natcopysid && C.natcopy)
         {
             C.natcopy = 0;
             e.failUntil = now + 0.5;
@@ -16120,6 +16242,9 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     }
     double sp = std::hypot(e.h.vx, e.h.vy);
     bool moving = sp > C.natstill;
+    // A revive plays its stand-up montage on the spot: no orders, nudges,
+    // teleports or facing changes while the hold runs.
+    const bool standUpHold = s2nat::npc_motion_hold(now, e.knockUpUntil);
     double cvx = 0, cvy = 0, cvz = 0;
     bool hasVel = false;
     auto ensure_vel = [&]() {
@@ -16195,7 +16320,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     bool inCov = !mut && cover_tick(e, a);
     if (inCov)
         ++g_covHold;
-    if (!kin && err > C.natsnap)
+    if (!kin && !standUpHold && err > C.natsnap)
     {
         if (e.snapSince < 0)
             e.snapSince = now;
@@ -16211,7 +16336,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
         }
         ++K.snapDefer;
     }
-    else if (kin && err > 500.0)
+    else if (kin && !standUpHold && err > 500.0)
     {
         if (e.snapSince < 0)
             e.snapSince = now;
@@ -16316,7 +16441,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
                  legs ? 1 : 0, e.h.x, e.h.y, x, y, e.h.vx, e.h.vy, cvx, cvy);
         logl(db);
     }
-    if (!inCov && (!kin || C.natkinord) && (((!atRest || kmv) && (farT || keep)) || hold) &&
+    if (!inCov && !standUpHold && (!kin || C.natkinord) && (((!atRest || kmv) && (farT || keep)) || hold) &&
         dT >= 1.0 / std::max(0.1, C.natrate))
     {
         int r =
@@ -16349,8 +16474,8 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
             K.lastErr = "s2n_moveto e=" + std::to_string(r);
         }
     }
-    e.turnOk = C.natturn && kin && e.kOn && !moving && !hc && !mut && !inCov && err < 150 && now - e.ordAt >= 1.0 &&
-               now - e.turnTry >= 3.0;
+    e.turnOk = C.natturn && kin && e.kOn && !moving && !hc && !mut && !inCov && !standUpHold && err < 150 &&
+               now - e.ordAt >= 1.0 && now - e.turnTry >= 3.0;
     if (!C.natturn || !kin || !e.kOn || moving || hc || mut)
         e.turnAt = -100;
     else if (e.turnOk)
@@ -16383,7 +16508,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
             }
         }
     }
-    int newLgait = (C.natgaitcp && kin && e.kOn && !inCov)
+    int newLgait = (!standUpHold && C.natgaitcp && kin && e.kOn && !inCov)
                        ? (moving || !atRest ? std::clamp(gait, 2, 4) : (now - e.turnAt < 1.8 ? 0 : 1))
                        : 0;
     if (newLgait != e.lgait)
@@ -16408,7 +16533,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     double nrate = moving ? C.natnudge : C.natnudges;
     bool nOn = C.natcb ? (!soft && nrate > 0 && err < C.natsnap && (moving ? err > 20 : err > C.natok))
                        : (C.natnudge > 0 && moving && err > 20 && err < 150 && !soft);
-    if (nOn && !kin && !inCov)
+    if (nOn && !kin && !inCov && !standUpHold)
     {
         double dt = std::clamp(now - e.nudgeAt, 0.0, 0.2);
         double step = std::min(nrate * dt, err * 0.5);
@@ -16436,7 +16561,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     e.nudgeAt = now;
     if (!moving)
         e.mwsW = -1;
-    if (C.natcb && C.natspd && moving && !soft && !kin && !inCov)
+    if (C.natcb && C.natspd && moving && !soft && !kin && !inCov && !standUpHold)
     {
         static FastProp fpCmc, fpMaxSpd;
         if (UObject *cmc = fpCmc.obj(a, STR("CharacterMovement")))
@@ -16468,7 +16593,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     bool faceOk = C.natfacemv || e.csp < 60;
     if (C.natface && !soft && !faceOk)
         ++K.faceSkip;
-    if (C.natface && !soft && faceOk && !kin && !inCov)
+    if (C.natface && !soft && faceOk && !kin && !inCov && !standUpHold)
     {
         double cy = yaw_of(a), d = std::fabs(std::remainder(e.h.yaw - cy, 360.0));
         K.faceSum += d;
@@ -17245,15 +17370,15 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                     else
                     {
                         byGun = kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0,
-                                          silentCorpse || e.deadRm > 0);
+                                          silentCorpse || e.deadRm > 0, e.h.mut());
                         e.zombFake = false;
                         e.zombFakeDown = false;
                     }
                 }
                 else
                 {
-                    byGun =
-                        kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0, silentCorpse || e.deadRm > 0);
+                    byGun = kill_copy(g_dc, a, e.luid, false, (e.h.fl & kHostZombie) != 0,
+                                      silentCorpse || e.deadRm > 0, e.h.mut());
                     e.zombFake = false;
                     e.zombFakeDown = false;
                 }
@@ -17389,7 +17514,10 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         e.aliveAt = -1;
                         e.hgtLog = 0;
                         e.killTry = 0;
-                        e.knockUpUntil = -100;
+                        // The stand-up montage plays where the zombie fell. Holding
+                        // the copy for its duration keeps the revive from being
+                        // dragged or teleported across the floor mid-animation.
+                        e.knockUpUntil = now + s2nat::kZombieStandUpHold;
                         double h = 0;
                         if (half_height_try(a, h))
                             e.hh = h;
@@ -17424,8 +17552,9 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                                 interaction_on(a);
                         }
                         double ax = 0, ay = 0, az = 0;
-                        if (!C.natkin || (loc_of(a, ax, ay, az) && (std::hypot(ax - e.h.x, ay - e.h.y) > C.natkinsnap ||
-                                                                    std::fabs(az - (e.h.zg + e.hh)) > 150.0)))
+                        if (!C.natkin ||
+                            (loc_of(a, ax, ay, az) &&
+                             s2nat::zombie_revive_snap(ax - e.h.x, ay - e.h.y, az - (e.h.zg + e.hh))))
                         {
                             Call c(a, STR("K2_SetActorLocationAndRotation"));
                             c.vec(STR("NewLocation"), e.h.x, e.h.y, e.h.zg + e.hh)
@@ -17436,7 +17565,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         }
                         logl("npc.zombie_revive_inplace uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
                              " luid=" + std::to_string(e.luid) +
-                             " dead_s=" + std::to_string((int)std::lround(now - e.killAt)) + ST());
+                             " dead_s=" + std::to_string((int)std::lround(now - e.killAt)) +
+                             " hold_s=" + std::to_string((int)std::lround(s2nat::kZombieStandUpHold)) + ST());
                         ++it;
                         continue;
                     }
@@ -17555,7 +17685,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         unkillable(e.luid, false);
                         if (UObject *bai = body_ai(e, a, now))
                             mont_stop_all(bai, nullptr, 0, 0.f);
-                        kill_copy(g_dc, a, e.luid, true, (e.h.fl & kHostZombie) != 0, e.deadRm > 0);
+                        kill_copy(g_dc, a, e.luid, true, (e.h.fl & kHostZombie) != 0, e.deadRm > 0, e.h.mut());
                     }
                     else if (!skipFake && (C.npcvis || e.how == CopyHow::kSpawned) && e.killTry == 1 &&
                              now - e.killAt >= 6 && alive_of(a))
@@ -19244,6 +19374,7 @@ void apply_config(const Config &cfg)
     C.natdcap = cfg.natdcap;
     C.natwoundfix = cfg.natwoundfix ? 1 : 0;
     C.natdeathfx = cfg.natdeathfx ? 1 : 0;
+    C.nattalk = f_nattalk.i() != 0 ? 1 : 0;
     mark_cp_nw_dirty();
 }
 void cfg_mc(int on)

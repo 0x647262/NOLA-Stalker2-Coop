@@ -385,6 +385,16 @@ bool parse_long(const std::string &s, long &out)
     return e && *e == '\0';
 }
 
+// Signed decimal with an optional fraction, used by the #AA value fields.
+bool parse_num(const std::string &s, double &out)
+{
+    if (s.empty())
+        return false;
+    char *e = nullptr;
+    out = std::strtod(s.c_str(), &e);
+    return e && *e == '\0' && std::isfinite(out);
+}
+
 struct TsvRow
 {
     std::vector<std::string> keys;
@@ -471,6 +481,94 @@ bool is_moving_anom_cls(const std::string &cls)
     return cls.find("FireBallAnomaly") != std::string::npos || cls.find("LightningBallAnomaly") != std::string::npos;
 }
 
+// Bubbles never run the Anomaly activation state machine; each bubble pops on its own and only the explosion
+// Niagara marks the pop, so that effect is what both sides key on.
+bool is_bubble_anom_cls(const std::string &cls)
+{
+    return cls.find("SoapBubble") != std::string::npos;
+}
+
+// Arch/Spline anomaly families. They are plain AActors (none inherit AAnomaly), so they are found by their
+// Blueprint class name and mirrored through #AA with the state each family actually exposes.
+struct ArchCls
+{
+    const char *name;
+    char kind;
+};
+// Probe list: one engine class lookup per entry instead of a sweep of every placed actor (a 20k..50k actor world
+// would miss streamed-in anomalies past any fixed cap and pay a full name read for each actor examined).
+const ArchCls kArchCls[] = {
+    {"BP_FireBreathArchiAnomaly_C", 'T'},     {"BP_BulbAnomaly_C", 'Q'},
+    {"BP_WaterElectroTornado_Spline_C", 'S'}, {"BP_WaterTornado_Spline_C", 'S'},
+    {"BP_VortexAnomaly_C", 'S'},              {"BP_WanderingLightsArchiAnomaly_C", 'L'},
+    {"BP_WanderingLightArchiAnomaly_C", 'L'}, {"BP_MistAnomaly_C", 'M'},
+};
+// Class-name stems accepted on the wire and in the class filter: the Blueprint variant plus the bare asset name.
+// Matching is exact after the generated "_C" suffix is removed, so a world prop that merely contains "Bulb",
+// "Mist" or "Vortex" (BP_LightBulb_C, BP_MistVolume_C, BP_VortexDecal_C) can never be routed as an anomaly.
+struct ArchStem
+{
+    const char *name;
+    char kind;
+};
+const ArchStem kArchStems[] = {
+    {"BP_FireBreathArchiAnomaly", 'T'},      {"FireBreathArchiAnomaly", 'T'},
+    {"BP_BulbAnomaly", 'Q'},                 {"BulbAnomaly", 'Q'},
+    {"BP_WaterElectroTornado_Spline", 'S'},  {"WaterElectroTornado_Spline", 'S'},
+    {"BP_WaterTornado_Spline", 'S'},         {"WaterTornado_Spline", 'S'},
+    {"BP_VortexAnomaly", 'S'},               {"VortexAnomaly", 'S'},
+    {"BP_WanderingLightsArchiAnomaly", 'L'}, {"WanderingLightsArchiAnomaly", 'L'},
+    {"BP_WanderingLightArchiAnomaly", 'L'},  {"WanderingLightArchiAnomaly", 'L'},
+    {"BP_MistAnomaly", 'M'},                 {"MistAnomaly", 'M'},
+};
+
+double arch_range(char kind)
+{
+    switch (kind)
+    {
+    case 'T':
+        return 20000.0;
+    case 'Q':
+        return 15000.0;
+    case 'S':
+        return 25000.0;
+    case 'L':
+        return 15000.0;
+    default:
+        return 25000.0;
+    }
+}
+
+// Spline phase carrier of a stationary-root spline actor (Water/Electric/Fire tornado). The actor root never leaves
+// the spline origin; a child component is what travels, so that component is the mirrored phase.
+constexpr double kArchChildMinOff2 = 5.0 * 5.0;  // farther than 5 cm from the root => it can carry the phase
+constexpr double kArchSibNearOff2 = 50.0 * 50.0; // co-moving children stay within 50 cm of the primary
+constexpr double kArchRootMoved2 = 5.0 * 5.0;    // the actor root itself travelled between samples
+constexpr double kArchSamePos2 = 5.0 * 5.0;      // a component write closer than this is skipped
+constexpr double kArchChildRetry = 10.0;         // re-run a failed follower discovery at this rate (s)
+
+// Component names of the spline followers seen on the tornado anomalies. A positional match alone can pick up a
+// static helper (audio, arrow) parked off the root, so a name hit outranks any pure distance hit, and a name that
+// identifies the anomaly itself outranks a generic effect name.
+int arch_comp_name_tier(const std::string &name)
+{
+    static constexpr const char *kStrong[] = {"Tornado", "Vortex"};
+    for (const char *h : kStrong)
+        if (name.find(h) != std::string::npos)
+            return 2;
+    static constexpr const char *kWeak[] = {"Particle", "Anomaly", "Sphere", "Collision", "Damage"};
+    for (const char *h : kWeak)
+        if (name.find(h) != std::string::npos)
+            return 1;
+    return 0;
+}
+
+double d2xyz(const Vec3 &a, const Vec3 &b)
+{
+    const double dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+    return dx * dx + dy * dy + dz * dz;
+}
+
 // How long a local activation keeps us from re-forcing the same anomaly. AnomalyPrototypes.cfg gives Electro
 // Cooldown=3.0 / Duration=0.1 / ActivationDelay=0.1, and the 110 ms OnActivationStateStarted ->
 // OnActiveStateStarted gap in the playtest logs is exactly ActivationDelay. ForceActivateOnce issued inside the
@@ -479,6 +577,13 @@ bool is_moving_anom_cls(const std::string &cls)
 constexpr double kAnomActiveHold = 1.5;
 // A ;2 that follows our own ForceActivateOnce is the peer confirming the phase we already asked for.
 constexpr double kAnomConfirmHold = 2.0;
+// How long a peer-triggered anomaly keeps its activation tick opened. A request issued while the actor idles on a
+// coarse tick grid otherwise waits for the next grid step, which is what made activations land 0..2000 ms late.
+constexpr double kAnomWakeHold = 3.0;
+// Re-activating a stopped IdleParticle more often than this only fights the engine's own state machine.
+constexpr double kAnomMoveWakeGap = 2.0;
+// A popped bubble is one event; the explosion effect stays active for about a second.
+constexpr double kAnomBubbleGap = 0.5;
 
 std::string last_segment(const std::string &full)
 {
@@ -522,6 +627,17 @@ const char *kHatchEvent =
     "BndEvt__BP_BunkerHatch_Valve_SingleClick_K2Node_ComponentBoundEvent_4_InteractSignature__DelegateSignature";
 
 } // namespace
+
+char arch_kind_of(const std::string &cls)
+{
+    std::string s = cls;
+    if (s.size() > 3 && s.compare(s.size() - 2, 2, "_C") == 0)
+        s.resize(s.size() - 2);
+    for (const ArchStem &a : kArchStems)
+        if (s == a.name)
+            return a.kind;
+    return 0;
+}
 
 bool load_destruct(Env &env, std::unordered_map<std::string, DestructRow> &out)
 {
@@ -1044,6 +1160,7 @@ void World::frame()
 {
     dobj_tick();
     anom_frame_rx();
+    aa_frame_rx();
 }
 
 void World::tick100()
@@ -1051,6 +1168,8 @@ void World::tick100()
     door_tick();
     ien_tick();
     anom_tick();
+    if (env_.flag("anomsync", 0) == 1)
+        arch_tick(env_.now());
 }
 
 void World::door_tick()
@@ -3705,6 +3824,14 @@ void World::anom_frame_rx()
     A.clickerSent.erase(std::remove_if(A.clickerSent.begin(), A.clickerSent.end(),
                                        [now](const ClickerSent &s) { return now - s.at >= 1.0; }),
                         A.clickerSent.end());
+    anom_wake_expire(now);
+    for (auto it = A.aaSeen.begin(); it != A.aaSeen.end();)
+    {
+        if (now - it->second > 30)
+            it = A.aaSeen.erase(it);
+        else
+            ++it;
+    }
 }
 
 void World::anom_tick()
@@ -3736,6 +3863,11 @@ void World::anom_tick()
         {
             env_.clicker_cache_invalidate();
             A.moveProbed.clear();
+            // Arch anomaly classes come from the placed level actors, so a new level invalidates the whole cache.
+            A.arch.clear();
+            A.archScanAt = -1e9;
+            A.aaApplied.clear();
+            A.aaSeen.clear();
         }
     }
     double now = env_.now();
@@ -3909,7 +4041,14 @@ void World::anom_tick()
                             a.cls.c_str(), a.key.c_str(), hid ? 1 : 0, prims.size(), pv, nias.size(), nv, na,
                             niaSfx.c_str()));
                 }
+                // The circus orbs keep a visible but stopped IdleParticle when the effect is re-enabled after the
+                // actor was pooled, which renders the fireball as nothing. Wake it on both peers.
+                anom_move_wake(a.ref, a.cls, now);
             }
+            // Both peers watch their own bubble effect: a client pop is relayed to the host the same way a host pop
+            // reaches a client, and the receiver claims it so it is never echoed back.
+            if (is_bubble_anom_cls(a.cls) && env_.valid(a.ref))
+                anom_bubble_probe(a.ref, a.cls, a.key, now);
             bool inside = (a.x - pp.x) * (a.x - pp.x) + (a.y - pp.y) * (a.y - pp.y) <= a.r * a.r &&
                           std::fabs(pp.z - a.z) <= std::max(a.h, 200.0);
             auto st = A.sent.find(a.key);
@@ -4034,7 +4173,10 @@ void World::anom_clicker_hit(const Vec3 &q)
     const double d2 = dx * dx + dy * dy + dz * dz;
     const bool nearPlayer = d2 <= 1500.0 * 1500.0;
     const bool nearBolt = !nearPlayer && d2 <= 4500.0 * 4500.0 && env_.near_local_bolt(q, 500.0);
-    if (!nearPlayer && !nearBolt)
+    // A gunshot can trip an anomaly far outside the player's own 15 m ring; keep the event while a local shot is
+    // still fresh and the anomaly sits inside 60 m of the shooter.
+    const bool nearShot = !nearPlayer && !nearBolt && d2 <= 6000.0 * 6000.0 && env_.recent_shot(0.75);
+    if (!nearPlayer && !nearBolt && !nearShot)
     {
         ++A.hookFarSkip;
         ++A.stats.hook_far;
@@ -4067,8 +4209,9 @@ void World::anom_clicker_hit(const Vec3 &q)
         A.clickerTxLogAt = now;
         A.clickerTxLogSup = 0;
         std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
-        env_.log(fmt("world.anom_clicker_tx ent=%s dist_cm=%.0f bolt=%d%s%s", e.c_str(), std::sqrt(d2),
-                     nearBolt ? 1 : 0, supStr.c_str(), dbg ? anom_dbg_sfx(now, "clicker").c_str() : ""));
+        env_.log(fmt("world.anom_clicker_tx ent=%s dist_cm=%.0f bolt=%d shot=%d%s%s", e.c_str(), std::sqrt(d2),
+                     nearBolt ? 1 : 0, nearShot ? 1 : 0, supStr.c_str(),
+                     dbg ? anom_dbg_sfx(now, "clicker").c_str() : ""));
     }
     else
     {
@@ -4137,7 +4280,9 @@ void World::anom_on_activate(Ref actor, const char *src, bool is_active_state)
     const double d2 = (q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) + (q.z - pp.z) * (q.z - pp.z);
     const bool nearPlayer = d2 <= 1500.0 * 1500.0;
     const bool nearBolt = !nearPlayer && d2 <= 4500.0 * 4500.0 && env_.near_local_bolt(q, 500.0);
-    if (!nearPlayer && !nearBolt)
+    // Gunshot-triggered anomalies outside the player's own ring still matter to the peer for 0.75 s after a shot.
+    const bool nearShot = !nearPlayer && !nearBolt && d2 <= 6000.0 * 6000.0 && env_.recent_shot(0.75);
+    if (!nearPlayer && !nearBolt && !nearShot)
     {
         ++A.hookFarSkip;
         ++A.stats.hook_far;
@@ -4198,14 +4343,212 @@ void World::anom_on_activate(Ref actor, const char *src, bool is_active_state)
         A.hookTxLogAt = now;
         A.hookTxLogSup = 0;
         std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
-        env_.log(fmt("world.anom_hook_tx src=%s stage=%s ent=%s dist_cm=%.0f bolt=%d%s%s",
+        env_.log(fmt("world.anom_hook_tx src=%s stage=%s ent=%s dist_cm=%.0f bolt=%d shot=%d%s%s",
                      src && *src ? src : "unknown", is_active_state ? "active" : "act", e.c_str(), std::sqrt(d2),
-                     nearBolt ? 1 : 0, supStr.c_str(), dbg ? anom_dbg_sfx(now, nullptr).c_str() : ""));
+                     nearBolt ? 1 : 0, nearShot ? 1 : 0, supStr.c_str(),
+                     dbg ? anom_dbg_sfx(now, nullptr).c_str() : ""));
     }
     else
     {
         ++A.hookTxLogSup;
     }
+}
+
+bool World::anom_wake_up(Ref actor, const char *src)
+{
+    Anom &A = anom_;
+    if (!env_.valid(actor))
+        return false;
+    double now = env_.now();
+    uint64_t rawId = env_.actor_addr(actor);
+    uintptr_t aid = (uintptr_t)(rawId ? rawId : ref_key(actor));
+    if (!aid)
+        return false;
+    auto it = A.tickWake.find(aid);
+    if (it != A.tickWake.end())
+    {
+        // Already open: only extend the hold, so repeated peer requests do not rewrite the interval every frame.
+        it->second.until = now + kAnomWakeHold;
+        return true;
+    }
+    float before = -1.f;
+    const bool readable = env_.actor_tick_interval(actor, false, before);
+    float opened = 0.f;
+    const bool ok = env_.actor_tick_interval(actor, true, opened);
+    TickWake W;
+    W.ref = actor;
+    W.orig = before;
+    W.saved = readable && before >= 0.f;
+    W.until = now + kAnomWakeHold;
+    A.tickWake[aid] = W;
+    if (ok)
+        ++A.stats.wake_ok;
+    else
+        ++A.stats.wake_miss;
+    // UE5 holds the next tick of a FTickFunction in the level's cooldown bucket (0..2000 ms). Shortening the
+    // interval leaves the actor queued in that old bucket, so the activation would still land up to 2 s late.
+    // Re-registering the tick function once drops the actor out of the bucket and serves it on the next frame.
+    const bool flushed = ok && readable && before > 0.05f && opened <= 0.05f && env_.actor_tick_flush(actor);
+    std::string c = first_token(env_.full_name(actor));
+    env_.log(fmt("world.anom_wake cls=%s src=%s ok=%d before=%s after=%s flush=%d", c.empty() ? "-" : c.c_str(),
+                 src && *src ? src : "rx", ok ? 1 : 0,
+                 readable ? fmt("%.2f", before).c_str() : "-", ok ? fmt("%.2f", opened).c_str() : "-",
+                 flushed ? 1 : 0));
+    return ok;
+}
+
+void World::anom_wake_expire(double now)
+{
+    Anom &A = anom_;
+    for (auto it = A.tickWake.begin(); it != A.tickWake.end();)
+    {
+        TickWake &W = it->second;
+        if (now < W.until)
+        {
+            ++it;
+            continue;
+        }
+        if (W.saved && env_.valid(W.ref))
+        {
+            // Put the actor back on its idle cadence; a leftover 0.0 interval would keep every anomaly that was
+            // ever triggered ticking per frame for the rest of the session.
+            float v = W.orig;
+            env_.actor_tick_interval(W.ref, true, v);
+        }
+        it = A.tickWake.erase(it);
+    }
+}
+
+void World::anom_move_wake(Ref actor, const std::string &cls, double now)
+{
+    Anom &A = anom_;
+    uint64_t rawId = env_.actor_addr(actor);
+    uintptr_t aid = (uintptr_t)(rawId ? rawId : ref_key(actor));
+    if (!aid)
+        return;
+    auto sit = A.moveWakeAt.find(aid);
+    if (sit != A.moveWakeAt.end() && now - sit->second < kAnomMoveWakeGap)
+        return;
+    A.moveWakeAt[aid] = now;
+    bool hidden = false;
+    (void)env_.prop_bool(actor, "bHidden", hidden);
+    if (hidden)
+        return;
+    std::vector<NamedRef> nias;
+    env_.owned_components(actor, "/Script/Niagara.NiagaraComponent", nias);
+    if (nias.empty())
+        return;
+    // Prefer the named idle effect: the orb's own Niagara list can also carry trail and impact effects.
+    size_t order[3] = {SIZE_MAX, SIZE_MAX, SIZE_MAX};
+    size_t n = 0;
+    for (size_t i = 0; i < nias.size() && n < 3; ++i)
+        if (nias[i].name.find("IdleParticle") != std::string::npos)
+            order[n++] = i;
+    for (size_t i = 0; i < nias.size() && n < 3; ++i)
+        if (nias[i].name.find("IdleParticle") == std::string::npos)
+            order[n++] = i;
+    for (size_t k = 0; k < n; ++k)
+    {
+        const NamedRef &c = nias[order[k]];
+        if (!env_.valid(c.ref))
+            continue;
+        bool vis = false, act = false;
+        if (!env_.call_bool(c.ref, "IsVisible", vis) || !vis)
+            continue;
+        if (!env_.call_bool(c.ref, "IsActive", act))
+            act = false;
+        if (act)
+            continue;
+        const bool ok = env_.call(c.ref, "Activate", {Arg::boolean(true)});
+        if (ok)
+            ++A.stats.move_wake;
+        if (A.moveWakeLogged.insert(aid).second || ok)
+            env_.log(fmt("world.anom_move_wake cls=%s comp=%s vis=%d act=%d ok=%d", cls.c_str(),
+                         c.name.empty() ? "-" : lf_quote(c.name).c_str(), vis ? 1 : 0, act ? 1 : 0, ok ? 1 : 0));
+        if (ok)
+            break;
+    }
+}
+
+void World::anom_bubble_probe(Ref actor, const std::string &cls, const std::string &key, double now)
+{
+    Anom &A = anom_;
+    if (!env_.valid(actor))
+        return;
+    std::vector<NamedRef> nias;
+    env_.owned_components(actor, "/Script/Niagara.NiagaraComponent", nias);
+    bool active = false;
+    for (const NamedRef &c : nias)
+    {
+        if (!env_.valid(c.ref))
+            continue;
+        if (c.name.find("Explosion") == std::string::npos && c.name.find("Splash") == std::string::npos)
+            continue;
+        bool a = false;
+        if (env_.call_bool(c.ref, "IsActive", a) && a)
+        {
+            active = true;
+            break;
+        }
+    }
+    BubbleEnt &B = A.bubbles[key];
+    const bool rose = active && !B.expl;
+    B.expl = active;
+    if (!rose || now - B.txAt < kAnomBubbleGap)
+        return;
+    B.txAt = now;
+    ++A.seq;
+    ++A.stats.bubble_tx;
+    std::string e = fmt("%d;%s;%s;B", A.seq, cls.c_str(), key.c_str());
+    A.out.push_back(AnomOut{e, now + 1.0});
+    env_.flush_out_p0();
+    env_.log(fmt("world.anom_bubble_tx ent=%s", e.c_str()));
+}
+
+bool World::anom_bubble_pop(Ref actor, const std::string &cls, const std::string &key, const Vec3 &q)
+{
+    Anom &A = anom_;
+    if (!env_.valid(actor))
+        return false;
+    std::vector<NamedRef> nias;
+    env_.owned_components(actor, "/Script/Niagara.NiagaraComponent", nias);
+    int acts = 0;
+    for (const NamedRef &c : nias)
+    {
+        if (!env_.valid(c.ref))
+            continue;
+        if (c.name.find("Explosion") == std::string::npos && c.name.find("Splash") == std::string::npos)
+            continue;
+        if (env_.call(c.ref, "Activate", {Arg::boolean(true)}))
+            ++acts;
+    }
+    // Replaying the explosion makes this peer's own probe see the same rising edge, which would bounce the pop back
+    // to the sender. Claim the entry here: the probe only transmits a rising edge it did not already record.
+    if (!key.empty())
+    {
+        BubbleEnt &B = A.bubbles[key];
+        B.expl = true;
+        B.txAt = env_.now();
+    }
+    std::vector<NamedRef> prims;
+    env_.owned_components(actor, "/Script/Engine.PrimitiveComponent", prims);
+    int vis = 0;
+    for (const NamedRef &c : prims)
+    {
+        bool v = false;
+        if (env_.valid(c.ref) && env_.call_bool(c.ref, "IsVisible", v) && v)
+            ++vis;
+    }
+    if (acts > 0)
+        ++A.stats.bubble_rx;
+    Vec3 pp;
+    int64_t pid = 0;
+    double dist = -1.0;
+    if (env_.local_pawn(pp, pid))
+        dist = std::sqrt((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) + (q.z - pp.z) * (q.z - pp.z));
+    env_.log(fmt("world.anom_bubble_rx cls=%s ok=%d acts=%d prim_vis=%d dist_cm=%.0f", cls.c_str(), acts > 0 ? 1 : 0,
+                 acts, vis, dist));
+    return acts > 0;
 }
 
 void World::anom_recv(const std::string &rem, const std::string &pre, double now, const char *src)
@@ -4222,8 +4565,9 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
             A.seen[pre + ent] = now;
             auto f = split(ent, ';');
             const bool isMoveSync = (f.size() == 4 && f[3] == "M");
+            const bool isBubble = (f.size() == 4 && f[3] == "B");
             const bool hasStage = (f.size() == 4 && (f[3] == "1" || f[3] == "2"));
-            if (!isMoveSync && !hasStage && f.size() != 3)
+            if (!isMoveSync && !isBubble && !hasStage && f.size() != 3)
                 continue;
             long seq;
             if (!parse_long(f[0], seq) || !all_of_set(f[0], "0123456789"))
@@ -4514,6 +4858,18 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                 A.quiet.y = y;
                 A.quiet.r = std::min(row.r, 500) + 300.0;
                 env_.note_anom_quiet(x, y, A.quiet.r, A.quiet.until);
+                if (isBubble)
+                {
+                    // A bubble has no activation cycle: the pop is the explosion effect itself.
+                    const bool ok = anom_bubble_pop(best, c, f[2], Vec3{x, y, z});
+                    if (ok)
+                        ++A.rxOk;
+                    else
+                        ++A.rxMiss;
+                    env_.log(fmt("world.anom_rx ok=%d act=bubble_pop ent=%s dist_cm=%.0f%s", ok ? 1 : 0, ent.c_str(),
+                                 std::sqrt(bd), dbg ? anom_dbg_sfx(now, srcTag).c_str() : ""));
+                    continue;
+                }
                 uint64_t rawId = env_.actor_addr(best);
                 uintptr_t aid = (uintptr_t)(rawId ? rawId : ref_key(best));
                 const bool stageActive = hasStage && f[3] == "2";
@@ -4563,6 +4919,9 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                     A.forcedUntil[aid] = now + 5.0;
                     A.forcedAt[aid] = now;
                 }
+                // Open the actor's activation tick first: the request is otherwise only consumed on the next step
+                // of the anomaly's idle tick grid, which is what put the peer's zap 0..2000 ms behind.
+                anom_wake_up(best, "rx");
                 bool ok = env_.call(best, "ForceActivateOnce", {});
                 if (ok)
                 {
@@ -4729,6 +5088,461 @@ std::string World::out_an()
     return s;
 }
 
+std::string World::out_aa()
+{
+    Anom &A = anom_;
+    if (env_.flag("anomsync", 0) != 1 || !env_.is_host())
+        return std::string();
+    double now = env_.now();
+    std::vector<std::string> r;
+    std::vector<AnomOut> keep;
+    for (auto &o : A.outAA)
+        if (now < o.until)
+        {
+            r.push_back(o.e);
+            keep.push_back(o);
+        }
+    A.outAA = std::move(keep);
+    while (r.size() > 6)
+        r.erase(r.begin());
+    if (r.empty())
+        return std::string();
+    std::string s = "#AA:";
+    for (size_t i = 0; i < r.size(); ++i)
+    {
+        if (i)
+            s += '|';
+        s += r[i];
+    }
+    return s;
+}
+
+void World::arch_scan(double now)
+{
+    std::vector<ArchEnt> next;
+    // Arch/Spline anomalies do not inherit AAnomaly, so each family is resolved by its Blueprint class name. Every
+    // probe is one engine lookup over the object table; no actor-count cap exists, so anomalies streamed in past any
+    // fixed index are still found, and no per-actor full_name string is built.
+    // One lookup per surviving actor instead of a quadratic walk: the probe list is short but a level can hold
+    // thousands of wandering lights, and this scan repeats every 15 s.
+    std::unordered_map<uintptr_t, const ArchEnt *> prev;
+    prev.reserve(anom_.arch.size() * 2);
+    for (const ArchEnt &p : anom_.arch)
+        prev[(uintptr_t)ref_key(p.ref)] = &p;
+    std::vector<Ref> objs;
+    for (const ArchCls &ac : kArchCls)
+    {
+        env_.list_class(ac.name, objs);
+        for (Ref o : objs)
+        {
+            if (!env_.valid(o))
+                continue;
+            // Each probe names one leaf class, so an object comes back at most once; the class-name check below is
+            // what rejects a subclass that is not one of the mirrored families.
+            std::string c = env_.class_name(o);
+            if (c.empty() || arch_kind_of(c) != ac.kind)
+                continue;
+            Vec3 q;
+            if (!env_.location(o, q))
+                continue;
+            ArchEnt e;
+            e.ref = o;
+            e.cls = std::move(c);
+            e.kind = ac.kind;
+            e.pos = q;
+            // Carry the follower/root state of an actor that survived the previous scan: re-discovering it would
+            // enumerate components again for no reason and briefly mirror the parked root instead of the phase.
+            auto pit = prev.find((uintptr_t)ref_key(o));
+            if (pit != prev.end())
+            {
+                const ArchEnt &p = *pit->second;
+                e.child = p.child;
+                e.sibs = p.sibs;
+                e.probed = p.probed;
+                e.probeAt = p.probeAt;
+                e.root = p.root;
+                e.hasRoot = p.hasRoot;
+                e.rootMoves = p.rootMoves;
+            }
+            next.push_back(std::move(e));
+        }
+    }
+    anom_.arch = std::move(next);
+    anom_.archScanAt = now;
+    env_.log(fmt("world.aa_scan ok=1 actors=%zu probes=%zu", anom_.arch.size(), sizeof kArchCls / sizeof kArchCls[0]));
+}
+
+bool World::arch_moving_child(ArchEnt &e)
+{
+    if (e.kind != 'S')
+        return false;
+    if (e.child && env_.valid(e.child))
+        return true;
+    const double now = env_.now();
+    if (e.probed && now - e.probeAt < kArchChildRetry)
+        return false;
+    e.probed = true;
+    e.probeAt = now;
+    e.child = Ref{};
+    e.sibs.clear();
+    Vec3 root;
+    if (!env_.location(e.ref, root))
+        return false;
+    Ref rootComp;
+    const bool hasRoot = env_.prop_obj(e.ref, "RootComponent", rootComp);
+    // SceneComponent covers every candidate: Niagara, primitive, collision and spline components all derive from it.
+    std::vector<NamedRef> comps;
+    env_.owned_components(e.ref, "/Script/Engine.SceneComponent", comps);
+    Vec3 bestOff;
+    double bestScore = 0;
+    for (const NamedRef &c : comps)
+    {
+        if (!env_.valid(c.ref) || (hasRoot && c.ref == rootComp))
+            continue;
+        if (env_.class_chain_has(c.ref, "SplineComponent", 4))
+            continue;
+        Vec3 q;
+        if (!env_.call_vec(c.ref, "K2_GetComponentLocation", q))
+            continue;
+        const Vec3 off{q.x - root.x, q.y - root.y, q.z - root.z};
+        const double d2 = off.x * off.x + off.y * off.y + off.z * off.z;
+        // The follower can sit on the root at spline phase 0; the name is what still marks it as the carrier there.
+        const int tier = arch_comp_name_tier(c.name);
+        if (d2 <= kArchChildMinOff2 && tier == 0)
+            continue;
+        const double score = (double)tier * 1e12 + d2;
+        if (score <= bestScore)
+            continue;
+        bestScore = score;
+        e.child = c.ref;
+        bestOff = off;
+    }
+    if (!e.child)
+        return false;
+    // Components of the anomaly's own rig (VFX sphere, collision, damage volume) ride the follower and keep their
+    // offset to it; a close component without such a name is part of the follower too.
+    for (const NamedRef &c : comps)
+    {
+        if (!env_.valid(c.ref) || c.ref == e.child || (hasRoot && c.ref == rootComp))
+            continue;
+        if (env_.class_chain_has(c.ref, "SplineComponent", 4))
+            continue;
+        Vec3 q;
+        if (!env_.call_vec(c.ref, "K2_GetComponentLocation", q))
+            continue;
+        ArchSib s;
+        s.ref = c.ref;
+        s.off = {q.x - root.x - bestOff.x, q.y - root.y - bestOff.y, q.z - root.z - bestOff.z};
+        if (arch_comp_name_tier(c.name) == 0 && d2xyz(s.off, Vec3{}) > kArchSibNearOff2)
+            continue;
+        e.sibs.push_back(s);
+    }
+    return true;
+}
+
+bool World::arch_mirror_pos(ArchEnt &e, Vec3 &out)
+{
+    if (e.kind == 'S' && !e.rootMoves && arch_moving_child(e) &&
+        env_.call_vec(e.child, "K2_GetComponentLocation", out))
+        return true;
+    return env_.location(e.ref, out);
+}
+
+bool World::arch_apply_pos(ArchEnt &e, const Vec3 &want)
+{
+    if (e.kind == 'S')
+    {
+        // The peer mirrors the actor root when that root is the one travelling; a target that lands on our own root
+        // is that case, and moving a child instead would leave the whole effect behind.
+        Vec3 root;
+        const bool atRoot = env_.location(e.ref, root) && d2xyz(want, root) <= kArchSamePos2;
+        if (!atRoot && arch_moving_child(e))
+        {
+            Vec3 cur;
+            if (env_.call_vec(e.child, "K2_GetComponentLocation", cur) && d2xyz(cur, want) <= kArchSamePos2)
+                return true;
+            if (!env_.set_component_location(e.child, want))
+                return false;
+            for (const ArchSib &s : e.sibs)
+            {
+                if (!env_.valid(s.ref))
+                    continue;
+                Vec3 sq;
+                if (!env_.call_vec(s.ref, "K2_GetComponentLocation", sq))
+                    continue;
+                const Vec3 tgt{want.x + s.off.x, want.y + s.off.y, want.z + s.off.z};
+                if (d2xyz(sq, tgt) <= kArchSamePos2)
+                    continue;
+                env_.set_component_location(s.ref, tgt);
+            }
+            return true;
+        }
+    }
+    Vec3 cur;
+    if (env_.location(e.ref, cur) && d2xyz(cur, want) <= kArchSamePos2 * 4.0)
+        return true;
+    return env_.set_location(e.ref, want);
+}
+
+void World::arch_tick(double now)
+{
+    Anom &A = anom_;
+    if (env_.flag("anomsync", 0) != 1)
+        return;
+    // Both peers need the class-matched actor cache: the host samples it, the receiver resolves #AA entries through
+    // the same list instead of paying a per-entry class lookup.
+    const double scanGap = A.arch.empty() ? 60.0 : 15.0;
+    if (now - A.archScanAt >= scanGap)
+        arch_scan(now);
+    if (!env_.is_host())
+        return;
+    Vec3 pp;
+    int64_t pid = 0;
+    if (!env_.local_pawn(pp, pid))
+        return;
+    for (auto &e : A.arch)
+    {
+        if (!env_.valid(e.ref))
+            continue;
+        // Track the actor root first: a spline actor whose root itself travels (the vortex anomaly) must be mirrored
+        // through the root, while a parked root means the moving child carries the phase.
+        Vec3 root;
+        if (env_.location(e.ref, root))
+        {
+            if (e.hasRoot && d2xyz(root, e.root) > kArchRootMoved2)
+                e.rootMoves = true;
+            e.root = root;
+            e.hasRoot = true;
+        }
+        Vec3 q;
+        if (!arch_mirror_pos(e, q))
+            continue;
+        e.pos = q;
+        const double r = arch_range(e.kind);
+        if ((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) > r * r)
+            continue;
+        double v1 = 0, v2 = 0;
+        bool has1 = false, has2 = false;
+        double gap = 0.2;
+        if (e.kind == 'T')
+        {
+            double t = 0, s = 0;
+            const bool okT = env_.call_num(e.ref, "GetTimeAlpha", t);
+            const bool okS = env_.call_num(e.ref, "GetScaleAlpha", s);
+            if (!okT && !okS)
+            {
+                if (now - e.missLogAt >= 30)
+                {
+                    e.missLogAt = now;
+                    env_.log(fmt("world.aa_miss cls=%s ok=0 fn=GetTimeAlpha", e.cls.c_str()));
+                }
+                continue;
+            }
+            v1 = t;
+            v2 = s;
+            has1 = okT;
+            has2 = okS;
+            // Fire breath ramps fast; a 30 Hz mirror keeps the flame column in step without flooding the lane.
+            gap = 0.05;
+        }
+        else if (e.kind == 'Q')
+        {
+            Ref seq;
+            if (!env_.prop_obj(e.ref, "LevelSequenceActor", seq) || !env_.valid(seq))
+            {
+                if (now - e.missLogAt >= 30)
+                {
+                    e.missLogAt = now;
+                    env_.log(fmt("world.aa_miss cls=%s ok=0 prop=LevelSequenceActor", e.cls.c_str()));
+                }
+                continue;
+            }
+            int frames = 0;
+            if (!env_.call_int(seq, "GetPlaybackPositionInFrames", frames))
+                continue;
+            v1 = (double)frames;
+            has1 = true;
+            gap = 0.2;
+        }
+        else if (e.kind == 'S' || e.kind == 'L')
+        {
+            gap = 0.1; // 10 Hz spline phase / light position
+        }
+        else // 'M'
+        {
+            // Mist teleportation is only ever turned off; a safety unlock, never a re-arm.
+            v1 = 0;
+            has1 = true;
+            gap = 5.0;
+        }
+        if (e.hasSent && now - e.sentAt < gap)
+            continue;
+        const double dx = q.x - e.sentPos.x, dy = q.y - e.sentPos.y, dz = q.z - e.sentPos.z;
+        const bool moved = !e.hasSent || (dx * dx + dy * dy + dz * dz) > 30.0 * 30.0;
+        const bool changed = !e.hasSent || (has1 && (!e.hasV1 || std::fabs(v1 - e.v1) > 1e-3)) ||
+                             (has2 && (!e.hasV2 || std::fabs(v2 - e.v2) > 1e-3));
+        if (!moved && !changed && e.kind != 'M')
+            continue;
+        e.sentAt = now;
+        e.sentPos = q;
+        e.hasSent = true;
+        e.v1 = v1;
+        e.v2 = v2;
+        e.hasV1 = has1;
+        e.hasV2 = has2;
+        ++A.archSeq;
+        ++A.stats.arch_tx;
+        std::string ent = fmt("%d;%s;%.0f,%.0f,%.0f;%c", A.archSeq, e.cls.c_str(), q.x, q.y, q.z, e.kind);
+        if (has1)
+            ent += fmt(";%.3f", v1);
+        if (has2)
+            ent += fmt(";%.3f", v2);
+        A.outAA.push_back(AnomOut{ent, now + 0.4});
+        if (A.outAA.size() == 1)
+            env_.flush_out_p0();
+    }
+}
+
+void World::aa_frame_rx()
+{
+    if (env_.flag("anomsync", 0) != 1)
+        return;
+    Anom &A = anom_;
+    double now = env_.now();
+    if (mc_on())
+    {
+        for (int v = 0; v < env_.views(); ++v)
+        {
+            std::string rv;
+            if (!env_.view_loopback(v) && env_.remote_view("AA", rv, v))
+                aa_recv(rv, v == 0 ? std::string() : std::to_string(v) + "/", now, "frame");
+        }
+    }
+    else
+    {
+        std::string rem;
+        if (!env_.peer_loopback() && env_.remote("AA", rem))
+            aa_recv(rem, std::string(), now, "frame");
+    }
+    for (auto it = A.aaApplied.begin(); it != A.aaApplied.end();)
+    {
+        if (now - it->second > 30)
+            it = A.aaApplied.erase(it);
+        else
+            ++it;
+    }
+}
+
+void World::aa_recv(const std::string &rem, const std::string &pre, double now, const char *src)
+{
+    if (rem.empty() || env_.is_host())
+        return;
+    Anom &A = anom_;
+    const bool dbg = (env_.flag("nlogdebug", 0) != 0) || nola::diag::enabled();
+    const char *srcTag = (src && *src) ? src : "frame";
+    for (auto &ent : split_nonempty(rem, '|'))
+    {
+        // An entry that could not be resolved yet (the arch cache is built once per level) must stay unclaimed so
+        // the next identical publish can still be applied.
+        if (A.aaSeen.count(pre + ent))
+            continue;
+        auto f = split(ent, ';');
+        if (f.size() < 4)
+            continue;
+        long seq = 0;
+        if (!parse_long(f[0], seq))
+            continue;
+        const std::string &c = f[1];
+        if (c.empty() || !all_of_set(c, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"))
+            continue;
+        auto p = split(f[2], ',');
+        if (p.size() != 3)
+            continue;
+        double x = 0, y = 0, z = 0;
+        if (!parse_num(p[0], x) || !parse_num(p[1], y) || !parse_num(p[2], z))
+            continue;
+        if (f[3].size() != 1)
+            continue;
+        const char kind = f[3][0];
+        const char want = arch_kind_of(c);
+        if (!want || kind != want)
+            continue;
+        double v1 = 0, v2 = 0;
+        const bool has1 = f.size() > 4 && parse_num(f[4], v1);
+        const bool has2 = f.size() > 5 && parse_num(f[5], v2);
+        Ref best;
+        ArchEnt *bestE = nullptr;
+        double bd = -1.0;
+        for (ArchEnt &e : A.arch)
+        {
+            if (e.cls != c || !env_.valid(e.ref))
+                continue;
+            // Match on the position the sender actually put on the wire: for a spline anomaly that is the moving
+            // child, not the parked actor root.
+            Vec3 q;
+            if (!arch_mirror_pos(e, q))
+                continue;
+            const double d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) + (q.z - z) * (q.z - z);
+            if (bd < 0 || d < bd)
+            {
+                bd = d;
+                best = e.ref;
+                bestE = &e;
+            }
+        }
+        const double rr = arch_range(kind);
+        if (!best || bd > rr * rr)
+        {
+            ++A.archMiss;
+            if (now - A.aaLogAt >= 1.0)
+            {
+                A.aaLogAt = now;
+                env_.log(fmt("world.aa_rx ok=0 why=not_found cls=%s dist_cm=%.0f%s", c.c_str(),
+                             bd < 0 ? -1.0 : std::sqrt(bd), dbg ? anom_dbg_sfx(now, srcTag).c_str() : ""));
+            }
+            continue;
+        }
+        bool ok = false;
+        const std::string ak = pre + ent.substr(ent.find(';') + 1, std::string::npos);
+        auto ap = A.aaApplied.find(ak);
+        if (ap != A.aaApplied.end() && now - ap->second < 0.05)
+            continue;
+        A.aaApplied[ak] = now;
+        if (kind == 'T')
+        {
+            bool a = !has1, b = !has2;
+            if (has1)
+                a = env_.call(best, "SetTimeAlpha", {Arg::number(v1)});
+            if (has2)
+                b = env_.call(best, "SetScaleAlpha", {Arg::number(v2)});
+            ok = a && b;
+        }
+        else if (kind == 'Q')
+        {
+            Ref so;
+            if (has1 && env_.prop_obj(best, "LevelSequenceActor", so) && env_.valid(so))
+                ok = env_.call(so, "SetPlaybackPositionInFrames", {Arg::number(v1)});
+        }
+        else if (kind == 'M')
+        {
+            ok = env_.call(best, "SetTeleportationEnabled", {Arg::boolean(false)});
+        }
+        else
+        {
+            ok = bestE && arch_apply_pos(*bestE, Vec3{x, y, z});
+        }
+        if (ok)
+        {
+            ++A.stats.arch_rx;
+            A.aaSeen[pre + ent] = now;
+        }
+        if (dbg || !ok)
+            env_.log(fmt("world.aa_rx ok=%d cls=%s kind=%c dist_cm=%.0f v1=%.2f v2=%.2f%s", ok ? 1 : 0, c.c_str(),
+                         kind, std::sqrt(bd), has1 ? v1 : 0.0, has2 ? v2 : 0.0,
+                         dbg ? anom_dbg_sfx(now, srcTag).c_str() : ""));
+    }
+}
+
 bool World::anom_quiet(double x, double y)
 {
     const AnomQuiet &q = anom_.quiet;
@@ -4784,13 +5598,15 @@ std::string World::status()
     return fmt(
         "world door.seen=%d door.pend=%d dobj.seen=%d dobj.miss=%d dobj.broken=%d dobj.mine=%d ien.seen=%d "
         "anom.list=%d door.lock=%d door.lpend=%d ien.bpend=%d anom.htx=%d anom.hecho=%d anom.hfar=%d anom.rxok=%d "
-        "anom.rxmiss=%d anom.ctx=%d anom.crx=%d anom.atx=%d anom.arx=%d anom.actv=%d anom.amb=%d anom.noas=%d",
+        "anom.rxmiss=%d anom.ctx=%d anom.crx=%d anom.atx=%d anom.arx=%d anom.actv=%d anom.amb=%d anom.noas=%d "
+        "anom.wake=%d anom.wmiss=%d anom.mwake=%d anom.btx=%d anom.brx=%d aa.tx=%d aa.rx=%d aa.miss=%d",
         (int)door_.seen.size(), (int)door_.pend.size(), (int)dobj_.seen.size(), (int)dobj_.miss.size(),
         (int)dobj_.broken.size(), (int)dobj_.mine.size(), (int)ien_.seen.size(), (int)anom_.list.size(),
         (int)door_.lseen.size(), (int)door_.lpend.size(), (int)ien_.bpend.size(), anom_.hookTx,
         anom_.hookSuppressedEcho, anom_.hookFarSkip, anom_.rxOk, anom_.rxMiss, anom_.stats.clicker_tx,
         anom_.stats.clicker_rx, anom_.stats.act_tx, anom_.stats.act_rx, anom_.stats.active_tx, anom_.stats.ambient_skip,
-        anom_.stats.no_asset_drop);
+        anom_.stats.no_asset_drop, anom_.stats.wake_ok, anom_.stats.wake_miss, anom_.stats.move_wake,
+        anom_.stats.bubble_tx, anom_.stats.bubble_rx, anom_.stats.arch_tx, anom_.stats.arch_rx, anom_.archMiss);
 }
 
 } // namespace s2m

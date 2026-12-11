@@ -4052,14 +4052,15 @@ static int track9AFixes()
         check(h.hasLog("items.art_auth_move hostKey=1"), "9A-#11e: Host logs items.art_auth_move on >15 cm move");
         h.remoteDet[0] = "Gilka";
         h.vpos3[0] = {5350, 300, 100}; // Client with detector within flee radius of (5420, 300, 100)
-        h.step(1.4);
+        // The 340 cm frameTick jump at 1.08 is a native hop: flee stays off until 2.58.
+        h.step(2.7);
         check(std::fabs(h.acts[art].pos.x - 5060.0) < 20.0 && h.hasLog("items.art_flee hostKey=1"),
               "9A-#11f: Client flee parity steps Host artifact to farthest hopPoint when Client approaches with "
               "detector");
 
         // Part B: Client stealth spawn, apSilence FIRST then setArtVisible(false)/setInteraction(false),
-        // detector reveal (Gilka 250*1.25=312.5 & DetectorOko fallback 250*1.25), and itemsFrame smooth interp + >400
-        // snap.
+        // detector reveal (Gilka 250*1.25=312.5 & DetectorOko fallback 250*1.25), and itemsFrame smooth
+        // interp up to 1200 cm with a snap beyond it.
         Track9AWorld c;
         c.isHost = false;
         c.drop5Tsv = drop5;
@@ -4097,24 +4098,27 @@ static int track9AFixes()
               "9A-#11h: apSilence(..., false) runs BEFORE setArtVisible(false) and setInteraction(false)");
 
         // Approach within 312.5 cm (dist=280 cm) with DetectorOko (fallback 250*1.25=312.5 cm) -> reveals!
+        // A detector-only chase keeps [F] Take and local physics off until the host sets rev=1.
         c.detSid = "DetectorOko";
         c.acts[0].pos = {5220, 300, 100};
         c.step(1.1);
-        check(c.artVis[om] && c.inter[om] && c.coll[om] && c.phys[om],
+        check(c.artVis[om] && c.coll[om] && !c.inter[om] && !c.phys[om],
               "9A-#11i: Client reveals stealth mirror when detectorInHands within show_radius*1.25 (250 fallback)");
 
-        // Client itemsFrame smooth interpolation (<= 400 cm) and > 400 cm snap.
+        // Client itemsFrame smooth interpolation (<= 1200 cm) and > 1200 cm snap.
         c.stepFrame(1.116);
-        c.parts["AR"] = "1;EArtifactChocolate;5700;300;100;1"; // +200 cm (<= 400 cm)
+        c.parts["AR"] = "1;EArtifactChocolate;5700;300;100;1"; // +200 cm (<= 1200 cm)
         c.step(1.2);
+        check(c.inter[om] && c.phys[om],
+              "9A-#11i2: mirror interaction and physics open once the host sets rev=1");
         c.stepFrame(1.216);
         check(c.acts[mir].pos.x > 5505.0 && c.acts[mir].pos.x < 5695.0,
               "9A-#11j: Client itemsFrame smoothly interpolates <=400 cm mirror move");
-        c.parts["AR"] = "1;EArtifactChocolate;6300;300;100;1"; // > 400 cm -> snaps!
+        c.parts["AR"] = "1;EArtifactChocolate;7200;300;100;1"; // 1500 cm > 1200 cm -> snaps!
         c.step(1.3);
         c.stepFrame(1.316);
-        check(std::fabs(c.acts[mir].pos.x - 6300.0) < 1e-3,
-              "9A-#11k: Client itemsFrame snaps immediately on >400 cm jump");
+        check(std::fabs(c.acts[mir].pos.x - 7200.0) < 1e-3,
+              "9A-#11k: Client itemsFrame snaps immediately on a >1200 cm jump");
     }
 
     // #16 Step 1: 1P Hand-Inspect Guard (Host frame-0 race eviction without AuthWinner + Client frame-0 unpark +
@@ -5347,15 +5351,15 @@ static int round13Fixes()
         c.step(1.0);
         int mir = c.artIdx("BP_EArtifactChocolate_C");
         Obj om = c.objOf(mir);
-        check(mir > 0 && c.artVis[om] && c.inter[om],
-              "client detector reveal inside show_radius*1.25 shows the #AR mirror");
+        check(mir > 0 && c.artVis[om] && !c.inter[om] && !c.phys[om],
+              "client detector reveal inside show_radius*1.25 shows the #AR mirror without arming pickup");
 
         // Pickup starts: detector holstered, artifact attached to the pawn, host sends rev=0.
         c.detOn = false;
         c.inspOn = true;
         c.attached.insert(om);
         c.step(1.1);
-        check(c.artVis[om] && c.inter[om] && c.coll[om],
+        check(c.artVis[om] && c.coll[om],
               "mirror held by the local pickup animation is never hidden (empty-hand fix)");
 
         c.inspOn = false;
@@ -5391,6 +5395,55 @@ static int round13Fixes()
         const double hop = std::hypot(h.acts[art].pos.x - 5050.0, h.acts[art].pos.y - 300.0);
         check(h.hasLog("items.art_flee") && std::fabs(hop - 380.0) < 1.0,
               "visible flee hop is clamped to 380 cm so the client sees it arc instead of snapping");
+    }
+
+    // Native hop at frame rate: the fast loop overwrites a.pos without touching natHopAt, so the
+    // 10 Hz auth tick read d == 0 and a chased artifact fled on top of the engine's own jump.
+    {
+        R13World h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.nviews = 1;
+        h.drop5Tsv = drop13;
+        h.detTsv = det13;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.fl["artfastdist"] = FlagV{true, 3000, ""}; // 30 m fast radius
+        auto moveCount = [&] {
+            int n = 0;
+            for (const auto &l : h.logs)
+                if (l.find("items.art_auth_move") != std::string::npos)
+                    ++n;
+            return n;
+        };
+        h.acts[0].pos = {5000, 300, 100};
+        int art = h.spawnArt(5050, 300, 100, "BP_EArtifactChocolate_C");
+        h.acts[art].hid = true;
+        h.remoteDet[0] = "Gilka";
+        h.vpos3[0] = {5500, 300, 100}; // 450 cm: outside the 250 cm reveal radius
+        h.step(1.0);
+        check(outArtAR().find(";0") != std::string::npos && !h.hasLog("items.art_flee"),
+              "native hop: hidden artifact registers without fleeing");
+
+        h.acts[art].pos = {5450, 300, 100}; // 400 cm engine jump inside the fast radius
+        h.stepFrame(1.2);
+        check(moveCount() == 1 && std::fabs(h.acts[art].pos.x - 5450.0) < 1e-3,
+              "native hop: frameTick picks up the >300 cm jump and tracks the new pos");
+
+        h.vpos3[0] = {5550, 300, 100}; // chaser now 100 cm away, inside the reveal radius
+        h.step(1.4);
+        h.step(2.5);
+        check(!h.hasLog("items.art_flee") && std::fabs(h.acts[art].pos.x - 5450.0) < 1e-3,
+              "native hop: flee stays suppressed for 1.5 s after a frameTick-observed jump");
+
+        h.step(2.8);
+        check(h.hasLog("items.art_flee") && std::fabs(h.acts[art].pos.x - 5070.0) < 1.0,
+              "native hop: flee resumes once the 1.5 s settle window expires");
+
+        const int beforeHop = moveCount();
+        h.stepFrame(2.9);
+        check(moveCount() == beforeHop && std::fabs(h.acts[art].pos.x - 5070.0) < 1.0,
+              "native hop: the NOLA flee hop is not re-read as a native jump (a.pos follows setLoc)");
     }
 
     // Failed re-hide: only detector reveals used to re-hide, so a host-detector reveal
@@ -5527,6 +5580,456 @@ static int round13Fixes()
     return fails - before;
 }
 
+static int detectorChaseFixes()
+{
+    int before = fails;
+
+    const std::string dropPatch =
+        "sid\tmesh\tmax_stack\tkind\tbp\n"
+        "EArtifactChocolate\tSM_EArtifactChocolate\t999\tArtifact\tBP_EArtifactChocolate_C\n"
+        "AArtifactWeirdBolt\tSM_cha_bpa_01\t1\tArtifact\tBP_AArtifactBolt_C\n";
+
+    struct DetWorld : public GroundWorld
+    {
+        std::map<Obj, bool> coll, inter, phys, artVis;
+        std::vector<std::string> logs, urgents;
+        std::string detTsv, drop5Tsv;
+        std::map<std::string, std::string> artBp;
+        std::vector<DetCfgOverride> detOvs;
+        bool detOn = false;
+        std::string detSid;
+        std::map<int, std::string> remoteDet;
+        std::map<int, V3> vpos3;
+        bool inspOn = false;
+        std::set<Obj> attached;
+
+        void stepFrame(double time)
+        {
+            t = time;
+            bind(this);
+            frameTick();
+        }
+        void log(const std::string &line) override
+        {
+            logs.push_back(line);
+            GroundWorld::log(line);
+        }
+        bool hasLog(const std::string &sub) const
+        {
+            for (const auto &l : logs)
+                if (l.find(sub) != std::string::npos)
+                    return true;
+            return false;
+        }
+        int countLog(const std::string &sub) const
+        {
+            int n = 0;
+            for (const auto &l : logs)
+                if (l.find(sub) != std::string::npos)
+                    ++n;
+            return n;
+        }
+        void detectorCfgOverrides(std::vector<DetCfgOverride> &out) override
+        {
+            out = detOvs;
+        }
+        bool dataText(const std::string &n, std::string &out) override
+        {
+            if (n == "s2u_detector.tsv" && !detTsv.empty())
+            {
+                out = detTsv;
+                return true;
+            }
+            if (n == "s2u_drop.tsv" && !drop5Tsv.empty())
+            {
+                out = drop5Tsv;
+                return true;
+            }
+            if (n == "loot_sids.tsv")
+            {
+                out = "k1\tt\tv\ni1\ts\tEArtifactChocolate\ni2\ts\tAArtifactWeirdBolt\n";
+                return true;
+            }
+            return GroundWorld::dataText(n, out);
+        }
+        bool setCollision(Obj o, bool on) override
+        {
+            coll[o] = on;
+            return true;
+        }
+        int setInteraction(Obj o, bool on) override
+        {
+            inter[o] = on;
+            return 1;
+        }
+        bool setArtifactPhysics(Obj o, bool on) override
+        {
+            phys[o] = on;
+            return true;
+        }
+        bool setArtVisible(Obj o, bool on) override
+        {
+            artVis[o] = on;
+            return true;
+        }
+        bool detectorInHands(Obj, std::string &outSid) override
+        {
+            outSid = detOn ? detSid : "";
+            return detOn;
+        }
+        bool remoteDetector(int view, std::string &outSid) override
+        {
+            auto it = remoteDet.find(view);
+            if (it != remoteDet.end() && !it->second.empty())
+            {
+                outSid = it->second;
+                return true;
+            }
+            outSid.clear();
+            return false;
+        }
+        bool remoteV3(int v, double &x, double &y, double &z, double &recv) override
+        {
+            auto f = vpos3.find(v);
+            if (f != vpos3.end() && !vdown[v])
+            {
+                x = f->second.x;
+                y = f->second.y;
+                z = f->second.z;
+                recv = t;
+                return true;
+            }
+            return GroundWorld::remoteV3(v, x, y, z, recv);
+        }
+        void ioUrgent(const char *why) override
+        {
+            urgents.push_back(why ? why : "");
+        }
+        bool pawnInspectingArtifact(Obj) override
+        {
+            return inspOn;
+        }
+        bool actorAttachedToPawn(Obj a, Obj) override
+        {
+            return attached.count(a) != 0;
+        }
+        std::vector<Obj> all(const char *cls) override
+        {
+            if (std::string(cls) == "Artifact")
+            {
+                std::vector<Obj> r;
+                for (size_t i = 1; i < acts.size(); ++i)
+                    if (acts[i].live &&
+                        (acts[i].cls == "Artifact" ||
+                         (acts[i].cls.rfind("BP_", 0) == 0 && acts[i].cls.find("Artifact") != std::string::npos)))
+                        r.push_back(objOf((int)i));
+                return r;
+            }
+            return GroundWorld::all(cls);
+        }
+        bool spawnItem(const std::string &sid, double x, double y, double z) override
+        {
+            auto it = artBp.find(sid);
+            if (it == artBp.end())
+                return false;
+            Act a;
+            a.name = it->second + "_s" + std::to_string(acts.size());
+            a.cls = it->second;
+            a.mesh = "ArtMesh";
+            a.pos = {x, y, z};
+            a.inv[sid] = 1;
+            acts.push_back(a);
+            int idx = (int)acts.size() - 1;
+            byName[a.name] = idx;
+            Obj o = objOf(idx);
+            coll[o] = true;
+            inter[o] = true;
+            artVis[o] = true;
+            return true;
+        }
+        std::vector<Obj> comps(Obj o, const char *path) override
+        {
+            Act *a = act(o);
+            if (a &&
+                (a->cls == "Artifact" || (a->cls.rfind("BP_", 0) == 0 && a->cls.find("Artifact") != std::string::npos)))
+            {
+                std::string p = path;
+                if (p == "/Script/AkAudio.AkComponent" || p == "/Script/Niagara.NiagaraComponent" ||
+                    p == "/Script/Stalker2.PhysicsInteractionComponent" ||
+                    p == "/Script/Stalker2.ArtifactInteractableComponent")
+                    return {o};
+            }
+            return GroundWorld::comps(o, path);
+        }
+        bool compActive(Obj, bool &out) override
+        {
+            out = true;
+            return true;
+        }
+        bool compQuiet(Obj, bool) override
+        {
+            return true;
+        }
+        bool compWake(Obj, bool) override
+        {
+            return true;
+        }
+        int spawnArt(double x, double y, double z, const std::string &clsName)
+        {
+            Act a;
+            a.name = clsName + "_" + std::to_string(acts.size());
+            a.cls = clsName;
+            a.mesh = "ArtMesh";
+            a.pos = {x, y, z};
+            acts.push_back(a);
+            int idx = (int)acts.size() - 1;
+            byName[a.name] = idx;
+            Obj o = objOf(idx);
+            coll[o] = true;
+            inter[o] = true;
+            return idx;
+        }
+        int artIdx(const std::string &clsName) const
+        {
+            for (size_t i = 1; i < acts.size(); ++i)
+                if (acts[i].cls == clsName)
+                    return (int)i;
+            return -1;
+        }
+        void tick(double time)
+        {
+            stepFrame(time);
+            step(time);
+        }
+    };
+
+    const std::string detEcho = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                                "Echo\tEcho\t5000\t230\t230\n";
+    const std::string detGilka = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                                 "Gilka\tGilka\t10000\t250\t100\n";
+
+    // Mod pak detector radii: the `{bpatch}` override (Echo show 400) must reach the client reveal,
+    // otherwise a 380 cm artifact stays invisible behind the shipped 230 cm table value.
+    for (bool useOv : {false, true})
+    {
+        DetWorld c;
+        c.isHost = false;
+        c.drop5Tsv = dropPatch;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.detTsv = detEcho;
+        c.detOn = true;
+        c.detSid = "Echo";
+        if (useOv)
+            c.detOvs = {DetCfgOverride{"Echo", true, 400.0, false, 0.0}};
+        c.parts["AR"] = "1;EArtifactChocolate;5380;300;100;0";
+        c.tick(1.0);
+        int mir = c.artIdx("BP_EArtifactChocolate_C");
+        Obj om = mir > 0 ? c.objOf(mir) : 0;
+        if (useOv)
+        {
+            check(c.artVis[om] && c.coll[om], "detector cfg: bpatch show radius reveals the chase mirror");
+            check(!c.inter[om] && !c.phys[om],
+                  "detector cfg: reveal while the host is still fleeing keeps [F] Take and physics off");
+            check(c.hasLog("items.det_cfg_override") && c.hasLog("by=detector"),
+                  "detector cfg: merged override logs items.det_cfg_override and reveals by=detector");
+        }
+        else
+        {
+            check(!c.artVis[om], "detector cfg: shipped show radius keeps a 380 cm artifact hidden");
+        }
+    }
+
+    // Host finished fleeing (rev=1): interaction and physics turn on without a visibility change.
+    {
+        DetWorld c;
+        c.isHost = false;
+        c.drop5Tsv = dropPatch;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.detTsv = detEcho;
+        c.detOn = true;
+        c.detSid = "Echo";
+        c.detOvs = {DetCfgOverride{"Echo", true, 400.0, false, 0.0}};
+        c.parts["AR"] = "1;EArtifactChocolate;5380;300;100;0";
+        c.tick(1.0);
+        int mir = c.artIdx("BP_EArtifactChocolate_C");
+        Obj om = mir > 0 ? c.objOf(mir) : 0;
+        check(c.artVis[om] && !c.inter[om] && !c.phys[om], "mirror chase gate starts closed while rev=0");
+        c.parts["AR"] = "1;EArtifactChocolate;5380;300;100;1";
+        c.tick(1.2);
+        check(c.artVis[om] && c.inter[om] && c.phys[om],
+              "mirror gates [F] Take and physics on once the host sets rev=1");
+    }
+
+    // The weird bolt is carried natively: the client binds the local actor instead of spawning a
+    // mirror, so no duplicate artifact appears and its physics is never toggled by the mirror path.
+    {
+        DetWorld c;
+        c.isHost = false;
+        c.drop5Tsv = dropPatch;
+        c.artBp["AArtifactWeirdBolt"] = "BP_AArtifactBolt_C";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.detTsv = detGilka;
+        int nat = c.spawnArt(5100, 300, 100, "BP_AArtifactBolt_C");
+        c.parts["AR"] = "1;AArtifactWeirdBolt;5100;300;100;1";
+        c.tick(1.0);
+        c.tick(1.2);
+        int bolts = 0;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_AArtifactBolt_C")
+                ++bolts;
+        check(bolts == 1 && !c.acts[nat].hid,
+              "weird bolt stays the single local actor instead of a spawned mirror");
+    }
+
+    // Chase hysteresis: a hop that lands outside showRad keeps the mirror visible through the 2 s
+    // grace window, and only hides once the client is past showRad * 1.35 + 450 with no grace left.
+    {
+        DetWorld c;
+        c.isHost = false;
+        c.drop5Tsv = dropPatch;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.detTsv = detGilka;
+        c.detOn = true;
+        c.detSid = "Gilka";
+        c.parts["AR"] = "1;EArtifactChocolate;5250;300;100;0";
+        c.tick(1.0);
+        int mir = c.artIdx("BP_EArtifactChocolate_C");
+        Obj om = mir > 0 ? c.objOf(mir) : 0;
+        check(c.artVis[om], "chase hysteresis: mirror revealed inside the detector radius");
+
+        // Hop to 700 cm: outside the 250 cm show radius but inside 250 * 1.35 + 450 = 787.5 cm.
+        c.parts["AR"] = "1;EArtifactChocolate;5700;300;100;0";
+        c.tick(1.1);
+        for (int i = 1; i <= 8; ++i)
+            c.stepFrame(1.1 + 0.1 * i);
+        check(c.artVis[om], "chase hysteresis: a hop inside showRad*1.35+450 keeps the mirror visible");
+
+        // Hop to 1000 cm: outside the keep radius, still inside the 2 s post-hop grace window.
+        c.parts["AR"] = "1;EArtifactChocolate;6000;300;100;0";
+        c.tick(2.0);
+        for (int i = 1; i <= 8; ++i)
+            c.stepFrame(2.0 + 0.1 * i);
+        check(c.artVis[om], "chase hysteresis: the 2 s post-hop grace window holds the mirror visible");
+        c.tick(4.6);
+        check(!c.artVis[om] && !c.inter[om],
+              "chase hysteresis: mirror hides once past showRad*1.35+450 and the grace window expired");
+
+        // Back inside the detector radius, then holster: hiding is immediate.
+        c.parts["AR"] = "1;EArtifactChocolate;5300;300;100;0";
+        c.tick(4.8);
+        check(c.artVis[om], "chase hysteresis: mirror reveals again inside the detector radius");
+        for (int i = 1; i <= 8; ++i)
+            c.stepFrame(4.8 + 0.1 * i);
+        c.detOn = false;
+        c.tick(5.8);
+        check(!c.artVis[om], "chase hysteresis: holstering the detector hides the mirror immediately");
+    }
+
+    // 400..1200 cm corrections arc instead of snapping: the mirror is never teleported straight to
+    // the new host position, and it lands exactly on it.
+    {
+        DetWorld c;
+        c.isHost = false;
+        c.drop5Tsv = dropPatch;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.detTsv = detGilka;
+        c.parts["AR"] = "1;EArtifactChocolate;5050;300;100;1";
+        c.tick(1.0);
+        int mir = c.artIdx("BP_EArtifactChocolate_C");
+        check(mir > 0 && std::fabs(c.acts[mir].pos.x - 5050.0) < 1e-6, "mirror arc: binds at the host position");
+
+        c.parts["AR"] = "1;EArtifactChocolate;5650;300;100;1";
+        c.tick(1.1);
+        c.stepFrame(1.2);
+        const double midX = c.acts[mir].pos.x;
+        const double midZ = c.acts[mir].pos.z;
+        check(midX > 5050.0 && midX < 5650.0,
+              "mirror arc: a 600 cm correction interpolates instead of hard-teleporting");
+        check(midZ > 100.0 && midZ < 100.0 + 160.0, "mirror arc: the hop lifts vertically mid-flight");
+        for (int i = 1; i <= 12; ++i)
+            c.stepFrame(1.2 + 0.1 * i);
+        check(std::fabs(c.acts[mir].pos.x - 5650.0) < 1.0 && std::fabs(c.acts[mir].pos.z - 100.0) < 1.0,
+              "mirror arc: the hop finishes exactly on the host position");
+
+        // A 1200 cm correction still arcs; anything beyond it may snap.
+        c.parts["AR"] = "1;EArtifactChocolate;6850;300;100;1";
+        c.tick(2.6);
+        c.stepFrame(2.7);
+        check(c.acts[mir].pos.x > 5650.0 && c.acts[mir].pos.x < 6850.0,
+              "mirror arc: a 1200 cm correction still interpolates");
+    }
+
+    // Carried weird bolt: continuous movement must not wake the wire at frame rate nor spam the
+    // move log, while a real hop keeps the 10 Hz cadence.
+    {
+        check(pure::artMoveOf("AArtifactWeirdBolt", 40.0).carry && !pure::artMoveOf("AArtifactWeirdBolt", 40.0).jump,
+              "art move: a carried bolt move is classified as carry");
+        check(std::fabs(pure::artMoveLogGap(pure::artMoveOf("AArtifactWeirdBolt", 40.0)) - 5.0) < 1e-9 &&
+                  std::fabs(pure::artMoveUrgentGap(pure::artMoveOf("AArtifactWeirdBolt", 40.0)) - 0.2) < 1e-9,
+              "art move: carried bolt logs every 5 s and wakes at 5 Hz");
+        check(pure::artMoveOf("AArtifactWeirdBolt", 690.0).jump &&
+                  std::fabs(pure::artMoveUrgentGap(pure::artMoveOf("AArtifactWeirdBolt", 690.0)) - 0.1) < 1e-9,
+              "art move: a 690 cm native hop keeps the 10 Hz cadence");
+        check(pure::artMoveOf("EArtifactChocolate", 40.0).jump && !pure::artMoveOf("EArtifactChocolate", 40.0).carry,
+              "art move: non-bolt artifacts keep the normal log gap");
+    }
+    for (bool bolt : {false, true})
+    {
+        DetWorld h;
+        h.isHost = true;
+        h.mcOn = true;
+        h.nviews = 1;
+        h.drop5Tsv = dropPatch;
+        h.fl["artsync"] = FlagV{true, 3, ""};
+        h.fl["artmute"] = FlagV{true, 1, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        const std::string sip = bolt ? "AArtifactWeirdBolt" : "EArtifactChocolate";
+        int art = bolt ? h.spawnArt(5050, 300, 100, "BP_AArtifactBolt_C")
+                       : h.spawnArt(5050, 300, 100, "BP_EArtifactChocolate_C");
+        h.step(1.0);
+        check(h.hasLog("items.art_auth_reg hostKey=1 sid=" + sip),
+              bolt ? "bolt throttle: host registers the carried bolt" : "bolt throttle: host registers the artifact");
+        // 40 cm per frame for one second: a carried artifact, not a hop.
+        for (int i = 1; i <= 60; ++i)
+        {
+            h.acts[art].pos.x += 40.0;
+            h.stepFrame(1.0 + 0.0167 * i);
+        }
+        if (bolt)
+        {
+            check(h.urgents.size() <= 8 && h.urgents.size() >= 4,
+                  "bolt throttle: carried bolt wakes the wire at ~5 Hz instead of every frame");
+            check(h.countLog("items.art_auth_move") <= 1, "bolt throttle: carried bolt logs at most once per 5 s");
+        }
+        else
+        {
+            check(h.urgents.size() >= 9,
+                  "bolt throttle: a normal artifact keeps the 10 Hz move cadence");
+        }
+    }
+
+    std::printf("detector cfg + artifact chase polish: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 5)
@@ -5541,5 +6044,6 @@ int main(int argc, char **argv)
     int t9a = track9AFixes();
     int r12 = r12Fixes();
     int r13 = round13Fixes();
-    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 ? 1 : 0;
+    int dc = detectorChaseFixes();
+    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 || dc ? 1 : 0;
 }

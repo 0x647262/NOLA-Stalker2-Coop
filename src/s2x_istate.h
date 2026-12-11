@@ -36,6 +36,14 @@ constexpr size_t kMaxText = 600;
 //   Bolt   MaxCharge = 300            (bUseCharge = false on this build, so charge is inert today)
 //   Flower EffectsDuration = 7200     (WakeUpEffectSIDs[0] = FlairDistanceModifierEffect)
 //   Ball   MinWeight = 0.5 kg .. MaxWeight = 7.5 kg
+//
+// Verified against Stalker2-Win64-Shipping.exe (build 26123434): the executable interns no
+// `AArtifactWeird{Bolt,Flower,Ball}` UClass name -- the actors are Blueprint subclasses of `AArtifact`
+// (`BP_AArtifactBolt`, `BP_AArtifactBall`, ...) -- and the artifact classes expose no charge, bloom-timer or
+// absorbed-weight UPROPERTY/UFunction; `MaxCharge`/`bUseCharge`/`EffectsDuration` only appear as prototype
+// config keys and `ArtifactAbsorbCooldown`/`ArtifactPullForce` are static prototype tuning. The live
+// per-instance values are therefore C++-only with no reflected accessor, so these tokens stay
+// informational: encode/decode round-trips them byte-exactly and nothing reads or writes native memory.
 inline constexpr char kExtBoltCharge = 'q';
 inline constexpr char kExtFlowerBloom = 'b';
 inline constexpr char kExtBallWeight = 'w';

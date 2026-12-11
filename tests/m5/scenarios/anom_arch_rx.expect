@@ -1,0 +1,7 @@
+TICK 1
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
+LOG world.aa_scan ok=1 actors=1 probes=8
+TICK 2
+CALL FB1.SetTimeAlpha(0.5)
+CALL FB1.SetScaleAlpha(0.25)
+END fails=0 flushes=0

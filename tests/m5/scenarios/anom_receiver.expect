@@ -1,8 +1,15 @@
 TICK 1
 LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
+LOG world.aa_scan ok=1 actors=0 probes=8
 TICK 2
+TICKINT AN1 0
+TICKFLUSH AN1
+LOG world.anom_wake cls=BP_ElectroAnomaly_C src=rx ok=1 before=2.00 after=0.00 flush=1
 CALL AN1.ForceActivateOnce()
 LOG world.anom_rx ok=1 act=force_activate ent=1;BP_ElectroAnomaly_C;10,0,0 dist_cm=10
+TICKINT AN3 0
+TICKFLUSH AN3
+LOG world.anom_wake cls=BP_CarouselAnomaly_C src=rx ok=1 before=2.00 after=0.00 flush=1
 CALL AN3.ForceActivateOnce()
 LOG world.anom_rx ok=1 act=force_activate ent=2;BP_CarouselAnomaly_C;2100,0,0 dist_cm=100
 LOG world.anom_unlisted src=recv cls=BP_Nope_C cooldown_s=3 height_cm=200 radius_cm=250 shape=0
@@ -13,6 +20,8 @@ TICK 4
 CALL AN3.ForceActivateOnce()
 LOG world.anom_rx ok=1 act=force_activate ent=5;BP_CarouselAnomaly_C;2000,0,0 dist_cm=0
 TICK 5
+TICKINT AN1 2
+TICKINT AN3 2
 QUIET 10,0,500,5
 QUIET 2100,0,500,5
 QUIET 2000,0,500,7

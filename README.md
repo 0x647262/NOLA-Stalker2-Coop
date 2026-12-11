@@ -28,8 +28,10 @@ NOLA is free and open source under the [GPL-3.0 licence](LICENSE).
 - Up to **5 players**: the host plus four friends.
 - Connect through **Steam friends** or **LAN / IP** (VPN works too) — transport auto-detects Steam/EOS SDKs with direct `nola join <ip[:port]>` fallback.
 - One shared Zone: same NPCs, enemies, loot and story, run by the host.
+- Anomalies behave the same for everyone: springboard triggers, arch/spline anomalies (Fire Breath, Bulba, water tornadoes, Wandering Lights), Soap Bubble pops, and artifact fields.
 - Every player keeps their **own character** (including per-player ZoneKit mod state via Vault V1 isolation).
 - Downed and revive, friendly fire, and everyone loads together with the host.
+- One compressed `~4.2 MB` `zzzzzz_Nola_P.pak` holds every NOLA prototype; detector and animation mods are read at runtime, so a modpack does not need a C++ rebuild.
 - Drop-in hosting by default (`hostdefault=1`, `steaminvite=0`): load in (`SaveGamesNOLA\` keeps co-op saves isolated on both host and joiners) and press **Home** anytime to invite friends, or click **Join co-op** in the main menu.
 - **Zero-rebuild mod support & SDK v2:** run gameplay, balance, weapon, armor, stash, vendor, and quest mods without compiling C++, or build co-op-aware Blueprint/Lua/C++ mods with `#XM` events, persistent KV, and `tools/gen_mod_patch.py` (see [Mod support](docs/MOD_SUPPORT.md)).
 - **17 built-in languages** with runtime community translation overlays (`texts\<tag>.tsv`).

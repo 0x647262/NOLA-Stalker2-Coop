@@ -1,0 +1,13 @@
+role host
+flag anomsync 1
+pawn 0 0 0
+obj AN1 BP_ElectroAnomaly_C Anomaly anom 4000 0 0
+time 1
+activate AN1
+time 2
+tick
+shot 10
+time 10
+activate AN1
+time 11
+tick

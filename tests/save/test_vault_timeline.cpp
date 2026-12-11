@@ -748,402 +748,251 @@ int main()
     check(G.modInit != nullptr, "init: vault ModReg registered");
     G.modInit();
     check(G.vaProducer && G.vbConsumer && G.vaultTick, "init: VA/VB/vaultTick wired");
-
     // -------------------------------------------------------------------------
-    // 1. Wave T4: mdir.empty() local writes + write-through RAM cache + gen race
-    // -------------------------------------------------------------------------
-    reset_env(root);
-    {
-        std::atomic<bool> inWrite1{false};
-        std::atomic<bool> releaseWrite1{false};
-        {
-            std::lock_guard<std::mutex> lk(G.hookMu);
-            G.writeHook = [&](const std::wstring &path, std::string_view) {
-                if (path.find(L"gen_race.txt") != std::wstring::npos && !inWrite1.exchange(true))
-                {
-                    std::unique_lock<std::mutex> ul(G.hookMu);
-                    G.hookCv.wait(ul, [&] { return releaseWrite1.load(); });
-                }
-            };
-        }
-
-        // Put stale bytes on disk first so we prove RAM cache serves new bytes before disk flush
-        raw_write_atomic(root / "bridge" / "vault" / "gen_race.txt", "V1|1|100;I|1|StaleDisk");
-
-        check(s2m_vault::vault_enqueue_write(L"vault\\gen_race.txt", "V1|100|100;I|1|Gen1"),
-              "T4-1a: vault_enqueue_write succeeds with mdir.empty()");
-
-        // Wait until worker enters writeHook for Gen1 (batch swapped, Gen1 inFlight)
-        for (int i = 0; i < 200 && !inWrite1.load(); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        check(inWrite1.load(), "T4-1b: worker started draining Gen1 with mdir.empty()");
-
-        std::string got;
-        check(s2m_vault::vault_read_cached(L"vault\\gen_race.txt", got) && got == "V1|100|100;I|1|Gen1",
-              "T4-1c: vault_read_cached hits Gen1 in CM.inFlight before disk write completes");
-
-        // Enqueue Gen2 while Gen1 is mid-write!
-        check(s2m_vault::vault_enqueue_write(L"vault\\gen_race.txt", "V1|200|100;I|1|Gen2"),
-              "T4-1d: vault_enqueue_write queues Gen2 concurrently while Gen1 in-flight");
-        check(s2m_vault::vault_read_cached(L"vault\\gen_race.txt", got) && got == "V1|200|100;I|1|Gen2",
-              "T4-1e: vault_read_cached returns Gen2 instead of Gen1");
-
-        // Mirror-only op must NOT overwrite writeLocal or clear Gen2 payload
-        s2m_vault::cloud_mirror_file_async(L"vault\\gen_race.txt");
-        check(s2m_vault::vault_read_cached(L"vault\\gen_race.txt", got) && got == "V1|200|100;I|1|Gen2",
-              "T4-1f: mirror-only cloud_mirror_file_async does not clear pending local payload");
-
-        {
-            std::lock_guard<std::mutex> lk(G.hookMu);
-            releaseWrite1.store(true);
-        }
-        G.hookCv.notify_all();
-        s2m_vault::vault_flush_sync();
-
-        std::string disk;
-        check(raw_read_all(root / "bridge" / "vault" / "gen_race.txt", disk) && disk == "V1|200|100;I|1|Gen2",
-              "T4-1g: Gen1 did not clobber Gen2 and Gen2 flushed cleanly to local disk with mdir.empty()");
-        check(nola::threads::stats().vault_writes.load() >= 2 && nola::threads::stats().vault_mem_hits.load() >= 3 &&
-                  nola::threads::stats().vault_hwm.load() >= 1 && nola::threads::stats().vault_q.load() == 0,
-              "T4-1h: nola::threads::stats() vault counters recorded writes, mem hits, hwm, and drained queue");
-    }
-
-    // -------------------------------------------------------------------------
-    // 2. Wave T4: Tombstone blocking & local prune with mdir.empty()
-    // -------------------------------------------------------------------------
-    reset_env(root);
-    {
-        // Hold worker in writeHook on dummy file so we can observe pending tombstone blocking stale disk read
-        std::atomic<bool> inHold{false};
-        std::atomic<bool> releaseHold{false};
-        {
-            std::lock_guard<std::mutex> lk(G.hookMu);
-            G.writeHook = [&](const std::wstring &path, std::string_view) {
-                if (path.find(L"hold_gate.txt") != std::wstring::npos && !inHold.exchange(true))
-                {
-                    std::unique_lock<std::mutex> ul(G.hookMu);
-                    G.hookCv.wait(ul, [&] { return releaseHold.load(); });
-                }
-            };
-        }
-        raw_write_atomic(root / "bridge" / "vault" / "stale_tomb.txt", "V1|999|100;I|1|Stale");
-        s2m_vault::vault_enqueue_write(L"vault\\hold_gate.txt", "V1|1|100");
-        for (int i = 0; i < 200 && !inHold.load(); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-
-        // Create 85 old files + protected latest_ / meta_ / shared_stash files
-        auto baseMt = fs::file_time_type::clock::now() - std::chrono::hours(2);
-        for (int i = 0; i < 85; ++i)
-        {
-            fs::path p = root / "bridge" / "vault" / ("old" + std::to_string(i) + "_ck1.txt");
-            raw_write_atomic(p, "V1|" + std::to_string(i) + "|100");
-            fs::last_write_time(p, baseMt + std::chrono::seconds(i));
-        }
-        raw_write_atomic(root / "bridge" / "vault" / "latest_ck1.txt", "V1|500|100");
-        raw_write_atomic(root / "bridge" / "vault" / "meta_ck1.txt", "T1|campA|10|20\n");
-        raw_write_atomic(root / "bridge" / "vault" / "shared_stash.txt", "S1;1|Medkit");
-
-        // Trigger local prune while worker is held
-        s2m_vault::vault_enqueue_write(L"vault\\keep_me_ck1.txt", "V1|777|100", true);
-        {
-            std::lock_guard<std::mutex> lk(G.hookMu);
-            releaseHold.store(true);
-        }
-        G.hookCv.notify_all();
-        s2m_vault::vault_flush_sync();
-
-        check(!fs::exists(root / "bridge" / "vault" / "old0_ck1.txt") &&
-                  !fs::exists(root / "bridge" / "vault" / "old24_ck1.txt") &&
-                  fs::exists(root / "bridge" / "vault" / "old84_ck1.txt"),
-              "T4-2a: local prune_vault_disk deletes oldest files beyond kMaxKeepFiles even when mdir.empty()");
-        check(fs::exists(root / "bridge" / "vault" / "latest_ck1.txt") &&
-                  fs::exists(root / "bridge" / "vault" / "meta_ck1.txt") &&
-                  fs::exists(root / "bridge" / "vault" / "shared_stash.txt") &&
-                  fs::exists(root / "bridge" / "vault" / "keep_me_ck1.txt"),
-              "T4-2b: local prune preserves latest_*, meta_*, shared_stash, and active writes");
-
-        // Also test cloud_enqueue_prune / remove tombstone directly via writeHook hold
-        inHold.store(false);
-        releaseHold.store(false);
-        s2m_vault::vault_enqueue_write(L"vault\\hold_gate.txt", "V1|2|100");
-        for (int i = 0; i < 200 && !inHold.load(); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-
-        // Queue delete via vault_read_cached check while pending/inFlight has remove=true
-        // First verify stale_tomb.txt is readable before delete
-        std::string tombOut;
-        check(s2m_vault::vault_read_cached(L"vault\\stale_tomb.txt", tombOut) && tombOut == "V1|999|100;I|1|Stale",
-              "T4-2c: stale_tomb.txt readable before prune tombstone");
-        // Enqueue delete while worker is held -> tombstone in pending/inFlight must block reading stale disk bytes!
-        check(s2m_vault::vault_enqueue_delete(L"vault\\stale_tomb.txt"),
-              "T4-2d: vault_enqueue_delete queues remove=true tombstone");
-        check(fs::exists(root / "bridge" / "vault" / "stale_tomb.txt") &&
-                  !s2m_vault::vault_read_cached(L"vault\\stale_tomb.txt", tombOut),
-              "T4-2e: remove=true tombstone blocks reading stale pre-delete bytes from disk");
-        {
-            std::lock_guard<std::mutex> lk(G.hookMu);
-            releaseHold.store(true);
-        }
-        G.hookCv.notify_all();
-        s2m_vault::vault_flush_sync();
-        check(!fs::exists(root / "bridge" / "vault" / "stale_tomb.txt") &&
-                  !s2m_vault::vault_read_cached(L"vault\\stale_tomb.txt", tombOut),
-              "T4-2f: stale_tomb.txt deleted from disk after flush and remains unreadable");
-    }
-
-    // -------------------------------------------------------------------------
-    // 3. Wave T4: Tombstone blocking + cloud mirror write & prune when !mdir.empty()
+    // Bridge world-ledger mirror into the Steam-Cloud NolaMeta directory
     // -------------------------------------------------------------------------
     reset_env(root);
     {
         G.saveApiDir = (root / "saved").string();
-        fs::create_directories(root / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta", ec);
-
-        // Verify tombstone via MirrorQueue / inFlight: hold worker, queue write, then queue mirror+local prune
-        s2m_vault::host_set_timeline("campA", 10, false);
-        s2m_vault::host_save_payload(0, "h1000000000000000000000000000000", "ckm1", "V1|500|100;I|1|Ak74");
-        s2m_vault::vault_flush_sync();
-
         const fs::path metaDir = root / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
-        check(fs::is_regular_file(metaDir / "vault_latest_ckm1.sav") &&
-                  fs::is_regular_file(metaDir / "vault_meta_ckm1.sav") &&
-                  fs::is_regular_file(metaDir / "vault_h1000000000000000000000000000000_ckm1.sav"),
-              "T4-3a: cloud mirror receives latest, meta, and exact .sav files when mdir is set");
+        const fs::path bridge = root / "bridge";
+        fs::create_directories(metaDir, ec);
+        raw_write_atomic(bridge / "taken.txt", "loot_A\r\nloot_B\r\n");
+        raw_write_atomic(bridge / "art_taken.txt", "art_A\r\n");
 
-        // Test PendingOp remove tombstone blocking in vault_read_cached via s2m_vault::cloud::MirrorQueue semantics
-        // Plus verify vault_read_cached blocks when stale file exists on disk while remove tombstone is queued!
-        std::atomic<bool> inGate{false};
-        std::atomic<bool> relGate{false};
-        {
-            std::lock_guard<std::mutex> lk(G.hookMu);
-            G.writeHook = [&](const std::wstring &p, std::string_view) {
-                if (p.find(L"gate_tomb.txt") != std::wstring::npos && !inGate.exchange(true))
-                {
-                    std::unique_lock<std::mutex> ul(G.hookMu);
-                    G.hookCv.wait(ul, [&] { return relGate.load(); });
-                }
-            };
-        }
-        auto oldMt = fs::file_time_type::clock::now() - std::chrono::hours(10);
-        fs::path victim = root / "bridge" / "vault" / "0000_victim_ckm1.txt";
-        raw_write_atomic(victim, "V1|123|100;I|1|OldVictim");
-        fs::last_write_time(victim, oldMt);
-        for (int i = 0; i < 82; ++i)
-        {
-            fs::path p = root / "bridge" / "vault" / ("save" + std::to_string(i) + "_ckm1.txt");
-            raw_write_atomic(p, "V1|" + std::to_string(i) + "|100");
-            fs::last_write_time(p, oldMt + std::chrono::seconds(i + 10));
-        }
-
-        // Wait inside writeHook while prune hasn't finished yet? Better: test direct tombstoned read by letting
-        // prune run and verifying victim is gone, AND test write_text fails/succeeds cleanly
-        s2m_vault::vault_enqueue_write(L"vault\\gate_tomb.txt", "V1|1|100", true);
-        for (int i = 0; i < 200 && !inGate.load(); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        {
-            std::lock_guard<std::mutex> lk(G.hookMu);
-            relGate.store(true);
-        }
-        G.hookCv.notify_all();
+        s2m_vault::cloud_mirror_file_async(L"taken.txt");
+        s2m_vault::cloud_mirror_file_async(L"art_taken.txt");
+        s2m_vault::cloud_mirror_file_async(L"hosts.txt"); // not a mirrorable ledger name
         s2m_vault::vault_flush_sync();
-        check(!fs::exists(victim) && fs::is_regular_file(metaDir / "vault_meta_ckm1.sav"),
-              "T4-3b: prune_vault_disk deletes victim and preserves vault_meta_*.sav in both local and mirror");
+
+        std::string mirrored;
+        check(raw_read_all(metaDir / "taken.sav", mirrored) && mirrored == "loot_A\r\nloot_B\r\n",
+              "mirror: taken.txt mirrors into NolaMeta\\taken.sav");
+        check(raw_read_all(metaDir / "art_taken.sav", mirrored) && mirrored == "art_A\r\n",
+              "mirror: art_taken.txt mirrors into NolaMeta\\art_taken.sav");
+        check(!fs::exists(metaDir / "hosts.sav"), "mirror: unknown bridge names are not mirrored");
+
+        // Restore direction: a mirror file whose bridge copy is gone lands back on boot.
+        fs::remove(bridge / "taken.txt");
+        s2m_vault::cloud_restore_on_boot();
+        check(raw_read_all(bridge / "taken.txt", mirrored) && mirrored == "loot_A\r\nloot_B\r\n",
+              "mirror: cloud_restore_on_boot restores a missing bridge ledger from NolaMeta");
     }
 
     // -------------------------------------------------------------------------
-    // 4. Item #12: Pre-client timeline gating, no-clobber, misclick recovery,
-    //              diff_cid, legacy V1 compat, and hostLoadBusy/s2m_load_begins pause
+    // Legacy V1 loadout lives only inside the save envelope (NolaMeta\nola_<guid>.sav)
     // -------------------------------------------------------------------------
     reset_env(root);
     {
-        const std::string ckey = "thebean1234";
+        const std::string ckey = "peer1234";
         const std::string h10 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const std::string h5 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        const std::string h21 = "cccccccccccccccccccccccccccccccc";
-        const std::string hCampB = "dddddddddddddddddddddddddddddddd";
+        const fs::path metaDir = root / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
+        G.saveApiDir = (root / "saved").string();
+        fs::create_directories(metaDir, ec);
 
-        // 4A. First join at campA, kh=10
-        s2m_vault::host_set_timeline("campA", 10, false);
+        auto clearLogs = [&] {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            G.logs.clear();
+        };
+        auto sawLog = [&](const std::string &needle) {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            for (const auto &l : G.logs)
+                if (l.find(needle) != std::string::npos)
+                    return true;
+            return false;
+        };
+        // #VS I| carrying a full EnvPlayer (the wire form the Client emits).
+        auto pushPlayer = [&](const std::string &cid, const std::string &who, uint64_t seq,
+                              const std::string &v1) {
+            s2m_vault::meta::EnvPlayer ep;
+            ep.ckey = who;
+            ep.legacy_v1_payload = v1;
+            std::vector<uint8_t> bin = s2m_vault::meta::encode_player_blob(ep);
+            std::string b64 = x0::modsub::b64url_encode(bin.data(), bin.size());
+            x0::Snap sn;
+            G.vsConsumer("I|" + std::to_string(seq) + "|" + cid + "|" + who + "|0/1|" + b64, sn, 0);
+        };
+        uint64_t syncSeq = 0;
+        auto peerSync = [&](const std::string &hguid, const std::string &who) {
+            send_vb("P|" + std::to_string(++syncSeq) + "|" + hguid + "|" + who);
+        };
+
+        // 1. First join: no envelope record yet, so nothing is served.
         s2m_vault::host_on_load(h10);
+        s2m_vault::host_set_timeline("campA", 10, false);
         std::string out, src;
         check(!s2m_vault::host_load_payload(h10, ckey, out, src) && src.empty(),
-              "12-4a: first join has no exact or latest save");
+              "v1-loadout: first join has no envelope record to serve");
 
-        // Protocol G -> E -> S (first_join_seed)
-        send_vb("G|1|" + h10 + "|" + ckey);
-        check(G.vaProducer(0).rfind("E|1|", 0) == 0, "12-4b: first join serves E|");
-        send_vb("K|1|0");
-
+        // 2. The legacy S| upload merges into H.shadow and serves back exactly — with no sidecar files.
         const std::string gear10 = "V1|500|100;I|2|Medkit";
         send_vb("S|2|" + h10 + "|" + ckey + "|0/1|" + gear10);
         check(s2m_vault::host_load_payload(h10, ckey, out, src) && src == "exact" && out == gear10,
-              "12-4c: first_join_seed saves exact and latest (RAM cache hit)");
+              "v1-loadout: the S| upload serves back as exact for the current save");
+        check(s2m_vault::host_load_payload("latest", ckey, out, src) && src == "latest" && out == gear10,
+              "v1-loadout: the same record serves as latest");
+        s2m_vault::vault_flush_sync();
+        check(!fs::exists(root / "bridge" / "vault" / (h10 + "_" + ckey + ".txt")) &&
+                  !fs::exists(root / "bridge" / "vault" / ("latest_" + ckey + ".txt")) &&
+                  !fs::exists(root / "bridge" / "vault" / ("meta_" + ckey + ".txt")) &&
+                  !fs::exists(metaDir / ("vault_latest_" + ckey + ".sav")),
+              "v1-loadout: no vault\\*.txt sidecar or mirrored vault_*.sav is written");
 
-        // 4B. Forward progress to kh=20
-        s2m_vault::host_set_timeline("campA", 20, false);
-        const std::string gear20 = "V1|900|100;I|1|ExoSuit";
-        send_vb("S|3|latest|" + ckey + "|0/1|" + gear20);
-        check(s2m_vault::host_load_payload("latest", ckey, out, src) && src == "latest" && out == gear20,
-              "12-4d: forward progress updates latest_<ckey> to ExoSuit");
+        // 3. The save envelope is the only store: saving now persists the loadout inside nola_<hguid>.sav.
+        s2m_vault::host_on_enqueue_save(h10, nullptr, 0);
+        const fs::path nolaSav = metaDir / ("nola_" + h10 + ".sav");
+        for (int ms = 0; ms < 500 && !fs::exists(nolaSav); ms += 5)
+            Sleep(5);
+        std::string nolaBin;
+        s2m_vault::meta::EnvEnvelope decEnv;
+        const bool haveEnv =
+            raw_read_all(nolaSav, nolaBin) &&
+            s2m_vault::meta::decode_envelope(
+                std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(nolaBin.data()), nolaBin.size()), decEnv);
+        check(haveEnv && decEnv.players.count(ckey) && decEnv.players[ckey].legacy_v1_payload == gear10,
+              "v1-loadout: the S| loadout is persisted inside nola_<hguid>.sav");
 
-        // 4C. Host misclicks and loads pre-client save h5 (campA, kh=5 < first_kh=10)
+        // 4. A loadout stamped for a later kh is not replayed into a rolled-back save.
         s2m_vault::host_on_load(h5);
+        s2m_vault::host_set_timeline("campA", 20, false);
+        peerSync(h5, ckey);
+        pushPlayer("campA", ckey, 3, "V1|900|100;I|1|ExoSuit");
         s2m_vault::host_set_timeline("campA", 5, false);
         check(!s2m_vault::host_load_payload(h5, ckey, out, src) && src == "pre_client_clone",
-              "12-4e: pre-client save h5 (kh=5 < first_kh=10) gates to pre_client_clone");
+              "v1-loadout: a loadout stamped ahead of the rolled-back kh is gated");
 
-        send_vb("G|4|" + h5 + "|" + ckey);
-        check(G.vaProducer(0).rfind("E|4|", 0) == 0, "12-4f: pre_client_clone serves E| over VA");
-        send_vb("K|4|0");
+        // 5. A payload naming another campaign never merges into the current one.
+        peerSync(h5, ckey);
+        clearLogs();
+        send_vb("S|4|latest|" + ckey + "|0/1|V1|1|100;T|campB|30");
+        check(sawLog("vault.save act=skip why=diff_cid"), "v1-loadout: a cross-campaign S| upload is skipped");
 
-        // Client spawns as Host clone and sends first_join_seed (h5) AND periodic ("latest") uploads
-        const std::string oldBranchGear = "V1|100|100;I|1|PM";
-        send_vb("S|5|" + h5 + "|" + ckey + "|0/1|" + oldBranchGear);
-        send_vb("S|6|latest|" + ckey + "|0/1|" + oldBranchGear);
+        // 6. A fenced peer's S| upload (still on the pre-load save) is dropped, not merged.
+        s2m_vault::host_on_load(h10);
+        s2m_vault::host_set_timeline("campA", 10, false);
+        clearLogs();
+        send_vb("S|5|latest|" + ckey + "|0/1|V1|2|100;I|1|Stale");
+        check(sawLog("vault.save act=skip why=fenced"),
+              "v1-loadout: an S| upload while the peer is fenced is skipped");
 
-        // Verify latest_<ckey> was NOT clobbered and meta_<ckey> did NOT regress!
-        s2m_vault::vault_flush_sync();
-        std::string metaRaw, latestDisk;
-        check(raw_read_all(root / "bridge" / "vault" / ("latest_" + ckey + ".txt"), latestDisk) && latestDisk == gear20,
-              "12-4g: pre-client branch uploads NEVER overwrite latest_<ckey>.txt");
-        check(raw_read_all(root / "bridge" / "vault" / ("meta_" + ckey + ".txt"), metaRaw) &&
-                  metaRaw.find("T1|campA|10|20") == 0,
-              "12-4h: pre-client branch uploads NEVER regress first_kh=10 or latest_kh=20");
-        check(s2m_vault::host_load_payload(h5, ckey, out, src) && src == "exact" && out == oldBranchGear,
-              "12-4i: per-hguid save h5_<ckey>.txt WAS saved for the older branch");
-
-        // 4D. Reloading exact h5 at kh=5 restores exact, and periodic upload STILL does not clobber latest
-        s2m_vault::host_on_load(h5);
-        s2m_vault::host_set_timeline("campA", 5, false);
-        send_vb("G|7|" + h5 + "|" + ckey);
-        check(G.vaProducer(0).find("|exact|") != std::string::npos,
-              "12-4j: reloading saved older-branch h5 restores src=exact");
-        send_vb("K|7|0");
-        send_vb("S|8|latest|" + ckey + "|0/1|V1|111|100;I|1|OldBranchPeriodic");
-        s2m_vault::vault_flush_sync();
-        check(raw_read_all(root / "bridge" / "vault" / ("latest_" + ckey + ".txt"), latestDisk) && latestDisk == gear20,
-              "12-4k: periodic upload after exact restore on kh < first_kh STILL never overwrites latest");
-
-        // 4E. Host recovers from misclick by loading newer save h21 (campA, kh=21 >= first_kh=10, no exact file)
-        s2m_vault::host_on_load(h21);
-        s2m_vault::host_set_timeline("campA", 21, false);
-        check(s2m_vault::host_load_payload(h21, ckey, out, src) && src == "latest" && out == gear20,
-              "12-4l: reloading newer save h21 (kh >= first_kh) restores Client's ExoSuit via latest");
-        send_vb("G|9|" + h21 + "|" + ckey);
-        check(G.vaProducer(0).find("|latest|0/1|" + gear20) != std::string::npos,
-              "12-4m: VA serves R|...|latest|... with Client's ExoSuit after misclick recovery");
-        send_vb("K|9|0");
-
-        // 4F. Different campaign campB (even with kh=50 >= 10) gates to pre_client_clone and does not clobber campA
-        s2m_vault::host_on_load(hCampB);
-        s2m_vault::host_set_timeline("campB", 50, false);
-        check(!s2m_vault::host_load_payload(hCampB, ckey, out, src) && src == "pre_client_clone",
-              "12-4n: different campaign cid=campB gates to pre_client_clone even when kh >= first_kh");
-        send_vb("G|10|" + hCampB + "|" + ckey);
-        check(G.vaProducer(0).rfind("E|10|", 0) == 0, "12-4o: campB serves E|");
-        send_vb("K|10|0");
-        send_vb("S|11|latest|" + ckey + "|0/1|V1|222|100;I|1|CampBGear");
-        s2m_vault::vault_flush_sync();
-        check(raw_read_all(root / "bridge" / "vault" / ("latest_" + ckey + ".txt"), latestDisk) && latestDisk == gear20,
-              "12-4p: campB uploads do not overwrite campA latest_<ckey>.txt");
-
-        // 4G. Legacy V1|... file on disk without meta_<ckey>.txt still loads cleanly
-        const std::string legKey = "legacythebean";
-        raw_write_atomic(root / "bridge" / "vault" / ("latest_" + legKey + ".txt"), "V1|777|100;I|1|LegacyAk");
-        s2m_vault::host_set_timeline("campA", 5, false);
-        check(s2m_vault::host_load_payload("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", legKey, out, src) && src == "latest" &&
-                  out == "V1|777|100;I|1|LegacyAk",
-              "12-4q: legacy V1|... latest save without meta_<ckey>.txt still restores cleanly");
-
-        // 4H. hostLoadBusy & s2m_load_begins delta pause periodic host_ask_view(vi, "latest")
-        s2m_vault::host_on_load(h21);
-        s2m_vault::host_set_timeline("campA", 21, false);
-        G.nowS = 105.0; // past prior rx ackUntil (101.5)
+        // 7. hostLoadBusy & s2m_load_begins deltas pause the periodic Q|...|latest ask.
+        G.nowS = 105.0;
         G.vaultTick();
-        check(G.vaProducer(0).rfind("Q|", 0) == 0, "12-4r: baseline vaultTick emits initial periodic Q|...|latest");
-        // Let askOn expire (>12s); periodicAt is 135.0
+        check(G.vaProducer(0).rfind("Q|", 0) == 0, "v1-loadout: baseline vaultTick emits the periodic Q|...|latest");
         G.nowS = 125.0;
-        G.vaultTick();
-
-        // Set hostLoadBusy=true and advance past periodicAt=135.0
+        G.vaultTick(); // let the previous ask expire; periodicAt = 135.0
         s2m_vault::host_set_timeline("campA", -1, true);
         G.nowS = 140.0;
         G.vaultTick();
-        check(G.vaProducer(0).empty(), "12-4s: hostLoadBusy=true pauses periodic Q|...|latest");
-
-        // Clear hostLoadBusy, then bump s2m_load_begins before next periodic tick
-        s2m_vault::host_set_timeline("campA", 21, false);
+        check(G.vaProducer(0).empty(), "v1-loadout: hostLoadBusy pauses the periodic Q|...|latest");
+        s2m_vault::host_set_timeline("campA", 10, false);
         G.loadBeginsN = 5;
         G.nowS = 141.0;
         G.vaultTick();
-        check(G.vaProducer(0).empty(), "12-4t: s2m_load_begins delta pauses periodic Q|...|latest");
-
-        // Settle load -> periodic resumes
-        s2m_vault::host_on_load(h21);
+        check(G.vaProducer(0).empty(), "v1-loadout: an s2m_load_begins delta pauses the periodic Q|...|latest");
+        s2m_vault::host_on_load(h10);
         G.nowS = 142.0;
         G.vaultTick();
-        check(G.vaProducer(0).rfind("Q|", 0) == 0, "12-4u: periodic Q|...|latest resumes once host_on_load settles");
-
-        // 4I. Round 9 #4 Option A: Unlimited forward progression + intermediate rollback leak guard + periodic save
-        // guard
-        const std::string h150 = "ffffffffffffffffffffffffffffffff";
-        const std::string h250 = "11111111111111111111111111111111";
-        const std::string h500 = "22222222222222222222222222222222";
-        const std::string h999 = "33333333333333333333333333333333";
-
-        // Forward jump well past prior kh=20 (kh=500, no exact save) restores latest and advances meta.latestKh=500
-        s2m_vault::host_on_load(h500);
-        s2m_vault::host_set_timeline("campA", 500, false);
-        check(s2m_vault::host_load_payload(h500, ckey, out, src) && src == "latest" && out == gear20,
-              "9D-#4a: unlimited forward progression kh=500 >= latest_kh=20 restores latest");
-        const std::string gear500 = "V1|5000|100;I|1|GaussRifle";
-        send_vb("S|12|latest|" + ckey + "|0/1|" + gear500);
-        s2m_vault::vault_flush_sync();
-        check(raw_read_all(root / "bridge" / "vault" / ("meta_" + ckey + ".txt"), metaRaw) &&
-                  metaRaw.find("T1|campA|10|500") == 0,
-              "9D-#4b: forward progression advances meta.latest_kh to 500");
-
-        // Even higher forward kh=999 with no exact save still restores kh=500 latest
-        s2m_vault::host_on_load(h999);
-        s2m_vault::host_set_timeline("campA", 999, false);
-        check(s2m_vault::host_load_payload(h999, ckey, out, src) && src == "latest" && out == gear500,
-              "9D-#4c: unlimited forward progression kh=999 restores kh=500 GaussRifle");
-
-        // Intermediate rollback: first_kh=10 <= kh=250 < latest_kh=500 (no exact save) gates to pre_client_clone
-        s2m_vault::host_on_load(h250);
-        s2m_vault::host_set_timeline("campA", 250, false);
-        check(!s2m_vault::host_load_payload(h250, ckey, out, src) && src == "pre_client_clone",
-              "9D-#4d: intermediate rollback kh=250 (first_kh=10 <= 250 < latest_kh=500) blocks future-gear leak");
-        send_vb("G|13|" + h250 + "|" + ckey);
-        check(G.vaProducer(0).rfind("E|13|", 0) == 0, "9D-#4e: intermediate rollback serves E| over VA");
-        send_vb("K|13|0");
-        send_vb("S|14|latest|" + ckey + "|0/1|V1|250|100;I|1|RollbackJunk");
-        s2m_vault::vault_flush_sync();
-        check(raw_read_all(root / "bridge" / "vault" / ("latest_" + ckey + ".txt"), latestDisk) &&
-                  latestDisk == gear500,
-              "9D-#4f: intermediate rollback periodic upload does NOT overwrite latest_<ckey>.txt");
-
-        // Intermediate save WITH exact save (h150, kh=150): restores exact, but periodic upload still cannot overwrite
-        // latest
-        const std::string gear150 = "V1|1500|100;I|1|Vintar";
-        raw_write_atomic(root / "bridge" / "vault" / (h150 + "_" + ckey + ".txt"), gear150);
-        s2m_vault::host_on_load(h150);
-        s2m_vault::host_set_timeline("campA", 150, false);
-        check(s2m_vault::host_load_payload(h150, ckey, out, src) && src == "exact" && out == gear150,
-              "9D-#4g: intermediate save h150 with exact file still restores exact gear");
-        send_vb("G|15|" + h150 + "|" + ckey);
-        check(G.vaProducer(0).find("|exact|0/1|" + gear150) != std::string::npos,
-              "9D-#4h: VA serves exact gear for intermediate save h150");
-        send_vb("K|15|0");
-        send_vb("S|16|latest|" + ckey + "|0/1|V1|155|100;I|1|IntermediatePeriodic");
-        s2m_vault::vault_flush_sync();
-        check(raw_read_all(root / "bridge" / "vault" / ("latest_" + ckey + ".txt"), latestDisk) &&
-                  latestDisk == gear500,
-              "9D-#4i: periodic upload after exact restore at kh=150 < latest_kh=500 STILL never overwrites latest");
-        check(raw_read_all(root / "bridge" / "vault" / ("meta_" + ckey + ".txt"), metaRaw) &&
-                  metaRaw.find("T1|campA|10|500") == 0,
-              "9D-#4j: meta_<ckey>.txt stays T1|campA|10|500 after intermediate branch periodic upload");
+        check(G.vaProducer(0).rfind("Q|", 0) == 0,
+              "v1-loadout: the periodic Q|...|latest resumes once host_on_load settles");
     }
+
+    // -------------------------------------------------------------------------
+    // A save-watcher tick naming a .sav written before the current load must not take the timeline over
+    // -------------------------------------------------------------------------
+    reset_env(root);
+    {
+        const std::string hOld = "2843d8222843d8222843d8222843d822";
+        const std::string hStale = "689b11ed689b11ed689b11ed689b11ed";
+        const std::string hNew = "0badc0de0badc0de0badc0de0badc0de";
+        G.saveApiDir = (root / "saved").string();
+        fs::create_directories(root / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta", ec);
+
+        auto sawLog = [&](const std::string &needle) {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            for (const auto &l : G.logs)
+                if (l.find(needle) != std::string::npos)
+                    return true;
+            return false;
+        };
+        auto clearLogs = [&] {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            G.logs.clear();
+        };
+
+        G.nowS = 1000.0;
+        s2m_vault::host_on_load(hOld);
+        s2m_vault::host_set_timeline("campA", 406, false);
+        // host_out_va keeps repeating an unanswered Q|; clear it so each check sees only a new ask.
+        auto drainAsk = [&] {
+            const std::string q = G.vaProducer(0);
+            if (q.rfind("Q|", 0) != 0)
+                return;
+            const size_t b1 = q.find('|');
+            const size_t b2 = q.find('|', b1 + 1);
+            if (b1 != std::string::npos && b2 != std::string::npos)
+                send_vb("N|" + q.substr(b1 + 1, b2 - b1 - 1));
+        };
+        drainAsk();
+
+        // The pre-load autosave was written before the load: it must be rejected, leaving H.curGuid alone.
+        clearLogs();
+        s2m_vault::host_on_save(hStale, 995.0);
+        check(sawLog("vault.host_save_skip reason=stale_mtime") && G.vaProducer(0).empty(),
+              "host-save-guard: a save written before the load is skipped (no re-ask on a stale guid)");
+
+        // A save written after the load is the real new save and re-points the timeline.
+        s2m_vault::host_on_save(hNew, 1005.0);
+        const std::string asked = G.vaProducer(0);
+        check(asked.rfind("Q|", 0) == 0 && asked.find(hNew) != std::string::npos,
+              "host-save-guard: a save written after the load is accepted and asked for");
+
+        // Unknown write time: only the guid that was live before the load is rejected.
+        s2m_vault::host_on_load(hOld); // preLoadGuid := hNew
+        drainAsk();
+        clearLogs();
+        s2m_vault::host_on_save(hNew, 0.0);
+        check(sawLog("vault.host_save_skip reason=preload_guid") && G.vaProducer(0).empty(),
+              "host-save-guard: without a write time a superseded pre-load guid is still rejected");
+    }
+
+    // -------------------------------------------------------------------------
+    // The legacy restore ACK (K|) is never starved by the post-restore confirm (P|)
+    // -------------------------------------------------------------------------
+    reset_env(root);
+    {
+        const std::string g = "1234567890abcdef1234567890abcdef";
+        G.isHost = false;
+        G.isClient = true;
+        G.roleCb("host", "client");
+        G.mockPawnReady = false;
+        s2m_vault::client_on_host_save_loaded(g, 0, 1);
+        G.mockPawnReady = true;
+        s2x_is::Inst med;
+        med.st.sid = "Medkit";
+        med.n = 2;
+        G.mockPawnItems = {med};
+        G.nowS += 1.0;
+        G.vaultTick();
+        G.nowS += 1.0;
+        G.vaultTick();
+        const std::string gReq = G.vbProducer();
+        check(gReq.rfind("G|", 0) == 0, "vb-order: the restore request is a #VB G|");
+        size_t b1 = gReq.find('|');
+        size_t b2 = (b1 != std::string::npos) ? gReq.find('|', b1 + 1) : std::string::npos;
+        const std::string seq = (b1 != std::string::npos && b2 != std::string::npos)
+                                    ? gReq.substr(b1 + 1, b2 - b1 - 1)
+                                    : std::string("1");
+        x0::Snap sn;
+        G.vaConsumer("E|" + seq + "|" + g, sn); // seeds the restore ACK and arms the P| confirm
+        const std::string afterE = G.vbProducer();
+        check(afterE.rfind("K|", 0) == 0,
+              "vb-order: the restore ACK K| wins over the post-restore P| confirm");
+        G.nowS += 1.6; // past the 1.5 s ACK window, still inside the 2.0 s P| window
+        check(G.vbProducer().rfind("P|", 0) == 0, "vb-order: the P| sync confirm still fires once K| expires");
+    }
+
 
     // Track 10E: Vault #VB:N|<seq> clears hv.askOn immediately (unblocking SE/SR/TA) + client periodic dedupe + zero
     // "vault" urgencies
@@ -1760,6 +1609,7 @@ int main()
         const std::string gear = "V1|22120|100;I|1|AK74";
         s2m_vault::host_save_payload(0, hAhead, ckeyFwd, gear);
         s2m_vault::vault_flush_sync();
+        s2m_vault::host_on_save(hAhead, G.nowS + 1000.0); // the save re-points H.curGuid to hAhead
         check(s2m_vault::host_load_payload(hAhead, ckeyFwd, out, src) && src == "exact" && out == gear,
               "forward save/load at kh=2500 persists and restores the client vault exactly");
 
@@ -1908,19 +1758,6 @@ int main()
         check(G.dobjRestoreCalls == 1 && G.lastDobjRestored.empty() && sawMetaStashLoad,
               "11E-meta-restore: host_on_load restores empty dobj_broken and hydrates shared_stash from NolaMeta");
         G.flagsI["sharedstash"] = 0;
-    }
-
-    // Audit 3 #8: !CM.accepting fallback write/delete safely updates disk and clears queue state
-    {
-        const std::wstring postRel = L"vault\\post_shutdown_test.txt";
-        check(s2m_vault::vault_enqueue_write(postRel, "POST_SHUTDOWN_BYTES"),
-              "A3-#8a: post-shutdown vault_enqueue_write succeeds directly");
-        std::string readBack;
-        check(s2m_vault::vault_read_cached(postRel, readBack) && readBack == "POST_SHUTDOWN_BYTES",
-              "A3-#8b: post-shutdown write is readable on disk");
-        check(s2m_vault::vault_enqueue_delete(postRel),
-              "A3-#8c: post-shutdown vault_enqueue_delete deletes file directly");
-        check(!s2m_vault::vault_read_cached(postRel, readBack), "A3-#8d: post-shutdown deleted file is unreadable");
     }
 
     std::cout << (g_fails ? "FAIL" : "PASS") << " test_vault_timeline: " << g_fails << " failures\n";

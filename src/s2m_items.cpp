@@ -630,6 +630,9 @@ struct AuthArt
     double revAt = -1e9;
     int fleeLeft = 0;
     double moveLogAt = -1e9;
+    // Last native (engine) hop or teleport seen for this artifact; NOLA flee hops stay spaced at
+    // least 1.5 s after it so they do not stack on a settling native jump.
+    double natHopAt = -1e9;
 };
 struct AuthWinner
 {
@@ -660,6 +663,19 @@ struct AuthMirror
     bool clientDetRevealed = false;
     bool revealed = true;
     bool weird = false;
+    // Pickup/physics gate: interaction and artifact physics only turn on once the host stopped
+    // fleeing (`hostRev`) or the artifact ignores detectors (`weird`).
+    bool takeableOn = false;
+    // Chase hysteresis: a mirror revealed by a detector stays visible for at least 2 s after each
+    // detected move (>10 cm) and until the client walks past showRad * 1.35 + 450 cm.
+    double hopGraceUntil = -1e9;
+    V3 hopAnchor{};
+    bool hasHopAnchor = false;
+    // Smooth mirror arc (see pure::hopAdvance/hopAt): from -> to over arcLen cm.
+    V3 arcFrom{};
+    V3 arcTo{};
+    double arcLen = 0.0;
+    double arcT = 1.0;
     double spawnT = 0;
     std::set<std::string> before;
     Obj localObj = 0;
@@ -1724,6 +1740,45 @@ bool qgParse(const std::string &k, std::string &kind, std::string &src, std::str
     tot = totv;
     who = f[4];
     return n > 0;
+}
+double hopSeconds(double len)
+{
+    if (!(len > 0.0))
+        return 0.0;
+    return std::clamp(len / 1400.0, 0.18, 0.55);
+}
+double hopAdvance(double t, double len, double dt)
+{
+    const double dur = hopSeconds(len);
+    if (dur <= 0.0)
+        return 1.0;
+    if (!(dt > 0.0))
+        return std::clamp(t, 0.0, 1.0);
+    return std::min(1.0, std::clamp(t, 0.0, 1.0) + std::clamp(dt, 0.0, 0.1) / dur);
+}
+V3 hopAt(const V3 &from, const V3 &to, double t)
+{
+    const double p = std::clamp(t, 0.0, 1.0);
+    const double e = p * p * (3.0 - 2.0 * p);
+    const double len = std::sqrt(sq(to.x - from.x) + sq(to.y - from.y) + sq(to.z - from.z));
+    const double lift = std::min(160.0, len * 0.12) * std::sin(3.14159265358979323846 * p);
+    return V3{from.x + (to.x - from.x) * e, from.y + (to.y - from.y) * e, from.z + (to.z - from.z) * e + lift};
+}
+ArtMove artMoveOf(const std::string &sid, double dist)
+{
+    const bool bolt = sid == "AArtifactWeirdBolt";
+    // A native hop or teleport stays a jump even on the bolt; anything shorter is the carried
+    // artifact sliding along with the anomaly and must not wake the wire 60 times a second.
+    const bool big = dist > (bolt ? 300.0 : 15.0);
+    return ArtMove{big, bolt && !big && dist > 1.0};
+}
+double artMoveLogGap(const ArtMove &m)
+{
+    return m.carry ? 5.0 : 1.0;
+}
+double artMoveUrgentGap(const ArtMove &m)
+{
+    return (m.jump || !m.carry) ? 0.1 : 0.2;
 }
 } // namespace pure
 
@@ -6917,7 +6972,7 @@ Ap &apInit()
             p.single = f[1].rfind("Weird", 0) == 0;
             P.places.push_back(p);
         }
-    double maxDet = 0.0;
+    std::map<std::string, double> detWork;
     std::string detText;
     if (E().dataText("s2u_detector.tsv", detText) || E().readText("s2u_detector.tsv", detText))
     {
@@ -6931,8 +6986,8 @@ Ap &apInit()
             while (!w.empty() && (w.back() == 'f' || w.back() == 'F'))
                 w.pop_back();
             double wr = 0.0;
-            if (fullNum(w, wr) && std::isfinite(wr) && wr > maxDet)
-                maxDet = wr;
+            if (fullNum(w, wr) && std::isfinite(wr) && wr > 0.0)
+                detWork[f[0]] = wr;
             if (f.size() >= 4 && !f[3].empty())
             {
                 std::string sr = f[3];
@@ -6944,7 +6999,33 @@ Ap &apInit()
             }
         }
     }
+    // Mod paks that ship ItemPrototypes detector `{bpatch}` blocks win over the embedded table, so
+    // every reveal / flee / suppress / re-hide distance follows the radii the game actually loads.
+    std::vector<DetCfgOverride> detOvs;
+    E().detectorCfgOverrides(detOvs);
+    int ovShow = 0, ovWork = 0;
+    for (const auto &o : detOvs)
+    {
+        if (o.sid.empty())
+            continue;
+        if (o.hasShow && std::isfinite(o.showRad) && o.showRad > 0.0)
+        {
+            P.detShowRad[o.sid] = o.showRad;
+            ++ovShow;
+        }
+        if (o.hasWork && std::isfinite(o.workRad) && o.workRad > 0.0)
+        {
+            detWork[o.sid] = o.workRad;
+            ++ovWork;
+        }
+    }
+    double maxDet = 0.0;
+    for (const auto &kv : detWork)
+        maxDet = std::max(maxDet, kv.second);
     P.maxDetWork = maxDet > 0.0 ? maxDet : 10000.0;
+    if (ovShow || ovWork)
+        LOG(sf("items.det_cfg_override count=%d show=%d work=%d maxwork=%.0f", (int)detOvs.size(), ovShow, ovWork,
+               P.maxDetWork));
     if (HOST())
     {
         s2m_vault_cloud_ensure_restored();
@@ -7178,26 +7259,55 @@ void apAddHopPoint(std::vector<V3> &hops, const V3 &q)
     }
     hops.push_back(q);
 }
-void apApplyMirrorStealth(Ap &P, AuthMirror &M, Obj pw, const V3 &ppv, bool hasPp, bool initialBind)
+void apApplyMirrorStealth(Ap &P, AuthMirror &M, Obj pw, const V3 &ppv, bool hasPp, bool initialBind, double now)
 {
     if (!M.o || !VAL(M.o))
         return;
+    // Chase hysteresis: every detected move (>10 cm) opens a 2 s grace window so a hop that lands
+    // just outside the detector radius does not blink the mirror invisible between hops.
+    if (M.revealed && hasPp)
+    {
+        if (!M.hasHopAnchor || dDist(M.pos, M.hopAnchor) > 10.0)
+        {
+            M.hopAnchor = M.pos;
+            M.hasHopAnchor = true;
+            M.hopGraceUntil = now + 2.0;
+        }
+    }
+    else if (!M.hasHopAnchor)
+    {
+        M.hopAnchor = M.pos;
+        M.hasHopAnchor = true;
+    }
+
     bool detInRange = false;
+    bool detHeld = false;
+    double keepRad = 0.0;
     const bool hopLerping = M.hasVisPos && dDist(M.visPos, M.pos) > 5.0;
     if (!M.hostRev && hasPp)
     {
         std::string detSid;
         if (E().detectorInHands(pw, detSid))
         {
-            const double detRad = apDetShowRad(P, detSid) * 1.25;
+            detHeld = true;
+            const double showRad = apDetShowRad(P, detSid);
+            keepRad = showRad * 1.35 + 450.0;
+            const double detRad = showRad * 1.25;
             if (dDist(ppv, M.pos) <= detRad || (hopLerping && dDist(ppv, M.visPos) <= detRad))
                 detInRange = true;
         }
     }
     M.clientDetRevealed = detInRange;
-    // Keep the mirror visible while its 400 cm hop arc is still lerping away from the client.
+    // Keep the mirror visible while its hop arc is still lerping away from the client.
     const bool hopping = M.revealed && hopLerping;
     bool nextRev = M.weird || M.hostRev || M.clientDetRevealed || hopping;
+    if (!nextRev && M.revealed && !M.weird && !M.hostRev && detHeld)
+    {
+        // Still inside the detector's chase window, or inside the post-hop grace window.
+        const double d = std::min(dDist(ppv, M.pos), M.hasVisPos ? dDist(ppv, M.visPos) : 1e18);
+        if (d <= keepRad || now < M.hopGraceUntil)
+            nextRev = true;
+    }
     // The ~2 s 1P pickup/inspect animation takes the artifact into the local pawn's
     // hands while the host's remote detector goes false (the detector is holstered) and its
     // #AR goes rev=0. Hiding the mirror then empties the hand mid-animation. Keep it
@@ -7212,8 +7322,12 @@ void apApplyMirrorStealth(Ap &P, AuthMirror &M, Obj pw, const V3 &ppv, bool hasP
     const bool changed = (M.revealed != nextRev);
     const bool transitioned = (!M.revealed && nextRev);
     M.revealed = nextRev;
-    if (!initialBind && !changed)
+    // `[F] Take` and local physics stay off while the host is still fleeing: enabling them lets the
+    // client start a pickup (or run a native hop) exactly as the host fires `items.art_flee`.
+    const bool takeable = M.hostRev || M.weird;
+    if (!initialBind && !changed && takeable == M.takeableOn)
         return;
+    M.takeableOn = takeable;
     std::string nm = E().name(M.o);
     E().setHidden(M.o, false);
     apSilence(P, nm, M.o, false);
@@ -7221,9 +7335,9 @@ void apApplyMirrorStealth(Ap &P, AuthMirror &M, Obj pw, const V3 &ppv, bool hasP
     {
         E().setCollision(M.o, true);
         E().setArtVisible(M.o, true);
-        E().setInteraction(M.o, true);
-        if (M.sid != "AArtifactWeirdBolt")
-            E().setArtifactPhysics(M.o, true);
+        E().setInteraction(M.o, takeable);
+        // The bolt never runs native artifact physics locally.
+        E().setArtifactPhysics(M.o, takeable && M.sid != "AArtifactWeirdBolt");
         if (transitioned)
             LOG(sf("items.art_auth_reveal hostKey=%s sid=%s by=%s", M.hostKey.c_str(), M.sid.c_str(),
                    M.hostRev ? "host" : "detector"));
@@ -8025,7 +8139,13 @@ void apHostAuthTick()
                     A.revealed = rev;
                     A.t = now;
                     apAddHopPoint(A.hopPoints, q);
-                    if (dDist(q, A.moveLogPos) > 15.0 && now - A.moveLogAt >= 1.0)
+                    const double natMove = dDist(q, A.pos);
+                    // A large native discontinuity is the engine's own hop; NOLA flee hops wait
+                    // for it to settle instead of stacking on top of it.
+                    if (natMove > 300.0)
+                        A.natHopAt = now;
+                    const pure::ArtMove mv = pure::artMoveOf(A.sid, natMove);
+                    if (dDist(q, A.moveLogPos) > 15.0 && now - A.moveLogAt >= pure::artMoveLogGap(mv))
                     {
                         LOG(sf("items.art_auth_move hostKey=%s sid=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
                                A.hostKey.c_str(), A.sid.c_str(), A.moveLogPos.x, A.moveLogPos.y, A.moveLogPos.z, q.x,
@@ -8222,7 +8342,9 @@ void apHostAuthTick()
                 // The client reveals at showRad*1.25, so fleeing at the old 450 cm
                 // floor teleported the artifact away before it was ever visible. This loop
                 // only runs when !a.revealed, so gate flee strictly on dist <= showRad.
-                if (!a.weird && a.fleeLeft > 0 && dist <= showRad)
+                // A native hop that just moved the artifact must settle first: fleeing on top of
+                // it stacked two jumps and the client mirror snapped between them.
+                if (!a.weird && a.fleeLeft > 0 && dist <= showRad && now - a.natHopAt >= 1.5)
                 {
                     if (now - a.fleeAt >= 1.5)
                     {
@@ -8252,9 +8374,8 @@ void apHostAuthTick()
                         }
                         if (dDist(farthest, a.pos) > 200.0)
                         {
-                            // Keep each hop inside the client mirror's 400 cm smooth-lerp
-                            // window so the client sees it arc away instead of snapping out
-                            // of view.
+                            // A 380 cm hop fits the client mirror's smooth-arc budget, so the
+                            // client sees it arc away instead of snapping out of view.
                             V3 tgt = farthest;
                             const double hopDist = dDist(tgt, a.pos);
                             if (hopDist > 380.0)
@@ -8433,11 +8554,17 @@ void apHostAuthTick()
         M.pos = bq;
         M.visPos = bq;
         M.hasVisPos = true;
+        M.arcFrom = bq;
+        M.arcTo = bq;
+        M.arcLen = 0.0;
+        M.arcT = 1.0;
+        M.hopAnchor = bq;
+        M.hasHopAnchor = true;
         M.clientDetRevealed = false;
         M.weird = M.weird || apIsWeirdSid(M.sid);
         M.revealed = M.weird || M.hostRev;
         P.authMirrorObjs.insert(found);
-        apApplyMirrorStealth(P, M, pw, ppv, hasPp, true);
+        apApplyMirrorStealth(P, M, pw, ppv, hasPp, true, now);
         LOG(sf("items.art_auth_bind hostKey=%s sid=%s actor=%s rev=%d dist_cm=%.0f", M.hostKey.c_str(), M.sid.c_str(),
                E().name(found).c_str(), M.revealed ? 1 : 0, bd));
         return true;
@@ -8608,7 +8735,7 @@ void apHostAuthTick()
         AuthMirror &M = kv.second;
         if (!M.o || !VAL(M.o))
             continue;
-        apApplyMirrorStealth(P, M, pw, ppv, hasPp, false);
+        apApplyMirrorStealth(P, M, pw, ppv, hasPp, false, now);
         if (!M.revealed)
         {
             E().setArtVisible(M.o, false);
@@ -11746,6 +11873,7 @@ void frameTick()
         };
         bool anyMoved = false;
         bool anyJump = false;
+        bool anyCarry = false;
         for (auto &kv : P.authLive)
         {
             AuthArt &a = kv.second;
@@ -11757,7 +11885,15 @@ void frameTick()
             double d = dDist(q, a.pos);
             if (d > 2.0)
             {
-                if (dDist(q, a.moveLogPos) > 15.0 && now - a.moveLogAt >= 1.0)
+                // Frame rate inside the fast radius gets to a native hop before the 10 Hz auth
+                // tick, and `a.pos = q` below leaves that tick reading d == 0. Stamp the settle
+                // time here too, or a chasing player keeps natHopAt stale and NOLA flee hops
+                // stack on the engine's own jump. NOLA's own hop is safe: it writes a.pos right
+                // after setLoc, so this loop sees d == 0 on it.
+                if (d > 300.0)
+                    a.natHopAt = now;
+                const pure::ArtMove mv = pure::artMoveOf(a.sid, d);
+                if (dDist(q, a.moveLogPos) > 15.0 && now - a.moveLogAt >= pure::artMoveLogGap(mv))
                 {
                     LOG(sf("items.art_auth_move hostKey=%s sid=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
                            a.hostKey.c_str(), a.sid.c_str(), a.moveLogPos.x, a.moveLogPos.y, a.moveLogPos.z, q.x, q.y,
@@ -11769,11 +11905,14 @@ void frameTick()
                 a.t = now;
                 apAddHopPoint(a.hopPoints, q);
                 anyMoved = true;
-                if (d > 15.0)
-                    anyJump = true;
+                anyJump = anyJump || mv.jump;
+                anyCarry = anyCarry || mv.carry;
             }
         }
-        if ((anyJump || anyMoved) && now - P.arUrgentAt >= 0.1)
+        // A carried `AArtifactWeirdBolt` inside a moving anomaly updates every frame; keep it at a
+        // 5 Hz wake-up while a real hop still fires on the 10 Hz cadence.
+        const double urgentGap = anyCarry && !anyJump ? 0.2 : 0.1;
+        if ((anyJump || anyMoved) && now - P.arUrgentAt >= urgentGap)
         {
             P.arUrgentAt = now;
             E().ioUrgent("ar");
@@ -11791,21 +11930,34 @@ void frameTick()
             if (!E().loc(M.o, M.visPos))
                 M.visPos = M.pos;
             M.hasVisPos = true;
+            M.arcFrom = M.visPos;
+            M.arcTo = M.pos;
+            M.arcLen = dDist(M.arcFrom, M.arcTo);
+            M.arcT = M.arcLen > 0.5 ? 0.0 : 1.0;
+            continue;
         }
-        double d = dDist(M.visPos, M.pos);
-        if (d > 400.0)
+        // A new host target (>1 cm) restarts the arc; a slow drift restarts too, so a mirror
+        // following a continuously moving artifact never freezes.
+        if (dDist(M.pos, M.arcTo) > 1.0 || (M.arcT >= 1.0 && dDist(M.visPos, M.pos) > 0.5))
         {
-            M.visPos = M.pos;
-            E().setLoc(M.o, M.visPos);
+            M.arcFrom = M.visPos;
+            M.arcTo = M.pos;
+            M.arcLen = dDist(M.arcFrom, M.arcTo);
+            M.arcT = 0.0;
         }
-        else if (d > 0.5)
+        if (M.arcLen <= 0.5 || M.arcT >= 1.0)
+            continue;
+        if (M.arcLen > 1200.0)
         {
-            double alpha = 1.0 - std::exp(-15.0 * dt);
-            M.visPos.x += (M.pos.x - M.visPos.x) * alpha;
-            M.visPos.y += (M.pos.y - M.visPos.y) * alpha;
-            M.visPos.z += (M.pos.z - M.visPos.z) * alpha;
+            // Past the smooth-arc budget the mirror takes the host position directly.
+            M.arcT = 1.0;
+            M.visPos = M.arcTo;
             E().setLoc(M.o, M.visPos);
+            continue;
         }
+        M.arcT = pure::hopAdvance(M.arcT, M.arcLen, dt);
+        M.visPos = pure::hopAt(M.arcFrom, M.arcTo, M.arcT);
+        E().setLoc(M.o, M.visPos);
     }
 }
 

@@ -43,7 +43,7 @@ buildchk	excl	60	C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 
 hot	par	10		bat hot/build_test.bat ;; py hot/coverage.py	src/*.cpp;src/*.h;src/*.inc;src/CMakeLists.txt
 worn	par	10		bat worn/build_test.bat	
 lockbehind	par	5		py lockbehind/test_gen_lockbehind.py	tools/gen_lockbehind.py;data/s2u_lockbehind.tsv;src/s2m_lockbehind*
-mod_overlay	par	5		py mod_overlay/test_mod_overlay.py	tools/mod_overlay.py;tests/mod_overlay/*
+mod_overlay	par	15		py mod_overlay/test_mod_overlay.py ;; bat mod_overlay/build_test.bat	tools/mod_overlay.py;tests/mod_overlay/*
 mod_patch	par	5		py mod_patch/test_gen_mod_patch.py	tools/gen_mod_patch.py;tests/mod_patch/*
 log	par	5		bat log/build_test.bat	src/s2x_log_sink.h;src/s2x_lua.cpp;src/s2x_fr.cpp;tests/log/*;tools/log_audit.py
 eos	par	10		bat eos/build_test.bat	src/s2r_eos*;tests/eos/*

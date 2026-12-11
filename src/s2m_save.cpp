@@ -2442,6 +2442,20 @@ void n7Early(double t, bool ok)
     }
 }
 
+// A host load moves the timeline onto one save. The directory still holds every other .sav — including an
+// autosave written after the loaded one — so its stamp must not be mistaken for a save created after the load.
+// Re-baseline the poll stamp to the post-load directory state.
+void n7BaselineAfterLoad()
+{
+    if (N.sv)
+    {
+        N.sv.reset();
+        L("save.watch act=baseline why=host_load");
+    }
+    N.sig = n7Sig();
+    N.pollAt = N.t + fl("n7poll", 2);
+}
+
 void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, bool bumpHl, uint64_t gen, bool ok,
                     const std::string &g, const std::string &e)
 {
@@ -2454,6 +2468,7 @@ void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, bool bumpHl, uin
             {
                 N.sxLd = false;
                 E->vaultHostLoad(g);
+                n7BaselineAfterLoad();
             }
             else
             {
@@ -3096,6 +3111,7 @@ void n7Host()
             {
                 N.sxLd = false;
                 E->vaultHostLoad(want);
+                n7BaselineAfterLoad();
             }
         }
         return;

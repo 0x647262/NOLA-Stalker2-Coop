@@ -86,6 +86,10 @@ bool life_frozen_now();
 bool life_god_now();
 double last_shot_heard();
 int shots_heard();
+// Timestamp of the last shot fired by a local player weapon. Unconditional: not gated on tgtsafe/tgtdiag, and never
+// set by NPC fire. The anomaly transmit gate uses this to keep an anomaly a gunshot tripped instead of dropping it
+// as out of range.
+double last_local_shot();
 
 bool route_nd();
 bool nd_send_allowed();

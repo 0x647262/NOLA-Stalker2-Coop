@@ -39,10 +39,12 @@ struct Arg
     {
         Nil,
         Bool,
-        Obj
+        Obj,
+        Num
     } kind = Nil;
     bool b = false;
     Ref o;
+    double num = 0;
     static Arg nil()
     {
         return Arg();
@@ -59,6 +61,14 @@ struct Arg
         Arg a;
         a.kind = Obj;
         a.o = r;
+        return a;
+    }
+    // Numeric argument: the Env decides float vs integer from the UFunction parameter it resolves.
+    static Arg number(double v)
+    {
+        Arg a;
+        a.kind = Num;
+        a.num = v;
         return a;
     }
 };
@@ -105,6 +115,12 @@ class Env
     {
         return false;
     }
+    // Move a scene component in world space. The spline anomalies carry their phase on a child component while the
+    // actor root stays parked, so the mirror has to drive that component instead of the actor.
+    virtual bool set_component_location(Ref, const Vec3 &)
+    {
+        return false;
+    }
     virtual std::string full_name(Ref r) = 0;
     virtual std::string class_name(Ref r) = 0;
     virtual bool class_chain_has(Ref r, const char *cls, int depth) = 0;
@@ -113,6 +129,33 @@ class Env
     virtual bool call_vec(Ref r, const char *fn, Vec3 &out) = 0;
     virtual bool call_bool(Ref r, const char *fn, bool &out) = 0;
     virtual bool call_int(Ref r, const char *fn, int &out) = 0;
+    // Float/double return value of a reflected UFunction (no parameter names needed for reads).
+    virtual bool call_num(Ref, const char *, double &)
+    {
+        return false;
+    }
+    // Object return value of a reflected UFunction.
+    virtual bool call_obj(Ref, const char *, Ref &)
+    {
+        return false;
+    }
+    // PrimaryActorTick.TickInterval of an actor: read it, or write `value` back when `write` is true and then
+    // report the interval the engine actually holds. Returns false when the engine build exposes neither path.
+    virtual bool actor_tick_interval(Ref, bool /*write*/, float & /*value*/)
+    {
+        return false;
+    }
+    // Re-register the actor's tick function so a just-shortened TickInterval is served on the next frame instead of
+    // on the next step of the old interval grid.
+    virtual bool actor_tick_flush(Ref)
+    {
+        return false;
+    }
+    // True when a local gunshot was fired within `window` seconds.
+    virtual bool recent_shot(double /*window*/)
+    {
+        return false;
+    }
     virtual bool call(Ref r, const char *fn, const std::vector<Arg> &args) = 0;
     virtual MeshRead mesh_name(Ref actor, std::string &out) = 0;
     virtual Ref asset(const char *path) = 0;
@@ -250,6 +293,11 @@ bool load_lockbrk(Env &env, std::unordered_map<std::string, std::string> &out);
 bool load_tables(Env &env, Tables &t);
 std::string dump_tables(const Tables &t);
 
+// Kind of an Arch/Spline anomaly family from its Blueprint class name ('T','Q','S','L','M'), or 0 when the class is
+// not one of the mirrored families. Matching is exact once the generated "_C" suffix is removed, so a world prop
+// whose name merely contains Bulb, Mist or Vortex can never classify as an anomaly.
+char arch_kind_of(const std::string &cls);
+
 using UseDeny = std::function<bool(Ref hit, const std::string &key)>;
 
 struct ListOnce;
@@ -287,6 +335,13 @@ class World
         int rx_miss = 0;
         int skip_active = 0;    // #AN force skipped: local anomaly already in its active phase
         int stage2_confirm = 0; // ;2 arrived while our own force was still in flight (no second force)
+        int wake_ok = 0;        // activation tick interval opened to 0 before a peer-triggered force
+        int wake_miss = 0;      // engine exposed no tick interval path on that actor
+        int move_wake = 0;      // IdleParticle re-activated on a wandering orb
+        int bubble_tx = 0;      // bubble pops broadcast from the host
+        int bubble_rx = 0;      // bubble pops replayed from the peer
+        int arch_tx = 0;        // #AA entries published
+        int arch_rx = 0;        // #AA entries applied
     };
     const AnomStats &anom_stats() const
     {
@@ -297,6 +352,9 @@ class World
     std::string out_p();
     std::string out_qo();
     std::string out_an();
+    std::string out_aa();
+    void aa_frame_rx();
+    void aa_recv(const std::string &rem, const std::string &pre, double now, const char *src = "frame");
     bool anom_quiet(double x, double y);
     void set_use_deny(UseDeny f)
     {
@@ -516,6 +574,50 @@ class World
         Vec3 pos{};
         double until = 0;
     };
+    // Per-actor activation tick keep-alive: anomaly actors idle on a coarse tick interval, and a peer-triggered
+    // ForceActivateOnce is only consumed on the next tick of that grid.
+    struct TickWake
+    {
+        Ref ref;
+        float orig = 0.f;
+        bool saved = false;
+        double until = 0;
+    };
+    // Bubble pop detector state, keyed by anomaly key: the explosion Niagara turning active is the pop event.
+    struct BubbleEnt
+    {
+        bool expl = false;
+        double txAt = -1e9;
+    };
+    // A sibling component riding the same spline follower as the primary child, offset kept relative to it.
+    struct ArchSib
+    {
+        Ref ref;
+        Vec3 off{};
+    };
+    // One Arch/Spline anomaly the host mirrors: state kind plus the last values actually put on the wire.
+    struct ArchEnt
+    {
+        Ref ref;
+        std::string cls;
+        char kind = 0; // T=time/scale alpha, Q=sequence frame, S=spline actor, L=wandering light, M=mist unlock
+        Vec3 pos{};    // mirrored position: the spline follower for 'S', the actor root for every other kind
+        double v1 = 0, v2 = 0;
+        bool hasV1 = false, hasV2 = false;
+        double sentAt = -1e9;
+        Vec3 sentPos{};
+        bool hasSent = false;
+        double missLogAt = -1e9;
+        // 'S' only: these spline anomalies park the actor root at the spline origin and drive a child component
+        // along the curve, so the phase that has to travel is that child's world location.
+        Ref child;                 // non-root, non-spline component that carries the phase
+        bool probed = false;       // moving-child discovery already ran for this actor
+        double probeAt = -1e9;     // when it last ran, so a miss is retried at a slow rate
+        Vec3 root{};               // last sampled actor root
+        bool hasRoot = false;
+        bool rootMoves = false;    // the root itself travels (AVortexAnomaly): mirror it, never the child
+        std::vector<ArchSib> sibs; // co-moving children replayed together with the primary child
+    };
     struct Anom
     {
         int seq = 0;
@@ -558,6 +660,18 @@ class World
         int clickerRxLogSup = 0;
         double hookTxLogAt = -1e9;
         int hookTxLogSup = 0;
+        std::unordered_map<uintptr_t, TickWake> tickWake;   // actors currently woken for peer-triggered activation
+        std::unordered_map<uintptr_t, double> moveWakeAt;   // wandering orb IdleParticle re-activate throttle
+        std::unordered_set<uintptr_t> moveWakeLogged;       // orbs already reported by world.anom_move_wake
+        std::unordered_map<std::string, BubbleEnt> bubbles; // bubble pop detector state by anomaly key
+        std::vector<ArchEnt> arch;                          // Arch/Spline anomalies mirrored through #AA
+        std::vector<AnomOut> outAA;                         // pending #AA entries
+        double archScanAt = -1e9;
+        int archSeq = 0;
+        int archMiss = 0;
+        std::unordered_map<std::string, double> aaSeen;     // de-duplicated inbound #AA entries
+        std::unordered_map<std::string, double> aaApplied;  // last value applied per #AA receiver key
+        double aaLogAt = -1e9;
         std::optional<int64_t> lastPid;
         std::optional<std::string> lastLevel;
     };
@@ -609,6 +723,25 @@ class World
     bool key_beyond(const std::string &k, const Vec3 &pos, double r2) const;
     void anom_ensure_tab();
     void anom_recv(const std::string &rem, const std::string &pre, double now, const char *src = "frame");
+    // Opens the activation tick of one anomaly actor so a peer-triggered ForceActivateOnce is consumed on the
+    // next frame instead of the next coarse tick; the original interval is restored by anom_wake_expire().
+    bool anom_wake_up(Ref actor, const char *src);
+    void anom_wake_expire(double now);
+    // Re-activates an idle VFX component (IdleParticle) that is visible but stopped, as seen on the circus orbs.
+    void anom_move_wake(Ref actor, const std::string &cls, double now);
+    // Host: detects a bubble pop from its explosion Niagara and queues the #AN ;B entry.
+    void anom_bubble_probe(Ref actor, const std::string &cls, const std::string &key, double now);
+    // Receiver: replays a popped bubble on the matching local actor and claims the pop so the local probe does not
+    // send it straight back.
+    bool anom_bubble_pop(Ref actor, const std::string &cls, const std::string &key, const Vec3 &q);
+    void arch_scan(double now);
+    void arch_tick(double now);
+    // 'S' phase carrier: the non-root, non-spline child that travels the spline. Discovered once per actor.
+    bool arch_moving_child(ArchEnt &e);
+    // Position the wire carries for one entry: the follower of a stationary-root spline actor, else the actor root.
+    bool arch_mirror_pos(ArchEnt &e, Vec3 &out);
+    // Replay one received position onto the same component the sender sampled.
+    bool arch_apply_pos(ArchEnt &e, const Vec3 &want);
 
     Env &env_;
     Tables tab_;

@@ -34,6 +34,13 @@ void dobj_hook_notify(const World *w, bool armed, Ref actor);
 void dobj_hook_pre(const World *w, Ref actor);
 } // namespace s2m
 
+namespace s2m::damage
+{
+// Owned by the damage module; declared here so the anomaly transmit gate can ask whether the local player just fired
+// without pulling that module's headers into this translation unit.
+double last_local_shot();
+} // namespace s2m::damage
+
 namespace
 {
 using namespace s2m;
@@ -59,6 +66,13 @@ const ParamSpec kParams[] = {
     {"PauseSkeletalComponent", L"bPause", 'b'},   {"SetInteractionActive", L"bActive", 'b'},
     {"SetActorHiddenInGame", L"bNewHidden", 'b'}, {"SetActorEnableCollision", L"bNewActorEnableCollision", 'b'},
     {"SetSimulatePhysics", L"bSimulate", 'b'},    {"SetStaticMesh", L"NewMesh", 'o'},
+    // Niagara: restart a stopped effect (bReset keeps the existing particles alive).
+    {"Activate", L"bReset", 'b'},
+    // Arch anomaly state mirrors. Parameter names are the generated ones, verified in the shipping executable.
+    {"SetTimeAlpha", L"InTimeAlpha", 'f'},        {"SetScaleAlpha", L"InScaleAlpha", 'f'},
+    {"SetTeleportationEnabled", L"InbTeleportationEnabled", 'b'},
+    {"SetPlaybackPositionInFrames", L"InFrameNumber", 'i'},
+    {"SetActorTickInterval", L"TickInterval", 'f'},
 };
 
 class XEnv : public Env
@@ -324,6 +338,19 @@ class XEnv : public Env
             .b(L"bTeleport", true)
             .run();
     }
+    bool set_component_location(Ref r, const Vec3 &v) override
+    {
+        x0::Ref x = to_x(r);
+        if (!x.valid())
+            return false;
+        // The spline follower is a scene component: moving it in world space is a teleport with no sweep, so a
+        // replicated phase never drags collision along the curve.
+        return x0::Call(x, L"K2_SetWorldLocation")
+            .v(L"NewLocation", x0::Vec3{v.x, v.y, v.z})
+            .b(L"bSweep", false)
+            .b(L"bTeleport", true)
+            .run();
+    }
     std::string full_name(Ref r) override
     {
         x0::Ref x = to_x(r);
@@ -423,10 +450,88 @@ class XEnv : public Env
                 c.b(spec->name, a.b);
             else if (spec->kind == 'o' && a.kind == Arg::Obj)
                 c.o(spec->name, to_x(a.o));
+            else if (spec->kind == 'f' && a.kind == Arg::Num)
+                c.f(spec->name, (float)a.num);
+            else if (spec->kind == 'i' && a.kind == Arg::Num)
+                c.i(spec->name, (int64_t)std::llround(a.num));
             else
                 return false;
         }
         return c.run();
+    }
+    bool call_num(Ref r, const char *fn, double &out) override
+    {
+        x0::Ref x = to_x(r);
+        if (!x.valid())
+            return false;
+        std::wstring f = W(fn);
+        x0::Call c(x, f.c_str());
+        if (!c.run())
+            return false;
+        out = c.rd();
+        return true;
+    }
+    bool call_obj(Ref r, const char *fn, Ref &out) override
+    {
+        x0::Ref x = to_x(r);
+        if (!x.valid())
+            return false;
+        std::wstring f = W(fn);
+        x0::Ref o = x0::call_o(x, f.c_str());
+        if (!o.valid())
+            return false;
+        out = to_s(o);
+        return (bool)out;
+    }
+    bool actor_tick_interval(Ref r, bool write, float &value) override
+    {
+        x0::Ref x = to_x(r);
+        if (!x.valid())
+            return false;
+        float cur = 0.f;
+        const bool readable = x0::prop<float>(x, "PrimaryActorTick.TickInterval", cur);
+        if (!write)
+        {
+            if (!readable)
+                return false;
+            value = cur;
+            return true;
+        }
+        // TickInterval is a plain member of the tick function on this engine build, so the only writable path is the
+        // reflected setter; the read-back confirms the engine actually took the new interval.
+        x0::Call c(x, L"SetActorTickInterval");
+        if (!c.f(L"TickInterval", value).run())
+            return false;
+        float back = 0.f;
+        if (x0::prop<float>(x, "PrimaryActorTick.TickInterval", back))
+        {
+            value = back;
+            return true;
+        }
+        return true;
+    }
+    bool actor_tick_flush(Ref r) override
+    {
+        x0::Ref x = to_x(r);
+        if (!x.valid())
+            return false;
+        // A tick function the game keeps disabled must stay disabled: re-enabling it would start an effect loop the
+        // game deliberately parked. Only an actor that is already ticking gets re-registered.
+        {
+            x0::Call q(x, L"IsActorTickEnabled");
+            if (q.run() && !q.rb())
+                return false;
+        }
+        // UnRegisterTickFunction drops the actor out of the level's FTickTask cooldown bucket; RegisterTickFunction
+        // queues it in the next frame's task list instead of behind the old interval.
+        if (!x0::Call(x, L"SetActorTickEnabled").b(L"bEnabled", false).run())
+            return false;
+        return x0::Call(x, L"SetActorTickEnabled").b(L"bEnabled", true).run();
+    }
+    bool recent_shot(double window) override
+    {
+        const double t = s2m::damage::last_local_shot();
+        return t > 0 && x0::now() - t <= window;
     }
     MeshRead mesh_name(Ref actor, std::string &out) override
     {
@@ -1217,6 +1322,11 @@ X0_MODULE(world)
     x0::on_tag_view(x0::Mod::world, "AN", [w](std::string_view v, const x0::Snap &, int) {
         if (!v.empty() && x0::port(x0::Mod::world))
             w->anom_frame_rx();
+    });
+    x0::own_tag(x0::Mod::world, "AA", [w] { return w->out_aa(); });
+    x0::on_tag_view(x0::Mod::world, "AA", [w](std::string_view v, const x0::Snap &, int) {
+        if (!v.empty() && x0::port(x0::Mod::world))
+            w->aa_frame_rx();
     });
     x0::status(x0::Mod::world, [w] {
         return w->status() + " anom.hdrop=" + std::to_string(g_anomHookDrop.load(std::memory_order_relaxed));

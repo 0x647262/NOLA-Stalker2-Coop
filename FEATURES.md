@@ -17,9 +17,9 @@ Every row says honestly how far it has been checked.
 
 | Feature | What it does | Status |
 |---|---|---|
-| Drop-in hosting & Join co-op in the main menu | Drop-in hosting is on by default (`hostdefault=1`, `hostcoopsave=0`, `steaminvite=0`): load your normal save and press **Home** anytime to invite friends, or pick **Join co-op** in the main menu. Set `hostdefault=0` to restore the separate **Host co-op** menu entry. | ✅ |
+| Drop-in hosting & Join co-op in the main menu | Drop-in hosting is on by default (`hostdefault=1`, `hostcoopsave=1`, `steaminvite=0`): load your co-op save and press **Home** anytime to invite friends, or pick **Join co-op** in the main menu. Set `hostdefault=0` to restore the separate **Host co-op** menu entry. | ✅ |
 | Automatic transport detection (Steam / EOS / IP) | NOLA auto-detects Steam (`steam_api64.dll`) or EOS (`EOSSDK-Win64-Shipping.dll`) by DLL presence and falls back to LAN/IP automatically (`net` flag removed). Direct IP join (`nola join <ip[:port]>`, `nola scan`, or VPN such as Radmin) stays available alongside. | ✅ |
-| Connect through Steam friends (SDR save-transfer tuning) | Host opens a Steam friends-only lobby silently and invites friends on demand with **Home**. Steam SDR save transfers use tuned `SendRateMax` (4 MB/s), `SendBufferSize` (2 MB), and bounded in-flight `SaveXfer` pacing. | 🧪 Live Steam lobby join, leave, rejoin, and SDR save transfer verified. |
+| Connect through Steam friends (SDR save-transfer & `wp_cache`) | Host opens a Steam friends-only lobby silently and invites friends on demand with **Home**. Steam SDR tunes `SendRateMin` (1 MB/s), `SendRateMax` (4 MB/s), `SendBufferSize` (2 MB), bounded `SaveXfer`, and SHA-256 `wp_cache` `0-B` rejoin hits (`T_SXW`). | 🧪 Live Steam lobby join, leave, rejoin, and SDR save transfer verified; `wp_cache` unit-tested (`60/60`). |
 | Up to 5 players | The host plus up to four friends. | 🧪 Two players tested a lot, three players tested in shorter runs (join, leave, rejoin, damage). Four and five players: not tested yet. |
 | Join and land beside the host (`overridePos`) | A joining player's position is patched directly to the host's coordinates during save splice (`lshold` `override_pos` / V2 splice `overridePos`), so they spawn beside the host immediately on load. | ✅ |
 | Leave and rejoin | When someone leaves, their body disappears for the others. When they come back there is still one body, not two. | ✅ |
@@ -30,13 +30,14 @@ Every row says honestly how far it has been checked.
 
 | Feature | What it does | Status |
 |---|---|---|
-| NPCs and enemies from the host | The host runs the A-Life and the NPCs. Other players see and fight copies that follow the host's characters. | ✅ Cover animations on the copies were not perfect when last checked. |
+| NPCs and enemies from the host (30 Hz binary quantized wire) | Host runs A-Life & NPCs over `T_NPCB`/`T_STR` quantized binary replication (`netbin=1`, `iohz=30`, `<40m / <80m / <120m / >=120m` distance tiers, stationary sleep, settled-corpse stop-stream, shared multi-client encoding, floor snapping, calm stance/weapon/look sync, and `cw >= 1` wounded/knockdown recovery). | 🧪 Live-tested at 30 Hz; calm stance/wounded recovery, sleep backoff, and shared encoding unit-tested offline. |
 | No invisible enemies for joiners | A joiner can no longer be attacked by enemies that exist only on their own PC and cannot be seen. | ✅ Verified in game logs (a screenshot proof was not possible). |
 | NPC copies stop staring at dead targets | NPC copies on a joiner's PC no longer keep aiming at a body that is already dead. | ✅ Verified in game logs. |
 | Mutants move and attack in step | Mutant speed, attack animations and the bloodsucker's cloak follow the host. | 🧪 Bloodsucker speed and the attack and cloak timing matched the host in measurements. Other mutant types, and how it looks, were not fully checked. |
 | Time and weather follow the host | The joiner sees the same time of day and sky as the host. | 🧪 Worked in a live test on an earlier build. |
 | Sleep together, no pause, emissions together | Sleeping needs everybody, one player cannot pause the game, emissions run for all. | 🧪 Checked on earlier test builds. Not re-checked in v1.2.0. |
-| Doors, levers, breakable objects, anomalies | State changes made by one player are copied to the others. | 🧪 Checked on earlier test builds. Not re-checked in v1.2.0. |
+| Doors, hub auto-doors, levers, breakables, anomalies | State changes made by one player replicate across peers, with hub bunker auto-doors (`Skadovsk_Radio`, `Shevchenko_Radio`, `NoonBase_Radio`, `RookieVillage_DoorOpener`) & `OnTriggerExit`/`TriggerAction=1` gates stabilized and instant `StartDestructActions` pre-hooks caught. | 🧪 Live-tested earlier; hub auto-doors and `dobj_hook_pre` regression-tested in `m5`. |
+| PDA waypoints & teammate compass/map markers | Custom PDA map waypoints sync across peers (`pwpsync=1`, `sWP`), alongside configurable teammate compass (`pcompmark`) and world-map (`pmapmark`) markers. | 🧪 |
 | Padlocks and locked doors | A padlock one player breaks is broken for the other too, and the door behind it is no longer "locked" for them. | ✅ |
 | Dropped items | An item one player drops lies on the ground for everybody, at the same place. Whoever picks it up first gets it, and it is gone for the others. | ✅ The case where two players grab it in the same instant was only tested offline. |
 | Dead bodies and loot | One body per death, in the same place for everybody. Loot it from any player. A looted body stays where it is, with nothing left to take. | ✅ |
@@ -59,7 +60,7 @@ Every row says honestly how far it has been checked.
 | Feature | What it does | Status |
 |---|---|---|
 | Each player keeps their own character | A joiner keeps their own gear, condition, attachments, quick slots and health. The host's world is merged with the joiner's character when they join. | ✅ |
-| Co-op save isolation (`hostcoopsave` / `coopsaves`) | Joiner saves always use `SaveGamesNOLA\` so solo saves are never touched; hosts use their normal `SaveGames\` for drop-in hosting by default (`hostcoopsave=0`, set `hostcoopsave=1` to isolate host saves too). | ✅ |
+| Co-op save isolation (`hostcoopsave` / `coopsaves`) & 3-store vault timeline | Both joiner (`coop_client`) and host (`coop_host`, `hostcoopsave=1`) saves use `SaveGamesNOLA\` (seeded once via `csaveseed=1`) with async `PTP_WORK` vault writes and branch-safe `host_set_timeline` (`E|` pre-client clone gating without clobbering `latest_<ckey>`). | ✅ `test_vault_timeline` (41/41 checks) + save scenarios verified. |
 | Weapon upgrades | Weapon upgrades on your items after a join or reload. | 🔧 Not verified. See Known issues. |
 | Worn gear on rejoin | A joiner's game, with their worn gear, is saved when they exit or disconnect, so it comes back when they join again. | ✅ |
 
@@ -92,7 +93,7 @@ Every row says honestly how far it has been checked.
 
 | Feature | What it does | Status |
 |---|---|---|
-| Load together | A joiner waits on the loading screen until the host's world is up. When the host loads, reloads, or reloads after a death, the joiner follows. | ✅ |
+| Load together (`#HLD` immediate reload follow) | Joiners wait on the loading screen until the host's world is up, follow host reloads immediately via `#HLD` (`hostinvsave=1`), and guard against pre-load press-any-key/stale transfer aborts (`latestHostKh`). | ✅ |
 | "Corrupt save" popup fixed | Starting Host co-op and then Continue no longer shows a false "file is corrupted" message. The host popup also tells you to pick Load or New Game when the co-op slots are empty. | ✅ |
 | Session messages | A small box in the game's own tutorial style tells you when somebody joins, leaves or loses the connection, localized in 17 built-in languages following the game's language (or `lang` override). | ✅ |
 | Back to the main menu when the host goes silent | If the host disappears for long enough, the joiner is taken back to the main menu. | 🔧 Not tested in game. |
@@ -102,7 +103,7 @@ Every row says honestly how far it has been checked.
 | Feature | What it does | Status |
 |---|---|---|
 | NOLA logo in the main menu | A small NOLA logo sits next to the game's logo, in the bottom corner beside the Cost of Hope badge. | ✅ |
-| Menu & UI texts in 17 languages + community overlays | All 91 UI strings (`data/nola_texts.tsv`) translated into 17 built-in languages (`en`, `uk`, `ar`, `cs`, `fr`, `de`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `sr`, `zh-Hans`, `zh-Hant`, `es`, `tr`) with single-pass `{named}` placeholders, `lang` override, and runtime `texts\<tag>.tsv` community translation overlays. | ✅ |
+| Menu & UI texts in 17 languages + community overlays | All 94 UI strings (`data/nola_texts.tsv`) translated into 17 built-in languages (`en`, `uk`, `ar`, `cs`, `fr`, `de`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `sr`, `zh-Hans`, `zh-Hant`, `es`, `tr`) with single-pass `{named}` placeholders, `lang` override, and runtime `texts\<tag>.tsv` community translation overlays. | ✅ |
 
 ## Mods, performance & diagnostics
 
@@ -111,8 +112,8 @@ Every row says honestly how far it has been checked.
 | Zero-rebuild modpack & mod-author overlays | 4-layer runtime TSV overlay engine (`pack_data\<pak_sig>\` via `python tools/sync_modpack.py` + stackable Vortex/MO2 `mod_data\<ModName>\*.tsv` + quest-mod `mod_quests.txt` pak regeneration) — zero C++ compiler needed. See [Mod support](docs/MOD_SUPPORT.md). | 🧪 Unit-tested across all 4 merge modes and live-tested with modpacks. |
 | ZoneKit `UModWorldSubsystem` co-op isolation | Keeps per-player ZoneKit mod state (e.g. Backpacks PoNR `#2022`) isolated per client in Vault V1 (`vaultmodsub=1`) while letting world-scoped mods (e.g. PIR StashRework via `vaultmodsub_deny`) keep host `.sav` state. | 🧪 |
 | Peer mod parity checks (`#HM` / `#MH`) | Automatically hashes `~mods`, `ue4ss\Mods\` (including `pack_data\` and `mod_data\`), and `ue4ss\mods.txt` and warns (`modstrict=0\|1`) with per-file diffs (`session.mod_diff`). | ✅ |
-| Safe performance CVars & `Stalker2PerfFix` coexistence | `perfcvar=1` (`hc=0`) applies 9 Tier-1 parallel render/FX/audio CVars and automatically yields when `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini`/`.log`) is detected, alongside native spine & GameThread optimizations (0 PerfFix RVAs). | ✅ |
-| 4-tier logfmt diagnostics & offline auditor | `nola logging debug\|info\|warn\|error\|silent` (`nloglvl`), uniform `<mod>.<event> k=v` logfmt, and `python tools/log_audit.py` (`--lint`) for multi-peer telemetry analysis. | ✅ |
+| Safe performance CVars & `Stalker2PerfFix` coexistence | `perfcvar=1` (`hc=0`) applies 9 Tier-1 parallel render/FX/audio CVars and automatically yields when `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini`/`.log`) is detected, alongside native spine, async vault/logging/manifest threads, PCH/`--fast` dev builds, and GameThread optimizations (0 PerfFix RVAs). | ✅ |
+| 4-tier logfmt diagnostics & offline auditor | `nola logging debug\|info\|warn\|error\|silent` (`nloglvl`), uniform `<mod>.<event> k=v` logfmt, off-GT `AsyncLogSink` (`logasync=1`) with non-blocking watchdog flush, and `python tools/log_audit.py` (`--lint`, `--self-test`) for multi-peer telemetry analysis. | ✅ |
 
 ## Turned off in this release
 

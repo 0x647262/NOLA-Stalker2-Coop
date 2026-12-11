@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -7,6 +8,51 @@ void s2n_nat_install();
 
 namespace s2nat
 {
+// --- NPC copy tuning shared by the native layer and its offline tests ---
+
+// A revived zombie plays its stand-up montage where it fell. Holding the copy
+// for this long keeps the montage from being dragged across the floor.
+constexpr double kZombieStandUpHold = 3.0;
+// A revive further than this still snaps: the stand-up has to play next to the
+// host actor, not in the room the copy died in.
+constexpr double kZombieReviveSnapXy = 250.0;
+constexpr double kZombieReviveSnapZ = 150.0;
+// Fast movers carry their charge into the ragdoll and the corpse lands metres
+// away from the death spot.
+constexpr double kNoImpulseSpeed = 250.0;
+// Host-published NPC flag bit: ambient human the host can talk to. Bits 0..8,
+// 10..13, 14, 15, 16..19 and 23 are taken by alive/gait/focus/zombie/hidden.
+constexpr uint32_t kHostTalkable = 1u << 20;
+
+// True while a stand-up hold keeps the copy planted (order/teleport/nudge off).
+inline bool npc_motion_hold(double now, double holdUntil)
+{
+    return now < holdUntil;
+}
+// True when a revive is too far from the copy to play the stand-up in place.
+inline bool zombie_revive_snap(double dx, double dy, double dz)
+{
+    return std::hypot(dx, dy) > kZombieReviveSnapXy || std::fabs(dz) > kZombieReviveSnapZ;
+}
+// A charge this fast, or any mutant, must not push its velocity into the
+// ragdoll: the death impulse has to be suppressed instead.
+inline bool kill_needs_no_impulse(bool mutant, double speed)
+{
+    return mutant || speed > kNoImpulseSpeed;
+}
+// Ambient humans offer dialog/trade only while they are idle and friendly.
+inline bool host_talkable(bool alive, bool mutant, bool vendor, bool quest, bool threat, bool shooting,
+                          bool playerFocus, bool interaction)
+{
+    return alive && !mutant && !vendor && !quest && !threat && !shooting && !playerFocus && interaction;
+}
+// The dialog-enabled copy is only for ambient talkers; vendors, quest givers
+// and mutants keep the plain copy prototype.
+inline bool talk_copy_wanted(bool talkable, bool vendor, bool quest, bool mutant)
+{
+    return talkable && !vendor && !quest && !mutant;
+}
+
 std::string host(int mode, uint64_t me, double rx, double ry, double rz, uint64_t pup, uint64_t tgt);
 struct Player
 {

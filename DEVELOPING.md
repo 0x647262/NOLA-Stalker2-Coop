@@ -36,7 +36,7 @@ python tools/build.py --check-env
 
 ## Build the DLL
 
-Use the unified `tools/build.py` CLI (replaces the deleted `cppbuild/build.bat`, `tools/ue4ss_env.bat`, `tools/nola_build_fast.bat`, `tools/nola_build_cached.bat`, `tools/ue4ss_cache_build.bat`, `tools/vc.bat`, and `modwork/s2coop/tools/s2fake/loop.sh`). `tools/wt.ps1` also delegates to `python tools/build.py` and auto-discovers Visual Studio via `vswhere.exe`.
+Use the unified `tools/build.py` CLI (replaces the deleted `cppbuild/build.bat`, `tools/ue4ss_env.bat`, `tools/nola_build_fast.bat`, `tools/nola_build_cached.bat`, `tools/ue4ss_cache_build.bat`, `tools/vc.bat`, and the old local s2fake loop driver, now `tools/s2fake/`). `tools/wt.ps1` also delegates to `python tools/build.py` and auto-discovers Visual Studio via `vswhere.exe`.
 
 ```powershell
 # Standard build -> cppbuild\Output\NolaNative\Game__Shipping__Win64\NolaNative.dll
@@ -68,6 +68,7 @@ When S.T.A.L.K.E.R. 2 updates — or when players sync third-party modpacks with
 - `tools/check_exe_sigs.py` — statically scans all 6 `UE4SS_Signatures\*.lua` AOB patterns against `Stalker2-Win64-Shipping.exe` before launch.
 - `tools/gen_pak.py` — regenerates `zzzzzz_Nola_P.pak` (combining `paksrc\static\` and generated `QuestNodePrototypes\zzzzzz_S2*` `.cfg` files) and packs it with `repak pack --version V3`. Brand-new modded quests are skipped by default (`--mod-quests=off`), or included via `--mod-quests`, `--mod-quests-file`, or `--mod-data-dir` (discovering `mod_data\*\mod_quests.txt`).
 - `tools/stage_dist.py` — stages the drop-in `Stalker2\` tree (`dwmapi.dll`, `ue4ss\`, `NolaNative\dlls\main.dll`, `assets\nola_title.png`, `~mods\zzzzzz_Nola_P.pak`) and builds a ready-to-extract `.zip`. Pass `--data <dir>` when verifying a modded build.
+- `tools/s2cfg.py`, `tools/gen_pak.py`, `tools/mod_overlay.py` — every `.cfg` reader keeps vanilla block nesting (`struct.begin`/`struct.end`, `{bpatch}`/`{bskipref}`/`{refkey}`/`{refurl}`, `removenode`, `[*]`) and prints `WARN <tool>: <path>:<line>: ...` to stderr for a glued or stray `struct.end` or an unclosed block at EOF, so a malformed mod `.cfg` is reported instead of silently mis-merged.
 
 To build a custom baked mod-integrated DLL and pak with CMake (kept isolated in `${CMAKE_BINARY_DIR}/mod_data/` so repo `data/` stays clean):
 
@@ -83,6 +84,10 @@ All players (host and clients) must have matching mods and overlays; NOLA's `#HM
 The DLL embeds 37 runtime tables in `data/` via `src/s2x_data.rc` (including `s2u_vendor.tsv` and `s2u_b164.tsv`). Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and stay pinned across patches unless regenerated from asset exports: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
 
 How runtime tables are embedded and refreshed for a new game patch is in [docs/RELEASE.md](docs/RELEASE.md) and [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md).
+
+## Formatting and lint gates
+
+CI runs the Python gates first: `uv run --no-project --with ruff ruff check --select E9,F tools tests` (syntax errors and undefined names only) and `uv run --no-project --with ruff ruff format --check tools tests`. C/C++ uses `.clang-format` (`clang-format --dry-run --Werror`); `.clang-format-ignore` is narrowed to the 9 generated table fragments — `src/s2x_buildchk_tab.inc`, `src/s2x_fr_tab.inc`, `src/s2x_order.inc`, `src/s2m_text_tab.inc`, `src/s2m_bodies_pose.inc`, `src/s2m_bodies_tab.inc`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, `src/s2m_census_inv.inc` — plus the build/test output trees, so hand-written `.inc` shards are formatted like any other source.
 
 ## Run the tests & diagnostics checks
 
@@ -121,7 +126,7 @@ uv run --no-project python -I tools\log_audit.py --lint path\to\nola.log
 uv run --no-project python -I tools\verify_expect_diff.py
 ```
 
-The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discovery) and `tests/_cl_test.cmd` (shared `/utf-8 /std:c++latest` compile/run helper for single-TU `.bat` wrappers) to build C++ test binaries cleanly without hard-coded Visual Studio paths. `tests/suites.tsv` spans 3 tiers: **28** clean portable offline suites (including `bodies` with `test_avbones.exe`, `hot`, and `lockbehind`, plus `quest`, whose `qbranch_cov.py` self-skips without `S2_GD`), **4** post-CMake suites (`steam`, `net`, `net_udp`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`), and **10** local-fixture/exe suites (`buildchk`, `strip*`, `savefile*`, `wsplice*`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\.tools\paksrc`, no Steam `ModWork` junction). *(Note: `nat` still carries one pre-existing fixture-count mismatch at `test_nat_mab.cpp:385` when local `mab_montages.tsv` has only 1 file.)* CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
+The test runner uses `tests/_vsenv.cmd` (`vswhere`-backed `vcvars64.bat` discovery) and `tests/_cl_test.cmd` (shared `/utf-8 /std:c++latest` compile/run helper for single-TU `.bat` wrappers) to build C++ test binaries cleanly without hard-coded Visual Studio paths. `tests/suites.tsv` spans 3 tiers: **28** clean portable offline suites (including `bodies` with `test_avbones.exe`, `hot`, and `lockbehind`, plus `quest`, whose `qbranch_cov.py` self-skips without `S2_GD`), **4** post-CMake suites (`steam`, `net`, `net_udp`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`), and **10** local-fixture/exe suites (`buildchk`, `strip*`, `savefile*`, `wsplice*`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\.tools\paksrc`, no Steam game-install junction). *(Note: `nat` still carries one pre-existing fixture-count mismatch at `test_nat_mab.cpp:385` when local `mab_montages.tsv` has only 1 file.)* CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
 
 ## Paks and the drop-in release package
 

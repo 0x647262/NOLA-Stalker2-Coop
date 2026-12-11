@@ -1,6 +1,7 @@
 TICK 1
 LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
 LOG world.anom_enter ent=1;BP_ElectroAnomaly_C;0,0,0
+LOG world.aa_scan ok=1 actors=0 probes=8
 OUT #AN:1;BP_ElectroAnomaly_C;0,0,0
 TICK 2
 OUT #AN:1;BP_ElectroAnomaly_C;0,0,0
@@ -9,6 +10,9 @@ LOG world.anom_rx ok=0 why=echo ent=1;BP_ElectroAnomaly_C;0,0,0
 OUT #AN:1;BP_ElectroAnomaly_C;0,0,0
 TICK 4
 TICK 5
+TICKINT AN1 0
+TICKFLUSH AN1
+LOG world.anom_wake cls=BP_ElectroAnomaly_C src=rx ok=1 before=2.00 after=0.00 flush=1
 CALL AN1.ForceActivateOnce()
 LOG world.anom_rx ok=1 act=force_activate ent=3;BP_ElectroAnomaly_C;0,0,0 dist_cm=0
 QUIET 0,0,500,43

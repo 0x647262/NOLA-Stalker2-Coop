@@ -509,6 +509,9 @@ struct Body
     double tgtHh0 = 0, tgtMeshZ = 0, tgtCrAt = 0, tgtCrDz = 0, tgtHitAt = 0, tgtPoseAt = 0;
     int tgtHitParts = 0, tgtPoseN = 0;
     bool tgtPoseOk = false;
+    Ref tgtMon;                 // clip mirrored onto the hit proxy's own AnimInstance
+    uint64_t tgtMonAI = 0;
+    double tgtPosePosAt = 0, tgtBoneAt = 0;
     std::vector<uint64_t> tgtHbFor;
     std::optional<double> spawnAt;
     bool hasBefore = false;
@@ -579,6 +582,10 @@ struct Body
     bool wd = false, wdOut = false, wdGod = false;
     bool wdPromptReady = false, wdHealed = false, wdBarkMuted = false;
     double wdBaseHoldSecs = 0.0, wdHealUntil = 0.0;
+    bool wHid = false;          // weapon props hidden for the downed/wake pose
+    size_t wHidSeen = 0;        // wcomps count already scanned for hiding
+    int wHidN = 0;
+    std::vector<Ref> wHidList;  // only the components this hide pass turned invisible
     Ref whc;
     bool revAnim = false;
     double revUntil = 0.0;
@@ -1432,23 +1439,105 @@ void destroy_wcomps(Body &B)
             destroy_comp_item(*it);
     B.wcomps.clear();
     B.oldW.clear();
+    B.wHidList.clear();
+    B.wHidSeen = 0;
+    B.wHid = false;
+}
+
+// The third-person weapon, its attachments and a held detector hang off the puppet's mesh sockets, so
+// a downed peer keeps a floating gun beside the body for the whole fall/wake cycle. Only the components
+// this pass actually turned invisible are listed for restore, so props the builder already hid (ammo
+// shells, unloaded attachments) keep their own state.
+void pup_wpn_vis(Body &P, double now)
+{
+    lg::WdWpn st = lg::wd_wpn_step(P.wd, P.wdOut, now, P.wdHealUntil, P.wHid, FL("paeqt", 0.8));
+    if (st.hide)
+    {
+        const bool enter = !P.wHid;
+        if (!enter && P.wHidSeen == P.wcomps.size())
+            return;
+        if (P.hidden)
+        {
+            // The whole puppet is hidden (away, cutscene, overlap), so its props are not on screen
+            // either: nothing to record yet, and the next visible frame rescans and hides them.
+            P.wHid = true;
+            P.wHidSeen = 0;
+            return;
+        }
+        int n = 0;
+        for (const Ref &c : P.wcomps)
+        {
+            if (!valid(c))
+                continue;
+            bool vis = true;
+            if (!bcall(c, L"IsVisible", vis) || !vis)
+                continue;
+            if (Call(c, L"SetVisibility").b(L"bNewVisibility", false).b(L"bPropagateToChildren", true).run())
+            {
+                P.wHidList.push_back(c);
+                n++;
+            }
+        }
+        P.wHidSeen = P.wcomps.size();
+        P.wHid = true;
+        if (enter || n)
+        {
+            P.wHidN++;
+            LOG(fmt("body.puppet_wpn_hide act=hide parts=%d down=%d wake=%d heal_s=%.1f n=%d", n, P.wd ? 1 : 0,
+                    P.wdOut ? 1 : 0, std::max(0.0, P.wdHealUntil - now), P.wHidN));
+        }
+        return;
+    }
+    if (!P.wHid)
+        return;
+    for (const Ref &c : P.wHidList)
+        if (valid(c))
+            Call(c, L"SetVisibility").b(L"bNewVisibility", true).b(L"bPropagateToChildren", true).run();
+    const int n = (int)P.wHidList.size();
+    P.wHidList.clear();
+    P.wHidSeen = 0;
+    P.wHid = false;
+    const std::string fam = P.wstr ? lg::pa_famc(C, *P.wstr) : std::string();
+    std::optional<std::string> eq;
+    if (st.equip)
+        eq = lg::wd_wpn_equip(C, fam);
+    if (eq)
+    {
+        P.eqSt = *eq;
+        P.eqUntil = st.until;
+    }
+    LOG(fmt("body.puppet_wpn_show act=show parts=%d fam=%s equip=%s stand=%d", n, fam.empty() ? "nil" : fam.c_str(),
+            eq ? eq->c_str() : "none", st.equip ? 1 : 0));
 }
 
 void tgt_pose_clear(Body &T, const char *why)
 {
-    if (!T.tgtPoseFor)
-        return;
-    Ref tm = valid(T.pawn) ? pref(T.pawn, "Mesh") : T.tgtPoseMesh;
-    if (valid(tm))
-        Call(tm, L"SetLeaderPoseComponent")
-            .o(L"NewLeaderBoneComponent", Ref{})
-            .b(L"bForceUpdate", true)
-            .b(L"bInFollowerShouldTickPose", true)
-            .run();
+    const bool hadMirror = valid(T.tgtMon);
+    if (hadMirror)
+    {
+        Ref ai = pm_ai(T);
+        if (valid(ai))
+            Call(ai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", T.tgtMon).run();
+        T.tgtMon.reset();
+        T.tgtMonAI = 0;
+    }
+    const bool hadLeader = T.tgtPoseFor.valid();
+    if (hadLeader)
+    {
+        Ref tm = valid(T.pawn) ? pref(T.pawn, "Mesh") : T.tgtPoseMesh;
+        if (valid(tm))
+            Call(tm, L"SetLeaderPoseComponent")
+                .o(L"NewLeaderBoneComponent", Ref{})
+                .b(L"bForceUpdate", true)
+                .b(L"bInFollowerShouldTickPose", true)
+                .run();
+    }
     T.tgtPoseFor.reset();
     T.tgtPoseMesh.reset();
+    const bool had = hadMirror || hadLeader || T.tgtPoseOk;
     T.tgtPoseOk = false;
-    LOG(std::string("body.target_pose on=0 why=") + why);
+    if (had)
+        LOG(std::string("body.target_pose on=0 why=") + why);
 }
 
 void drop_body(Body &B)
@@ -1512,7 +1601,15 @@ void drop_body(Body &B)
     B.tgtHitParts = 0;
     B.tgtPoseN = 0;
     B.tgtPoseOk = false;
+    B.tgtMon.reset();
+    B.tgtMonAI = 0;
+    B.tgtPosePosAt = 0;
+    B.tgtBoneAt = 0;
     B.tgtHbFor.clear();
+    B.wHid = false;
+    B.wHidSeen = 0;
+    B.wHidN = 0;
+    B.wHidList.clear();
     B.tgtCrouch.reset();
     B.abpFor.reset();
     B.naFor.reset();
@@ -1854,7 +1951,15 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         P.tgtHitParts = 0;
         P.tgtPoseN = 0;
         P.tgtPoseOk = false;
+        P.tgtMon.reset();
+        P.tgtMonAI = 0;
+        P.tgtPosePosAt = 0;
+        P.tgtBoneAt = 0;
         P.tgtHbFor.clear();
+        P.wHid = false;
+        P.wHidSeen = 0;
+        P.wHidN = 0;
+        P.wHidList.clear();
         P.sleepAnim = false;
         P.sleepFail = false;
         P.sleepMon.reset();
@@ -5180,6 +5285,7 @@ void pup_weapon(Body &P)
         if (valid(*it))
             destroy_comp_item(*it);
     P.wcomps.clear();
+    P.wHidSeen = 0;
     P.rlAmmo = false;
     std::string art;
     bool hasArt = lg::w_art(x1, art) && FL("paart", 1) == 1;
@@ -5200,6 +5306,8 @@ void pup_weapon(Body &P)
         pup_art(P, art);
     else if (hasDet)
         pup_det(P, det);
+    // A weapon rebuilt while the peer is downed must not flash beside the fallen body.
+    pup_wpn_vis(P, wnow);
 }
 
 void pup_art(Body &P, const std::string &spec)
@@ -6429,6 +6537,7 @@ void pup_tick()
                           : FL("avatar", 1) != 1   ? "avatar_off"
                                                    : "revived";
         pup_down(P, dn && !away, why, now);
+        pup_wpn_vis(P, now);
     }
     pup_diag(away ? ((life && *life == "d") ? "dead"
                      : cine                 ? "cine"
@@ -6696,14 +6805,15 @@ void tgt_cmc(Body &T)
 
 struct HitCfg
 {
-    int parts = 0, tick = 0, paOff = 0, visOk = 0, coll = 0, joints = 0, phys = 0, prof = 0, paN = 0;
-    std::string profName;
+    int parts = 0, tick = 0, paOff = 0, visOk = 0, coll = 0, joints = 0, phys = 0, prof = 0, paN = 0, chans = 0;
+    int ce0 = -1, ce1 = -1, meshPa = -1;
+    std::string profOwn, profName, profSrc;
 };
 
-// Every modular SkeletalMeshComponent on the invisible target (head, torso armour, arms, legs) needs
-// its own collision + physics state: only the main mesh was being enabled, so a shot that missed its
-// jnt_spine_01 body had nothing left to hit. Kinematic PhysicsAsset bodies also need
-// bUpdateJointsFromAnimation, otherwise they stay parked at the bind pose while the pawn animates.
+// Every modular SkeletalMeshComponent on the invisible target (head, torso armour, arms, legs) is
+// inspected, but the main mesh is the one that owns the skeleton's kinematic PhysicsAsset bodies:
+// modular parts are leader-posed by the body blueprint itself and can never create physics state.
+// Kinematic bodies also need bUpdateJointsFromAnimation, otherwise they stay parked at the bind pose.
 bool tgt_hb_seen(const Body &T, uint64_t a)
 {
     return std::find(T.tgtHbFor.begin(), T.tgtHbFor.end(), a) != T.tgtHbFor.end();
@@ -6718,6 +6828,109 @@ void tgt_hb_mark(Body &T, uint64_t a)
     T.tgtHbFor.push_back(a);
 }
 
+// GetPhysicsAsset() is a plain C++ accessor rather than a reflected UFunction, so calling it through
+// the reflection bridge always fails and reported "no physics asset" no matter what the mesh carried.
+// The asset is the component's PhysicsAssetOverride, or the physics asset of the mesh asset it draws.
+Ref tgt_phys_asset(const Ref &sm)
+{
+    if (!valid(sm))
+        return Ref{};
+    Ref pa;
+    if (x0::prop<Ref>(sm, "PhysicsAssetOverride", pa) && valid(pa))
+        return pa;
+    Ref mesh;
+    if (!x0::prop<Ref>(sm, "SkeletalMeshAsset", mesh) || !valid(mesh))
+        if (!x0::prop<Ref>(sm, "SkinnedAsset", mesh) || !valid(mesh))
+            return Ref{};
+    if (x0::prop<Ref>(mesh, "PhysicsAsset", pa) && valid(pa))
+        return pa;
+    return Ref{};
+}
+
+int tgt_ce(const Ref &sm)
+{
+    Call c(sm, L"GetCollisionEnabled");
+    return c.run() ? (int)c.ri() : -1;
+}
+
+struct HitProf
+{
+    std::string name; // collision profile read from the reference mesh
+    int ce = -1;
+    uint8_t resp[32] = {};
+    bool respKnown = false;
+    std::string src = "fallback";
+};
+
+// A live human NPC body is the authority for how a mesh that bullets DO resolve per bone is set up:
+// its profile name, its collision mode and its per-channel responses. Reading it costs a handful of
+// reflected calls once per setup sweep, and it beats guessing Stalker 2 channel assignments.
+HitProf tgt_hit_prof()
+{
+    HitProf p;
+    for (const Ref &o : x0::all_of(L"Pawn"))
+    {
+        if (!valid(o) || is_body(o))
+            continue;
+        if (x0::full_name(o).find("BP_AI_Human_C") == std::string::npos)
+            continue;
+        Ref m = pref(o, "Mesh");
+        if (!valid(m))
+            continue;
+        Call g(m, L"GetCollisionProfileName");
+        if (g.run())
+            p.name = g.rn();
+        p.ce = tgt_ce(m);
+        p.src = "npc";
+        for (int ch = 0; ch < 32; ch++)
+        {
+            Call c(m, L"GetCollisionResponseToChannel");
+            c.i(L"Channel", ch);
+            if (!c.run())
+                break;
+            p.resp[ch] = (uint8_t)c.ri();
+            p.respKnown = ch == 31;
+        }
+        break;
+    }
+    return p;
+}
+
+// Copies the reference setup onto one component: the named profile when one exists (its responses come
+// with it), the reference's per-channel responses when it only had "Custom", or the built-in fallback
+// table when there is no reference at all. Pawn is always forced to Ignore, so the invisible twin can
+// never block the local player's capsule sweep - matching how a real body's mesh does not stop walkers.
+int tgt_hit_apply(const Ref &sm, const HitProf &p, bool perChan)
+{
+    int chans = 0;
+    if (lg::tgt_prof_usable(p.name))
+    {
+        std::wstring w = W(p.name);
+        Call(sm, L"SetCollisionProfileName").n(L"InCollisionProfileName", w.c_str()).run();
+    }
+    else if (perChan && p.respKnown)
+    {
+        for (int ch = 0; ch < 32; ch++)
+        {
+            const int r = ch == 2 ? 0 : (int)p.resp[ch];
+            Call(sm, L"SetCollisionResponseToChannel").i(L"Channel", ch).i(L"NewResponse", r).run();
+        }
+        chans = 1;
+    }
+    else if (perChan)
+    {
+        for (int ch = 0; ch < 32; ch++)
+            Call(sm, L"SetCollisionResponseToChannel")
+                .i(L"Channel", ch)
+                .i(L"NewResponse", lg::tgt_channel_response(ch))
+                .run();
+        chans = 1;
+    }
+    // A named profile may block Pawn; the hit proxy must stay walk-through.
+    Call(sm, L"SetCollisionResponseToChannel").i(L"Channel", 2).i(L"NewResponse", 0).run();
+    return chans;
+}
+
 HitCfg tgt_hitbox_setup(Body &T)
 {
     HitCfg o;
@@ -6729,10 +6942,14 @@ HitCfg tgt_hitbox_setup(Body &T)
     {
         Call g(mesh, L"GetCollisionProfileName");
         if (g.run())
-            o.profName = g.rn();
+            o.profOwn = g.rn();
+        o.ce0 = tgt_ce(mesh);
+        o.meshPa = valid(tgt_phys_asset(mesh)) ? 1 : 0;
     }
-    const bool copyProf = !o.profName.empty() && o.profName != "NoCollision";
     const bool collide = FL("tgthb", 1) == 1;
+    const bool perChan = FL("tgtchan", 1) == 1;
+    HitProf prof;
+    bool haveProf = false;
     for (const Ref &sm : sms)
     {
         if (!valid(sm))
@@ -6748,49 +6965,45 @@ HitCfg tgt_hitbox_setup(Body &T)
             o.visOk++;
         if (!collide)
             continue;
-        if (valid(ocall(sm, L"GetPhysicsAsset")))
+        if (valid(tgt_phys_asset(sm)))
             o.paN++;
         if (x0::prop_set<bool>(sm, "bUpdateJointsFromAnimation", true))
             o.joints++;
         if (x0::prop_set<bool>(sm, "bAlwaysCreatePhysicsState", true))
             o.phys++;
-        // Profile copy recreates the physics state, so it runs once per component; collision type is
-        // re-read instead (cheap) and only re-forced when the game turned it back off.
-        if (copyProf && !sm.same(mesh) && !tgt_hb_seen(T, sm.address()))
+        if (!haveProf)
         {
-            std::wstring w = W(o.profName);
-            if (Call(sm, L"SetCollisionProfileName").n(L"InCollisionProfileName", w.c_str()).run())
-            {
-                o.prof++;
-                tgt_hb_mark(T, sm.address());
-            }
+            prof = tgt_hit_prof();
+            // The reference mesh usually reports "Custom", which carries no channel responses at all,
+            // so the configured fallback has to be resolved *before* the parts are touched:
+            // tgt_hit_apply() writes whatever name it is handed onto every mesh component.
+            prof.name = lg::tgt_prof_choice(prof.name, FS("tgthbprof"));
+            haveProf = true;
         }
-        Call gc(sm, L"GetCollisionEnabled");
-        const int ce = gc.run() ? (int)gc.ri() : -1;
-        if (ce != 3 && Call(sm, L"SetCollisionEnabled").i(L"NewType", 3).run())
+        // Setting a profile recreates the physics state, so the reference setup is applied exactly
+        // once per component: re-applying it on every sweep would keep dropping the bodies.
+        if (!tgt_hb_seen(T, sm.address()))
+        {
+            if (lg::tgt_prof_usable(prof.name))
+                o.prof++;
+            o.chans += tgt_hit_apply(sm, prof, perChan);
+            tgt_hb_mark(T, sm.address());
+        }
+        // The collision mode is re-read every sweep (cheap) and re-forced when the game turned it off.
+        if (!lg::tgt_ce_ok(tgt_ce(sm)) && Call(sm, L"SetCollisionEnabled").i(L"NewType", 3).run())
             o.coll++;
     }
+    o.profName = lg::tgt_prof_choice(prof.name, FS("tgthbprof"));
+    o.profSrc = prof.src;
+    o.ce1 = tgt_ce(mesh);
     return o;
 }
 
-// The visible puppet runs the real animation state machine (crouch/aim/run clips); the invisible
-// target does not. Leader-posing the target's mesh to the puppet keeps every PhysicsAsset body on
-// the pose the shooter actually sees. Cleared as soon as the puppet is gone so nothing dangles.
-void tgt_pose_sync(Body &T, Body &P, double now)
+// Leader pose drives the proxy's bones from the puppet, but the engine refuses to create physics state
+// on a leader-posed skeletal mesh (USkeletalMeshComponent::ShouldCreatePhysicsState), so the proxy
+// loses every PhysicsAsset body a bullet trace can hit. This path is kept only for an explicit A/B run.
+void tgt_pose_leader(Body &T, const Ref &tm, const Ref &pm, double now)
 {
-    if (FL("tgtpose", 1) != 1)
-        return;
-    Ref tm = pref(T.pawn, "Mesh");
-    if (!valid(tm))
-        return;
-    const bool havePup = body_ok(P) && !V().far.on;
-    Ref pm = havePup ? pref(P.pawn, "Mesh") : Ref{};
-    const bool want = valid(pm) && !pm.same(tm);
-    if (!want)
-    {
-        tgt_pose_clear(T, valid(pm) ? "same_mesh" : "no_puppet");
-        return;
-    }
     if (T.tgtPoseFor.same(pm) && T.tgtPoseMesh.same(tm))
         return;
     Ref aa = ocall(tm, L"GetSkeletalMeshAsset");
@@ -6809,27 +7022,147 @@ void tgt_pose_sync(Body &T, Body &P, double now)
         }
         return;
     }
-    bool ok = Call(tm, L"SetLeaderPoseComponent")
-                  .o(L"NewLeaderBoneComponent", pm)
-                  .b(L"bForceUpdate", true)
-                  .b(L"bInFollowerShouldTickPose", false)
-                  .run();
+    const bool ok = Call(tm, L"SetLeaderPoseComponent")
+                        .o(L"NewLeaderBoneComponent", pm)
+                        .b(L"bForceUpdate", true)
+                        .b(L"bInFollowerShouldTickPose", false)
+                        .run();
     if (ok)
     {
         T.tgtPoseFor = pm;
         T.tgtPoseMesh = tm;
     }
     else
-    {
-        T.tgtPoseAt = now + 30; // do not hammer a rejected leader every 0.5 s
-    }
+        T.tgtPoseAt = now + 30; // do not hammer a rejected leader
     const bool prevOk = T.tgtPoseOk;
     T.tgtPoseOk = ok;
     if (T.tgtPoseN <= 3 || ok != prevOk)
     {
         T.tgtPoseN++;
-        LOG(fmt("body.target_pose on=1 ok=%s leader=%s same_asset=%d", tf(ok), lf_quote(x0::obj_name(pm)).c_str(),
-                aa.same(ab) ? 1 : 0));
+        LOG(fmt("body.target_pose on=1 ok=%s mode=leader leader=%s same_asset=%d", tf(ok),
+                lf_quote(x0::obj_name(pm)).c_str(), aa.same(ab) ? 1 : 0));
+    }
+}
+
+// The visible puppet runs the real animation state machine (crouch/aim/run clips); the invisible
+// target does not. Since the proxy cannot be a leader-posed follower (that costs it every hit body),
+// it keeps its own AnimInstance and replays the same montage the puppet plays: both components pose
+// the same skeleton from the same asset, so head, hips, arms and legs land where the shooter sees them,
+// while the proxy still owns kinematic PhysicsAsset bodies.
+void tgt_pose_sync(Body &T, Body &P, double now)
+{
+    const lg::TgtPoseMode mode = lg::tgt_pose_mode((int)FL("tgtpose", 1));
+    Ref tm = pref(T.pawn, "Mesh");
+    if (!valid(tm))
+        return;
+    if (mode == lg::TgtPoseMode::off)
+    {
+        tgt_pose_clear(T, "off");
+        return;
+    }
+    const bool havePup = body_ok(P) && !V().far.on;
+    Ref pm = havePup ? pref(P.pawn, "Mesh") : Ref{};
+    if (!valid(pm) || pm.same(tm))
+    {
+        tgt_pose_clear(T, valid(pm) ? "same_mesh" : "no_puppet");
+        return;
+    }
+    if (mode == lg::TgtPoseMode::leader)
+    {
+        if (valid(T.tgtMon))
+            tgt_pose_clear(T, "leader_mode");
+        tgt_pose_leader(T, tm, pm, now);
+        return;
+    }
+    Ref tai = pm_ai(T);
+    if (!valid(tai))
+    {
+        T.tgtPoseOk = false;
+        T.tgtPoseN++;
+        if (T.tgtPoseN <= 3)
+            LOG("body.target_pose on=0 why=no_anim_instance");
+        return;
+    }
+    const lg::TgtPoseSrc src = lg::tgt_pose_src(P.sleepAnim, valid(P.sleepMon), valid(P.pm.mon), P.pm.rate);
+    const Ref mon = src.sleep ? P.sleepMon : P.pm.mon;
+    const bool haveCur = valid(T.tgtMon) && T.tgtMonAI == tai.address();
+    const bool curIsWant = haveCur && valid(mon) && T.tgtMon.same(mon);
+    // The proxy's own AnimInstance can end a mirrored clip on its own (hit-react, staged transition)
+    // while the puppet keeps playing it. It is asked once per resync window, on the frame that would
+    // otherwise keep the clip, and a false answer replays it, so an interrupt can never leave the hit
+    // bodies frozen in pose; asking every tick would spend a reflected call on a state that changes
+    // at most once per clip.
+    bool playing = true;
+    if (curIsWant && now >= T.tgtPosePosAt)
+    {
+        Call ip(tai, L"Montage_IsPlaying");
+        ip.o(L"Montage", T.tgtMon);
+        playing = ip.run() && ip.rb();
+    }
+    const lg::TgtPoseAct act = lg::tgt_pose_act(haveCur, curIsWant, valid(mon), playing);
+    if (act == lg::TgtPoseAct::stop)
+    {
+        Call(tai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", T.tgtMon).run();
+        T.tgtMon.reset();
+        T.tgtMonAI = 0;
+        T.tgtPoseOk = false;
+        LOG("body.target_pose on=0 why=clip_done");
+        return;
+    }
+    if (act == lg::TgtPoseAct::play)
+    {
+        if (haveCur)
+            Call(tai, L"Montage_Stop").f(L"InBlendOutTime", 0.1f).o(L"Montage", T.tgtMon).run();
+        const float rate = (float)src.rate;
+        Call mp(tai, L"Montage_Play");
+        mp.o(L"MontageToPlay", mon)
+            .f(L"InPlayRate", rate)
+            .i(L"ReturnValueType", 0)
+            .f(L"InTimeToStartMontageAt", 0.0f)
+            .b(L"bStopAllMontages", src.sleep);
+        const bool ok = mp.run() && mp.rf() > 0.0f;
+        T.tgtMon = ok ? mon : Ref{};
+        T.tgtMonAI = ok ? tai.address() : 0;
+        T.tgtPoseOk = ok;
+        T.tgtPosePosAt = 0;
+        T.tgtPoseN++;
+        if (ok && src.section)
+        {
+            // The puppet is put to sleep by jumping the montage to its idle section; the mirror has
+            // to land in the same section or the position resync below fights the clip.
+            const std::wstring sec = W(src.section);
+            Call(tai, L"Montage_JumpToSection").n(L"SectionName", sec.c_str()).o(L"Montage", mon).run();
+        }
+        if (T.tgtPoseN <= 5 || T.tgtPoseN % 100 == 0)
+            LOG(fmt("body.target_pose on=1 ok=%s mode=mirror clip=%s rate=%.2f ai=%s n=%d", tf(ok),
+                    lf_quote(src.sleep ? std::string("sleep")
+                                       : lg::leaf_of(P.pm.clip.value_or(std::string()), '/'))
+                        .c_str(),
+                    rate, lf_quote(x0::obj_name(tai)).c_str(), T.tgtPoseN));
+        if (!ok)
+            return;
+    }
+    else
+        // `pose` means "our clip drives the proxy right now": the crouch mesh lift is only correct
+        // when a mirrored crouch clip is actually folding the skeleton.
+        T.tgtPoseOk = valid(T.tgtMon);
+    // A long clip drifts when one instance drops frames; resync from the puppet's own position so the
+    // hit bodies stay on the pose the shooter sees instead of sliding behind it.
+    if (valid(T.tgtMon) && now >= T.tgtPosePosAt)
+    {
+        T.tgtPosePosAt = now + 0.25;
+        Call(tai, L"Montage_SetPlayRate")
+            .o(L"Montage", T.tgtMon)
+            .f(L"NewPlayRate", (float)src.rate)
+            .run();
+        Ref pai = ocall(pm, L"GetAnimInstance");
+        if (valid(pai))
+        {
+            Call gp(pai, L"Montage_GetPosition");
+            gp.o(L"Montage", T.tgtMon);
+            if (gp.run())
+                Call(tai, L"Montage_SetPosition").o(L"Montage", T.tgtMon).f(L"NewPosition", gp.rf()).run();
+        }
     }
 }
 
@@ -6901,6 +7234,32 @@ void tgt_crouch(Body &T, bool want, double now)
     }
 }
 
+// Bone-level proof that the proxy's hit bodies track the pose the shooter sees: samples head, hand and
+// thigh sockets on both meshes and reports the distance between them. A large delta means the proxy is
+// not being posed by the mirrored clip, so its PhysicsAsset bodies sit somewhere the bullets are not.
+void tgt_bones(Body &T, Body &P, double now)
+{
+    if (FL("tgtbones", 1) != 1 || now < T.tgtBoneAt)
+        return;
+    T.tgtBoneAt = now + 10;
+    if (!body_ok(P) || V().far.on)
+        return;
+    Ref tm = pref(T.pawn, "Mesh"), pm = pref(P.pawn, "Mesh");
+    if (!(valid(tm) && valid(pm)))
+        return;
+    const char *bones[] = {"jnt_head", "jnt_l_hand", "jnt_l_thigh"};
+    double d[3] = {};
+    for (int i = 0; i < 3; i++)
+    {
+        Vec3 a, b;
+        if (!(rd_sock(tm, bones[i], a) && rd_sock(pm, bones[i], b)))
+            return;
+        d[i] = rd_dist(a, b);
+    }
+    LOG(fmt("body.target_bones d_head_cm=%.1f d_hand_cm=%.1f d_thigh_cm=%.1f pose=%d clip=%s", d[0], d[1], d[2],
+            T.tgtPoseOk ? 1 : 0, lf_quote(lg::leaf_of(P.pm.clip.value_or(std::string()), '/')).c_str()));
+}
+
 void tgt_tick()
 {
     Pl &s = V();
@@ -6949,6 +7308,7 @@ void tgt_tick()
             LOG(fmt("body.target_drop why=invalid_pawn ok=%d how=%s", ok ? 1 : 0, how.c_str()));
             tg_note("invalid", -1);
             pup_flash_reset(T);
+            tgt_pose_clear(T, "pawn_drop");
             T.pawn.reset();
             T.path.reset();
             T.uid.reset();
@@ -6956,6 +7316,7 @@ void tgt_tick()
             T.tgtNoColl = false;
             T.tgtMoved = false;
             T.tgtSpineLogged = false;
+            T.tgtBoneAt = 0;
             T.retryAt = now + 2;
             publish_keep_uids();
             if (!valid(local_pawn()))
@@ -7000,35 +7361,51 @@ void tgt_tick()
         tgt_pose_sync(T, P, now);
         {
             Ref mesh = pref(T.pawn, "Mesh");
-            Call gc(mesh, L"GetCollisionEnabled");
-            if (gc.run())
-                meshColl = (int)gc.ri();
+            meshColl = tgt_ce(mesh);
+            // A pose change must never leave the proxy without physics state: re-force the mode and
+            // report what it settled on, which is the number that explains missing limb hitboxes.
+            if (meshColl != -1 && !lg::tgt_ce_ok(meshColl) &&
+                Call(mesh, L"SetCollisionEnabled").i(L"NewType", 3).run())
+                meshColl = tgt_ce(mesh);
         }
-        LOG(fmt("body.target_hitbox parts=%d pa=%d coll=%d joints=%d phys=%d prof=%s prof_n=%d pose=%d", hb.parts,
-                hb.paN, hb.coll, hb.joints, hb.phys, hb.profName.c_str(), hb.prof, T.tgtPoseOk ? 1 : 0));
+        T.tgtBoneAt = 0;
+        tgt_bones(T, P, now);
+        const lg::TgtPoseMode pmode = lg::tgt_pose_mode((int)FL("tgtpose", 1));
+        LOG(fmt("body.target_hitbox parts=%d pa=%d mesh_pa=%d coll=%d joints=%d phys=%d prof=%s prof_own=%s prof_src=%s "
+                "prof_n=%d chans=%d pose=%d mode=%s ce=%d/%d/%d",
+                hb.parts, hb.paN, hb.meshPa, hb.coll, hb.joints, hb.phys, hb.profName.c_str(), hb.profOwn.c_str(),
+                hb.profSrc.c_str(), hb.prof, hb.chans, T.tgtPoseOk ? 1 : 0,
+                pmode == lg::TgtPoseMode::mirror ? "mirror" : pmode == lg::TgtPoseMode::leader ? "leader" : "off",
+                hb.ce0, hb.ce1, meshColl));
     }
     else if (now - T.tgtHitAt >= 2.0)
     {
         // Modular parts keep arriving after the spawn (armour/head slots), so re-scan and re-enable.
         T.tgtHitAt = now;
-        // The hit proxy must never become visible (a leader-posed mesh would render a second body).
+        // The hit proxy must never become visible (a posed mesh would render a second body).
         bool hig = false;
         if (x0::prop<bool>(T.pawn, "bHidden", hig) && !hig && hide_actor(T.pawn, true))
             LOG("body.target_hide again=1 why=unhidden");
         HitCfg rc = tgt_hitbox_setup(T);
-        if (rc.parts != T.tgtHitParts)
+        if (rc.parts != T.tgtHitParts || lg::tgt_ce_ok(rc.ce1) != lg::tgt_ce_ok(rc.ce0))
         {
-            LOG(fmt("body.target_hitbox parts=%d new=%d pa=%d coll=%d joints=%d phys=%d pose=%d", rc.parts,
-                    rc.parts - T.tgtHitParts, rc.paN, rc.coll, rc.joints, rc.phys, T.tgtPoseOk ? 1 : 0));
+            LOG(fmt("body.target_hitbox parts=%d new=%d pa=%d mesh_pa=%d coll=%d ce=%d/%d pose=%d", rc.parts,
+                    rc.parts - T.tgtHitParts, rc.paN, rc.meshPa, rc.coll, rc.ce0, rc.ce1, T.tgtPoseOk ? 1 : 0));
             T.tgtHitParts = rc.parts;
         }
     }
-    if (!fresh && now - T.tgtPoseAt >= 0.5)
     {
-        // Cheap: only re-poses when the puppet changes or disappears, so a dead leader is dropped fast.
-        T.tgtPoseAt = now;
-        tgt_pose_sync(T, P, now);
+        // Mirroring runs faster than the leader path: a stale clip puts the proxy's bodies behind the
+        // pose the shooter aims at.
+        const double poseSecs =
+            lg::tgt_pose_mode((int)FL("tgtpose", 1)) == lg::TgtPoseMode::leader ? 0.5 : 0.1;
+        if (!fresh && now - T.tgtPoseAt >= poseSecs)
+        {
+            T.tgtPoseAt = now;
+            tgt_pose_sync(T, P, now);
+        }
     }
+    tgt_bones(T, P, now);
     // Prevent night AI from turning on a phantom floating headlamp on the invisible remote target pawn
     if (!T.flFor.same(T.pawn))
     {

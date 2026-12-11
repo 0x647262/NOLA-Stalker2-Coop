@@ -15,6 +15,14 @@ static void check(bool ok, const char *what)
     }
 }
 
+static bool g_paequip = true;
+static double fl_equip(const char *k, double def)
+{
+    if (std::strcmp(k, "paequip") == 0)
+        return g_paequip ? 1.0 : 0.0;
+    return def;
+}
+
 int main()
 {
     lg::WdWatch w;
@@ -50,6 +58,33 @@ int main()
           "wd_stuck: standing puppet (state 0) recovers");
     check(!lg::wd_stuck(since, 0, 30, 1.0) && !lg::wd_stuck(since, 1, 30.5, 1.0) && since == 0,
           "wd_stuck: valid state resets the clock");
+
+    // Downed weapon props: hidden for the whole fall/wake/heal cycle, shown exactly once on the first
+    // fully standing frame, and that frame is the one that arms the equip clip.
+    lg::WdWpn st = lg::wd_wpn_step(true, false, 100.0, 0.0, false, 0.8);
+    check(st.hide && !st.equip && st.until == 0.0, "downed: hide, no equip");
+    st = lg::wd_wpn_step(false, true, 101.0, 0.0, true, 0.8);
+    check(st.hide && !st.equip, "waking: still hidden, no equip yet");
+    st = lg::wd_wpn_step(false, false, 102.0, 103.0, true, 0.8);
+    check(st.hide && !st.equip, "healing window: still hidden");
+    st = lg::wd_wpn_step(false, false, 103.5, 103.0, true, 0.8);
+    check(!st.hide && st.equip && st.until == 103.5 + 0.8, "stand-up: show once and arm the equip clip");
+    st = lg::wd_wpn_step(false, false, 104.0, 103.0, false, 0.8);
+    check(!st.hide && !st.equip, "already standing: nothing repeats");
+    st = lg::wd_wpn_step(true, false, 105.0, 0.0, false, 0.8);
+    check(st.hide && !st.equip, "falling again hides without arming");
+
+    // Equip clip choice: only weapon families that ship a third-person equip clip get one.
+    lg::Ctx C{&fl_equip, nullptr, nullptr};
+    check(lg::wd_wpn_equip(C, "ar") && *lg::wd_wpn_equip(C, "ar") == "eqar", "rifle family equips");
+    check(lg::wd_wpn_equip(C, "pt") && *lg::wd_wpn_equip(C, "pt") == "eqpt", "pistol family equips");
+    check(!lg::wd_wpn_equip(C, "bh"), "bare hands have nothing to equip");
+    check(!lg::wd_wpn_equip(C, ""), "an unknown family arms nothing");
+    check(!lg::wd_wpn_equip(C, "sg"), "a family without an equip clip arms nothing");
+    g_paequip = false;
+    check(!lg::wd_wpn_equip(C, "ar"), "the equip switch gates the clip");
+    g_paequip = true;
+
     std::printf("wdwatch: %s\n", fails ? "FAIL" : "ok");
     return fails ? 1 : 0;
 }

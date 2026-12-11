@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "s2x.h"
+#include "s2x_io.h"
 #include "nola_diag.h"
 #include "nola_utf.h"
 #include "s2n_equip_raw.h"
@@ -1389,6 +1390,12 @@ class XEnv : public Env
                 break;
         }
         return true;
+    }
+    void detectorCfgOverrides(std::vector<DetCfgOverride> &out) override
+    {
+        out.clear();
+        for (const auto &o : x0::in::detector_cfg_overrides())
+            out.push_back(DetCfgOverride{o.sid, o.hasShow, o.showRad, o.hasWork, o.workRad});
     }
     void ioUrgent(const char *why) override
     {

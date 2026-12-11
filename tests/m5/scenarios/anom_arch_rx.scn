@@ -1,0 +1,9 @@
+role client
+flag anomsync 1
+pawn 0 0 0
+obj FB1 BP_FireBreathArchiAnomaly_C Actor,AActor anom 3000 0 0
+time 1
+tick
+remote AA 1;BP_FireBreathArchiAnomaly_C;3000,0,0;T;0.500;0.250
+time 2
+tick

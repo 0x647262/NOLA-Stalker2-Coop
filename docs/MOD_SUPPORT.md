@@ -48,6 +48,10 @@ At startup, NOLA resolves every data table (`x0::data()` / `x0::table()` in `src
 
 Three core internal tables are **deny-listed** and can never be overlaid by `pack_data\`, `mod_data\`, or in-pak `NOLA/`: `flags.tsv`, `mc_tags.tsv`, and `nola_runtime.tsv`.
 
+### Runtime Detector `{bpatch}` Overlay
+
+A detector mod does not need `sync_modpack.py` at all. When a third-party `~mods/*.pak` ships an `ItemPrototypes` detector prototype re-declared as a `{bpatch}` block, NOLA reads `ShowArtifactRadius` and `DetectorWorkRadius` from it at runtime (`src/s2x_overlay_logic.h`, cached per SID in `src/s2m_items.*`) in UE5 mount order, with the outermost block winning. A SID the mod does not patch keeps the embedded `data/s2u_detector.tsv` radius.
+
 ### How `<pak_sig>` Auto-Fallback Works
 
 On startup (`src/s2x_io.cpp` / `s2x_overlay_logic.h`) and in `tools/refresh_gamedata.py`, NOLA scans `Stalker2\Content\Paks\~mods\**\*.pak` (recursively, skipping `zzzzzz*_nola*.pak`), sorts entries by lowercase relative path and size, hashes each pak's contents (**XXH64** `seed=0` of the full file when `<= 16 MB`, or first/mid/last `64 KB` when `> 16 MB`), and computes an **XXH64** `<pak_sig>` over `rel|size|CONTENT_HEX64\n`. `nola_<hguid>.sav` records `<pak_sig>` in its header and logs `save.mod_drift` if loaded under a different modpack:
@@ -80,7 +84,7 @@ python tools/sync_modpack.py --game-dir "D:\Games\STALKER 2" --clean-stale
    This unpacks and merges your `~mods` `.cfg` / `.cfg.bin` / `{bpatch}` overrides via `tools/mod_overlay.py` (including `AbilityPrototypes` and `{removenode}` tracking), runs NOLA's table generators (including `gen_nat_classes.py --no-mont` for plugin roots `/<Plugin>/...` and index-preserving `gen_world_data.py` keeping vanilla `s2u_artspawn.tsv` rows `1..85` while appending new spawners at `86+`), and writes **only the tables that differ from vanilla** (plus `pack_manifest.txt`) into `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\`.
 3. **Smart quest-pak gate (`zzzzzz_Nola_P.pak`):**
    - Checks `quest_vanilla_mutated` (whether vanilla `QuestNodePrototypes` entries or vanilla `QuestSID`s were mutated/removed), `mod_data\<ModName>\mod_quests.txt`, and `mod_meta.tsv` `quest <QuestSID> mirror` directives.
-   - Rebuilds `~mods\zzzzzz_Nola_P.pak` via `tools/gen_pak.py` only when vanilla quests changed, an explicit quest opt-in exists, or `--force-pak` is passed — leaving the stock `82 MB` `zzzzzz_Nola_P.pak` untouched otherwise.
+   - Rebuilds `~mods\zzzzzz_Nola_P.pak` via `tools/gen_pak.py` only when vanilla quests changed, an explicit quest opt-in exists, or `--force-pak` is passed — leaving the stock single compressed `~4.2 MB` `zzzzzz_Nola_P.pak` untouched otherwise.
 
 ### Useful `sync_modpack.py` Flags
 
@@ -228,7 +232,14 @@ Four NOLA tables depend on cooked `.uasset` Blueprint or animation exports rathe
 1. `data/s2u_actions.tsv` — Interactable Blueprint component delegates (`OnInteractedEvent`, `BndEvt__*`) from cooked `BP_*.uasset` Blueprints.
 2. `src/s2m_wsh_tab.inc` (+ overlay `pup_wshot_anim.tsv`) — Weapon shooting character + weapon animation paths and durations.
 3. `src/s2m_wrl_tab.inc` (+ overlay `pup_wreload_anim.tsv`) — Weapon reload character + weapon animation paths and durations.
-4. `src/s2m_bodies_tab.inc` (+ overlay `pup_actions.tsv`) — Remote player locomotion/gesture `AnimSequence` / `AnimMontage` paths (`/<Plugin>/...` roots and `pacustom=1` wire slots `x0..xz`, `y0..yz`).
+4. `src/s2m_bodies_tab.inc` (+ overlay `pup_actions.tsv`) — Remote player locomotion/gesture `AnimSequence` / `AnimMontage` paths (`/<Plugin>/...` roots and the `pacustom=1` wire slots). The overlay is `pup_actions.tsv` v2: a `match	fam	target	slot	dur	mode	layer` header followed by 7-column rows:
+   - `match` is matched against the local montage name, lowercase; prefix it with `=` for an exact match (`=wave`).
+   - `target` is the 3P clip path NOLA must play on remote puppets. Only genuine third-person `AS_tp_*` assets are accepted (a 1P clip path in this column is rejected), or `-` to suppress the action entirely. A bare 2-character `target` is read as an explicit wire slot instead of a path.
+   - `slot` is the wire slot. Leave it blank and NOLA derives a deterministic `z<4 base36>` id from an FNV-1a hash of `match` (`z0abc`, 5 characters), so mods never allocate ids by hand and the same name always hashes to the same slot on every peer. Legacy 2-character slots (`x0..xz`, `y0..yz`) still resolve; a second claimant of the same legacy slot logs `slot=<id> owner=<match> claimant=<match> fallback=<hash>` and falls back to the hash id.
+   - `dur` is the clip length in seconds (`0` = read from the asset).
+   - `mode` is `once` (the clip plays through and releases) or `hold` (the pose is held until the gesture ends).
+   - `layer` is `full` (whole-body) or `upper` (upper-body additive/layered playback).
+   A custom local montage with no matching row is reported once per session as `body.local_act_unmapped montage=<name> comp=<component>` at debug level — the line to check when a gesture plays locally but never reaches the other players.
 
 Consequence for mods:
 - Mods adding custom weapon/gesture `AnimSequence` or `AnimMontage` assets under `/<PluginName>/...` can supply `pup_actions.tsv`, `pup_wshot_anim.tsv`, or `pup_wreload_anim.tsv` overlays cleanly; otherwise unlisted animations fall back to stock puppet actions.
@@ -264,7 +275,8 @@ python tools/gen_mod_patch.py --mod-pak MyMod_NC.pak --mod-name MyMod --dep-pak 
 ```
 
 - **Row-level diffs:** Only changed/added/deleted (`-key`) rows per `schema_for()` are emitted (`D1Eav`, `KeyedTsv`, `LineSet`, `AppendIndexed`, `FullReplace`), so multiple Layer 3 mods stack cleanly without clobbering one another.
-- **Asset scaffolding:** Reads `.utoc` v8 `FIoDirectoryIndexResource` and `AssetRegistry.bin` (without `.ucas` Oodle decoding) to scaffold `mod_meta.tsv`, `nat_classes.tsv` (`BP_AI_*`), `pup_actions.tsv` (custom slots `x0..xz` / `y0..yz`), `pup_wreload_anim.tsv`, and `pup_wshot_anim.tsv`.
+- **Asset scaffolding:** Reads `.utoc` v8 through a fixed `FIoStoreTocHeader` parser (header size/version checked explicitly, then unencrypted UTF-8 `FIoDirectoryIndexResource`) and `AssetRegistry.bin`, without any `.ucas` Oodle decode, to scaffold `mod_meta.tsv`, `nat_classes.tsv` (`BP_AI_*`), `pup_actions.tsv` (hash-derived `z<4 base36>` slots, or an explicit legacy `x0..xz` / `y0..yz` slot), `pup_wreload_anim.tsv`, and `pup_wshot_anim.tsv`.
+- **Companion pak:** `--pack-into` writes a UE5 V11 pak with `repak pack --compression Zlib`, so the generated patch stays small enough to ship next to the mod it patches.
 
 ### 7.2 `#XM` Co-op Event & Persistent KV Bus
 

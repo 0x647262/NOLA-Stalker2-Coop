@@ -1,0 +1,11 @@
+role client
+flag anomsync 1
+pawn 5000 5000 0
+obj BB1 BP_SoapBubbleAnomaly_C Anomaly anom 300 0 0
+nia BB1 ExplosionParticle 1 0
+nia BB1 SplashParticle 1 1
+time 1
+tick
+remote AN 1;BP_SoapBubbleAnomaly_C;300,0,0;B
+time 2
+tick

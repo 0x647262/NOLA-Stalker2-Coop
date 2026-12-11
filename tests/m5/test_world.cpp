@@ -68,9 +68,15 @@ struct Obj
     int doorstate = 1;
     std::map<std::string, std::string> fns;
     long addr = 0;
+    // Anomaly / arch-anomaly test state.
+    bool act = false;          // Niagara IsActive
+    double fa = 0, fb = 0;     // GetTimeAlpha / GetScaleAlpha
+    int seqframes = 0;         // GetPlaybackPositionInFrames
+    float tick_iv = 2.0f;      // PrimaryActorTick.TickInterval
+    bool has_tick_iv = true;   // engine exposes the interval for this actor
 };
 
-const std::map<std::string, std::set<std::string>> &methods()
+static const std::map<std::string, std::set<std::string>> &methods()
 {
     static const std::map<std::string, std::set<std::string>> m = {
         {"door", {"ForceOpenDoor", "ForceCloseDoor"}},
@@ -79,8 +85,11 @@ const std::map<std::string, std::set<std::string>> &methods()
          {"SetEnabled", "Toggle", "StateChange", "IsEnabled", "SetBroken", "PauseSkeletalComponent", "LightOn",
           "LightOff"}},
         {"destr", {"StartDestructActions", "SetActorHiddenInGame", "SetActorEnableCollision"}},
-        {"anom", {"ForceActivateOnce"}},
-        {"comp", {"SetInteractionActive"}},
+        {"anom",
+         {"ForceActivateOnce", "SetTimeAlpha", "SetScaleAlpha", "GetTimeAlpha", "GetScaleAlpha",
+          "SetTeleportationEnabled", "SetActorTickInterval"}},
+        {"comp", {"SetInteractionActive", "IsVisible", "IsActive", "Activate"}},
+        {"seq", {"GetPlaybackPositionInFrames", "SetPlaybackPositionInFrames", "GetSequencePlayer"}},
         {"meshcomp", {"SetStaticMesh", "SetSimulatePhysics"}},
     };
     return m;
@@ -110,6 +119,7 @@ class FakeEnv : public Env
     int pawn = -1;
     bool pawn_set = true;
     long pawn_id = 0;
+    double shot_at = -1e9;
     std::set<std::string> deny;
     std::map<std::string, int> assets;
     int flushes = 0;
@@ -312,6 +322,16 @@ class FakeEnv : public Env
         rec("SETLOC " + o->id + " " + str_num(pos.x) + "," + str_num(pos.y) + "," + str_num(pos.z));
         return true;
     }
+    bool set_component_location(Ref r, const Vec3 &pos) override
+    {
+        Obj *o = live(r);
+        if (!o)
+            return false;
+        o->has_pos = true;
+        o->pos = pos;
+        rec("SETCOMPLOC " + o->id + " " + str_num(pos.x) + "," + str_num(pos.y) + "," + str_num(pos.z));
+        return true;
+    }
     std::string full_name(Ref r) override
     {
         Obj *o = live(r);
@@ -378,6 +398,11 @@ class FakeEnv : public Env
             out = {o->sc[0], o->sc[1], o->sc[2]};
             return true;
         }
+        if (f == "K2_GetComponentLocation" && o->has_pos)
+        {
+            out = o->pos;
+            return true;
+        }
         return false;
     }
     bool call_bool(Ref r, const char *fn, bool &out) override
@@ -389,6 +414,16 @@ class FakeEnv : public Env
         if (f == "IsVisible" && o->kind == "light")
         {
             out = o->vis;
+            return true;
+        }
+        if (f == "IsVisible" && o->kind == "comp")
+        {
+            out = o->vis;
+            return true;
+        }
+        if (f == "IsActive" && o->kind == "comp")
+        {
+            out = o->act;
             return true;
         }
         if (f == "IsLocked" && o->kind == "door")
@@ -420,7 +455,67 @@ class FakeEnv : public Env
             out = o->phase;
             return true;
         }
+        if (std::string(fn) == "GetPlaybackPositionInFrames" && o->kind == "seq")
+        {
+            out = o->seqframes;
+            return true;
+        }
         return false;
+    }
+    bool call_num(Ref r, const char *fn, double &out) override
+    {
+        Obj *o = live(r);
+        if (!o)
+            return false;
+        std::string f = fn;
+        if (f == "GetTimeAlpha")
+        {
+            out = o->fa;
+            return true;
+        }
+        if (f == "GetScaleAlpha")
+        {
+            out = o->fb;
+            return true;
+        }
+        return false;
+    }
+    bool call_obj(Ref r, const char *fn, Ref &out) override
+    {
+        Obj *o = live(r);
+        if (!o || std::string(fn) != "GetSequencePlayer")
+            return false;
+        auto it = o->comps.find("SequencePlayer");
+        if (it == o->comps.end())
+            return false;
+        out = ref(it->second);
+        return true;
+    }
+    bool actor_tick_interval(Ref r, bool write, float &value) override
+    {
+        Obj *o = live(r);
+        if (!o || !o->has_tick_iv)
+            return false;
+        if (!write)
+        {
+            value = o->tick_iv;
+            return true;
+        }
+        o->tick_iv = value;
+        rec("TICKINT " + o->id + " " + str_num((double)value));
+        return true;
+    }
+    bool actor_tick_flush(Ref r) override
+    {
+        Obj *o = live(r);
+        if (!o)
+            return false;
+        rec("TICKFLUSH " + o->id);
+        return true;
+    }
+    bool recent_shot(double window) override
+    {
+        return shot_at > 0 && t - shot_at <= window;
     }
 
     bool allowed(const Obj &o, const std::string &f) const
@@ -449,6 +544,8 @@ class FakeEnv : public Env
             Obj *o = e.get(a.o);
             return o ? o->id : "?";
         }
+        if (a.kind == Arg::Num)
+            return str_num(a.num);
         return "nil";
     }
     bool call(Ref r, const char *fn, const std::vector<Arg> &args) override
@@ -517,6 +614,18 @@ class FakeEnv : public Env
             o->pb["bIsInteractionActive"] = b0;
         else if (f == "SetStaticMesh")
             o->mesh = (!args.empty() && args[0].kind == Arg::Obj) ? args[0].o.idx : -1;
+        else if (f == "Activate")
+            o->act = true;
+        else if (f == "SetTimeAlpha" && !args.empty() && args[0].kind == Arg::Num)
+            o->fa = args[0].num;
+        else if (f == "SetScaleAlpha" && !args.empty() && args[0].kind == Arg::Num)
+            o->fb = args[0].num;
+        else if (f == "SetPlaybackPositionInFrames" && !args.empty() && args[0].kind == Arg::Num)
+            o->seqframes = (int)args[0].num;
+        else if (f == "SetTeleportationEnabled")
+            o->pb["bTeleportationEnabled"] = b0;
+        else if (f == "SetActorTickInterval" && !args.empty() && args[0].kind == Arg::Num)
+            o->tick_iv = (float)args[0].num;
         else if (f.rfind("BndEvt__", 0) == 0 && f.find("InteractSignature") != std::string::npos)
             o->pb["bEnabled"] = !(o->pb.count("bEnabled") && o->pb["bEnabled"]);
         return true;
@@ -655,7 +764,7 @@ struct Runner
         env.rec("TICK " + std::to_string(++ticks));
         w->frame();
         w->tick100();
-        std::string o[4] = {w->out_o(), w->out_z(), w->out_p(), w->out_an()};
+        std::string o[5] = {w->out_o(), w->out_z(), w->out_p(), w->out_an(), w->out_aa()};
         for (auto &s : o)
         {
             std::string n = sorted_tag(s);
@@ -873,6 +982,36 @@ struct Runner
         }
         else if (c == "fn")
             e.objs[(size_t)idx(1)].fns[t[2]] = t[3];
+        else if (c == "tickint")
+            e.objs[(size_t)idx(1)].tick_iv = (float)num(2);
+        else if (c == "notickint")
+            e.objs[(size_t)idx(1)].has_tick_iv = false;
+        else if (c == "shot")
+            e.shot_at = num(1);
+        else if (c == "alpha")
+        {
+            Obj &o = e.objs[(size_t)idx(1)];
+            o.fa = num(2);
+            o.fb = num(3);
+        }
+        else if (c == "seqframes")
+            e.objs[(size_t)idx(1)].seqframes = (int)num(2);
+        else if (c == "seqprop")
+            e.objs[(size_t)idx(1)].comps[t[2]] = idx(3);
+        else if (c == "nia")
+        {
+            int ci = e.add(t[1] + "/" + t[2], "NiagaraComponent", {}, "comp");
+            Obj &co = e.objs[(size_t)ci];
+            co.owner = idx(1);
+            co.fname = t[2];
+            co.vis = num(3) != 0;
+            co.act = num(4) != 0;
+        }
+        else if (c == "activate")
+        {
+            int oi = idx(1);
+            w->anom_on_activate(oi >= 0 ? FakeEnv::ref(oi) : Ref{}, "test", false);
+        }
         else if (c == "move")
         {
             Obj &o = e.objs[(size_t)idx(1)];
@@ -1830,6 +1969,205 @@ int run_throttle_selftest(const std::string &datadir)
         Obj *fb2 = cr.env.get(FakeEnv::ref(cr.env.find("FB2")));
         check(fb && fb->pos.x == 1200.0 && fb->pos.y == 300.0 && fb2 && fb2->pos.x == 4200.0 && fb2->pos.y == 500.0,
               "client applies multi-orb #AN ;M pose sync independently to both BP_FireBallAnomaly_C orbs");
+    }
+
+    // Arch/Spline anomalies are resolved by class probes, not by a capped sweep of every placed actor.
+    {
+        // Exact class matching: a world prop that only shares an anomaly word must never classify.
+        check(arch_kind_of("BP_LightBulb_C") == 0 && arch_kind_of("BP_MistVolume_C") == 0 &&
+                  arch_kind_of("BP_VortexDecal_C") == 0,
+              "arch_kind_of rejects props whose class only contains Bulb/Mist/Vortex");
+        check(arch_kind_of("BP_FireBreathArchiAnomaly_C") == 'T' && arch_kind_of("BP_BulbAnomaly_C") == 'Q' &&
+                  arch_kind_of("BP_WaterElectroTornado_Spline_C") == 'S' &&
+                  arch_kind_of("BP_WaterTornado_Spline_C") == 'S' && arch_kind_of("BP_VortexAnomaly_C") == 'S' &&
+                  arch_kind_of("BP_WanderingLightsArchiAnomaly_C") == 'L' && arch_kind_of("BP_MistAnomaly_C") == 'M' &&
+                  arch_kind_of("BP_VortexAnomaly") == 'S',
+              "arch_kind_of accepts every arch/spline anomaly class with and without the _C suffix");
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role host");
+        r.exec("flag anomsync 1");
+        r.exec("pawn 0 0 0");
+        // World props that merely contain Bulb/Mist/Vortex must never be routed as anomalies.
+        r.exec("obj L1 BP_LightBulb_C Actor,AActor other 1000 0 0");
+        r.exec("obj M1 BP_MistVolume_C Actor,AActor other 2000 0 0");
+        r.exec("obj V1 BP_VortexDecal_C Actor,AActor other 3000 0 0");
+        r.exec("obj T1 BP_FireBreathArchiAnomaly_C Actor,AActor other 4000 0 0");
+        r.exec("obj B1 BP_BulbAnomaly_C Actor,AActor other 5000 0 0");
+        r.exec("obj W1 BP_WaterTornado_Spline_C Actor,AActor other 6000 0 0");
+        r.exec("obj S1 BP_MistAnomaly_C Actor,AActor other 7000 0 0");
+        // More placed arch actors than the old 8000-actor sweep could reach, all far outside every mirror radius.
+        for (int i = 0; i < 8100; ++i)
+        {
+            int oi = r.env.add("WL" + std::to_string(i), "BP_WanderingLightsArchiAnomaly_C", {"Actor", "AActor"},
+                               "other");
+            Obj &o = r.env.objs[(size_t)oi];
+            o.listed = true;
+            o.has_pos = true;
+            o.pos = {200000.0 + i * 10.0, 0, 0};
+        }
+        r.exec("time 1");
+        r.exec("tick");
+        check(r.any_since("world.aa_scan ok=1 actors=8104 probes=8"),
+              "arch scan finds every arch actor past 8000 through class probes");
+        check(!r.any_since("BP_LightBulb_C;") && !r.any_since("BP_MistVolume_C;") &&
+                  !r.any_since("BP_VortexDecal_C;"),
+              "arch scan rejects props whose class only contains Bulb/Mist/Vortex");
+    }
+
+    // 'S' spline phase: the root stays at the spline origin and a child component travels, so the mirror must carry
+    // that child's world location.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role host");
+        r.exec("flag anomsync 1");
+        r.exec("pawn 0 0 0");
+        int ai = r.env.add("WT", "BP_WaterElectroTornado_Spline_C", {"Actor", "AActor"}, "other");
+        Obj &a = r.env.objs[(size_t)ai];
+        a.listed = true;
+        a.has_pos = true;
+        a.pos = {0, 0, 0};
+        auto comp = [&](const char *id, const char *cls, const char *fname, const Vec3 &p) {
+            int ci = r.env.add(id, cls, {"SceneComponent"}, "comp");
+            Obj &c = r.env.objs[(size_t)ci];
+            c.owner = ai;
+            c.fname = fname;
+            c.has_pos = true;
+            c.pos = p;
+            return ci;
+        };
+        int root = comp("WT/Root", "SceneComponent", "DefaultSceneRoot", Vec3{0, 0, 0});
+        comp("WT/Spline", "SplineComponent", "Spline", Vec3{0, 0, 0});
+        int follower = comp("WT/Follower", "SphereComponent", "TornadoCollision", Vec3{1000, 0, 0});
+        r.env.objs[(size_t)ai].comps["RootComponent"] = root;
+        r.exec("time 1");
+        r.exec("tick");
+        check(r.any_since("#AA:1;BP_WaterElectroTornado_Spline_C;1000,0,0;S"),
+              "spline actor mirrors the moving child instead of the parked root");
+        check(!r.any_since(";BP_WaterElectroTornado_Spline_C;0,0,0;S"), "spline actor never publishes its parked root");
+        r.env.objs[(size_t)follower].pos = {2000, 0, 0};
+        r.exec("time 1.2");
+        r.exec("tick");
+        check(r.any_since("2;BP_WaterElectroTornado_Spline_C;2000,0,0;S"),
+              "spline actor follows the child along the curve");
+    }
+
+    // A spline actor whose root itself travels (the vortex anomaly) mirrors the root, not a child riding on it.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role host");
+        r.exec("flag anomsync 1");
+        r.exec("pawn 0 0 0");
+        int ai = r.env.add("VP", "BP_VortexAnomaly_C", {"Actor", "AActor"}, "other");
+        Obj &a = r.env.objs[(size_t)ai];
+        a.listed = true;
+        a.has_pos = true;
+        a.pos = {5000, 0, 0};
+        auto comp = [&](const char *id, const char *cls, const char *fname, const Vec3 &p) {
+            int ci = r.env.add(id, cls, {"SceneComponent"}, "comp");
+            Obj &c = r.env.objs[(size_t)ci];
+            c.owner = ai;
+            c.fname = fname;
+            c.has_pos = true;
+            c.pos = p;
+            return ci;
+        };
+        r.env.objs[(size_t)ai].comps["RootComponent"] =
+            comp("VP/Root", "SceneComponent", "DefaultSceneRoot", Vec3{5000, 0, 0});
+        comp("VP/Spline", "SplineComponent", "Spline", Vec3{5000, 0, 0});
+        int child = comp("VP/VFX", "SphereComponent", "VortexParticle", Vec3{8000, 0, 0});
+        r.exec("time 1");
+        r.exec("tick");
+        r.env.objs[(size_t)ai].pos = {6000, 0, 0};
+        r.env.objs[(size_t)child].pos = {9000, 0, 0};
+        r.exec("time 1.2");
+        r.exec("tick");
+        check(r.any_since("2;BP_VortexAnomaly_C;6000,0,0;S"),
+              "travelling spline root is mirrored once it is seen moving");
+    }
+
+    // Receiver side of 'S': the child component (and its co-moving siblings) move, the root stays parked.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role client");
+        r.exec("flag anomsync 1");
+        r.exec("pawn 900000 0 0");
+        int ai = r.env.add("WD", "BP_WaterTornado_Spline_C", {"Actor", "AActor"}, "other");
+        Obj &a = r.env.objs[(size_t)ai];
+        a.listed = true;
+        a.has_pos = true;
+        a.pos = {0, 0, 0};
+        auto comp = [&](const char *id, const char *cls, const char *fname, const Vec3 &p) {
+            int ci = r.env.add(id, cls, {"SceneComponent"}, "comp");
+            Obj &c = r.env.objs[(size_t)ci];
+            c.owner = ai;
+            c.fname = fname;
+            c.has_pos = true;
+            c.pos = p;
+            return ci;
+        };
+        int root = comp("WD/Root", "SceneComponent", "DefaultSceneRoot", Vec3{0, 0, 0});
+        comp("WD/Spline", "SplineComponent", "Spline", Vec3{0, 0, 0});
+        int follower = comp("WD/Follower", "SphereComponent", "VortexParticle", Vec3{1000, 0, 0});
+        int sibling = comp("WD/Damage", "SphereComponent", "DamageSphere", Vec3{1000, 100, 0});
+        r.env.objs[(size_t)ai].comps["RootComponent"] = root;
+        r.exec("time 1");
+        r.tick();
+        r.exec("remote AA 1;BP_WaterTornado_Spline_C;3000,0,0;S");
+        r.exec("time 2");
+        r.tick();
+        const Obj &f = r.env.objs[(size_t)follower];
+        const Obj &s = r.env.objs[(size_t)sibling];
+        const Obj &rt = r.env.objs[(size_t)root];
+        check(f.pos.x == 3000.0 && s.pos.x == 3000.0 && s.pos.y == 100.0,
+              "client moves the spline follower and its co-moving sibling together");
+        check(rt.pos.x == 0.0 && rt.pos.y == 0.0, "client leaves the spline actor root parked");
+        check(r.any_since("SETCOMPLOC WD/Follower 3000,0,0"), "client writes the follower component location");
+    }
+
+    // Soap bubbles pop on the client too, and replaying a received pop must not echo it back.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        r.exec("role client");
+        r.exec("flag anomsync 1");
+        r.exec("pawn 1000 0 0");
+        int bi = r.env.add("BB1", "BP_SoapBubbleAnomaly_C", {"Anomaly"}, "anom");
+        Obj &b = r.env.objs[(size_t)bi];
+        b.listed = true;
+        b.has_pos = true;
+        b.pos = {300, 0, 0};
+        int ni = r.env.add("BB1/ExplosionParticle", "NiagaraComponent", {}, "comp");
+        Obj &n = r.env.objs[(size_t)ni];
+        n.owner = bi;
+        n.fname = "ExplosionParticle";
+        n.vis = true;
+        n.act = false;
+        r.exec("time 1");
+        r.exec("tick");
+        check(!r.any_since(";B"), "no bubble pop is broadcast before the explosion effect runs");
+        n.act = true;
+        r.exec("time 2");
+        r.exec("tick");
+        check(r.any_since("#AN:1;BP_SoapBubbleAnomaly_C;300,0,0;B"), "client bubble pop is broadcast to the host");
+        r.exec("remote AN 1;BP_SoapBubbleAnomaly_C;300,0,0;B");
+        r.exec("time 3");
+        r.exec("tick");
+        check(r.any_since("CALL BB1/ExplosionParticle.Activate(true)"), "received bubble pop is replayed locally");
+        check(!r.any_since("OUT #AN:"), "replayed bubble pop is not echoed back to the sender");
     }
 
     std::printf("SELFTEST %s fails=%d\n", fails ? "FAIL" : "OK", fails);

@@ -1,0 +1,16 @@
+role host
+flag anomsync 1
+flag anomr 6000
+pawn 0 0 0
+obj BB1 BP_SoapBubbleAnomaly_C Anomaly anom 300 0 0
+nia BB1 ExplosionParticle 1 0
+nia BB1 SplashParticle 1 0
+time 1
+tick
+time 2
+tick
+nia BB1 ExplosionBurst 1 1
+time 2.5
+tick
+time 3
+tick

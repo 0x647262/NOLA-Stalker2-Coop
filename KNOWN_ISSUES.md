@@ -6,7 +6,7 @@
 
 - **Items a joiner picked up after the host's last save** come back as fresh items without their upgrades when the host reloads.
 - **Weapon upgrades** carry over when items are put into a box or dropped (v1.1). A joiner's money and items are kept on rejoin (v1.3.0), but upgrades have not been verified after a join or reload.
-- **NPC animations** on a joiner's screen sometimes reset or stutter (better in v1.3.0, not fixed).
+- **NPC stance, cover, and animations:** calm/combat weapon-down facing, `cw >= 1` wounded/knockdown recovery, NPC floor snapping, and mutant montage rate/position sync fixes are implemented and offline-verified; edge-case animation stutter or transient cover transitions during live play can still occur on high jitter.
 - **Compass:** nearby enemies get no direction marker on the compass (not fixed yet).
 - **One huge hit** (for example a grenade at close range) can kill a joiner outright, without the downed state.
 - **The host going silent** is not tested in game, so what a joiner sees then may not be right yet.
@@ -15,12 +15,12 @@
 - **Messages:** the NOLA message box borrows the game's tutorial box, so a game tutorial hint can replace a NOLA message.
 - **Quitting the game while Steam is running** used to crash the game on exit (no data is lost). A fix has been included since v1.0 but has not been confirmed in game yet.
 - **Dead bodies:** a body that was already emptied before the host reloaded can become lootable again after the reload.
-- **Cover:** enemies in cover show the cover animation in most checks, but can stand up for a moment when they change cover.
+- **Cover:** enemies in cover show the cover animation in most checks, but can stand up briefly when changing cover or during high packet loss.
 - **Dead enemies:** about 1 in 8 dead enemies lay upright on a joiner's screen in a test.
 - **First mission:** the cave fire, a few journal lines and a sound from the host's story do not reach the joiner.
 - **Graphics settings:** if a joiner's hair or object detail setting is lower than the host's, enemies look coarser on that PC. Set them the same.
 - **Dropped items:** after a host reload, an item restored on the ground can be removed again by a later save and load.
-- **Not yet checked live in v1.3.0:** host-only story quests, neutral enemy copies, wounded enemy sync and the bar cutscene dialog (see the changelog).
+- **Not yet checked live in v1.5.2+:** host-only story quests, all calm/wounded NPC sync edge cases, and the bar cutscene dialog (see the changelog).
 - **No crouch-walk animation** on the partner: the game has none for other characters, so a crouched partner slides along with still legs.
 - **Throwing the bolt** on the partner uses the rifle grenade-throw motion.
 - **Grenade throw on the partner** has not been tested in a live session yet.

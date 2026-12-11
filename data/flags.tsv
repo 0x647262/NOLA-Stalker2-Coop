@@ -491,6 +491,7 @@ natqg	i	1			internal	0
 natqgsafe	i	1			internal	0
 natrhost	i	1			internal	0
 natrmoff	i	1			internal	0
+nattalk	i	1			internal	0
 nattraj	i	1			internal	0
 nattrajown	i	1			internal	0
 nattrajv	i	1			internal	0
@@ -1026,12 +1027,15 @@ taball	i	1			dev	0
 taken	i	1			internal	1
 takenown	i	1			internal	1
 testgod	i	0			internal	0
+tgtbones	i	1			internal	0
+tgtchan	i	1			internal	0
 tgtcrdrop	f	40			internal	0
 tgtcrouch	i	1			internal	0
 tgtdiag	i	0			dev	0
 tgtgod	i	1			internal	0
 tgtgodwait	i	2			internal	0
 tgthb	i	1			internal	0
+tgthbprof	s				internal	0
 tgtnoint	i	1			internal	0
 tgtnone	i	1			internal	0
 tgtpark	i	1			internal	0

@@ -1395,12 +1395,23 @@ static int runUnitTests()
 
         // Async freeze finishes -> vaultHostLoad runs, THEN hl bumps to 1!
         w.wpPollDone = true;
+        // The directory stamp advances while the load is still in flight: the loaded save is older than an
+        // autosave sitting next to it, so this is a pre-existing .sav, not a save created after the load.
+        w.stamp = "STEAM=9:9;NULL=-";
         w.t += 1.0;
         tick100();
         std::string bDone = n7B();
         chk(bDone.find(",1,0,3,") == 0 && w.vaultLoadN == 1 &&
                 sink.str().find("save.host_load hl=1 gen=10 kh=3") != std::string::npos,
             "R5-R1c: hl bumps to 1 and vaultHostLoad fires once wpFreezePoll completes");
+
+        // The load baselines the save watcher, so the pre-existing stamp is never mistaken for a new save.
+        w.t += 8.0;
+        tick100();
+        w.t += 6.0;
+        tick100();
+        chk(n7B().find(",1,0,") == 0 && sink.str().find("save.host_save hs=") == std::string::npos,
+            "R5-R1d: a pre-load .sav stamp is baselined away, so no stale host_save is detected");
     }
 
     // 11. Round 5 Component 5: leaveAsk returns 0 ("pawn dead: no save") when pawnAlive(pw) is false

@@ -348,6 +348,9 @@ bool tgt_uid(int64_t &out, int view = -1)
 
 double g_anyShotAt = -1e9;
 int g_anyShots = 0;
+// Local player weapon only, stamped on every shot regardless of which diagnostics are enabled. The anomaly
+// transmit gate asks whether the player just fired, so it must not depend on tgtsafe/tgtdiag being on.
+double g_localShotAt = -100.0;
 
 struct NCount
 {
@@ -720,6 +723,8 @@ void session_check()
     CH.seen.clear();
     CH.maxSeq = 0;
     g_shotSeen.clear();
+    // A stale local shot must never open the anomaly transmit window for the first action of a new session.
+    g_localShotAt = -100.0;
 }
 
 bool host_cine_now()
@@ -2017,6 +2022,9 @@ void on_shot_sound(const Ref &self)
     Ref ow = x0::call_o(self, L"GetOwner");
     if (!ow.valid() || !ow.same(lp))
         return;
+    // The local player's own weapon just fired. Stamped before every diagnostic gate so the anomaly transmit window
+    // exists even when tgtsafe/tgtdiag are off.
+    g_localShotAt = x0::now();
     if (F_shotdetect.i() == 1)
     {
         SO.pending++;
@@ -5891,6 +5899,10 @@ bool life_god_now()
 double last_shot_heard()
 {
     return g_anyShotAt;
+}
+double last_local_shot()
+{
+    return g_localShotAt;
 }
 int shots_heard()
 {

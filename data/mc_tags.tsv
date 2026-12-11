@@ -323,6 +323,12 @@ sAN	sscope	s	peer
 sAN	srelay	i	1
 sAN	srule	s	symmetric_mirror
 sAN	slane	i	0
+sAA	smodule	s	world
+sAA	sfrom	s	host
+sAA	sscope	s	peer
+sAA	srelay	i	0
+sAA	srule	s	host_arch_anomaly_state
+sAA	slane	i	1
 sNN	smodule	s	nat
 sNN	sfrom	s	host
 sNN	sscope	s	personal

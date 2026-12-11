@@ -49,6 +49,7 @@ constexpr uint32_t kFlRun = 1u << 7;
 constexpr uint32_t kFlMut = 1u << 10;
 constexpr uint32_t kFlZombie = 1u << 14;
 constexpr uint32_t kFlZombFake = 1u << 15;
+constexpr uint32_t kFlTalkable = 1u << 20;
 constexpr uint32_t kFlHidden = 1u << 23;
 
 // T_STR flags

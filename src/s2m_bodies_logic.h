@@ -2332,6 +2332,160 @@ inline CrouchPose tgt_crouch_pose(double baseHh, double drop, bool crouch)
     return o;
 }
 
+// Bullet hits resolve to a bone only when the hit mesh owns kinematic PhysicsAsset bodies, and those
+// bodies only exist while the component has a usable collision setup: QueryAndPhysics creates them,
+// while the engine's "Custom" profile name carries no channel responses at all (copying that name is
+// a no-op). A real named project profile is the only portable way to copy a live NPC mesh's setup.
+inline bool tgt_ce_ok(int collisionEnabled)
+{
+    return collisionEnabled == 3; // ECollisionEnabled::QueryAndPhysics
+}
+
+inline bool tgt_prof_usable(std::string_view name)
+{
+    return !name.empty() && name != "nil" && name != "Custom" && name != "NoCollision";
+}
+
+// Preference order: the live human NPC mesh's own profile, then an explicit fallback name, then the
+// per-channel table below.
+inline std::string tgt_prof_choice(std::string_view npcProfile, std::string_view fallback)
+{
+    if (tgt_prof_usable(npcProfile))
+        return std::string(npcProfile);
+    if (tgt_prof_usable(fallback))
+        return std::string(fallback);
+    return std::string();
+}
+
+// Fallback channel responses for a hit proxy whose reference mesh could not be read: every trace a
+// bullet can use blocks, while the channels that would let an invisible body push the local player
+// around (Pawn), hold up vehicles or behave as scenery stay ignored.
+inline int tgt_channel_response(int channel)
+{
+    switch (channel)
+    {
+    case 2: // Pawn
+    case 6: // Vehicle
+    case 7: // Destructible
+        return 0; // ECR_Ignore
+    default:
+        return 2; // ECR_Block
+    }
+}
+
+inline bool tgt_channel_blocked(int channel)
+{
+    return tgt_channel_response(channel) == 2;
+}
+
+// A hit proxy must never be leader-posed: the engine refuses to create physics state on a
+// leader-posed skeletal mesh, which destroys every PhysicsAsset body the bone hitboxes come from.
+// Mirroring replays the puppet's clip on the proxy's own AnimInstance instead; the leader mode is
+// kept only as an explicit A/B switch.
+enum class TgtPoseMode : uint8_t
+{
+    off = 0,
+    mirror = 1,
+    leader = 2
+};
+
+inline TgtPoseMode tgt_pose_mode(int flag)
+{
+    switch (flag)
+    {
+    case 0:
+        return TgtPoseMode::off;
+    case 2:
+        return TgtPoseMode::leader;
+    default:
+        return TgtPoseMode::mirror;
+    }
+}
+
+enum class TgtPoseAct : uint8_t
+{
+    keep,
+    play,
+    stop
+};
+
+// One decision per pose sync: start the clip the puppet is playing, stop a clip that ended, leave an
+// unchanged clip alone (replaying it every tick would restart the pose from frame zero). `tgtPlaying`
+// reports whether the proxy's own AnimInstance is still running that clip: a hit-react or an anim
+// state transition ends it while the puppet keeps playing, and keeping a stopped montage would freeze
+// the skeleton at the last pose, so it is replayed instead.
+inline TgtPoseAct tgt_pose_act(bool haveCurrent, bool currentIsWant, bool wantValid, bool tgtPlaying)
+{
+    if (wantValid)
+    {
+        if (!haveCurrent || !currentIsWant)
+            return TgtPoseAct::play;
+        return tgtPlaying ? TgtPoseAct::keep : TgtPoseAct::play;
+    }
+    return haveCurrent ? TgtPoseAct::stop : TgtPoseAct::keep;
+}
+
+// Which clip the hit proxy mirrors. Normally the puppet's current montage at the puppet's own play
+// rate. A sleeping peer lies in bed on a dedicated sleep montage while the puppet's ordinary clip
+// state is cleared, so that montage has to become the source - otherwise the hit bodies stay standing
+// upright beside the bed. It plays at a fixed rate and starts on its idle section, matching how the
+// puppet is put to sleep.
+struct TgtPoseSrc
+{
+    bool ok = false;
+    bool sleep = false;
+    double rate = 1.0;
+    const char *section = nullptr;
+};
+
+inline TgtPoseSrc tgt_pose_src(bool sleepAnim, bool sleepMonValid, bool clipValid, std::optional<double> clipRate)
+{
+    TgtPoseSrc o;
+    if (sleepAnim)
+    {
+        o.ok = sleepMonValid;
+        o.sleep = true;
+        o.rate = 1.0;
+        o.section = "idle_a";
+        return o;
+    }
+    o.ok = clipValid;
+    o.rate = clipRate.value_or(1.0);
+    return o;
+}
+
+// The third-person weapon, its attachments and a held detector hang off the puppet's mesh sockets, so
+// a downed peer keeps a floating gun beside the body through the whole fall/wake cycle. They stay
+// hidden until the peer is fully standing again, and the first standing frame is the one that arms an
+// equip clip so the gun does not snap back into the hands without animation.
+struct WdWpn
+{
+    bool hide = false;
+    bool equip = false;
+    double until = 0.0;
+};
+
+inline WdWpn wd_wpn_step(bool down, bool waking, double now, double healUntil, bool wasHidden, double equipSecs)
+{
+    WdWpn o;
+    o.hide = down || waking || now < healUntil;
+    o.equip = wasHidden && !o.hide;
+    o.until = o.equip ? now + equipSecs : 0.0;
+    return o;
+}
+
+// Only weapon families that ship a third-person equip clip get one; bare hands have nothing to equip.
+inline std::optional<std::string> wd_wpn_equip(const Ctx &C, const std::string &fam)
+{
+    if (fam.empty() || C.f("paequip", 1) != 1)
+        return std::nullopt;
+    std::string tok = "eq" + fam;
+    for (const auto &e : kPaEquip)
+        if (tok == e.st)
+            return tok;
+    return std::nullopt;
+}
+
 // A hit-target that is one of our own body proxies (the visual puppet or the co-located invisible
 // target) is not "some other actor": counting it as such restored the downed-peer prompt's NameText
 // between polls and let the empty-NameTextKey error string through.

@@ -1,0 +1,7 @@
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
+TICK 1
+LOG world.aa_scan ok=1 actors=0 probes=8
+LOG world.anom_hook_tx src=test stage=act ent=1;BP_ElectroAnomaly_C;4000,0,0 dist_cm=4000 bolt=0 shot=1
+TICK 2
+OUT #AN:1;BP_ElectroAnomaly_C;4000,0,0
+END fails=0 flushes=1

@@ -16,12 +16,12 @@
 namespace s2m_vault
 {
 void host_on_load(const std::string &hguid);
-void host_on_save(const std::string &hguid);
+// `fileWriteTime` is the unix write time of the .sav this tick named (0 = unknown, probe the file). A candidate
+// written before the load that is now current is a pre-existing file, not a new save, and is rejected.
+void host_on_save(const std::string &hguid, double fileWriteTime = 0.0);
 void host_set_timeline(const std::string &cid, int kh, bool loadBusy);
-bool vault_enqueue_write(std::wstring relPath, std::string payload, bool requestLocalPrune = false);
-bool vault_enqueue_delete(std::wstring relPath);
-bool vault_read_cached(const std::wstring &relPath, std::string &out);
 void vault_flush_sync();
+// Per-player legacy V1 loadout text, served from the save envelope's shadow record (no sidecar files).
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src);
 void host_save_payload(int view, const std::string &hguid, const std::string &ckey, const std::string &payload);
 void client_on_host_save_loaded(const std::string &hguid, int hs, int kh);
@@ -42,7 +42,6 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
                            std::string &apOut, bool &hasPosOut, double hostPosOut[3], std::string &outRaw,
                            std::string &err);
 void cloud_restore_on_boot();
-void cloud_mirror_async(const std::wstring &localRel, const std::string &bytes);
 void cloud_mirror_file_async(const std::wstring &localRel);
 
 namespace cloud

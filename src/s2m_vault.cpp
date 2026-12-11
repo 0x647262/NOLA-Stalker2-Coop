@@ -69,7 +69,6 @@ constexpr double kTxTimeout = 25.0;
 constexpr double kLockHbTimeout = 5.0;
 constexpr double kLockCommitTimeout = 25.0;
 constexpr double kPeriodicGap = 30.0;
-constexpr size_t kMaxKeepFiles = 60;
 
 x0::Flag F_on("hostinvsave");
 x0::Flag F_stash("sharedstash");
@@ -517,18 +516,9 @@ std::wstring norm_rel(std::wstring rel)
 
 struct CloudMirrorState : cloud::MirrorQueue
 {
-    struct InFlightEntry
-    {
-        uint64_t gen = 0;
-        bool remove = false;
-        std::optional<std::string> bytes;
-    };
     PTP_WORK work = nullptr;
     bool restoreDone = false;
-    bool localPrunePending = false;
-    uint64_t nextGen = 1;
     std::wstring lastMirrorDir;
-    std::unordered_map<std::wstring, InFlightEntry> inFlight;
 } CM;
 
 bool is_win_dir(const std::wstring &p)
@@ -600,6 +590,20 @@ bool is_active_host_store(std::wstring *hostRootOut = nullptr)
         return false; // coopsaves=0 while hosting: NolaMeta writes allowed, GC strictly disabled!
     }
     return false;
+}
+
+// Root of the active coop store (<...>\Host\) or empty when the save API/platform dir is unavailable.
+std::wstring active_host_root()
+{
+    std::wstring hostRoot;
+    (void)is_active_host_store(&hostRoot);
+    if (hostRoot.empty())
+    {
+        std::wstring platDir, wcd;
+        if (resolve_save_plat_dir(platDir, wcd))
+            hostRoot = platDir + L"\\" + wcd + L"\\Host\\";
+    }
+    return hostRoot;
 }
 
 bool write_binary_atomic(const std::filesystem::path &dst, std::span<const uint8_t> bytes)
@@ -854,104 +858,25 @@ void cdc_submit_work_locked()
         SubmitThreadpoolWork(CDC.work);
 }
 
-size_t prune_vault_disk(const std::wstring &vaultDir, std::unordered_map<std::wstring, cloud::PendingOp> &batch,
-                        bool &doPrune)
-{
-    WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileW((vaultDir + L"*.txt").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return 0;
-    std::vector<std::pair<ULONGLONG, std::wstring>> files;
-    do
-    {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-        std::wstring nm = fd.cFileName;
-        if ((nm.size() >= 7 && cloud::same_ci(std::wstring_view(nm).substr(0, 7), L"latest_")) ||
-            (nm.size() >= 5 && cloud::same_ci(std::wstring_view(nm).substr(0, 5), L"meta_")) ||
-            cloud::same_ci(nm, L"shared_stash.txt"))
-            continue;
-        ULONGLONG mt = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-        files.push_back({mt, nm});
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    if (files.size() <= kMaxKeepFiles + 20)
-        return 0;
-    std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
-        if (a.first != b.first)
-            return a.first > b.first;
-        return a.second > b.second;
-    });
-    size_t pruned = 0;
-    for (size_t i = kMaxKeepFiles; i < files.size(); ++i)
-    {
-        const std::wstring rel = L"vault\\" + files[i].second;
-        uint64_t tombGen = 0;
-        {
-            std::lock_guard<std::mutex> lk(CM.mu);
-            if (CM.pending.count(rel) > 0 || CM.inFlight.count(rel) > 0)
-                continue;
-            tombGen = CM.nextGen++;
-            CM.inFlight[rel] = CloudMirrorState::InFlightEntry{tombGen, true, std::nullopt};
-        }
-        const BOOL delOk = DeleteFileW((vaultDir + files[i].second).c_str());
-        const DWORD delErr = delOk ? 0 : GetLastError();
-        {
-            std::lock_guard<std::mutex> lk(CM.mu);
-            auto it = CM.inFlight.find(rel);
-            if (it != CM.inFlight.end() && it->second.gen == tombGen)
-                CM.inFlight.erase(it);
-        }
-        if (delOk || delErr == ERROR_FILE_NOT_FOUND)
-        {
-            ++pruned;
-            if (batch.find(rel) == batch.end())
-            {
-                cloud::PendingOp rmOp;
-                rmOp.remove = true;
-                batch[rel] = std::move(rmOp);
-            }
-            doPrune = true;
-        }
-    }
-    return pruned;
-}
-
+// Mirrors the queued bridge files (taken.txt / art_taken.txt) into the Steam-Cloud NolaMeta directory. The save
+// envelopes themselves are written directly by cdc_drain_pending.
 size_t cloud_drain_pending()
 {
     size_t batches = 0;
     for (;;)
     {
         std::unordered_map<std::wstring, cloud::PendingOp> batch;
-        bool doPrune = false;
-        bool doLocalPrune = false;
         {
             std::lock_guard<std::mutex> lk(CM.mu);
-            if (CM.pending.empty() && !CM.prunePending && !CM.localPrunePending)
+            if (CM.pending.empty())
                 break;
             batch.swap(CM.pending);
-            doPrune = CM.prunePending;
-            CM.prunePending = false;
-            doLocalPrune = CM.localPrunePending;
-            CM.localPrunePending = false;
             nola::threads::stats().vault_q.store(0, std::memory_order_relaxed);
         }
-        std::wstring bdir = x0::bridge_dir();
-        std::wstring mdir = resolve_mirror_dir();
+        const std::wstring bdir = x0::bridge_dir();
+        const std::wstring mdir = resolve_mirror_dir();
         if (bdir.empty())
-        {
-            std::lock_guard<std::mutex> lk(CM.mu);
-            for (const auto &kv : batch)
-            {
-                if (kv.second.gen != 0)
-                {
-                    auto it = CM.inFlight.find(kv.first);
-                    if (it != CM.inFlight.end() && it->second.gen == kv.second.gen)
-                        CM.inFlight.erase(it);
-                }
-            }
             continue;
-        }
 
         double minEnq = 0.0;
         for (const auto &kv : batch)
@@ -962,74 +887,12 @@ size_t cloud_drain_pending()
         const double qWaitMs = minEnq > 0.0 ? std::max(0.0, (x0::now() - minEnq) * 1000.0) : 0.0;
 
         const auto t0 = std::chrono::steady_clock::now();
-        std::filesystem::path bpath(bdir);
-        size_t localOk = 0;
-        size_t localFail = 0;
-        size_t prunedLocal = 0;
         cloud::BatchStats mirrorStats;
-
+        if (!mdir.empty())
         {
             std::lock_guard<std::mutex> ioLk(CM.ioMu);
-            CreateDirectoryW((bpath / L"vault").c_str(), nullptr);
-
-            // Step 1: Execute local writes & tombstoned deletes even when mdir is empty.
-            for (auto &kv : batch)
-            {
-                if (kv.second.remove)
-                {
-                    bool shouldDelete = true;
-                    if (kv.second.gen != 0)
-                    {
-                        std::lock_guard<std::mutex> lk(CM.mu);
-                        auto it = CM.inFlight.find(kv.first);
-                        if (it != CM.inFlight.end() && it->second.gen != kv.second.gen)
-                            shouldDelete = false;
-                    }
-                    if (shouldDelete)
-                        DeleteFileW((bpath / kv.first).c_str());
-                    if (kv.second.gen != 0)
-                    {
-                        std::lock_guard<std::mutex> lk(CM.mu);
-                        auto it = CM.inFlight.find(kv.first);
-                        if (it != CM.inFlight.end() && it->second.gen == kv.second.gen)
-                            CM.inFlight.erase(it);
-                    }
-                    continue;
-                }
-                if (kv.second.writeLocal && kv.second.bytes.has_value())
-                {
-                    const std::filesystem::path dst = bpath / kv.first;
-                    if (x0::write_text(dst.wstring(), *kv.second.bytes, true))
-                    {
-                        ++localOk;
-                        nola::threads::stats().vault_writes.fetch_add(1, std::memory_order_relaxed);
-                        std::error_code ec;
-                        auto mt = std::filesystem::last_write_time(dst, ec);
-                        if (!ec)
-                            kv.second.mtime = mt;
-                    }
-                    else
-                    {
-                        ++localFail;
-                    }
-                    if (kv.second.gen != 0)
-                    {
-                        std::lock_guard<std::mutex> lk(CM.mu);
-                        auto it = CM.inFlight.find(kv.first);
-                        if (it != CM.inFlight.end() && it->second.gen == kv.second.gen)
-                            CM.inFlight.erase(it);
-                    }
-                }
-            }
-
-            // Step 2: Run local vault pruning on worker thread even when mdir is empty.
-            if (doLocalPrune)
-                prunedLocal = prune_vault_disk((bpath / L"vault").wstring() + L"\\", batch, doPrune);
-
-            // Step 3: Mirror to NolaMeta\*.sav only when cloud mirror dir is configured.
-            if (!mdir.empty())
-                mirrorStats =
-                    cloud::apply_batch_stats(bpath, std::filesystem::path(mdir), batch, doPrune, kMaxKeepFiles);
+            mirrorStats =
+                cloud::apply_batch_stats(std::filesystem::path(bdir), std::filesystem::path(mdir), batch, false, 0);
         }
 
         const auto t1 = std::chrono::steady_clock::now();
@@ -1037,27 +900,22 @@ size_t cloud_drain_pending()
             static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
         nola::threads::atomic_max(nola::threads::stats().vault_max_us, ioUs);
         const double ioMs = static_cast<double>(ioUs) / 1000.0;
-        const size_t totalFail = localFail + mirrorStats.fail;
-        const size_t totalPruned = prunedLocal > 0 ? prunedLocal : mirrorStats.pruned;
-        if (totalFail > 0)
+        if (mirrorStats.fail > 0)
         {
             x0::logf(x0::LogLevel::Warn,
-                     "vault.io_slow files=%zu local_ok=%zu mirror_ok=%zu fail=%zu pruned=%zu q_wait_ms=%.1f "
-                     "io_ms=%.1f",
-                     batch.size(), localOk, mirrorStats.ok, totalFail, totalPruned, qWaitMs, ioMs);
+                     "vault.io_slow files=%zu mirror_ok=%zu fail=%zu q_wait_ms=%.1f io_ms=%.1f", batch.size(),
+                     mirrorStats.ok, mirrorStats.fail, qWaitMs, ioMs);
         }
         else if (ioMs > 25.0)
         {
             x0::log_everyf(x0::LogLevel::Warn, "vault.io_slow", 5.0,
-                           "vault.io_slow files=%zu local_ok=%zu mirror_ok=%zu fail=%zu pruned=%zu q_wait_ms=%.1f "
-                           "io_ms=%.1f",
-                           batch.size(), localOk, mirrorStats.ok, totalFail, totalPruned, qWaitMs, ioMs);
+                           "vault.io_slow files=%zu mirror_ok=%zu fail=%zu q_wait_ms=%.1f io_ms=%.1f", batch.size(),
+                           mirrorStats.ok, mirrorStats.fail, qWaitMs, ioMs);
         }
         else
         {
-            NOLA_LOG_DEBUG("vault.io_batch files=%zu local_ok=%zu mirror_ok=%zu fail=%zu pruned=%zu q_wait_ms=%.1f "
-                           "io_ms=%.1f",
-                           batch.size(), localOk, mirrorStats.ok, totalFail, totalPruned, qWaitMs, ioMs);
+            NOLA_LOG_DEBUG("vault.io_batch files=%zu mirror_ok=%zu fail=%zu q_wait_ms=%.1f io_ms=%.1f", batch.size(),
+                           mirrorStats.ok, mirrorStats.fail, qWaitMs, ioMs);
         }
         ++batches;
     }
@@ -1122,7 +980,7 @@ void cloud_shutdown_worker()
     x0::logf("vault.io_shutdown drained=%zu elapsed_ms=%.1f", drained, elapsedMs);
 }
 
-void cloud_enqueue(const std::wstring &localRel, std::optional<std::string> bytes)
+void cloud_enqueue(const std::wstring &localRel)
 {
     if (!x0::is_host() || localRel.empty() || !CM.accepting.load(std::memory_order_acquire))
         return;
@@ -1132,64 +990,10 @@ void cloud_enqueue(const std::wstring &localRel, std::optional<std::string> byte
         return;
     cloud::PendingOp op;
     op.enqueuedAt = x0::now();
-    op.bytes = std::move(bytes);
-    if (op.bytes.has_value())
-    {
-        std::wstring bdir = x0::bridge_dir();
-        if (!bdir.empty())
-        {
-            std::error_code ec;
-            auto mt = std::filesystem::last_write_time(std::filesystem::path(bdir) / rel, ec);
-            if (!ec)
-                op.mtime = mt;
-        }
-    }
     std::lock_guard<std::mutex> lk(CM.mu);
     if (!CM.accepting.load(std::memory_order_acquire))
         return;
-    auto it = CM.pending.find(rel);
-    if (it != CM.pending.end() && (it->second.writeLocal || it->second.remove))
-    {
-        // Never let mirror-only ops overwrite a pending local write/delete or clear its payload.
-        if (!it->second.mtime.has_value() && op.mtime.has_value())
-            it->second.mtime = op.mtime;
-    }
-    else
-    {
-        CM.pending[rel] = std::move(op);
-    }
-    const uint32_t q = static_cast<uint32_t>(CM.pending.size());
-    nola::threads::stats().vault_q.store(q, std::memory_order_relaxed);
-    nola::threads::atomic_max(nola::threads::stats().vault_hwm, q);
-    if (!CM.work)
-        CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
-    if (CM.work)
-        SubmitThreadpoolWork(CM.work);
-}
-
-void cloud_enqueue_prune(const std::vector<std::wstring> &removedRels)
-{
-    if (!x0::is_host() || !CM.accepting.load(std::memory_order_acquire))
-        return;
-    std::lock_guard<std::mutex> lk(CM.mu);
-    if (!CM.accepting.load(std::memory_order_acquire))
-        return;
-    const double nowT = x0::now();
-    for (const auto &rawRel : removedRels)
-    {
-        std::wstring rel = norm_rel(rawRel);
-        std::wstring savName;
-        if (!cloud::local_to_mirror_name(rel, savName))
-            continue;
-        const uint64_t g = CM.nextGen++;
-        cloud::PendingOp op;
-        op.remove = true;
-        op.gen = g;
-        op.enqueuedAt = nowT;
-        CM.pending[rel] = std::move(op);
-        CM.inFlight[rel] = CloudMirrorState::InFlightEntry{g, true, std::nullopt};
-    }
-    CM.prunePending = true;
+    CM.pending[rel] = std::move(op);
     const uint32_t q = static_cast<uint32_t>(CM.pending.size());
     nola::threads::stats().vault_q.store(q, std::memory_order_relaxed);
     nola::threads::atomic_max(nola::threads::stats().vault_hwm, q);
@@ -1386,6 +1190,10 @@ struct HostState
     meta::EnvWorld curWorld;
     std::string loadedPakSig;
 
+    // Timeline of the last host load, used to reject save-watcher ticks that name files already on disk.
+    double hostLoadFileTime = 0.0;   // unix seconds when the current save finished loading
+    std::string preLoadGuid;         // H.curGuid just before that load
+
     // GameThread-refreshed snapshot cache so host_build_sx_pkg / host_snapshot_envelope never touch UE or session
     // mutexes off-thread
     std::string cachedCurGuid = "latest";
@@ -1482,36 +1290,6 @@ void migrate_shadow_key_locked(const std::string &fromCid, const std::string &to
     H.shadow.erase(fit);
 }
 
-struct TimelineMeta
-{
-    std::string cid;
-    int firstKh = -1;
-    int latestKh = -1;
-    bool valid = false;
-};
-
-std::string encode_timeline_meta(const TimelineMeta &m)
-{
-    return "T1|" + (m.cid.empty() ? std::string("-") : m.cid) + "|" + std::to_string(m.firstKh) + "|" +
-           std::to_string(m.latestKh) + "\n";
-}
-
-bool parse_timeline_meta(const std::string &raw, TimelineMeta &out)
-{
-    out = TimelineMeta{};
-    std::string s = raw;
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' '))
-        s.pop_back();
-    auto f = split(s, '|');
-    if (f.size() < 4 || f[0] != "T1")
-        return false;
-    out.cid = (f[1] == "-" || !tok_ok(f[1], 64)) ? std::string() : f[1];
-    out.firstKh = std::atoi(f[2].c_str());
-    out.latestKh = std::atoi(f[3].c_str());
-    out.valid = true;
-    return true;
-}
-
 bool parse_v1_embedded_timeline(const std::string &payload, std::string &cidOut, int &khOut)
 {
     cidOut.clear();
@@ -1536,32 +1314,6 @@ bool parse_v1_embedded_timeline(const std::string &payload, std::string &cidOut,
                 cidOut = f[1];
             khOut = std::atoi(f[2].c_str());
             return !cidOut.empty() || khOut >= 0;
-        }
-    }
-    return false;
-}
-
-bool load_timeline_meta(const std::string &ckey, TimelineMeta &out)
-{
-    out = TimelineMeta{};
-    if (!tok_ok(ckey, 32))
-        return false;
-    std::string raw;
-    if (vault_read_cached(L"vault\\meta_" + wide(ckey) + L".txt", raw) && parse_timeline_meta(raw, out))
-        return true;
-    std::string latestPayload;
-    if (vault_read_cached(L"vault\\latest_" + wide(ckey) + L".txt", latestPayload) &&
-        latestPayload.rfind("V1|", 0) == 0)
-    {
-        std::string embCid;
-        int embKh = -1;
-        if (parse_v1_embedded_timeline(latestPayload, embCid, embKh))
-        {
-            out.cid = std::move(embCid);
-            out.firstKh = embKh;
-            out.latestKh = embKh;
-            out.valid = true;
-            return true;
         }
     }
     return false;
@@ -1817,7 +1569,6 @@ void host_in_vb(int vi, std::string_view val)
                 ++H.stash.ver;
                 hv.stClientVer = H.stash.ver;
                 hv.stRxDoneVer = H.stash.ver;
-                vault_enqueue_write(L"vault\\shared_stash.txt", H.stash.payload);
                 x0::logf("stash.ts ok=1 pid=%d view=%d seq=%llu ver=%llu bytes=%zu items=%d", pid, vi,
                          (unsigned long long)seq, (unsigned long long)H.stash.ver, H.stash.payload.size(),
                          count_recs(H.stash.payload));
@@ -2251,7 +2002,6 @@ void host_stash_tick(double now)
             H.stash.payload = H.stash.liveSnap;
             ++H.stash.ver;
             H.stash.hostAppliedVer = H.stash.ver;
-            vault_enqueue_write(L"vault\\shared_stash.txt", H.stash.payload);
             x0::logf("stash.update ok=1 ver=%llu bytes=%zu items=%d", (unsigned long long)H.stash.ver,
                      H.stash.payload.size(), count_recs(H.stash.payload));
         }
@@ -3430,6 +3180,10 @@ std::string client_out_vb()
     if (!x0::is_client())
         return {};
     double now = x0::now();
+    // The legacy restore ACK (K|) must never be starved by the post-restore confirm (P|): the Host's tx only
+    // advances on K|, and a pending P| window can outlive the restore it confirmed.
+    if (enabled() && (C.rs == RState::receiving || C.rRx.ack_active(now)))
+        return "K|" + std::to_string(C.rRx.id) + "|" + std::to_string(C.rRx.lastAck);
     // Post-restore sync confirm (#VB P|<seq>|<guid>|<ckey>) — lifts the Host's #VS fence for this peer.
     if (C.rs == RState::none && C.vsSyncSeq != 0 && now < C.vsSyncUntil)
         return "P|" + std::to_string(C.vsSyncSeq) + "|" + C.vsSyncGuid + "|" + client_key();
@@ -3437,8 +3191,6 @@ std::string client_out_vb()
     {
         if (C.rs == RState::requesting)
             return "G|" + std::to_string(C.rSeq) + "|" + C.rGuid + "|" + client_key();
-        if (C.rs == RState::receiving || C.rRx.ack_active(now))
-            return "K|" + std::to_string(C.rRx.id) + "|" + std::to_string(C.rRx.lastAck);
         if (C.tx.has_chunk())
             return "S|" + std::to_string(C.tx.id) + "|" + C.txGuid + "|" + client_key() + "|" + C.tx.frame();
     }
@@ -4238,155 +3990,6 @@ void init()
 ::x0::ModReg g_reg(::x0::Mod::save, "vault", &init);
 } // namespace
 
-bool vault_direct_write(const std::wstring &rel, const std::string &payload)
-{
-    std::lock_guard<std::mutex> ioLk(CM.ioMu);
-    {
-        std::lock_guard<std::mutex> lk(CM.mu);
-        if (CM.pending.erase(rel) > 0)
-            nola::threads::stats().vault_q.store(static_cast<uint32_t>(CM.pending.size()), std::memory_order_relaxed);
-        CM.inFlight.erase(rel);
-    }
-    const std::wstring bdir = x0::bridge_dir();
-    if (bdir.empty())
-        return false;
-    const std::filesystem::path dst = std::filesystem::path(bdir) / rel;
-    CreateDirectoryW((std::filesystem::path(bdir) / L"vault").c_str(), nullptr);
-    if (!x0::write_text(dst.wstring(), payload, true))
-        return false;
-    nola::threads::stats().vault_writes.fetch_add(1, std::memory_order_relaxed);
-    return true;
-}
-
-bool vault_direct_delete(const std::wstring &rel)
-{
-    std::lock_guard<std::mutex> ioLk(CM.ioMu);
-    {
-        std::lock_guard<std::mutex> lk(CM.mu);
-        if (CM.pending.erase(rel) > 0)
-            nola::threads::stats().vault_q.store(static_cast<uint32_t>(CM.pending.size()), std::memory_order_relaxed);
-        CM.inFlight.erase(rel);
-    }
-    const std::wstring bdir = x0::bridge_dir();
-    if (bdir.empty())
-        return false;
-    return DeleteFileW((std::filesystem::path(bdir) / rel).c_str()) != 0;
-}
-
-bool vault_enqueue_write(std::wstring relPath, std::string payload, bool requestLocalPrune)
-{
-    std::wstring rel = norm_rel(std::move(relPath));
-    if (rel.empty())
-        return false;
-    if (!CM.accepting.load(std::memory_order_acquire))
-        return vault_direct_write(rel, payload);
-    const double nowT = x0::now();
-    std::unique_lock<std::mutex> lk(CM.mu);
-    if (!CM.accepting.load(std::memory_order_acquire))
-    {
-        lk.unlock();
-        return vault_direct_write(rel, payload);
-    }
-    const uint64_t g = CM.nextGen++;
-    cloud::PendingOp op;
-    op.remove = false;
-    op.writeLocal = true;
-    op.gen = g;
-    op.enqueuedAt = nowT;
-    op.bytes = payload;
-    CM.pending[rel] = std::move(op);
-    CM.inFlight[rel] = CloudMirrorState::InFlightEntry{g, false, std::move(payload)};
-    if (requestLocalPrune)
-        CM.localPrunePending = true;
-    const uint32_t q = static_cast<uint32_t>(CM.pending.size());
-    nola::threads::stats().vault_q.store(q, std::memory_order_relaxed);
-    nola::threads::atomic_max(nola::threads::stats().vault_hwm, q);
-    if (!CM.work)
-        CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
-    if (CM.work)
-        SubmitThreadpoolWork(CM.work);
-    return true;
-}
-
-bool vault_enqueue_delete(std::wstring relPath)
-{
-    std::wstring rel = norm_rel(std::move(relPath));
-    if (rel.empty())
-        return false;
-    if (!CM.accepting.load(std::memory_order_acquire))
-        return vault_direct_delete(rel);
-    const double nowT = x0::now();
-    std::unique_lock<std::mutex> lk(CM.mu);
-    if (!CM.accepting.load(std::memory_order_acquire))
-    {
-        lk.unlock();
-        return vault_direct_delete(rel);
-    }
-    const uint64_t g = CM.nextGen++;
-    cloud::PendingOp op;
-    op.remove = true;
-    op.gen = g;
-    op.enqueuedAt = nowT;
-    CM.pending[rel] = std::move(op);
-    CM.inFlight[rel] = CloudMirrorState::InFlightEntry{g, true, std::nullopt};
-    const uint32_t q = static_cast<uint32_t>(CM.pending.size());
-    nola::threads::stats().vault_q.store(q, std::memory_order_relaxed);
-    nola::threads::atomic_max(nola::threads::stats().vault_hwm, q);
-    if (!CM.work)
-        CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
-    if (CM.work)
-        SubmitThreadpoolWork(CM.work);
-    return true;
-}
-
-bool vault_read_cached(const std::wstring &relPath, std::string &out)
-{
-    out.clear();
-    std::wstring rel = norm_rel(relPath);
-    if (rel.empty())
-        return false;
-    const char *hitSrc = nullptr;
-    {
-        std::lock_guard<std::mutex> lk(CM.mu);
-        auto pit = CM.pending.find(rel);
-        if (pit != CM.pending.end())
-        {
-            if (pit->second.remove)
-                return false;
-            if (pit->second.bytes.has_value())
-            {
-                out = *pit->second.bytes;
-                hitSrc = "pending";
-            }
-        }
-        if (!hitSrc)
-        {
-            auto iit = CM.inFlight.find(rel);
-            if (iit != CM.inFlight.end())
-            {
-                if (iit->second.remove)
-                    return false;
-                if (iit->second.bytes.has_value())
-                {
-                    out = *iit->second.bytes;
-                    hitSrc = "inflight";
-                }
-            }
-        }
-    }
-    if (hitSrc)
-    {
-        nola::threads::stats().vault_mem_hits.fetch_add(1, std::memory_order_relaxed);
-        NOLA_LOG_DEBUG("vault.io_mem_hit rel=%s src=%s bytes=%zu", nola::lf_q(cloud::ascii_rel(rel)).c_str(), hitSrc,
-                       out.size());
-        return true;
-    }
-    const std::wstring bdir = x0::bridge_dir();
-    if (bdir.empty())
-        return false;
-    return x0::read_text((std::filesystem::path(bdir) / rel).wstring(), out);
-}
-
 void vault_flush_sync()
 {
     PTP_WORK w = nullptr;
@@ -4445,58 +4048,55 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
 {
     if (!tok_ok(ckey, 32) || payload.rfind("V1|", 0) != 0)
         return;
-    const bool hasExact = (hguid != "latest" && tok_ok(hguid, 40));
-    TimelineMeta meta;
-    const bool hadMeta = load_timeline_meta(ckey, meta);
-    const bool diffCamp = hadMeta && !H.curCid.empty() && !meta.cid.empty() && H.curCid != meta.cid;
-    const bool preClientKh = hadMeta && meta.firstKh > 0 && H.curKh >= 0 && H.curKh < meta.firstKh;
-    const bool pastLatestKh = hadMeta && meta.latestKh > 0 && H.curKh >= 0 && H.curKh < meta.latestKh;
-    const bool viewPreClient = (view >= 0 && view < x0::kMaxClients && H.v[view].preClientClone);
-    const bool blockLatest = viewPreClient || diffCamp || preClientKh || pastLatestKh;
-
-    bool okLatest = false;
-    if (!blockLatest)
+    // The legacy V1 loadout text has no sidecar file of its own: it rides inside the save envelope
+    // (NolaMeta\nola_<hguid>.sav), so the merge target is the shadow record the next host save serializes.
+    if (view >= 0 && view < x0::kMaxClients && (H.v[view].vsFence || vs_timeline_unsettled()))
     {
-        std::wstring latestName = L"latest_" + wide(ckey) + L".txt";
-        okLatest = vault_enqueue_write(L"vault\\" + latestName, payload, !hasExact);
-
-        if (!H.curCid.empty() || H.curKh >= 0)
+        // The peer is still on the pre-load save (or the timeline is settling): its loadout belongs to the
+        // previous timeline and would contaminate this envelope.
+        x0::logf("vault.save act=skip why=fenced view=%d save=%s", view, sub8(hguid).c_str());
+        return;
+    }
+    std::string cid;
+    int kh = -1;
+    (void)parse_v1_embedded_timeline(payload, cid, kh);
+    if (!H.curCid.empty() && !cid.empty() && H.curCid != cid)
+    {
+        x0::logf("vault.save act=skip why=diff_cid view=%d save=%s cid=%s host_cid=%s", view, sub8(hguid).c_str(),
+                 cid.c_str(), H.curCid.c_str());
+        return;
+    }
+    int firstKh = -1, latestKh = -1;
+    {
+        std::lock_guard<std::mutex> lk(g_shadowMu);
+        const std::string normCid =
+            (!H.curCid.empty() && (cid.empty() || cid == "-" || cid == "default"))
+                ? H.curCid
+                : ((cid.empty() || cid == "-") ? std::string("default") : cid);
+        meta::EnvPlayer &np = H.shadow[normCid][ckey];
+        if (np.ckey.empty())
+            np.ckey = ckey;
+        np.legacy_v1_payload = payload;
+        if (kh >= 0)
         {
-            TimelineMeta nextMeta = meta;
-            if (!hadMeta)
-            {
-                nextMeta.cid = H.curCid;
-                nextMeta.firstKh = H.curKh;
-                nextMeta.latestKh = H.curKh;
-                nextMeta.valid = true;
-            }
-            else
-            {
-                if (nextMeta.cid.empty() && !H.curCid.empty())
-                    nextMeta.cid = H.curCid;
-                if (nextMeta.firstKh < 0 && H.curKh >= 0)
-                    nextMeta.firstKh = H.curKh;
-                if (H.curKh >= 0 && (nextMeta.latestKh < 0 || H.curKh > nextMeta.latestKh))
-                    nextMeta.latestKh = H.curKh;
-            }
-            if (!hadMeta || nextMeta.cid != meta.cid || nextMeta.firstKh != meta.firstKh ||
-                nextMeta.latestKh != meta.latestKh)
-            {
-                vault_enqueue_write(L"vault\\meta_" + wide(ckey) + L".txt", encode_timeline_meta(nextMeta));
-            }
+            if (np.first_kh < 0)
+                np.first_kh = kh;
+            if (kh > np.latest_kh)
+                np.latest_kh = kh;
         }
+        if (H.curKh >= 0)
+        {
+            if (np.first_kh < 0)
+                np.first_kh = H.curKh;
+            if (H.curKh > np.latest_kh)
+                np.latest_kh = H.curKh;
+        }
+        firstKh = np.first_kh;
+        latestKh = np.latest_kh;
+        ++H.savedN;
     }
-
-    bool okExact = false;
-    if (hasExact)
-    {
-        std::wstring exactName = wide(hguid) + L"_" + wide(ckey) + L".txt";
-        okExact = vault_enqueue_write(L"vault\\" + exactName, payload, true);
-    }
-    ++H.savedN;
-    x0::logf("vault.save ok=1 view=%d ckey=%s save=%s bytes=%zu recs=%d exact=%d latest=%d pre_client_skip=%d", view,
-             ckey.c_str(), sub8(hguid).c_str(), payload.size(), count_recs(payload), okExact ? 1 : 0, okLatest ? 1 : 0,
-             blockLatest ? 1 : 0);
+    x0::logf("vault.save ok=1 view=%d ckey=%s save=%s bytes=%zu recs=%d store=envelope first_kh=%d latest_kh=%d", view,
+             ckey.c_str(), sub8(hguid).c_str(), payload.size(), count_recs(payload), firstKh, latestKh);
 }
 
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src)
@@ -4505,62 +4105,50 @@ bool host_load_payload(const std::string &hguid, const std::string &ckey, std::s
     src.clear();
     if (!tok_ok(ckey, 32))
         return false;
-    cloud_restore_on_boot();
-    if (!hguid.empty() && hguid != "latest" && tok_ok(hguid, 40))
-    {
-        if (vault_read_cached(L"vault\\" + wide(hguid) + L"_" + wide(ckey) + L".txt", out) && out.rfind("V1|", 0) == 0)
-        {
-            src = "exact";
-            return true;
-        }
-        out.clear();
-    }
-    TimelineMeta meta;
-    const bool hasMeta = load_timeline_meta(ckey, meta);
-    const bool diffCamp = hasMeta && !H.curCid.empty() && !meta.cid.empty() && H.curCid != meta.cid;
-    const bool preClientKh = hasMeta && meta.firstKh > 0 && H.curKh >= 0 && H.curKh < meta.firstKh;
-    const bool pastLatestKh = hasMeta && meta.latestKh > 0 && H.curKh >= 0 && H.curKh < meta.latestKh;
-    if (hasMeta && (diffCamp || preClientKh || pastLatestKh))
-    {
-        src = "pre_client_clone";
-        const char *reason = diffCamp ? "diff_cid" : (preClientKh ? "pre_client_kh" : "past_latest_kh");
-        x0::logf("vault.timeline act=gate ckey=%s save=%s cid=%s vault_cid=%s kh=%d first_kh=%d latest_kh=%d "
-                 "reason=%s",
-                 ckey.c_str(), sub8(hguid).c_str(), H.curCid.empty() ? "-" : H.curCid.c_str(),
-                 meta.cid.empty() ? "-" : meta.cid.c_str(), H.curKh, meta.firstKh, meta.latestKh, reason);
-        return false;
-    }
-    if (vault_read_cached(L"vault\\latest_" + wide(ckey) + L".txt", out) && out.rfind("V1|", 0) == 0)
-    {
-        src = "latest";
-        return true;
-    }
+    bool gated = false;
+    int firstKh = -1, latestKh = -1;
     {
         std::lock_guard<std::mutex> lk(g_shadowMu);
-        auto cit = H.shadow.find(active_shadow_cid_locked());
-        if (cit != H.shadow.end())
+        const std::string cidKey = active_shadow_cid_locked();
+        auto cit = H.shadow.find(cidKey);
+        if (cit == H.shadow.end() && cidKey != "default")
+            cit = H.shadow.find("default");
+        if (cit == H.shadow.end())
+            return false;
+        auto pit = cit->second.find(ckey);
+        if (pit == cit->second.end() || pit->second.legacy_v1_payload.rfind("V1|", 0) != 0)
+            return false;
+        const meta::EnvPlayer &ep = pit->second;
+        firstKh = ep.first_kh;
+        latestKh = ep.latest_kh;
+        // Only an exact envelope for this save is timeless. Otherwise a record stamped ahead of the loaded
+        // timeline belongs to a later save (a rollback) and must not be replayed into this one.
+        const bool metaExact = !H.cachedMetaGuid.empty() && !hguid.empty() && ieq_ascii(H.cachedMetaGuid, hguid);
+        const bool preClientKh = !metaExact && ep.first_kh > 0 && H.curKh >= 0 && H.curKh < ep.first_kh;
+        const bool pastLatestKh = !metaExact && ep.latest_kh > 0 && H.curKh >= 0 && H.curKh < ep.latest_kh;
+        gated = preClientKh || pastLatestKh;
+        if (!gated)
         {
-            auto pit = cit->second.find(ckey);
-            if (pit != cit->second.end() && !pit->second.legacy_v1_payload.empty() &&
-                pit->second.legacy_v1_payload.rfind("V1|", 0) == 0)
-            {
-                out = pit->second.legacy_v1_payload;
-                src = "nola_meta";
-                return true;
-            }
+            out = ep.legacy_v1_payload;
+            src = (!hguid.empty() && hguid != "latest" && ieq_ascii(hguid, H.curGuid)) ? "exact" : "latest";
         }
     }
-    out.clear();
-    return false;
+    if (gated)
+    {
+        src = "pre_client_clone";
+        x0::logf("vault.timeline act=gate ckey=%s save=%s kh=%d first_kh=%d latest_kh=%d reason=%s", ckey.c_str(),
+                 sub8(hguid).c_str(), H.curKh, firstKh, latestKh,
+                 (H.curKh >= 0 && firstKh > 0 && H.curKh < firstKh) ? "pre_client_kh" : "past_latest_kh");
+        return false;
+    }
+    return true;
 }
 
-void import_legacy_world_readonly(meta::EnvWorld &wOut, bool importStashFromDisk)
+void import_legacy_world_readonly(meta::EnvWorld &wOut)
 {
     const std::wstring bdir = x0::bridge_dir();
     if (bdir.empty())
         return;
-    if (importStashFromDisk && wOut.shared_stash.empty())
-        (void)vault_read_cached(L"vault\\shared_stash.txt", wOut.shared_stash);
     if (wOut.loot_taken.empty())
         (void)x0::read_text(bdir + L"taken.txt", wOut.loot_taken);
     if (wOut.art_taken.empty())
@@ -4593,6 +4181,10 @@ void host_on_load(const std::string &hguid)
     std::string metaStashPayload;
     if (enabled())
     {
+        // The save watcher's next tick may name a .sav that was already on disk before this load (the game
+        // keeps the previous autosave next to the loaded one). Stamp the load so host_on_save can reject it.
+        H.preLoadGuid = H.curGuid;
+        H.hostLoadFileTime = static_cast<double>(x0::wall_ms()) / 1000.0;
         H.curGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
         {
             std::lock_guard<std::mutex> lk(g_shadowMu);
@@ -4606,14 +4198,7 @@ void host_on_load(const std::string &hguid)
 
         if (tok_ok(hguid, 40))
         {
-            std::wstring hostRoot;
-            (void)is_active_host_store(&hostRoot);
-            if (hostRoot.empty())
-            {
-                std::wstring platDir, wcd;
-                if (resolve_save_plat_dir(platDir, wcd))
-                    hostRoot = platDir + L"\\" + wcd + L"\\Host\\";
-            }
+            const std::wstring hostRoot = active_host_root();
             if (!hostRoot.empty())
             {
                 const std::wstring metaPath = hostRoot + L"NolaMeta\\nola_" + wide(hguid) + L".sav";
@@ -4700,7 +4285,7 @@ void host_on_load(const std::string &hguid)
                     (void)s2x_modbus::import_world_kv({});
                     (void)s2x_modbus::import_player_kv(-1, {});
                     meta::EnvWorld legacyW;
-                    import_legacy_world_readonly(legacyW, true);
+                    import_legacy_world_readonly(legacyW);
                     size_t dropped = 0;
                     {
                         std::lock_guard<std::mutex> lk(g_shadowMu);
@@ -4760,18 +4345,13 @@ void host_on_load(const std::string &hguid)
                 hasSaved = true;
             }
         }
-        else if (tok_ok(hguid, 40) && vault_read_cached(L"vault\\" + wide(hguid) + L"_stash.txt", saved) &&
-                 saved.rfind("S1", 0) == 0)
-        {
-            hasSaved = true;
-        }
         if (hasSaved)
         {
             H.stash.payload = std::move(saved);
             ++H.stash.ver;
             H.stash.hostAppliedVer = 0;
-            x0::logf("stash.host_load ok=1 src=%s save=%s ver=%llu items=%d", metaLoaded ? "nola_meta" : "vault_txt",
-                     sub8(hguid).c_str(), (unsigned long long)H.stash.ver, count_recs(H.stash.payload));
+            x0::logf("stash.host_load ok=1 src=nola_meta save=%s ver=%llu items=%d", sub8(hguid).c_str(),
+                     (unsigned long long)H.stash.ver, count_recs(H.stash.payload));
         }
         else
         {
@@ -4794,18 +4374,57 @@ void host_on_load(const std::string &hguid)
     }
 }
 
-void host_on_save(const std::string &hguid)
+// Unix (epoch seconds) write time of <hguid>.sav under the active coop store, 0 when it cannot be read.
+constexpr uint64_t kUnixEpochFiletime = 116444736000000000ULL;
+
+double host_sav_file_time(const std::string &hguid)
 {
-    if (!x0::is_host())
-        return;
-    if (stash_on() && H.stash.ver > 0 && !H.stash.payload.empty() && tok_ok(hguid, 40))
+    if (!tok_ok(hguid, 40))
+        return 0.0;
+    const std::wstring hostRoot = active_host_root();
+    if (hostRoot.empty())
+        return 0.0;
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    const std::wstring path = hostRoot + L"Data\\" + wide(hguid) + L".sav";
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad))
+        return 0.0;
+    const uint64_t ft =
+        (static_cast<uint64_t>(fad.ftLastWriteTime.dwHighDateTime) << 32) | fad.ftLastWriteTime.dwLowDateTime;
+    if (ft <= kUnixEpochFiletime)
+        return 0.0;
+    return static_cast<double>(ft - kUnixEpochFiletime) / 1e7;
+}
+
+// The save watcher names whatever .sav the game just wrote. Anything whose write time predates the load that is
+// now current was already on disk before it: an older timeline's file that must not re-point H.curGuid (that
+// would fence every peer on a guid mismatch and drop their #VS uploads until the next load).
+bool host_save_stale(const std::string &hguid, double fileWriteTime)
+{
+    if (!tok_ok(hguid, 40) || H.hostLoadFileTime <= 0.0)
+        return false;
+    if (fileWriteTime > 0.0)
     {
-        std::wstring stashName = wide(hguid) + L"_stash.txt";
-        vault_enqueue_write(L"vault\\" + stashName, H.stash.payload);
-        x0::logf("stash.host_save ok=1 save=%s ver=%llu items=%d", sub8(hguid).c_str(), (unsigned long long)H.stash.ver,
-                 count_recs(H.stash.payload));
+        if (fileWriteTime >= H.hostLoadFileTime)
+            return false;
+        x0::logf("vault.host_save_skip reason=stale_mtime save=%s wrote_at=%.3f loaded_at=%.3f",
+                 sub8(hguid).c_str(), fileWriteTime, H.hostLoadFileTime);
+        return true;
     }
-    if (!enabled())
+    if (!H.preLoadGuid.empty() && ieq_ascii(hguid, H.preLoadGuid))
+    {
+        x0::logf("vault.host_save_skip reason=preload_guid save=%s loaded_at=%.3f", sub8(hguid).c_str(),
+                 H.hostLoadFileTime);
+        return true;
+    }
+    return false;
+}
+
+void host_on_save(const std::string &hguid, double fileWriteTime)
+{
+    if (!x0::is_host() || !enabled())
+        return;
+    const double candFt = fileWriteTime > 0.0 ? fileWriteTime : host_sav_file_time(hguid);
+    if (host_save_stale(hguid, candFt))
         return;
     H.curGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
     {
@@ -4958,7 +4577,7 @@ void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t
     meta::EnvWorld worldSnap;
     if (stash_on() && !H.stash.payload.empty())
         worldSnap.shared_stash = H.stash.payload;
-    import_legacy_world_readonly(worldSnap, false);
+    import_legacy_world_readonly(worldSnap);
     worldSnap.dobj_broken = s2m::world_export_dobj_broken();
     worldSnap.world_mod_kv = s2x_modbus::export_world_kv();
     // H.curKh can still be the previous save's value here (n7 kh settles after the enqueue); the quest_log just
@@ -5209,14 +4828,9 @@ void cloud_restore_on_boot()
         x0::logf(x0::LogLevel::Warn, "vault.cloud_restore ok=0 restored=%d failed=%d", rep.restored, rep.failed);
 }
 
-void cloud_mirror_async(const std::wstring &localRel, const std::string &bytes)
-{
-    cloud_enqueue(localRel, bytes);
-}
-
 void cloud_mirror_file_async(const std::wstring &localRel)
 {
-    cloud_enqueue(localRel, std::nullopt);
+    cloud_enqueue(localRel);
 }
 } // namespace s2m_vault
 
