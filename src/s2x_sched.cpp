@@ -425,6 +425,17 @@ int order_of(std::string_view row)
     return ord::none;
 }
 
+// Caches the module bounds and logs their bases once, before any module init or fault is classified.
+void seh_boot()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        nola::seh::init_module_bounds();
+        logf(LogLevel::Info, "seh.bases exe=0x%llx nola=0x%llx", (unsigned long long)nola::seh::exe_base(),
+             (unsigned long long)nola::seh::nola_base());
+    });
+}
+
 void run_mod_inits()
 {
     std::stable_sort(mod_regs().begin(), mod_regs().end(),
@@ -483,13 +494,6 @@ bool Sched::guard(const char *what, Mod m, int &errs, bool &off, const std::func
             logf(LogLevel::Error, "sched.err mod=%s row=%s count=%d err=%s", mod_name(m), lf_q(what).c_str(), errs,
                  lf_q(e.what()).c_str());
     }
-    catch (...)
-    {
-        ++errs;
-        if (errs <= errmax)
-            logf(LogLevel::Error, "sched.err mod=%s row=%s count=%d err=unknown_exception", mod_name(m),
-                 lf_q(what).c_str(), errs);
-    }
     if (ra)
         ra->cleanSince = 0;
     if (errs >= errmax)
@@ -515,8 +519,7 @@ bool Sched::guard(const char *what, Mod m, int &errs, bool &off, const std::func
 
 void Sched::tick(double t)
 {
-    static std::once_flag sehInit;
-    std::call_once(sehInit, [] { nola::seh::init_module_bounds(); });
+    seh_boot();
     if (t - sehDrainAt >= 1.0)
     {
         sehDrainAt = t;
@@ -526,10 +529,13 @@ void Sched::tick(double t)
         {
             const nola::seh::FaultRec &f = faults[i];
             logf(LogLevel::Warn,
-                 "seh.fault seq=%llu site=%s code=0x%08lx where=%s rip=0x%llx caller=0x%llx addr=0x%llx total=%llu",
+                 "seh.fault seq=%llu site=%s code=0x%08lx where=%s rip=0x%llx rip_rva=0x%llx caller=0x%llx "
+                 "caller_rva=0x%llx addr=0x%llx total=%llu",
                  (unsigned long long)f.seq, lf_q(f.site).c_str(), (unsigned long)f.code, nola::seh::where_name(f.where),
-                 (unsigned long long)f.rip, (unsigned long long)f.caller, (unsigned long long)f.addr,
-                 (unsigned long long)nola::seh::total_faults());
+                 (unsigned long long)f.rip, (unsigned long long)nola::seh::rva_of(f.rip, f.where),
+                 (unsigned long long)f.caller,
+                 (unsigned long long)nola::seh::rva_of(f.caller, nola::seh::classify(f.caller)),
+                 (unsigned long long)f.addr, (unsigned long long)nola::seh::total_faults());
         }
     }
     if (last < 0)
@@ -1419,6 +1425,7 @@ void x0_tick_frame()
     if (!inited)
     {
         inited = true;
+        seh_boot();
         run_mod_inits();
         every(Mod::x0, "io", Rate::t50, [] { io_tick(); });
         // Pre-io receive drain: consume datagrams already queued so the

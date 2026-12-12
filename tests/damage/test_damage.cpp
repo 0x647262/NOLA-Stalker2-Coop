@@ -1225,6 +1225,9 @@ int main(int argc, char **argv)
                s2m::damage::alldown_debounce_s(0.25) == 0.5 &&
                std::fabs(s2m::damage::alldown_debounce_s(0.3) - 0.6) < 1e-9,
            "alldown: debounce is max(0.5, 2*rtt) with 0.5 s fallback");
+        // The net layer feeds a 0.400 s measured RTT into the debounce, which must yield the 0.8 s hold.
+        ck(std::fabs(s2m::damage::alldown_debounce_s(0.400) - 0.8) < 1e-9,
+           "alldown: 0.400 s link RTT gives 0.8 s debounce");
         // An unsequenced MD hit pairs only with a shot from the last 0.25 s; a sequenced hit keeps the md window.
         ck(s2m::damage::md_pair_window_s(-1, 2.5) == 0.25 && s2m::damage::md_pair_window_s(0, 2.5) == 0.25 &&
                s2m::damage::md_pair_window_s(-1, 0.1) == 0.1 && s2m::damage::md_pair_window_s(7, 2.5) == 2.5,

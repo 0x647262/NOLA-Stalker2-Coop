@@ -1032,7 +1032,13 @@ void flush_logs()
 {
     auto &v = flag_logs();
     for (auto &l : v)
-        log(l);
+    {
+        // Unknown keys need attention, so they flush at Warn; every other flag diagnostic stays at Info.
+        if (l.starts_with("flags.unknown "))
+            log(LogLevel::Warn, l);
+        else
+            log(l);
+    }
     v.clear();
 }
 struct FlagFileSig
@@ -1211,10 +1217,7 @@ std::string hc_keys()
 {
     auto &F = flags();
     if (!g_tablesLoaded)
-    {
-        g_tablesLoaded = true;
-        load_default_tables(F, &flag_logs());
-    }
+        g_tablesLoaded = load_default_tables(F, &flag_logs());
     return F.hc_keys();
 }
 
@@ -1280,9 +1283,8 @@ void flags_poll(double t, bool force)
     bool loadedNow = false;
     if (!g_tablesLoaded)
     {
-        g_tablesLoaded = true;
-        load_default_tables(F, &flag_logs());
-        loadedNow = true;
+        g_tablesLoaded = load_default_tables(F, &flag_logs());
+        loadedNow = g_tablesLoaded;
     }
     if (!g_loaded)
     {
@@ -1304,6 +1306,8 @@ void flags_poll(double t, bool force)
     {
         g_lastStat = t;
         g_sig = have_stat ? stat_sig : stat_flags_file();
+        // A live edit re-arms the unknown-key warning, so a typo the edit introduces is reported once.
+        g_unk_seen.clear();
         static const Flag f_cpp_port{"cpp_port"};
         std::string text;
         if (read_text(bridge_file(L"flags.txt"), text))

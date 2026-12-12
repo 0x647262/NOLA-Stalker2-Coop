@@ -3826,6 +3826,19 @@ auto pick_note(Ent &e, int p, UObject *a, float mh, const char *where) -> void
     logl(b);
 }
 
+// Dead-corpse swap gate shared by try_body and swap_real: refuses a corpse hidden for this UID by us or by the native
+// side, a corpse still queued for removal, or one away from the NPC's position.
+auto dead_swap_gate(const Ent &e, UObject *a, bool &hiddenByUs, bool &nativeHidden, bool &corpsePosOk) -> bool
+{
+    double ax = 0, ay = 0, az = 0;
+    const bool locOk = loc_of(a, ax, ay, az);
+    const double dx = ax - e.h.x, dy = ay - e.h.y;
+    hiddenByUs = nat_hidden_dead(a, e.h.uid, e.actorGen);
+    nativeHidden = prop_bool(a, STR("bHidden"), false);
+    corpsePosOk = locOk && s2nmc::dead_corpse_ok(true, (float)std::sqrt(dx * dx + dy * dy), (float)e.hh, e.h.mut());
+    return s2nmc::allow_dead_swap(e.deadRm, hiddenByUs, nativeHidden, corpsePosOk);
+}
+
 auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *pup, UObject *tgt) -> void
 {
     if (now < e.failUntil || !s2nmc::dead_row_copy(C.natfd != 0, (e.h.fl & 1) != 0,
@@ -3927,6 +3940,18 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
         }
         else if (p == PK_DEAD && !(e.h.fl & 1) && a)
         {
+            bool hiddenByUs = false, nativeHidden = false, corpsePosOk = false;
+            if (!dead_swap_gate(e, a, hiddenByUs, nativeHidden, corpsePosOk))
+            {
+                nola::diag::note("NAT|dadopt|" + std::to_string(e.h.uid), "dead_adopt_blocked", now, [&] {
+                    return "npc.dead_adopt_block uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                           " dead_rm=" + std::to_string(e.deadRm) + " hidden_by_us=" + (hiddenByUs ? "1" : "0") +
+                           " native_hidden=" + (nativeHidden ? "1" : "0") + " corpse_ok=" + (corpsePosOk ? "1" : "0") +
+                           " actor=" + lf_q(w2u(a->GetName()));
+                });
+                e.failUntil = now + 5;
+                return;
+            }
             hide_stale_corpses(e.h.uid, a, me, pup, tgt);
             const int adHow = host_hid(e) ? CopyHow::kAdoptHidden : CopyHow::kAdoptSoft;
             take(e, a, adHow, now, me, pup, tgt);
@@ -6608,14 +6633,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 }
                 if (p == PK_DEAD)
                 {
-                    double rx = 0, ry = 0, rz = 0;
-                    const bool locOk = loc_of(rb, rx, ry, rz);
-                    const double dx = rx - e.h.x, dy = ry - e.h.y;
-                    const bool hiddenByUs = nat_hidden_dead(rb, e.h.uid, e.actorGen);
-                    const bool nativeHidden = prop_bool(rb, STR("bHidden"), false);
-                    const bool corpsePosOk = locOk && s2nmc::dead_corpse_ok(true, (float)std::sqrt(dx * dx + dy * dy),
-                                                                            (float)e.hh, e.h.mut());
-                    if (!s2nmc::allow_dead_swap(e.deadRm, hiddenByUs, nativeHidden, corpsePosOk))
+                    bool hiddenByUs = false, nativeHidden = false, corpsePosOk = false;
+                    if (!dead_swap_gate(e, rb, hiddenByUs, nativeHidden, corpsePosOk))
                     {
                         nola::diag::note("NAT|dswap|" + std::to_string(e.h.uid), "dead_swap_blocked", now, [&] {
                             return "npc.dead_swap_block uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +

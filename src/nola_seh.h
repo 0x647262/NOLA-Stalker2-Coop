@@ -45,8 +45,7 @@ namespace detail
 {
 inline constexpr uint64_t kRingSize = 64;
 
-// Each slot is published by storing its sequence number last (release). A reader accepts a slot only when the
-// sequence matches before and after the copy, so a slot being overwritten is never returned torn.
+// Slot seqlock: seq is (s << 1) once record s is published and (s << 1) | 1 while a writer owns the slot.
 struct Slot
 {
     std::atomic<uint64_t> seq{0};
@@ -56,7 +55,9 @@ struct Slot
 struct RingState
 {
     std::atomic<uintptr_t> exeBase{0}, exeEnd{0}, nolaBase{0}, nolaEnd{0};
-    std::atomic<uint64_t> writeSeq{0}, drainedSeq{0};
+    std::atomic<uint64_t> writeSeq{0}, drainedSeq{0}, dropped{0}, skipped{0};
+    // Drain-thread only: the sequence that was still unpublished on the previous tick.
+    uint64_t pendingSeq = 0;
     Slot slots[kRingSize];
 };
 
@@ -70,11 +71,33 @@ inline RingState &ring() noexcept
 inline bool read_slot(const RingState &st, uint64_t s, FaultRec &out) noexcept
 {
     const Slot &sl = st.slots[s % kRingSize];
-    if (sl.seq.load(std::memory_order_acquire) != s)
+    const uint64_t want = s << 1;
+    if (sl.seq.load(std::memory_order_acquire) != want)
         return false;
     out = sl.rec;
     std::atomic_thread_fence(std::memory_order_acquire);
-    return sl.seq.load(std::memory_order_relaxed) == s;
+    return sl.seq.load(std::memory_order_relaxed) == want;
+}
+
+// Claims the slot for record s and publishes it. A writer claims only a published slot older than s, so a stale writer
+// never regresses a newer record and two writers never write one slot at once. A slot owned by a newer record, or
+// mid-write by another writer, drops this record instead.
+inline bool publish(RingState &st, uint64_t s, const FaultRec &rec) noexcept
+{
+    Slot &sl = st.slots[s % kRingSize];
+    const uint64_t want = s << 1;
+    uint64_t cur = sl.seq.load(std::memory_order_acquire);
+    do
+    {
+        if ((cur & 1) || cur >= want)
+        {
+            st.dropped.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+    } while (!sl.seq.compare_exchange_weak(cur, want | 1, std::memory_order_acq_rel, std::memory_order_acquire));
+    sl.rec = rec;
+    sl.seq.store(want, std::memory_order_release);
+    return true;
 }
 } // namespace detail
 
@@ -100,6 +123,34 @@ inline void init_module_bounds() noexcept
     }
 }
 
+// Module bounds as cached by init_module_bounds(); 0 until it has run.
+inline uint64_t exe_base() noexcept
+{
+    return detail::ring().exeBase.load(std::memory_order_relaxed);
+}
+inline uint64_t nola_base() noexcept
+{
+    return detail::ring().nolaBase.load(std::memory_order_relaxed);
+}
+
+// Which module a code address lies in: the game exe, the NOLA module, or neither.
+inline uint8_t classify(uint64_t va) noexcept
+{
+    const detail::RingState &st = detail::ring();
+    if (va >= st.exeBase.load(std::memory_order_relaxed) && va < st.exeEnd.load(std::memory_order_relaxed))
+        return kExe;
+    if (va >= st.nolaBase.load(std::memory_order_relaxed) && va < st.nolaEnd.load(std::memory_order_relaxed))
+        return kNola;
+    return kOther;
+}
+
+// Offset of va inside the module that `where` names, for symbolizing against that module's PDB; 0 for kOther.
+inline uint64_t rva_of(uint64_t va, uint8_t where) noexcept
+{
+    const uint64_t base = where == kExe ? exe_base() : (where == kNola ? nola_base() : 0);
+    return base ? va - base : 0;
+}
+
 // Lock-free, allocation-free SEH filter. Returns EXCEPTION_CONTINUE_SEARCH on STATUS_STACK_OVERFLOW (0xC00000FD).
 inline int filter(EXCEPTION_POINTERS *ep, const char *site, void *callerIp) noexcept
 {
@@ -117,18 +168,10 @@ inline int filter(EXCEPTION_POINTERS *ep, const char *site, void *callerIp) noex
                               : 0;
 
     detail::RingState &st = detail::ring();
-    uint8_t where = kOther;
-    if (rip >= st.exeBase.load(std::memory_order_relaxed) && rip < st.exeEnd.load(std::memory_order_relaxed))
-        where = kExe;
-    else if (rip >= st.nolaBase.load(std::memory_order_relaxed) && rip < st.nolaEnd.load(std::memory_order_relaxed))
-        where = kNola;
-
     const uint64_t s = st.writeSeq.fetch_add(1, std::memory_order_relaxed) + 1;
-    detail::Slot &sl = st.slots[s % detail::kRingSize];
-    sl.seq.store(0, std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_release);
-    sl.rec = FaultRec{s, static_cast<uint32_t>(code), where, rip, reinterpret_cast<uintptr_t>(callerIp), addr, site};
-    sl.seq.store(s, std::memory_order_release);
+    detail::publish(st, s,
+                    FaultRec{s, static_cast<uint32_t>(code), classify(rip), rip, reinterpret_cast<uintptr_t>(callerIp),
+                             addr, site});
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -138,7 +181,18 @@ inline uint64_t total_faults() noexcept
     return detail::ring().writeSeq.load(std::memory_order_acquire);
 }
 
-// Copies up to `cap` faults not yet drained, oldest first; faults overwritten by newer ones are skipped.
+// Records lost to a slot owned by a newer record (writer side) and records the drain gave up on (drain side).
+inline uint64_t dropped_total() noexcept
+{
+    return detail::ring().dropped.load(std::memory_order_acquire);
+}
+inline uint64_t skipped_total() noexcept
+{
+    return detail::ring().skipped.load(std::memory_order_acquire);
+}
+
+// Copies up to `cap` faults not yet drained, oldest first. Overwritten faults are skipped; a slot still unpublished one
+// tick after a newer record was published is given up, so a stalled writer cannot wedge the ring.
 inline size_t drain(FaultRec *out, size_t cap) noexcept
 {
     detail::RingState &st = detail::ring();
@@ -146,15 +200,33 @@ inline size_t drain(FaultRec *out, size_t cap) noexcept
     const uint64_t oldest = last > detail::kRingSize ? last - detail::kRingSize + 1 : 1;
     uint64_t s = st.drainedSeq.load(std::memory_order_relaxed) + 1;
     if (s < oldest)
+    {
+        st.skipped.fetch_add(oldest - s, std::memory_order_relaxed);
         s = oldest;
+    }
     size_t n = 0;
     while (s <= last && n < cap)
     {
-        const uint64_t published = st.slots[s % detail::kRingSize].seq.load(std::memory_order_acquire);
-        if (published < s)
-            break; // reserved but not yet published; retry on the next drain
-        if (published == s && detail::read_slot(st, s, out[n]))
-            ++n;
+        const uint64_t cur = st.slots[s % detail::kRingSize].seq.load(std::memory_order_acquire);
+        if (cur == (s << 1))
+        {
+            if (detail::read_slot(st, s, out[n]))
+                ++n;
+            else
+                st.skipped.fetch_add(1, std::memory_order_relaxed);
+        }
+        else if ((cur >> 1) > s || (s < last && st.pendingSeq == s))
+        {
+            st.skipped.fetch_add(1, std::memory_order_relaxed);
+            st.pendingSeq = 0;
+        }
+        else if (s == last)
+            break; // the newest record may still be mid-write; picked up on the next drain
+        else
+        {
+            st.pendingSeq = s; // a newer record is published: allow this writer one tick to finish
+            break;
+        }
         ++s;
     }
     st.drainedSeq.store(s - 1, std::memory_order_relaxed);
@@ -183,6 +255,9 @@ inline void reset_for_test() noexcept
     detail::RingState &st = detail::ring();
     st.writeSeq.store(0, std::memory_order_release);
     st.drainedSeq.store(0, std::memory_order_relaxed);
+    st.dropped.store(0, std::memory_order_relaxed);
+    st.skipped.store(0, std::memory_order_relaxed);
+    st.pendingSeq = 0;
     for (detail::Slot &sl : st.slots)
     {
         sl.seq.store(0, std::memory_order_relaxed);

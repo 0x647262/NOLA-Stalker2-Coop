@@ -180,7 +180,7 @@ static void ref_dump_fields_of(UStruct *s, RefDumpWalk *w)
         row.size = static_cast<int32_t>(p->GetSize());
     }
     scanned = 0;
-    for (UFunction *f : TFieldRange<UFunction>(s, EFieldIterationFlags::IncludeAll))
+    for (UFunction *f : TFieldRange<UFunction>(s, EFieldIterationFlags::IncludeDeprecated))
     {
         if (++scanned > kRefDumpScanCap)
             break;
@@ -198,7 +198,8 @@ static void ref_dump_fields_of(UStruct *s, RefDumpWalk *w)
     }
 }
 
-static void ref_dump_walk_chain(UStruct *top, RefDumpWalk *w)
+// noinline: keeps this walk's std::wstring temporaries out of seh_ref_dump_walk's __try frame.
+__declspec(noinline) static void ref_dump_walk_chain(UStruct *top, RefDumpWalk *w)
 {
     ref_dump_copy(w->full, std::wstring(top->GetFullName()));
     UStruct *s = top;
@@ -780,18 +781,19 @@ std::unordered_set<std::string> &brk_event_logged()
     return s;
 }
 constexpr size_t kRefMissCap = 512;
-std::unordered_map<std::string, uint64_t> g_refMiss;
+std::unordered_map<std::wstring, uint64_t> g_refMiss;
 uint64_t g_refMissOverflow = 0;
 void ref_miss_clear()
 {
     g_refMiss.clear();
     g_refMissOverflow = 0;
 }
-// Records one failed reflection lookup under "kind|cls|name"; logs at Debug only on the first sighting of a key.
-void ref_miss_note(const char *kind, std::string_view cls, std::string_view name)
+// Records one failed reflection lookup under "kind|cls|name". The key is built in a reused wide buffer, so a repeated
+// miss converts and allocates nothing; logs at Debug only on the first sighting of a key.
+void ref_miss_note(std::wstring_view kind, std::wstring_view cls, std::wstring_view name)
 {
-    std::string key;
-    key.append(kind).append(1, '|').append(cls).append(1, '|').append(name);
+    static std::wstring key;
+    key.assign(kind).append(L"|").append(cls).append(L"|").append(name);
     if (auto it = g_refMiss.find(key); it != g_refMiss.end())
     {
         ++it->second;
@@ -802,8 +804,9 @@ void ref_miss_note(const char *kind, std::string_view cls, std::string_view name
         ++g_refMissOverflow;
         return;
     }
-    g_refMiss.emplace(std::move(key), uint64_t{1});
-    logf(LogLevel::Debug, "ref.miss kind=%s cls=%s name=%s", kind, lf_q(cls).c_str(), lf_q(name).c_str());
+    logf(LogLevel::Debug, "ref.miss kind=%s cls=%s name=%s", w2u(kind).c_str(), lf_q(w2u(cls)).c_str(),
+         lf_q(w2u(name)).c_str());
+    g_refMiss.emplace(key, uint64_t{1});
 }
 UFunction *fn_of(UObject *o, const wchar_t *name)
 {
@@ -819,7 +822,7 @@ UFunction *fn_of(UObject *o, const wchar_t *name)
         m.emplace(std::wstring(nv), f);
     }
     if (!f)
-        ref_miss_note("fn", w2u(c->GetName()), w2u(nv));
+        ref_miss_note(L"fn", c->GetName(), nv);
     return f;
 }
 int g_noFn = 0, g_peFail = 0;
@@ -854,11 +857,11 @@ std::unordered_map<const void *, WMap<PoEnt>> &po_cache()
 }
 void po_note_miss(void *fn, std::wstring_view key)
 {
-    std::string fnName = w2u(static_cast<UFunction *>(fn)->GetName());
-    ref_miss_note("po", fnName, w2u(key));
+    auto *f = static_cast<UFunction *>(fn);
+    ref_miss_note(L"po", f->GetName(), key);
     if (!nola::diag::enabled())
         return;
-    std::string k = fnName + "." + w2u(key);
+    const std::string k = w2u(f->GetName()) + "." + w2u(key);
     nola::diag::note("X1|prop|" + k, "null", now(),
                      [&] { return "ref.prop_miss path=" + lf_q(k) + " why=unresolved"; });
 }
@@ -1770,7 +1773,7 @@ bool resolve(const Ref &self, const char *path, PropAt &out)
         PropEnt pe = find_in(st, seg);
         if (!pe.p)
         {
-            ref_miss_note("prop", w2u(st->GetName()), seg);
+            ref_miss_note(L"prop", st->GetName(), u2w(seg));
             return false;
         }
         if (e == std::string_view::npos)
@@ -2125,16 +2128,16 @@ int hook(Mod m, const wchar_t *ufunc, bool post_hook, std::function<void(const R
 
 std::string ref_miss_report()
 {
-    std::vector<std::pair<uint64_t, const std::string *>> rows;
+    std::vector<std::pair<uint64_t, std::string>> rows;
     rows.reserve(g_refMiss.size());
     uint64_t misses = g_refMissOverflow;
     for (const auto &[key, count] : g_refMiss)
     {
-        rows.emplace_back(count, &key);
+        rows.emplace_back(count, w2u(key));
         misses += count;
     }
     std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) {
-        return a.first != b.first ? a.first > b.first : *a.second < *b.second;
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
     });
     std::string out = "NOLA debug ref: unique=" + std::to_string(g_refMiss.size()) +
                       " misses=" + std::to_string(misses) + " overflow=" + std::to_string(g_refMissOverflow) +
@@ -2142,7 +2145,7 @@ std::string ref_miss_report()
     const size_t shown = std::min<size_t>(rows.size(), 32);
     for (size_t i = 0; i < shown; ++i)
     {
-        const std::string &k = *rows[i].second;
+        const std::string &k = rows[i].second;
         const size_t p1 = k.find('|');
         const size_t p2 = k.find('|', p1 + 1);
         out += "\n  " + std::to_string(rows[i].first) + " kind=" + k.substr(0, p1) +
@@ -2151,7 +2154,7 @@ std::string ref_miss_report()
     return out;
 }
 
-static UClass *ref_dump_find_class(const std::wstring &name)
+__declspec(noinline) static UClass *ref_dump_find_class(const std::wstring &name)
 {
     auto is_class = [](UClass *c) {
         return uobj_ready(c) && c->GetClassPrivate() && c->GetClassPrivate()->GetName() == L"Class";
@@ -2176,6 +2179,20 @@ static UClass *ref_dump_find_class(const std::wstring &name)
     return nullptr;
 }
 
+// SEH boundary for ref_dump_find_class: the __try frame holds only pointers, and the lookup runs in a noinline callee.
+__declspec(noinline) static bool seh_ref_dump_find(const std::wstring *name, UClass **out)
+{
+    __try
+    {
+        *out = ref_dump_find_class(*name);
+        return true;
+    }
+    __except (NOLA_SEH_FILTER("ref_dump_find"))
+    {
+        return false;
+    }
+}
+
 std::string ref_dump_class(const char *clsName)
 {
     std::string name = clsName ? clsName : "";
@@ -2188,7 +2205,10 @@ std::string ref_dump_class(const char *clsName)
     name = name.substr(b, e - b);
     if (name.empty())
         return "usage: nola debug refdump <ClassName>";
-    UClass *cls = ref_dump_find_class(u2w(name));
+    const std::wstring wname = u2w(name);
+    UClass *cls = nullptr;
+    if (!seh_ref_dump_find(&wname, &cls))
+        return "refdump: fault while resolving " + name + " (see nola debug seh)";
     if (!cls)
         return "refdump: class not found: " + name;
     auto walk = std::make_unique<in::RefDumpWalk>();

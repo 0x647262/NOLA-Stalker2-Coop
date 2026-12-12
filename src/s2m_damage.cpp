@@ -3800,6 +3800,14 @@ void death_watch(const Ref &pw)
         return;
     if (!pw.same(RV.dwPawn))
     {
+        // A host pawn replaced after one was already seen is a save reload or respawn. A game-over raised for the old
+        // pawn no longer applies, so stop restating it to clients that have not loaded yet.
+        if (RV.dwPawn && x0::is_host())
+        {
+            GO.txt.clear();
+            GO.until = 0;
+            GO.latched = false;
+        }
         RV.dwPawn = pw;
         RV.dwAlive = false;
         GO.dying = false;
@@ -6184,4 +6192,10 @@ X0_MODULE(damage)
     x0::status(x0::Mod::damage, [] { return status_line(); });
     x0::logf("damage.init role=%s dmgin=%s natdmg=%s", x0::role().c_str(), x0::flag("dmgin").str().c_str(),
              x0::flag("natdmg").str().c_str());
+}
+
+// C-linkage setter for the net layer (s2r_x0.cpp) to publish the measured peer RTT; a null pointer clears it.
+extern "C" void s2m_damage_set_link_rtt(double (*fn)())
+{
+    s2m::damage::links().link_rtt_s = fn;
 }

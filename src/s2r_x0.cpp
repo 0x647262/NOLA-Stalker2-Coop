@@ -37,6 +37,7 @@ extern "C"
     void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_age, bool *sx_busy));
     void s2x_bridge_set_lanes_probe(bool (*fn)(int view));
     void s2x_bridge_set_iw_probe(bool (*fn)(int view, bool *loading));
+    void s2m_damage_set_link_rtt(double (*fn)());
 }
 #pragma comment(linker, "/alternatename:s2n_join_shutdown=s2r_x0_no_void")
 #pragma comment(linker, "/alternatename:s2m_menu_shutdown=s2r_x0_no_void")
@@ -45,6 +46,7 @@ extern "C"
 #pragma comment(linker, "/alternatename:s2x_bridge_set_net_probe=s2r_x0_no_ptr")
 #pragma comment(linker, "/alternatename:s2x_bridge_set_lanes_probe=s2r_x0_no_ptr")
 #pragma comment(linker, "/alternatename:s2x_bridge_set_iw_probe=s2r_x0_no_ptr")
+#pragma comment(linker, "/alternatename:s2m_damage_set_link_rtt=s2r_x0_no_ptr")
 
 namespace s2r
 {
@@ -868,14 +870,24 @@ uint32_t x0_hot_epoch()
     return g_hotEpoch;
 }
 
+// Measured RTT to the peer, in seconds, for the both-down game-over debounce; 0 until the transport has a sample.
+static double link_rtt_s()
+{
+    Stats st;
+    return x0_stats(st) && st.rtt_ms > 0.0 ? st.rtt_ms * 0.001 : 0.0;
+}
+
 void x0_init()
 {
+    // Set on every init, not only the first, so a reloaded module never leaves the damage layer on a stale pointer.
+    s2m_damage_set_link_rtt(&link_rtt_s);
     if (!g_hooked)
     {
         g_hooked = true;
         s2x_bridge_set_net_probe(&bridge_net_probe);
         s2x_bridge_set_lanes_probe(&bridge_lanes_probe);
         s2x_bridge_set_iw_probe(&bridge_iw_probe);
+        x0::hot::on_shutdown([] { s2m_damage_set_link_rtt(nullptr); });
         x0::hot::handoff::register_capturer([](x0::hot::HotSessionHandoff &h) {
             std::lock_guard<std::mutex> g(g_mu);
             if (g_mode != SessionMode::Off)

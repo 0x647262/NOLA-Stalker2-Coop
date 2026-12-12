@@ -592,6 +592,40 @@ static void t_seh_fault_ring()
     nola::seh::reset_for_test();
 }
 
+static void t_seh_ring_seq()
+{
+    nola::seh::reset_for_test();
+    nola::seh::detail::RingState &st = nola::seh::detail::ring();
+    // A writer 64 faults behind finds the slot already published by a newer record and must leave it untouched.
+    nola::seh::FaultRec newer{};
+    newer.seq = 65;
+    newer.code = 1;
+    newer.site = "new";
+    nola::seh::FaultRec stale{};
+    stale.seq = 1;
+    stale.code = 2;
+    stale.site = "stale";
+    check(nola::seh::detail::publish(st, 65, newer), "seh ring: newer record publishes into its slot");
+    check(!nola::seh::detail::publish(st, 1, stale) && st.slots[1].seq.load() == (65ULL << 1) &&
+              st.slots[1].rec.seq == 65 && nola::seh::dropped_total() == 1,
+          "seh ring: stale writer 64 faults behind cannot regress the slot");
+    nola::seh::reset_for_test();
+
+    // A claimed sequence that never publishes must not wedge drain(): the gap is held for one tick, then skipped.
+    EXCEPTION_RECORD er{};
+    er.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+    EXCEPTION_POINTERS ep{&er, nullptr};
+    nola::seh::filter(&ep, "gap_a", nullptr);
+    st.writeSeq.fetch_add(1);
+    nola::seh::filter(&ep, "gap_b", nullptr);
+    nola::seh::FaultRec recs[4];
+    check(nola::seh::drain(recs, 4) == 1 && recs[0].seq == 1,
+          "seh ring: drain yields seq 1 and holds on the unpublished gap for one tick");
+    check(nola::seh::drain(recs, 4) == 1 && recs[0].seq == 3 && nola::seh::skipped_total() == 1,
+          "seh ring: unpublished gap is skipped on the next tick and seq 3 still drains");
+    nola::seh::reset_for_test();
+}
+
 static void t_ref()
 {
     int a = 0;
@@ -3897,6 +3931,7 @@ int main(int argc, char **argv)
     t_sched();
     t_sched_rearm();
     t_seh_fault_ring();
+    t_seh_ring_seq();
     t_ref();
     t_data();
     t_bridge(dir);
