@@ -50,8 +50,8 @@ bool match(const uint8_t *p)
     const uint8_t a1[] = {0x75, 0x09, 0x80, 0x3d};
     const uint8_t a2[] = {0x00, 0x75, 0x05, 0x48, 0x83, 0xc4, 0x28, 0xc3, 0xe8};
     const uint8_t a3[] = {0x90, 0x48, 0x83, 0xc4, 0x28, 0xe9};
-    if (std::memcmp(b, a0, sizeof a0) || std::memcmp(b + 11, a1, sizeof a1) || std::memcmp(b + 19, a2, sizeof a2) ||
-        std::memcmp(b + 32, a3, sizeof a3))
+    if (std::memcmp(b, a0, sizeof a0) != 0 || std::memcmp(b + 11, a1, sizeof a1) != 0 ||
+        std::memcmp(b + 19, a2, sizeof a2) != 0 || std::memcmp(b + 32, a3, sizeof a3) != 0)
         return false;
     auto rel = [&](int at, int end) {
         int32_t r;

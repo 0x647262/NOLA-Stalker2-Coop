@@ -624,10 +624,10 @@ template <class V> void put_out(std::vector<V> &v, const std::string &key, V &&e
     for (auto &x : v)
         if (x.key == key)
         {
-            x = std::move(e);
+            x = std::forward<V>(e);
             return;
         }
-    v.push_back(std::move(e));
+    v.push_back(std::forward<V>(e));
 }
 
 // Door/lock transition counter carried on O entries. Only a real state change or an ask/reply bumps it;

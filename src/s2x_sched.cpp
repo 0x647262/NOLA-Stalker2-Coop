@@ -1250,7 +1250,8 @@ std::string cmd_run_args(const std::vector<std::string> &a)
             o += std::string(" ") + mod_name((Mod)i) + "=" + (port((Mod)i) ? "1" : "0");
         return o;
     }
-    std::string name = c, target;
+    const std::string &name = c;
+    std::string target;
     if (c == "dump" && a.size() >= 2)
         target = a[1];
     for (auto &e : cmds())

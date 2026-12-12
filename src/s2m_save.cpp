@@ -1024,7 +1024,7 @@ void svFinishRec(Sv &v, const Sv::PendingRec &rp, const std::vector<std::string>
         svDrop(v, [&](const Row &r) { return r.guid == g; });
     if (ch.size() == 1)
     {
-        const std::string g = ch[0];
+        const std::string &g = ch[0];
         v.seq += 1;
         Row r;
         r.seq = v.seq;

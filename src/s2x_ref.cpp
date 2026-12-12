@@ -2050,7 +2050,10 @@ int64_t field_off(const Ref &st, const char *path)
         if (e == std::string_view::npos)
             return off;
         auto *sp = CastField<FStructProperty>(p);
-        if (!sp || !(s = sp->GetStruct()))
+        if (!sp)
+            return -1;
+        s = sp->GetStruct();
+        if (!s)
             return -1;
         b = e + 1;
     }

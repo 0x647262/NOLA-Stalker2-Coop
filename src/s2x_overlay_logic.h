@@ -720,13 +720,13 @@ inline std::string merge_d1_eav(std::string_view base_raw, std::string_view patc
             if (it != idx_map.end())
             {
                 rows[it->second].t = std::string(c[static_cast<size_t>(row_kcols)]);
-                rows[it->second].v = std::string(c[static_cast<size_t>(row_kcols + 1)]);
+                rows[it->second].v = std::string(c[static_cast<size_t>(row_kcols) + 1]);
             }
             else
             {
                 idx_map[pk] = rows.size();
                 rows.push_back({std::move(ks), std::string(c[static_cast<size_t>(row_kcols)]),
-                                std::string(c[static_cast<size_t>(row_kcols + 1)]), false});
+                                std::string(c[static_cast<size_t>(row_kcols) + 1]), false});
             }
         }
     }
@@ -779,7 +779,7 @@ inline std::string merge_d1_eav(std::string_view base_raw, std::string_view patc
                 continue;
             int row_kcols = static_cast<int>(c.size()) - 2;
             std::string_view t = c[static_cast<size_t>(row_kcols)];
-            std::string_view v = c[static_cast<size_t>(row_kcols + 1)];
+            std::string_view v = c[static_cast<size_t>(row_kcols) + 1];
             if (t.size() != 1)
                 continue;
             std::vector<std::string> ks;
@@ -1411,8 +1411,12 @@ inline void parse_det_cfg(std::string_view text, std::vector<DetCfgOv> &out)
             continue;
         if (line.compare(0, 10, "struct.end") == 0)
         {
-            if (depth > 0 && --depth == 0)
-                flush();
+            if (depth > 0)
+            {
+                --depth;
+                if (depth == 0)
+                    flush();
+            }
             continue;
         }
         std::string name;
@@ -1425,8 +1429,12 @@ inline void parse_det_cfg(std::string_view text, std::vector<DetCfgOv> &out)
         }
         if (line == "}")
         {
-            if (depth > 0 && --depth == 0)
-                flush();
+            if (depth > 0)
+            {
+                --depth;
+                if (depth == 0)
+                    flush();
+            }
             continue;
         }
         if (depth != 1)

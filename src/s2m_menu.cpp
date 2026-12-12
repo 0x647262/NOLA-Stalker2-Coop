@@ -1565,7 +1565,7 @@ void join_bootstrap_cancel(const char *why)
         return;
     std::string id = g_boot.reqId;
     g_boot = JoinBoot{};
-    std::wstring br = x0::bridge_dir();
+    const std::wstring &br = x0::bridge_dir();
     if (!br.empty())
     {
         std::string none;
@@ -1632,7 +1632,7 @@ void join_bootstrap_wait_index(int gen, int tries)
                     return;
             }
         }
-        std::wstring br = x0::bridge_dir();
+        const std::wstring &br = x0::bridge_dir();
         if (!br.empty())
         {
             std::string none;
@@ -1694,7 +1694,7 @@ void join_bootstrap_poll(int gen)
         x0::after(x0::Mod::session, 0.25, [gen] { join_bootstrap_poll(gen); });
         return;
     }
-    std::wstring br = x0::bridge_dir();
+    const std::wstring &br = x0::bridge_dir();
     std::string st, detail;
     if (!br.empty())
         s2n_join_api_in(&br, &g_boot.reqId, &st, &detail);
@@ -1857,16 +1857,16 @@ void join_bootstrap_poll(int gen)
                 x0::after(x0::Mod::session, 0.25, [gen] { join_bootstrap_wait_index(gen, 20); });
             });
         });
-        bool stopNow = false;
+        std::thread toJoin;
         {
             std::lock_guard<std::mutex> lk(g_bootIo.mu);
             if (g_bootIo.stopping.load(std::memory_order_acquire))
-                stopNow = true;
+                toJoin = std::move(nw);
             else
                 g_bootIo.th = std::move(nw);
         }
-        if (stopNow && nw.joinable())
-            nw.join();
+        if (toJoin.joinable())
+            toJoin.join();
         return;
     }
     if (now - g_boot.waitBase > x0::fd("lsholdwait", 120))
@@ -1886,7 +1886,7 @@ void join_bootstrap_start(const std::string &name, int n, int max)
 {
     if (g_boot.on)
         join_bootstrap_cancel("restart");
-    std::wstring br = x0::bridge_dir();
+    const std::wstring &br = x0::bridge_dir();
     std::wstring clientDir;
     if (br.empty() || !s2m_csave::active_store_dir(clientDir) || clientDir.empty())
     {

@@ -249,7 +249,7 @@ void clear_prefetch(bool cancelWant)
     if (cancelWant && had && !g_h.on)
     {
         clear_ram_want();
-        std::wstring br = x0::bridge_dir();
+        const std::wstring &br = x0::bridge_dir();
         if (!br.empty())
         {
             std::string none;
@@ -360,7 +360,7 @@ void release_stock(const std::string &why)
     s2m_vault::client_note_loaded_kh(-1);
     clear_ram_want();
     clear_prefetch(false);
-    std::wstring br = x0::bridge_dir();
+    const std::wstring &br = x0::bridge_dir();
     std::string none;
     s2n_join_api_want(&br, &none);
     if (F_ldstrip.on() && g_h.raw.data && g_h.raw.num > 0)
@@ -872,7 +872,7 @@ void take_pkg_from_blob(std::string blob, bool fromRam)
 
 void take_pkg()
 {
-    std::wstring br = x0::bridge_dir();
+    const std::wstring &br = x0::bridge_dir();
     std::string blob;
     if (!s2m_wpkg::read_file(br + L"sx_in.pkg", blob))
     {
@@ -1023,7 +1023,7 @@ void tick()
             return;
         }
     }
-    std::wstring br = x0::bridge_dir();
+    const std::wstring &br = x0::bridge_dir();
     std::string st, d;
     if (!s2n_join_api_in(&br, &g_h.id, &st, &d) && st.empty())
         st = "none";
@@ -1102,7 +1102,7 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
         if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, kPrefetchMaxAge))
             clear_prefetch(true);
         reqId = next_world_id();
-        std::wstring br = x0::bridge_dir();
+        const std::wstring &br = x0::bridge_dir();
         if (!s2n_join_api_want(&br, &reqId))
         {
             x0::logf(x0::LogLevel::Error, "lshold.want ok=0 id=%s why=write_fail", reqId.c_str());
@@ -1232,7 +1232,7 @@ extern "C" void s2m_lshold_prefetch()
         return;
     if (lsh::prefetch_expired(g_prefetchId, g_prefetchAt, now, kPrefetchMaxAge))
         clear_prefetch(true);
-    std::wstring br = x0::bridge_dir();
+    const std::wstring &br = x0::bridge_dir();
     if (br.empty())
         return;
     std::string id = next_world_id();

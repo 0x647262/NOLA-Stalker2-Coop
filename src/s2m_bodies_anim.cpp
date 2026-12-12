@@ -679,8 +679,12 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     P.paSt = Q.pa.st;
     std::optional<std::string> atok = mv.act;
     auto id = lg::ac_rx(C, P.acRx, mv.act);
-    if (!id && (id = lg::hit_local(C, P.hitTok)))
-        atok = std::string(*id) + "h" + lg::inum(P.hitSeq);
+    if (!id)
+    {
+        id = lg::hit_local(C, P.hitTok);
+        if (id)
+            atok = std::string(*id) + "h" + lg::inum(P.hitSeq);
+    }
     P.hitTok.reset();
     if (const char *hw = lg::cust_hold_step(C, P.ch, mv.act, now - r.recv, now))
         LOG(fmt("body.anim_hold_cust why=%s id=%s tok=%s upper=%d dt_s=%.1f", lf_quote(hw).c_str(), P.ch.id.c_str(),

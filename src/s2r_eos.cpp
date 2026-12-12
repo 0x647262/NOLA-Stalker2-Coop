@@ -608,7 +608,7 @@ std::string clamp_utf8_display_name(std::string_view raw, size_t max_bytes)
         --len;
     if (len == 0)
         return "Stalker";
-    return std::string(raw.data(), len);
+    return std::string(raw.substr(0, len));
 }
 
 Creds resolve_creds(const std::wstring &ini_primary, const std::wstring &ini_secondary)

@@ -13,8 +13,9 @@ namespace nola
     if (sv.empty())
         return false;
     int64_t v = 0;
-    const char *const end = sv.data() + sv.size();
-    const auto [ptr, ec] = std::from_chars(sv.data(), end, v);
+    const char *const begin = sv.data();
+    const char *const end = begin + sv.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, v);
     if (ec != std::errc{} || ptr != end)
         return false;
     out = v;
@@ -26,8 +27,9 @@ namespace nola
     if (sv.empty())
         return false;
     int32_t v = 0;
-    const char *const end = sv.data() + sv.size();
-    const auto [ptr, ec] = std::from_chars(sv.data(), end, v);
+    const char *const begin = sv.data();
+    const char *const end = begin + sv.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, v);
     if (ec != std::errc{} || ptr != end)
         return false;
     out = v;
@@ -39,8 +41,9 @@ namespace nola
     if (sv.empty())
         return false;
     double v = 0.0;
-    const char *const end = sv.data() + sv.size();
-    const auto [ptr, ec] = std::from_chars(sv.data(), end, v);
+    const char *const begin = sv.data();
+    const char *const end = begin + sv.size();
+    const auto [ptr, ec] = std::from_chars(begin, end, v);
     if (ec != std::errc{} || ptr != end)
         return false;
     out = v;

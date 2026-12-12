@@ -679,8 +679,8 @@ bool unhx(const std::string &s, uint8_t *p, int n)
         return false;
     for (int i = 0; i < n; ++i)
     {
-        int hi = hx_nibble(s[(size_t)(i * 2)]);
-        int lo = hx_nibble(s[(size_t)(i * 2 + 1)]);
+        int hi = hx_nibble(s[static_cast<size_t>(i) * 2]);
+        int lo = hx_nibble(s[static_cast<size_t>(i) * 2 + 1]);
         if (hi < 0 || lo < 0)
             return false;
         p[i] = (uint8_t)((hi << 4) | lo);
