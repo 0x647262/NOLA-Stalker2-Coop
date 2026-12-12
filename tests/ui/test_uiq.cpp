@@ -303,6 +303,9 @@ static void t_prio()
     check(prio_of("s2m_travel_ft") == 55 && prio_of("s2m_session_sleep") == 55 && prio_of("lock_loot") == 48 &&
               prio_of("lock_npc") == 48,
           "prio: travel_ft=55, session_sleep=55, lock_=48");
+    check(prio_of("s2m_rescue") < prio_of("nola_wire") && prio_of("s2m_rescue") > prio_of("revwipe") &&
+              prio_of("s2m_rescue") > prio_of("revpartner"),
+          "prio: the rescue prompt yields only to the wire warning and outranks every revive message");
 }
 
 int main()

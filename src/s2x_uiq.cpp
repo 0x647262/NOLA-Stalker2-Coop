@@ -11,11 +11,21 @@ struct PrioRow
     const char *prefix;
     int prio;
 };
+// s2m_rescue sits just under nola_wire: a version mismatch notice must stay visible while a downed player holds the
+// rescue key, but the rescue progress outranks revive notices.
 constexpr PrioRow kPrio[] = {
-    {"nola_wire", 75},        {"revwipe", 72},       {"s2m_session_role", 70},
-    {"s2m_session_ver", 70},  {"rev", 68},           {"s2m_session_wait_load", 62},
-    {"s2m_save_", 60},        {"s2m_travel_ft", 55}, {"s2m_session_sleep", 55},
-    {"s2m_session_peer", 50}, {"lock_", 48},
+    {"nola_wire", 75},
+    {"s2m_rescue", 74},
+    {"revwipe", 72},
+    {"s2m_session_role", 70},
+    {"s2m_session_ver", 70},
+    {"rev", 68},
+    {"s2m_session_wait_load", 62},
+    {"s2m_save_", 60},
+    {"s2m_travel_ft", 55},
+    {"s2m_session_sleep", 55},
+    {"s2m_session_peer", 50},
+    {"lock_", 48},
 };
 } // namespace
 

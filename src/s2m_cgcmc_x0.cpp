@@ -15,6 +15,7 @@
 #include "s2x.h"
 #include "s2x_extern.h"
 #include "s2m_cgc.h"
+#include "s2m_bodies_cgcmc_logic.h"
 #include "s2m_cgcmc_logic.h"
 #include "nola_seh.h"
 
@@ -491,11 +492,18 @@ void feed()
     {
         static x0::FastCall fcLoc;
         x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
-        x0::Vec3 v{};
-        const bool read = pw.valid() && fcLoc.call_v(pw, L"K2_GetActorLocation", v);
-        clHave = cgcmc::centre_ok(read, (float)v.x, (float)v.y, (float)v.z);
-        if (clHave)
-            clc = {(float)v.x, (float)v.y, (float)v.z};
+        clHave = cgcmc::client_centre(
+            pw.valid(),
+            [&](float &x, float &y, float &z) {
+                x0::Vec3 v{};
+                if (!fcLoc.call_v(pw, L"K2_GetActorLocation", v))
+                    return false;
+                x = (float)v.x;
+                y = (float)v.y;
+                z = (float)v.z;
+                return true;
+            },
+            clc);
     }
     if (((on && n > 0) || guard) && !install())
         on = false;

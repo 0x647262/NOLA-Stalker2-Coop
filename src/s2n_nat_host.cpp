@@ -3019,6 +3019,7 @@ auto dmg_host_str(int v, int64_t wnow) -> std::string
         [&](const s2n_nd::DHitPod &h, const std::string &bone) {
             const DRaw &r = h.r;
             s2x_nd_sent(r.f[0]);
+            s2m_damage_nd_hit(v, r.atk, r.f[0], bone.c_str());
             if (C.natlog)
             {
                 const int logN = ++g_ddLogN;

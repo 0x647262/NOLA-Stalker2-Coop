@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include "s2r_steam.h"
+#include "s2r_steam_logic.h"
 
 #include "s2m_text.h"
 #include "s2r_net.h"
@@ -756,15 +757,8 @@ void reg_init()
             g_link->host_limit(o.members, o.multi);
     });
     // Home is also the downed-player UI key; never open the Steam overlay over a bleeding-out player.
-    x0::key(x0::Mod::x0, VK_HOME, [] {
-        const auto &downed = x0::iface().local_downed;
-        if (downed && downed())
-        {
-            x0::log("steam.invite ok=0 why=downed");
-            return;
-        }
-        steam_invite();
-    });
+    x0::key(x0::Mod::x0, VK_HOME,
+            [] { home_pressed(x0::iface().local_downed, [] { steam_invite(); }, [](const char *s) { x0::log(s); }); });
     x0::cmd(x0::Mod::x0, "steam", &cmd);
     x0::status(x0::Mod::x0, [] { return steam_status(); });
     restart();

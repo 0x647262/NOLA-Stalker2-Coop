@@ -114,6 +114,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 |---|---|---|---|
 | `friendlyfire` 🔗 | `1` | Players can hurt each other, both ways (host to joiner and joiner to host). | Players cannot hurt each other. |
 | `ffscale` 🔗 | `1.0` | How strong friendly fire is. `1.0` = full damage, `0.5` = half, `2.0` = double. | `0` = no damage between players (the same as `friendlyfire=0`). |
+| `downrescue` | `1` | While you are down and stuck, hold **Home** for 5 s to be moved beside the nearest standing player (you still need to be revived). | Holding Home does nothing while you are down. |
 | `dmgin` | `1` | A joiner's bullets hurt the host's enemies. | A joiner's bullets stop hurting enemies. |
 | `meleesync` | `1` | A joiner's knife and melee hits hurt the host's enemies. | A joiner's melee hits stop hurting enemies. |
 | `ndlos` | `1` | Joiners: runs a local line-of-sight check when you are far from the host (beyond 120 m) and blocks remote NPC shots that pass through solid walls on your PC (prevents unloaded-building wallbangs). | Remote NPC bullet damage from the host is applied without checking local line of sight. |
@@ -207,6 +208,11 @@ These are `internal`-scope entries in `data/flags.tsv`, the table whose defaults
 | `thrfresh` | `1` | Seconds after a throw ended during which a receiving player who never saw its flight still plays the landing or explosion; `0` = off. |
 | `natphantom` | `1` | Summoned clones and psy phantoms are marked on the host and removed on joiners the moment they die or vanish; `0` treats them as ordinary mutants. |
 | `nateqhold` | `1` | The host keeps publishing an armed NPC's weapon slot through the short zero reading during idle animations; `0` publishes the raw slot. |
+| `natfixlook` | `1` | The host also sends the look of fixed rows (vendors, unique NPCs), so a joiner's fallback copy of one is dressed correctly. |
+| `natfdq` | `0` | When `1`, quest NPCs found dead that the host never saw alive are listed for joiners too. |
+| `natgiveup` | `30` | Seconds before a joiner retries a copy it gave up on; `0` = never. |
+| `pahitnd` | `1` | Host: a player's puppet flinches when an NPC hits that player. |
+| `qhostpick` 🔗 | `1` | The host collects the scripted quest pickups listed in `s2u_qpick.tsv` itself; a joiner's take of them is not hidden, saved or shared. |
 | `clsid` | `Nola_LootBody` | Class used when a client spawns its local loot body (`Nola_RemoteTarget` is the automatic fallback when that prototype is missing). |
 
 Retired keys such as `ionly1` and `ssremove` no longer exist and are skipped silently if they are still in `flags.txt`. The two historically replaced keys (`net`, `hostcoopsave`) log `flags.deprecated key=<k> action=ignored` once per session.

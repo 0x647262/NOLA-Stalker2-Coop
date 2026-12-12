@@ -1225,6 +1225,78 @@ int main(int argc, char **argv)
     }
 
     {
+        // A pawn that reads dead while a god hold keeps it unkillable gets 0.2 s before the guard latches.
+        Fake f;
+        f.t = 100;
+        init(&f);
+        QGuard g;
+        QSense s;
+        s.pawn = 7;
+        s.hasHp = true;
+        s.hp = 0;
+        s.godHeld = true;
+        QRes r = qgDead(g, s, true);
+        check(r.skip && !r.dropPending && !g.active, "god held, hp 0 blip: skip, nothing latched");
+        f.t = 100.15;
+        r = qgDead(g, s, true);
+        check(r.skip && !r.dropPending && !g.active, "god held, hp 0 inside 0.2 s: still no latch");
+        s.hp = 50;
+        f.t = 100.2;
+        r = qgDead(g, s, true);
+        check(!r.skip && !g.active && !has(f, "pop.qdead"), "blip over: counts are sent again, no guard");
+        s.hp = 0;
+        f.t = 200;
+        r = qgDead(g, s, true);
+        check(r.skip && !r.dropPending && !g.active, "a second blip gets its own 0.2 s");
+        f.t = 200.3;
+        r = qgDead(g, s, true);
+        check(r.skip && r.dropPending && g.active && g.dead && has(f, "pop.qdead act=hold why=dead"),
+              "god held, hp 0 past 0.2 s: dead latch with pending counts dropped");
+    }
+
+    {
+        Fake f;
+        f.t = 300;
+        init(&f);
+        QGuard g;
+        QSense s;
+        s.pawn = 7;
+        s.hasHp = true;
+        s.hp = 0;
+        s.godHeld = true;
+        s.ndDead = true;
+        QRes r = qgDead(g, s, true);
+        check(r.skip && r.dropPending && g.active && g.dead, "a nat-reported death skips the god grace");
+
+        QGuard h;
+        QSense t;
+        t.pawn = 7;
+        t.alive = false;
+        t.godHeld = false;
+        r = qgDead(h, t, true);
+        check(r.skip && r.dropPending && h.active, "dead without a god hold latches at once");
+
+        QGuard p;
+        QSense u;
+        u.pawn = 7;
+        u.hasHp = true;
+        u.hp = 0;
+        u.godHeld = true;
+        f.t = 400;
+        qgDead(p, u, true);
+        f.t = 400.1;
+        qgDead(p, u, true);
+        u.pawn = 8;
+        f.t = 400.3;
+        r = qgDead(p, u, true);
+        check(r.skip && !r.dropPending && !p.active, "a new pawn gets a fresh god grace");
+        f.t = 400.4;
+        u.pawn = 7;
+        r = qgDead(p, u, true);
+        check(r.skip && !r.dropPending && !p.active, "swapping back starts the allowance over too");
+    }
+
+    {
         Fake f;
         f.t = 0;
         f.ps[1] = P();

@@ -14,6 +14,7 @@
 
 #include "../../src/s2r_net.h"
 #include "../../src/s2r_steam.h"
+#include "../../src/s2r_steam_logic.h"
 #include "../../src/s2r_x0.h"
 #include "../../src/s2m_steam_logic.h"
 #include "fake_world.h"
@@ -1175,6 +1176,24 @@ int main()
         auto sdk = st::detect_sdk(&why);
         SetEnvironmentVariableW(L"SteamAppId", nullptr);
         check("detect_sdk sees SteamAppId env as active Steam", sdk == st::Sdk::steam);
+    }
+    {
+        // Home key decision: the invite stays shut while the local player is downed (the downed UI shares the key).
+        int invites = 0;
+        std::vector<std::string> logs;
+        const auto invite = [&] { ++invites; };
+        const auto log = [&](const char *s) { logs.emplace_back(s); };
+        bool downed = true;
+        std::function<bool()> localDowned = [&] { return downed; };
+        const bool started = s2r::home_pressed(localDowned, invite, log);
+        check("Home while downed: no invite, logged why=downed",
+              !started && invites == 0 && logs.size() == 1 && logs[0] == "steam.invite ok=0 why=downed");
+        downed = false;
+        logs.clear();
+        check("Home while standing: invite starts, nothing logged",
+              s2r::home_pressed(localDowned, invite, log) && invites == 1 && logs.empty());
+        check("Home before the damage module registers local_downed: invite starts",
+              s2r::home_pressed(nullptr, invite, log) && invites == 2 && logs.empty());
     }
     pa.stop();
     pb.stop();

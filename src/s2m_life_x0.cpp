@@ -15,6 +15,7 @@
 
 #include "s2x.h"
 #include "s2m_damage.h"
+#include "s2n_offsets.h"
 #include "nola_seh.h"
 
 namespace
@@ -878,6 +879,17 @@ extern "C" double s2m_life_kdout_left(uint64_t pawn)
 extern "C" bool s2m_life_gm_keep(bool on)
 {
     return gm_mask(on ? 0x04 : 0x06);
+}
+
+// Raw 16-bit field the unkillable flag lives in: [[pawn+kObjData]+kObjHolsterFlags]. -1 when it cannot be read.
+extern "C" int s2m_life_god_bits(uint64_t pawn)
+{
+    uint64_t rec = 0;
+    uint16_t f = 0;
+    if (!pawn || !rd_seh(reinterpret_cast<void *>(pawn + s2n::off::kObjData), &rec, 8) || !rec ||
+        !rd_seh(reinterpret_cast<void *>(rec + s2n::off::kObjHolsterFlags), &f, 2))
+        return -1;
+    return f;
 }
 
 extern "C" bool s2m_life_load_block(bool on)

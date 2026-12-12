@@ -665,6 +665,17 @@ int main()
               "HIT1 bare hands right hit clip");
         check(lg::pa_ac_live(C, "acgf", "bh", "idle") && !lg::pa_ac_live(C, "acgf", "ar", "fall"),
               "HIT1 hit live, fall consumes it");
+        check(lg::hit_zone("head", 90) == 0 && lg::hit_zone("neck_01", -90) == 0 && lg::hit_zone("spine_01", 90) == 3 &&
+                  lg::hit_zone("pelvis", -90) == 3 && lg::hit_zone("thigh_l", 90) == 3 &&
+                  lg::hit_zone("calf_r", 90) == 3 && lg::hit_zone("foot_l", -90) == 3,
+              "HIT1 head and neck are zone 0, trunk and legs zone 3, whatever the bearing");
+        check(lg::hit_zone("upperarm_l", 30) == 2 && lg::hit_zone("hand_r", -30) == 1 && lg::hit_zone("None", 0) == 1 &&
+                  lg::hit_zone("spine_02", 10) == 2,
+              "HIT1 other bones are zone 2 from the right of the target and zone 1 from the left");
+        check(std::string(lg::hit_light_id(lg::hit_zone("head", 0), "f")) == "qa" &&
+                  std::string(lg::hit_light_id(lg::hit_zone("spine_01", 0), "b")) == "qj" &&
+                  std::string(lg::hit_light_id(lg::hit_zone("hand_r", 45), "l")) == "qg",
+              "HIT1 zone and side pick the light flinch clip id");
         check(std::string(lg::hit_partner(0, 90, 90)) == "f" && std::string(lg::hit_partner(0, 90, -90)) == "b" &&
                   std::string(lg::hit_partner(90, 0, 0)) == "r",
               "HIT1 target-relative angle turned into partner-relative side");

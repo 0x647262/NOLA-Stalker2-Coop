@@ -167,6 +167,10 @@ struct QGuard
     bool dead = false;
     bool hasOk = false;
     double ok = 0;
+    // Grace for a pawn that reads dead while a god hold keeps it unkillable: samples in a row and the first one's time.
+    int godN = 0;
+    double godAt = 0;
+    Id godPawn = 0;
 };
 
 struct QSense
@@ -177,6 +181,7 @@ struct QSense
     double hp = 0;
     bool ndDead = false;
     bool lifeDown = false;
+    bool godHeld = false;
 };
 
 struct QRes

@@ -5874,27 +5874,33 @@ x0::Ref target(int view)
 {
     return VW(view).tgt.pawn;
 }
+// Flinch the view's puppet for a hit on its target body that came from `from` (world position of the attacker).
+static void flinch_in_scope(const Vec3 &from, double amount, const std::string &bone)
+{
+    Pl &s = V();
+    lg::RSnap r;
+    Vec3 tp;
+    Rot tr;
+    if (!remote_snap(r) || !body_ok(s.pup) || !body_ok(s.tgt) || !loc(s.tgt.pawn, tp) || !rot(s.tgt.pawn, tr))
+        return;
+    double bearing = nola::math::rad_to_deg(std::atan2(from.y - tp.y, from.x - tp.x));
+    double rel = lg::ang_diff(bearing, tr.yaw);
+    hit_tgt(s.pup, s.tgt, r, amount, x0::now(), rel, lg::hit_zone(bone, rel));
+}
+void flinch_from(int view, const x0::Vec3 &from, double amount, const std::string &bone)
+{
+    CvScope cv(view);
+    flinch_in_scope(from, amount, bone);
+}
 void ff_flinch(int view, double amount, const std::string &bone)
 {
     if (FL("pahitff", 1) != 1)
         return;
     CvScope cv(view);
-    Pl &s = V();
-    lg::RSnap r;
-    Vec3 lp, tp;
-    Rot tr;
-    if (!remote_snap(r) || !body_ok(s.pup) || !body_ok(s.tgt) || !local_pos(lp) || !loc(s.tgt.pawn, tp) ||
-        !rot(s.tgt.pawn, tr))
+    Vec3 lp;
+    if (!local_pos(lp))
         return;
-    double bearing = nola::math::rad_to_deg(std::atan2(lp.y - tp.y, lp.x - tp.x));
-    double rel = lg::ang_diff(bearing, tr.yaw);
-    int zone = bone.find("head") != std::string::npos || bone.find("neck") != std::string::npos ? 0
-               : (bone.find("spine_01") != std::string::npos || bone.find("pelvis") != std::string::npos ||
-                  bone.find("thigh") != std::string::npos || bone.find("calf") != std::string::npos ||
-                  bone.find("foot") != std::string::npos)
-                   ? 3
-                   : (rel > 0 ? 2 : 1);
-    hit_tgt(s.pup, s.tgt, r, amount, x0::now(), rel, zone);
+    flinch_in_scope(lp, amount, bone);
 }
 void note_throw()
 {

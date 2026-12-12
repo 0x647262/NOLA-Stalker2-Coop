@@ -241,6 +241,7 @@ downhands	i	1			internal	0	0
 downhold	i	1			internal	0	0
 downhp	i	15			user	1	0
 downnoweap	i	1			internal	0	0
+downrescue	i	1			internal	0	0
 downsecs	i	300			user	1	0
 downwatch	i	1			internal	0	0
 dsend	f	3.5			internal	0	0
@@ -687,6 +688,7 @@ pahitff	i	1			internal	0	0
 pahitlt	i	1			internal	0	0
 pahitltcd	f	0.4			internal	0	0
 pahitmin	f	2			internal	0	0
+pahitnd	i	1			internal	0	0
 pahitslot	s	ContextualSlot			internal	0	0
 pahitsrc	i	1			internal	0	0
 pahitup	i	1			internal	0	0

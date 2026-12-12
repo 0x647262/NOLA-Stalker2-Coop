@@ -3,13 +3,20 @@
 #endif
 #include "s2m_damage.h"
 #include "s2m_damage_dot_logic.h"
+#include "s2m_damage_godkeep_logic.h"
+#include "s2m_damage_nd_logic.h"
+#include "s2m_damage_notice_logic.h"
+#include "s2m_damage_rescue_logic.h"
 #include "s2m_hitshield.h"
 #include "s2m_bodies.h"
 #include "s2m_lock.h"
+#include "s2m_lshold_api.h"
 #include "s2m_session.h"
+#include "s2m_travel.h"
 #include "s2m_text.h"
 #include "s2n_stimm.h"
 #include "s2x_archetype.h"
+#include "s2x_extern.h"
 #include "s2x_ui.h"
 #include "s2n_rel_core.h"
 #include "nola_diag.h"
@@ -64,7 +71,8 @@ x0::Flag F_dmgin("dmgin"), F_dmgtest("dmgtest"), F_dmgmode("dmgmode"), F_dmgap10
     F_friendlyfire("friendlyfire"), F_revwait("revwait", 3.3), F_ffscale("ffscale"), F_ffswallow("ffswallow"),
     F_meleesync("meleesync"), F_mdprimary("mdprimary"), F_mdwin("mdwin"), F_mdmaxr("mdmaxr"),
     F_deathneutral("deathneutral"), F_testgod("testgod"), F_revmsg("revmsg", int64_t{1}),
-    F_dmgchain("dmgchain", int64_t{1}), F_dmgfoco("dmgfoco", int64_t{0}), F_revnative("revnative", int64_t{1});
+    F_dmgchain("dmgchain", int64_t{1}), F_dmgfoco("dmgfoco", int64_t{0}), F_revnative("revnative", int64_t{1}),
+    F_pahitnd("pahitnd", int64_t{1}), F_downrescue("downrescue", int64_t{1});
 
 double md_win()
 {
@@ -449,6 +457,18 @@ struct TestGod
     int refills = 0, skipped = 0;
 } TG;
 
+struct GodKeepSt
+{
+    GodKeep gk;
+    Ref pawn;
+    int64_t uid = 0;
+    int lb = -1;
+    uint64_t ep = 0;
+    bool firstRead = false;
+    double sumAt = 0;
+    int calls = 0, unread = 0, fails = 0, lost0 = 0;
+} GKS;
+
 double g_rvStart = -1;
 struct Revive
 {
@@ -555,7 +575,14 @@ struct VLife
     Vec3 lastShotO{};
     Vec3 lastShotD{};
     std::vector<RecentShot> recentShots;
+    PeerDownNotice downNotice;
 } VL[x0::kMaxClients];
+
+struct RescueSt
+{
+    RescueHold hold;
+    Ref owner;
+} RS;
 
 struct MdSt
 {
@@ -713,6 +740,7 @@ struct RelM
 } RM;
 
 Links g_links;
+NdFlinchLatch g_ndFlinch;
 
 std::string g_peerId;
 int g_peerSes = -1;
@@ -2383,6 +2411,87 @@ void testgod_tick()
         x0::logf("damage.testgod_refill hp_before=%.1f hp_after=%.1f count=%d", hp, mx, TG.refills);
 }
 
+// A single XSetEntityUnkillableByUID right after a load may not hold, and the game's kill paths read the flag. While
+// testgod or lifegod holds a pawn, re-set it often in the window after a new hold, pawn or load and rarely after
+// that, and read it back. Only a read of "clear" is a loss; see GodKeep.
+void god_keep()
+{
+    const double now = x0::now();
+    Ref pw = local_pawn();
+    int64_t uid = 0;
+    const char *who = nullptr;
+    if (pw && TG.god && pw.same(TG.pawn))
+    {
+        uid = TG.uid;
+        who = "testgod";
+    }
+    else if (pw && !LF.god.empty() && pw.same(LF.godPawn))
+    {
+        uid = std::strtoll(LF.god.c_str(), nullptr, 10);
+        who = "lifegod";
+    }
+    if (!who)
+    {
+        GKS = GodKeepSt{};
+        return;
+    }
+    const int lb = s2m_load_begins(nullptr);
+    const uint64_t ep = x0::local_world_epoch();
+    const bool loaded = GKS.lb >= 0 && lb > GKS.lb;
+    const bool moved = GKS.gk.on && ep != GKS.ep;
+    GKS.lb = lb;
+    GKS.ep = ep;
+    if (!GKS.gk.on || !pw.same(GKS.pawn) || uid != GKS.uid || loaded || moved)
+    {
+        GKS.gk.begin(now);
+        GKS.pawn = pw;
+        GKS.uid = uid;
+        GKS.firstRead = false;
+        if (GKS.sumAt <= 0)
+            GKS.sumAt = now;
+    }
+    if (GKS.gk.due(now))
+    {
+        int was = GodKeep::kNotRead;
+        if (GKS.gk.should_read(now))
+        {
+            const int bits = s2m_life_god_bits(pw.address());
+            was = bits < 0 ? -1 : ((bits & 0x2) ? 1 : 0);
+            if (!GKS.firstRead)
+            {
+                GKS.firstRead = true;
+                x0::logf("damage.god_keep act=first_read who=%s uid=%lld bits=%s", who, (long long)uid,
+                         bits < 0 ? "nil" : fmt("0x%04x", bits).c_str());
+            }
+        }
+        const bool wasPollOff = GKS.gk.pollOff;
+        if (GKS.gk.judge(now, was))
+        {
+            const bool ok = god_set(uid, true);
+            GKS.calls++;
+            if (!ok)
+                GKS.fails++;
+            if (was == 0)
+                x0::logf("damage.god_keep act=lost who=%s uid=%lld reasserted=%d n=%d", who, (long long)uid, ok ? 1 : 0,
+                         GKS.gk.lost);
+        }
+        if (was < 0 && was != GodKeep::kNotRead)
+            GKS.unread++;
+        if (GKS.gk.pollOff && !wasPollOff)
+            x0::logf("damage.god_keep act=poll_off who=%s uid=%lld why=unreadable reads=%d", who, (long long)uid,
+                     GKS.gk.unread);
+    }
+    if (now - GKS.sumAt >= 60)
+    {
+        if (GKS.gk.lost != GKS.lost0 || GKS.unread || GKS.fails)
+            x0::logf("damage.god_keep act=sum who=%s uid=%lld sets=%d lost=%d unread=%d fails=%d", who, (long long)uid,
+                     GKS.calls, GKS.gk.lost - GKS.lost0, GKS.unread, GKS.fails);
+        GKS.sumAt = now;
+        GKS.calls = GKS.unread = GKS.fails = 0;
+        GKS.lost0 = GKS.gk.lost;
+    }
+}
+
 std::string rv_out()
 {
     if (multi())
@@ -2867,6 +2976,7 @@ void vl_session(int v)
     L.mdSeen.clear();
     L.mdDefer.clear();
     L.recentShots.clear();
+    L.downNotice.reset();
 }
 
 std::string rv_partner(int view);
@@ -3327,6 +3437,8 @@ void rv_down_say(bool fresh = true)
         msg = nola_text::fmt(
             die ? T::rev_down_prox_die : T::rev_down_prox_up,
             {{"rev", std::to_string((long long)std::llround(F_revivesecs.d()))}, {"left", std::to_string(left)}});
+    if (!beingRev && F_downrescue.i() == 1 && peer_in())
+        msg += " " + nola_text::fmt(T::rescue_hint, {{"secs", std::to_string((int)RescueHold::kHold)}});
     if (fresh)
         RV.done.clear();
     RV.downTxt = true;
@@ -3632,6 +3744,171 @@ void rv_ack_tick(double now)
     }
 }
 
+// Toast for each peer that goes down, so a downed peer other than the one the revpartner banner names is not missed.
+// Runs only with 2+ clients: with one peer the banner already names it. `shown` is the view that banner names.
+void rv_peer_notices(const Ref &pw, int shown, double now)
+{
+    if (F_revmsg.i() != 1)
+        return;
+    Vec3 lp;
+    const bool hl = pw && loc_of(pw, lp);
+    x0::each_view([&](int v, const x0::Snap &s, const x0::Peer &) {
+        if (v < 0 || v >= x0::kMaxClients)
+            return;
+        vl_session(v);
+        char st = 0;
+        double rh, rm;
+        const bool known = view_fresh(v, now) && parse_life(st, rh, rm, v);
+        const bool ready = hl && !s2m_session::peer_name(v).empty();
+        if (!VL[v].downNotice.step(known, known && st == 'w', ready, v == shown, now))
+            return;
+        const double dist = hl ? std::sqrt((s.x - lp.x) * (s.x - lp.x) + (s.y - lp.y) * (s.y - lp.y)) : 0.0;
+        const int distM = std::max(0, (int)std::lround(dist / 100.0));
+        const std::string who = rv_partner(v);
+        // A downed player cannot revive anyone, so the revive hint is left out while the local player is down.
+        const nola_text::T row = LF.down                 ? nola_text::T::rev_peer_down_self
+                                 : F_reviveitem.i() == 1 ? nola_text::T::rev_partner_down_item
+                                                         : nola_text::T::rev_partner_down_prox;
+        x0::ui_msg("revpeerdown" + std::to_string(v),
+                   nola_text::fmt(row, {{"name", who}, {"dist", std::to_string(distM)}}), 6);
+        x0::logf("damage.peer_down_ui view=%d who=%s dist_m=%d", v, lf_quote(who).c_str(), distM);
+    });
+}
+
+// Hold-to-rescue for a downed player. Moves only the local pawn beside the nearest standing peer; health, life state
+// and revive requests are untouched, so the player still has to be revived.
+bool rescue_blocked(const Ref &pw)
+{
+    if (!pw || !LF.down || LF.dying || LF.both || GO.dying || !alive_of(pw) || !peer_in())
+        return true;
+    if (host_cine_now() || cine_frozen_now() || !m01::body_gate())
+        return true;
+    if (s2m_lshold_busy() || s2m_travel_tpf_busy() || s2m_save_join_busy() || !s2m_travel_ft_lock().empty())
+        return true;
+    return false;
+}
+
+enum class RescueMove
+{
+    moved,
+    none,
+    distant,
+    blocked
+};
+
+RescueMove rescue_move(const Ref &pw, double now, std::string &who)
+{
+    Vec3 lp;
+    if (!loc_of(pw, lp))
+        return RescueMove::none;
+    int best = -1;
+    double bd = 0, yaw = 0;
+    Vec3 dest;
+    x0::each_view([&](int v, const x0::Snap &r, const x0::Peer &) {
+        char st = 0;
+        double hp = 0, mx = 0;
+        if (!view_fresh(v, now) || !r.has_pos || r.recv > now || !parse_life(st, hp, mx, v) || st != 'a' || hp <= 0 ||
+            !std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z) || !std::isfinite(r.yaw))
+            return;
+        const double d = (r.x - lp.x) * (r.x - lp.x) + (r.y - lp.y) * (r.y - lp.y) + (r.z - lp.z) * (r.z - lp.z);
+        if (!std::isfinite(d) || (best >= 0 && d >= bd))
+            return;
+        best = v;
+        bd = d;
+        dest = Vec3{r.x, r.y, r.z};
+        yaw = r.yaw;
+    });
+    if (best < 0)
+        return RescueMove::none;
+    who = rv_partner(best);
+    // Same split as the console teleport: a plain teleport only for a short hop, the travel pull for a long one.
+    const double dist = std::sqrt(bd);
+    const bool longDist = dist > 20000.0;
+    if (longDist && !(x0::port(x0::Mod::travel) && x0::fi("tpfloor", 0) == 1 && s2m_travel_ready()))
+    {
+        x0::logf("damage.rescue act=none why=too_far who=%s dist_cm=%.0f", lf_quote(who).c_str(), dist);
+        return RescueMove::distant;
+    }
+    s2m_travel_suppress_ft(10.0);
+    // The pawn is movement-locked while downed, so land at the peer's own height and let the physics settle.
+    for (int i = 0; i < 8; ++i)
+    {
+        const double a = (yaw + 90 + i * 45) * (PI / 180.0);
+        const double x = dest.x + 120 * std::cos(a), y = dest.y + 120 * std::sin(a);
+        bool ok;
+        if (longDist)
+            ok = s2m_travel_pull_now(x, y, dest.z, yaw, "nola rescue");
+        else
+        {
+            Call c(pw, L"K2_TeleportTo");
+            c.v(L"DestLocation", Vec3{x, y, dest.z}).r(L"DestRotation", Rot{0.0, yaw, 0.0});
+            ok = c.run() && c.rb();
+        }
+        if (ok)
+        {
+            x0::logf("damage.rescue act=moved who=%s dist_cm=%.0f method=%s try=%d", lf_quote(who).c_str(), dist,
+                     longDist ? "pull_now" : "teleport", i + 1);
+            return RescueMove::moved;
+        }
+        if (longDist)
+            break;
+    }
+    x0::logf("damage.rescue act=blocked who=%s dist_cm=%.0f", lf_quote(who).c_str(), dist);
+    return RescueMove::blocked;
+}
+
+void rescue_tick()
+{
+    using nola_text::T;
+    const double now = x0::now();
+    Ref pw = local_pawn();
+    if (!pw.same(RS.owner))
+    {
+        if (RS.hold.shown >= 0)
+            x0::screen_text_clear("s2m_rescue");
+        RS.hold.reset();
+        RS.owner = pw;
+    }
+    const bool held = F_downrescue.i() == 1 && x0::key_down(0x24);
+    const RescueHold::Out o = RS.hold.step(held, held && !rescue_blocked(pw), now);
+    switch (o.act)
+    {
+    case RescueHold::Act::none:
+        break;
+    case RescueHold::Act::clear:
+        x0::screen_text_clear("s2m_rescue");
+        break;
+    case RescueHold::Act::progress:
+        x0::ui_msg("s2m_rescue", nola_text::fmt(T::rescue_progress, {{"secs", std::to_string(o.remaining)}}), 1.5);
+        break;
+    case RescueHold::Act::cooling:
+        x0::ui_msg("s2m_rescue", nola_text::tx(T::rescue_wait), 3);
+        break;
+    case RescueHold::Act::fire: {
+        std::string who;
+        switch (rescue_move(pw, now, who))
+        {
+        case RescueMove::moved:
+            RS.hold.moved(now);
+            LF.hasNear = false;
+            x0::ui_msg("s2m_rescue", nola_text::tx(T::rescue_done), 5);
+            break;
+        case RescueMove::none:
+            x0::log("damage.rescue act=none why=no_standing_peer");
+            x0::ui_msg("s2m_rescue", nola_text::tx(T::rescue_none), 4);
+            break;
+        case RescueMove::distant:
+            x0::ui_msg("s2m_rescue", nola_text::tx(T::rescue_far), 4);
+            break;
+        case RescueMove::blocked:
+            x0::ui_msg("s2m_rescue", nola_text::tx(T::rescue_blocked), 4);
+            break;
+        }
+        break;
+    }
+    }
+}
+
 void rv_tick_multi()
 {
     double now = x0::now();
@@ -3640,6 +3917,7 @@ void rv_tick_multi()
     Ref pw = local_pawn();
     bool meOk = F_lifeguard.i() == 1 && pw && !LF.down && alive_of(pw);
     int best = meOk ? rv_best_down(pw, now) : -1;
+    rv_peer_notices(pw, best, now);
     std::string who = best >= 0 ? rv_partner(best) : std::string();
     double dist = -1;
     RvProbe pr;
@@ -5243,11 +5521,44 @@ void ff_log(double now)
     FF.why.clear();
 }
 
+// Plays the flinch for NPC hits the #ND emitter latched this tick. The latch holds the biggest new hit per view; the
+// attacker is resolved here, on the game thread, because the emitter must not touch UE objects.
+void nd_flinch_tick()
+{
+    static int s_n = 0;
+    for (int v = 0; v < NdFlinchLatch::kViews; ++v)
+    {
+        NdFlinchHit h;
+        if (!g_ndFlinch.take(v, h))
+            continue;
+        if (!x0::is_host() || F_pahitnd.i() != 1)
+            continue;
+        const char *why = nullptr;
+        Ref atk;
+        Vec3 from;
+        if (h.atk == 0)
+            why = "no_atk";
+        else if (!g_links.md_find)
+            why = "no_link";
+        else if (!(atk = g_links.md_find((int64_t)h.atk)).valid())
+            why = "atk_gone";
+        else if (!loc_of(atk, from))
+            why = "no_loc";
+        if (!why)
+            m01::flinch_from(v, from, h.dmg, h.bone);
+        const int n = ++s_n;
+        if (n <= 30 || n % 50 == 0)
+            x0::logf("damage.nd_flinch view=%d atk=0x%x dmg=%.1f bone=%s ok=%d why=%s n=%d", v, (unsigned)h.atk, h.dmg,
+                     lf_quote(h.bone).c_str(), why ? 0 : 1, why ? why : "-", n);
+    }
+}
+
 void ff_tick()
 {
     double now = x0::now();
     bool on = ff_on();
     ff_bodies_tick(on);
+    nd_flinch_tick();
     ff_send(now, on);
     ff_in(now);
     ff_log(now);
@@ -6112,6 +6423,11 @@ void nd_sent(double amount)
     CH.ndSum += amount;
 }
 
+void nd_hit(int view, uint32_t atk, double dmg, const char *bone)
+{
+    g_ndFlinch.note(view, atk, dmg, bone);
+}
+
 void nd_applied(double amount, double hp0, double hp1)
 {
     (void)amount;
@@ -6226,6 +6542,10 @@ extern "C" void s2m_downview_unload()
 {
     s2m::damage::down_unload();
 }
+extern "C" void s2m_damage_nd_hit(int view, uint32_t atk, double dmg, const char *bone)
+{
+    s2m::damage::nd_hit(view, atk, dmg, bone);
+}
 
 X0_MODULE(damage)
 {
@@ -6272,6 +6592,8 @@ X0_MODULE(damage)
     x0::every(x0::Mod::damage, "testGod", x0::Rate::t100, [] { testgod_tick(); });
     x0::every(x0::Mod::damage, "lifeGuard", x0::Rate::t100, [] {
         life_guard();
+        god_keep();
+        rescue_tick();
         noweap_tick();
         downview_tick();
     });

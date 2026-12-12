@@ -1844,13 +1844,37 @@ QRes qgDead(QGuard &G, const QSense &s, bool rebase)
         return r;
     }
     double now = g_env->now();
-    bool dead = !s.alive || (s.hasHp && s.hp <= 0) || s.ndDead;
+    // A pawn that reads dead while a god hold keeps it unkillable is blinking, not dying: give it 0.2 s from the
+    // first such sample. A new pawn starts with a fresh allowance.
+    if (s.pawn != G.godPawn)
+    {
+        G.godPawn = s.pawn;
+        G.godN = 0;
+    }
+    const bool raw = !s.alive || (s.hasHp && s.hp <= 0);
+    if (!raw || !s.godHeld)
+        G.godN = 0;
+    else if (G.godN++ == 0)
+        G.godAt = now;
+    const bool held = raw && s.godHeld && (G.godN < 2 || now - G.godAt <= 0.2);
+    const bool dead = (raw && !held) || s.ndDead;
     bool down = s.lifeDown;
+    if (held && !dead && !down)
+    {
+        r.skip = true;
+        return r;
+    }
     if (dead || down)
     {
         if (!G.active || G.pawn != s.pawn)
         {
+            const int godN = G.godN;
+            const double godAt = G.godAt;
+            const Id godPawn = G.godPawn;
             G = QGuard();
+            G.godN = godN;
+            G.godAt = godAt;
+            G.godPawn = godPawn;
             G.active = true;
             G.pawn = s.pawn;
             G.at = now;

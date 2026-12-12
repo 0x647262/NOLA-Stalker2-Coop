@@ -1447,6 +1447,16 @@ inline const char *hit_enum(int e)
     auto d = hit_enum_deg(e);
     return d ? hit_side(*d) : nullptr;
 }
+// Hit zone for the light-flinch table: 0 head/neck, 3 trunk and legs, otherwise 1 (left) or 2 (right) by bearing.
+inline int hit_zone(const std::string &bone, double rel)
+{
+    auto has = [&](const char *s) { return bone.find(s) != std::string::npos; };
+    if (has("head") || has("neck"))
+        return 0;
+    if (has("spine_01") || has("pelvis") || has("thigh") || has("calf") || has("foot"))
+        return 3;
+    return rel > 0 ? 2 : 1;
+}
 inline const char *hit_partner(double rel, double bodyYaw, double partnerYaw)
 {
     return hit_side(ang_diff(bodyYaw + rel, partnerYaw));

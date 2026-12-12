@@ -6,6 +6,7 @@
 #include "s2x_istate_nat.h"
 #include "s2m_bodies.h"
 #include "s2m_cine_x0.h"
+#include "s2m_damage.h"
 #include "s2m_items.h"
 #include "s2m_lock.h"
 #include "s2m_lockbehind_api.h"
@@ -603,6 +604,8 @@ struct ProdEnv final : Env
         }
         s.ndDead = x0::iface().nd_dead && x0::iface().nd_dead();
         s.lifeDown = x0::iface().local_downed && x0::iface().local_downed();
+        s.godHeld =
+            s2m_damage_god_held() || (x0::port(x0::Mod::travel) && s2m_travel_god_held()) || s2m_session_em_god();
         s2m_pop::QRes q = s2m_pop::qgDead(qg_, s, rebase);
         return DeadRes{q.skip, q.dropPending, q.rebase};
     }

@@ -1,3 +1,4 @@
+#include "s2m_bodies_cgcmc_logic.h"
 #include "s2m_cgcmc_logic.h"
 
 #include <cstdio>
@@ -156,6 +157,33 @@ int main()
         check(!cgcmc::hold_near(true, P{1000.f + 9600.f, 1000.f, 100.f}, me), "client hold: a unit at 96 m is not");
         check(!cgcmc::hold_near(true, P{1000.f, 1000.f, 100.f + 9600.f}, me), "client hold: nor one far above");
         check(!cgcmc::hold_near(false, P{1000.f, 1000.f, 100.f}, me), "client hold: no centre holds nothing");
+        // the centre read: a gone pawn is never asked for a position and clears the hold
+        int asked = 0;
+        auto locate = [&](float &x, float &y, float &z) {
+            ++asked;
+            x = 100.f;
+            y = 200.f;
+            z = 30.f;
+            return true;
+        };
+        P c{7.f, 8.f, 9.f};
+        check(!cgcmc::client_centre(false, locate, c) && asked == 0 && c.x == 7.f,
+              "client hold: no pawn, no position read, no centre, previous centre untouched");
+        check(cgcmc::client_centre(true, locate, c) && asked == 1 && c.x == 100.f && c.y == 200.f && c.z == 30.f,
+              "client hold: a live pawn gives its position as the centre");
+        c = P{7.f, 8.f, 9.f};
+        check(!cgcmc::client_centre(
+                  true, [](float &, float &, float &) { return false; }, c) &&
+                  c.x == 7.f,
+              "client hold: a failed position read gives no centre");
+        check(!cgcmc::client_centre(
+                  true,
+                  [](float &x, float &y, float &z) {
+                      x = y = z = 0.f;
+                      return true;
+                  },
+                  c),
+              "client hold: a pawn read back at the origin gives no centre");
     }
     {
         // the extra grid passes belong to the host's remote centres only

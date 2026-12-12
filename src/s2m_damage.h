@@ -107,6 +107,9 @@ bool nd_send_allowed();
 bool nd_send_allowed(int view);
 bool nd_apply_allowed();
 void nd_sent(double amount);
+// A new hit on a view's target body reached the host's #ND emitter. Latched for the damage tick, which flinches the
+// view's puppet away from the attacker; safe to call from the emitter's thread.
+void nd_hit(int view, uint32_t atk, double dmg, const char *bone);
 void nd_applied(double amount, double hp0, double hp1);
 
 // Mutant vs human classification used by damage.repfoe / aggro attribution.
@@ -125,7 +128,9 @@ inline bool should_clear_go_on_pawn_swap(const x0::Ref &prev, bool isHost) noexc
 
 extern "C" bool s2m_damage_life_frozen();
 extern "C" bool s2m_damage_god_held();
+extern "C" void s2m_damage_nd_hit(int view, uint32_t atk, double dmg, const char *bone);
 extern "C" bool s2m_life_gm_keep(bool on);
+extern "C" int s2m_life_god_bits(uint64_t pawn);
 extern "C" int s2m_life_knock(uint64_t pawn, int on);
 extern "C" int s2m_life_kdhold(uint64_t pawn, int on);
 extern "C" double s2m_life_kdout_left(uint64_t pawn);

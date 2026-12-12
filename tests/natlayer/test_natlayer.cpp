@@ -40,6 +40,9 @@ extern "C" void s2x_nd_sent(double)
 {
     ++g_ndSent;
 }
+extern "C" void s2m_damage_nd_hit(int, uint32_t, double, const char *)
+{
+}
 extern "C" void s2x_nd_applied(double, double, double)
 {
     ++g_ndApplied;

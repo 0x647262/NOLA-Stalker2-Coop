@@ -45,6 +45,9 @@ std::optional<int64_t> target_uid(int view);
 std::string puppet_state();
 bool target_parked();
 void ff_flinch(int view, double amount, const std::string &bone);
+// Flinch the view's puppet for a hit on its target body whose source stood at `from`. Same cooldown and zone rules
+// as ff_flinch.
+void flinch_from(int view, const x0::Vec3 &from, double amount, const std::string &bone);
 bool target_parked(int view);
 void target_note(const char *why, double hp);
 void target_park(const char *why);

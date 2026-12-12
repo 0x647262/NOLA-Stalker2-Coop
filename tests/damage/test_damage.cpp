@@ -2,10 +2,15 @@
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
 #include "s2m_damage_dot_logic.h"
+#include "s2m_damage_godkeep_logic.h"
+#include "s2m_damage_nd_logic.h"
+#include "s2m_damage_notice_logic.h"
+#include "s2m_damage_rescue_logic.h"
 #include "s2m_hitshield.h"
 #include "s2n_stimm.h"
 #include "s2x_archetype.h"
 #include "s2m_lock.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -56,6 +61,7 @@ int WD_HEALED = 0;
 std::function<void(const x0::Ref &)> SHOT_HOOK, WOUNDED_HOOK;
 bool OTHERGOD = false;
 std::string TEST_PEER_NAME;
+std::string TEST_PEER_NAME_V[x0::kMaxClients];
 std::map<std::string, int> INV;
 std::function<void()> KEYF;
 bool KEYDOWN = false;
@@ -69,6 +75,26 @@ std::map<std::string, x0::Producer> TAGS;
 std::vector<std::pair<void (*)(), std::string>> INITS;
 bool LOGON = false;
 int LOADTRIES = 0;
+bool HOMEDOWN = false, LSHOLD_BUSY = false, TPF_BUSY = false, JOIN_BUSY = false, TRAVEL_READY = true, BODY_GATE = true,
+     TELEOK = true, PULLOK = true;
+std::string FT_LOCK;
+int SUPPRESS_FT = 0, PULLS = 0;
+struct Tele
+{
+    double x, y, z, yaw;
+};
+std::vector<Tele> TELES;
+int LOADBEGINS = 0;
+int GODBITS = 2;
+int GODBITS_READS = 0;
+int GODSETS = 0;
+struct FlinchCall
+{
+    int view;
+    double x, y, dmg;
+    std::string bone;
+};
+std::vector<FlinchCall> FLINCH;
 int LOADBUILDS = 0;
 bool LOADBLOCK = false;
 bool GT = true;
@@ -230,6 +256,19 @@ bool dispatch(int i, CD &c)
         out("CALL " + o.id + " ForceSetRadiation " + f2("%.2f", o.rad));
         return true;
     }
+    if (f == "K2_TeleportTo")
+    {
+        TELES.push_back(
+            {c.num["DestLocation.x"], c.num["DestLocation.y"], c.num["DestLocation.z"], c.num["DestRotation.yaw"]});
+        c.rbool = TELEOK;
+        if (TELEOK)
+        {
+            o.x = c.num["DestLocation.x"];
+            o.y = c.num["DestLocation.y"];
+            o.z = c.num["DestLocation.z"];
+        }
+        return true;
+    }
     if (f == "StopMovementImmediately")
     {
         ++STOP_MOVE_CALLS;
@@ -291,6 +330,8 @@ bool dispatch(int i, CD &c)
         for (auto &w : W)
             if (w.live && w.pawn && w.uid == u)
                 w.god = on;
+        if (on)
+            ++GODSETS;
         out("CALL " + o.id + " XSetEntityUnkillableByUID " + std::to_string((long long)u) + " " +
             (on ? "true" : "false"));
         return true;
@@ -706,6 +747,22 @@ Call &Call::b(const wchar_t *p, bool v)
     static_cast<CD *>(fn_)->num[ws2s(p)] = v ? 1 : 0;
     return *this;
 }
+Call &Call::v(const wchar_t *p, const Vec3 &v)
+{
+    CD &c = *static_cast<CD *>(fn_);
+    c.num[ws2s(p) + ".x"] = v.x;
+    c.num[ws2s(p) + ".y"] = v.y;
+    c.num[ws2s(p) + ".z"] = v.z;
+    return *this;
+}
+Call &Call::r(const wchar_t *p, const Rot &v)
+{
+    CD &c = *static_cast<CD *>(fn_);
+    c.num[ws2s(p) + ".pitch"] = v.pitch;
+    c.num[ws2s(p) + ".yaw"] = v.yaw;
+    c.num[ws2s(p) + ".roll"] = v.roll;
+    return *this;
+}
 Call &Call::o(const wchar_t *p, const Ref &v)
 {
     static_cast<CD *>(fn_)->ob[ws2s(p)] = idx_of(v);
@@ -952,7 +1009,7 @@ int key(Mod, int vk, std::function<void()> on_press, std::initializer_list<int>,
 }
 bool key_down(int vk)
 {
-    return vk == 'F' && KEYDOWN;
+    return (vk == 'F' && KEYDOWN) || (vk == 0x24 && HOMEDOWN);
 }
 std::function<std::string()> STATUSF;
 void status(Mod, std::function<std::string()> f)
@@ -1091,6 +1148,14 @@ void note_local_shot(const x0::Vec3 &, const x0::Vec3 &)
 void ff_flinch(int, double, const std::string &)
 {
 }
+void flinch_from(int view, const x0::Vec3 &from, double amount, const std::string &bone)
+{
+    FLINCH.push_back({view, from.x, from.y, amount, bone});
+}
+bool body_gate()
+{
+    return BODY_GATE;
+}
 bool wounded_prompt_ready(int)
 {
     return WD_PROMPT_READY && FL["revnative"].integer() == 1;
@@ -1109,7 +1174,7 @@ namespace s2m_session
 {
 std::string peer_name(int view)
 {
-    return view == 0 ? TEST_PEER_NAME : std::string();
+    return view == 0 ? TEST_PEER_NAME : view > 0 && view < x0::kMaxClients ? TEST_PEER_NAME_V[view] : std::string();
 }
 } // namespace s2m_session
 
@@ -1159,6 +1224,50 @@ extern "C" double s2m_life_lowhp()
 extern "C" int s2m_life_load_tries()
 {
     return LOADTRIES;
+}
+
+extern "C" int s2m_load_begins(char *)
+{
+    return LOADBEGINS;
+}
+
+extern "C" bool s2m_lshold_busy()
+{
+    return LSHOLD_BUSY;
+}
+
+extern "C" bool s2m_save_join_busy()
+{
+    return JOIN_BUSY;
+}
+
+bool s2m_travel_ready()
+{
+    return TRAVEL_READY;
+}
+bool s2m_travel_tpf_busy()
+{
+    return TPF_BUSY;
+}
+std::string s2m_travel_ft_lock()
+{
+    return FT_LOCK;
+}
+void s2m_travel_suppress_ft(double)
+{
+    ++SUPPRESS_FT;
+}
+bool s2m_travel_pull_now(double x, double y, double z, std::optional<double> yaw, const std::string &)
+{
+    ++PULLS;
+    TELES.push_back({x, y, z, yaw ? *yaw : 0.0});
+    return PULLOK;
+}
+
+extern "C" int s2m_life_god_bits(uint64_t)
+{
+    ++GODBITS_READS;
+    return GODBITS;
 }
 
 extern "C" int s2m_life_load_hidden(int *builds)
@@ -2688,6 +2797,609 @@ int main(int argc, char **argv)
             ck(!s2n_stimm::g_gate.blocks_now(2, 6), "wired_life: lifeguard=0 disarms stimm gate");
             s2m::hitshield::g_shield.reset_for_test();
             s2n_stimm::g_gate.reset_for_test();
+        }
+
+        // Hand-off latch from the #ND emitter to the flinch tick.
+        {
+            using namespace s2m::damage;
+            NdFlinchLatch L;
+            NdFlinchHit h;
+            ck(!L.take(0, h), "nd_latch: an empty latch gives nothing");
+            L.note(0, 7, 4.0, "head");
+            L.note(0, 8, 9.0, "spine_01");
+            L.note(0, 9, 3.0, "hand_l");
+            ck(L.take(0, h) && h.atk == 8 && h.dmg == 9.0 && std::string(h.bone) == "spine_01",
+               "nd_latch: the biggest new hit wins while one is pending");
+            ck(!L.take(0, h), "nd_latch: a taken hit is not replayed");
+            L.note(1, 1, 2.0, "calf_l");
+            L.note(2, 2, 3.0, nullptr);
+            ck(L.take(2, h) && h.atk == 2 && h.bone[0] == 0 && L.take(1, h) && h.atk == 1 && !L.take(1, h),
+               "nd_latch: views are independent and a null bone is empty");
+            L.note(0, 1, 5.0, "a");
+            L.note(0, 2, 5.0, "b");
+            ck(L.take(0, h) && h.atk == 2, "nd_latch: an equal hit replaces the pending one");
+            L.note(NdFlinchLatch::kViews, 1, 9.0, "x");
+            L.note(-1, 1, 9.0, "x");
+            ck(!L.take(NdFlinchLatch::kViews, h) && !L.take(-1, h), "nd_latch: out-of-range views are ignored");
+            L.note(0, 1, 1.0, std::string(100, 'a').c_str());
+            ck(L.take(0, h) && std::strlen(h.bone) == sizeof h.bone - 1, "nd_latch: a long bone is cut to fit");
+        }
+
+        // Peer-down notice edge logic.
+        {
+            using s2m::damage::PeerDownNotice;
+            PeerDownNotice n;
+            ck(!n.step(true, false, true, false, 0.0), "peer_notice: an up peer raises nothing");
+            ck(n.step(true, true, true, false, 1.0), "peer_notice: first sample already down raises once");
+            ck(!n.step(true, true, true, false, 1.1) && !n.step(true, true, true, false, 1.5),
+               "peer_notice: staying down raises nothing more");
+            ck(!n.step(false, false, true, false, 1.6) && !n.step(true, true, true, false, 1.7),
+               "peer_notice: an unknown sample neither clears nor re-raises");
+            n.step(true, false, true, false, 2.0);
+            ck(!n.step(true, true, true, false, 3.0), "peer_notice: a down/up/down flap inside the cooldown is silent");
+            n.step(true, false, true, false, 4.0);
+            ck(n.step(true, true, true, false, 12.0), "peer_notice: a new down edge after the cooldown raises again");
+            PeerDownNotice shown;
+            ck(!shown.step(true, true, true, true, 0.0) && !shown.step(true, true, true, false, 0.1),
+               "peer_notice: an edge another banner already names is spent, not raised later");
+            PeerDownNotice w;
+            ck(!w.step(true, true, false, false, 0.0) && !w.step(true, true, false, false, 2.9) &&
+                   w.step(true, true, false, false, 3.0),
+               "peer_notice: waits 3 s for name and position, then raises with fallbacks");
+            PeerDownNotice w2;
+            w2.step(true, true, false, false, 0.0);
+            ck(w2.step(true, true, true, false, 0.5), "peer_notice: name arrival releases the wait early");
+            PeerDownNotice w3;
+            w3.step(true, true, false, false, 0.0);
+            w3.step(true, false, false, false, 1.0);
+            ck(!w3.step(true, false, true, false, 4.0), "peer_notice: a revive during the wait raises nothing");
+            n.reset();
+            ck(n.step(true, true, true, false, 0.0), "peer_notice: reset forgets the cooldown");
+        }
+
+        // Hold-to-rescue hold logic.
+        {
+            using s2m::damage::RescueHold;
+            using Act = RescueHold::Act;
+            RescueHold r;
+            ck(r.step(false, true, 0.0).act == Act::none, "rescue_hold: idle raises nothing");
+            RescueHold::Out o = r.step(true, true, 1.0);
+            ck(o.act == Act::progress && o.remaining == 5, "rescue_hold: a hold starts at 5 s");
+            int fires = 0, progress = 1;
+            double fireAt = -1;
+            for (int i = 1; i <= 80; ++i)
+            {
+                const double t = 1.0 + i * 0.1;
+                o = r.step(true, true, t);
+                if (o.act == Act::fire)
+                {
+                    ++fires;
+                    fireAt = t;
+                }
+                else if (o.act == Act::progress)
+                    ++progress;
+            }
+            ck(fires == 1 && fireAt > 5.99 && fireAt < 6.11 && progress == 5,
+               "rescue_hold: one move after 5 s, one progress line per whole second");
+            ck(r.step(false, true, 9.0).act == Act::none && r.step(true, true, 9.1).act == Act::progress,
+               "rescue_hold: releasing re-arms the hold");
+
+            RescueHold h2;
+            for (int i = 0; i <= 10; ++i)
+                h2.step(true, true, i * 0.1);
+            o = h2.step(true, true, 1.7);
+            ck(o.act == Act::progress && o.remaining == 5, "rescue_hold: a gap over 0.5 s restarts the count");
+            fires = 0;
+            for (int i = 1; i <= 49; ++i)
+                fires += h2.step(true, true, 1.7 + i * 0.1).act == Act::fire;
+            ck(fires == 0 && h2.step(true, true, 6.7).act == Act::fire,
+               "rescue_hold: after a stall the move needs a fresh 5 s");
+
+            RescueHold h3;
+            h3.step(true, false, 0.0);
+            ck(h3.step(true, true, 0.1).act == Act::none, "rescue_hold: a blocked hold stays spent until release");
+            h3.step(false, true, 0.2);
+            ck(h3.step(true, true, 0.3).act == Act::progress, "rescue_hold: release after a blocked hold re-arms");
+
+            RescueHold h4;
+            h4.step(true, true, 0.0);
+            ck(h4.step(true, false, 1.0).act == Act::clear, "rescue_hold: becoming blocked clears the progress line");
+
+            RescueHold h5;
+            double t = 0;
+            while (h5.step(true, true, t).act != Act::fire)
+                t += 0.1;
+            h5.moved(t);
+            h5.step(false, true, t + 0.1);
+            ck(h5.step(true, true, t + 1.0).act == Act::cooling, "rescue_hold: a hold inside the cooldown is refused");
+            ck(h5.step(true, true, t + 1.1).act == Act::none, "rescue_hold: a refused hold stays spent");
+            h5.step(false, true, t + 2.0);
+            ck(h5.step(true, true, t + RescueHold::kCooldown + 0.1).act == Act::progress,
+               "rescue_hold: after the cooldown the hold starts again");
+
+            RescueHold h6;
+            t = 0;
+            while (h6.step(true, true, t).act != Act::fire)
+                t += 0.1;
+            h6.step(false, true, t + 0.1);
+            ck(h6.step(true, true, t + 0.2).act == Act::progress, "rescue_hold: a move that failed has no cooldown");
+        }
+
+        // Unkillable-flag schedule.
+        {
+            using s2m::damage::GodKeep;
+            GodKeep g;
+            g.begin(100.0);
+            ck(!g.due(100.5) && g.due(101.0), "god_keep: first check one second after a new hold");
+            ck(!g.should_read(105.0) && g.should_read(110.0), "god_keep: no raw read before the pawn settles for 10 s");
+            int sets = 0;
+            for (int t = 101; t <= 129; ++t)
+                sets += g.judge(t, 1) ? 1 : 0;
+            ck(sets == 29, "god_keep: re-set every second inside the 30 s window even while the flag reads set");
+            sets = 0;
+            for (int t = 131; t <= 158; t += 5)
+                sets += g.judge(t, 1) ? 1 : 0;
+            ck(sets == 0, "god_keep: a flag that reads set is left alone after the window");
+            ck(g.judge(160.0, 1), "god_keep: ...but re-set unconditionally every 30 s");
+
+            GodKeep l;
+            l.begin(0.0);
+            bool allSet = true;
+            for (int i = 0; i < 40; ++i)
+                allSet = l.judge(12.0 + i, 0) && allSet;
+            ck(allSet && !l.pollOff && l.lost == 40,
+               "god_keep: a clear flag is re-set at the next due tick, never latched");
+            ck(l.due(12.0 + 39 + 1.0) && !l.due(12.0 + 39 + 0.5), "god_keep: a loss is re-checked after 1 s");
+
+            GodKeep u;
+            u.begin(0.0);
+            for (int i = 0; i < 5; ++i)
+                u.judge(10.0 + i, -1);
+            ck(!u.pollOff, "god_keep: five unreadable samples shortly after a hold do not latch");
+            for (int i = 5; i < 25; ++i)
+                u.judge(10.0 + i, -1);
+            ck(u.pollOff && !u.should_read(100.0), "god_keep: unreadable on a settled pawn for 20 s stops the reads");
+            ck(u.judge(90.0, GodKeep::kNotRead) && !u.judge(95.0, GodKeep::kNotRead),
+               "god_keep: a latched monitor still re-sets at a low rate");
+            u.begin(200.0);
+            ck(!u.pollOff && u.should_read(210.0), "god_keep: a new hold, pawn or load re-enables the reads");
+
+            GodKeep m;
+            m.begin(0.0);
+            for (int i = 0; i < 5; ++i)
+                m.judge(10.0 + i, -1);
+            m.judge(15.0, 1);
+            for (int i = 0; i < 5; ++i)
+                m.judge(16.0 + i, -1);
+            ck(!m.pollOff, "god_keep: a readable sample resets the unreadable streak");
+        }
+
+        // Wired: NPC hits latched by the #ND emitter flinch the view's puppet once, from the attacker's position.
+        {
+            ROLE = "host";
+            NVIEWS = 1;
+            MAXC = 1;
+            HUB = false;
+            FL["pahitnd"] = x0::Val::I(1);
+            const int npc = add("nd_npc", "BP_AI_Human_C /Game:PersistentLevel.nd_npc", true);
+            W[npc].uid = 4242;
+            W[npc].x = 500.0;
+            W[npc].y = -300.0;
+            FLINCH.clear();
+            s2m_damage_nd_hit(0, 4242, 5.0, "head");
+            s2m_damage_nd_hit(0, 4242, 9.0, "spine_01");
+            s2m_damage_nd_hit(1, 4242, 2.0, "calf_l");
+            NOW = 200000.0;
+            ROWS["ff"]();
+            ck(FLINCH.size() == 2 && FLINCH[0].view == 0 && FLINCH[0].dmg == 9.0 && FLINCH[0].bone == "spine_01" &&
+                   FLINCH[0].x == 500.0 && FLINCH[0].y == -300.0 && FLINCH[1].view == 1 && FLINCH[1].dmg == 2.0,
+               "nd_flinch: one flinch per view from the attacker position, biggest pending hit, bone kept");
+            NOW += 0.1;
+            ROWS["ff"]();
+            ROWS["ff"]();
+            ck(FLINCH.size() == 2, "nd_flinch: a hit the emitter keeps re-sending flinches only once");
+            FLINCH.clear();
+            s2m_damage_nd_hit(0, 9999, 9.0, "head");
+            s2m_damage_nd_hit(1, 0, 9.0, "head");
+            ROWS["ff"]();
+            ck(FLINCH.empty(), "nd_flinch: no flinch when the attacker is gone or unknown");
+            FL["pahitnd"] = x0::Val::I(0);
+            s2m_damage_nd_hit(0, 4242, 9.0, "head");
+            ROWS["ff"]();
+            FL["pahitnd"] = x0::Val::I(1);
+            ROWS["ff"]();
+            ck(FLINCH.empty(), "nd_flinch: the kill switch drops hits instead of queueing them");
+            ROLE = "client";
+            s2m_damage_nd_hit(0, 4242, 9.0, "head");
+            ROWS["ff"]();
+            ck(FLINCH.empty(), "nd_flinch: only the host plays it");
+            ROLE = "host";
+            W[npc].live = false;
+        }
+
+        // Wired: unkillable-flag monitor on the testgod path.
+        {
+            ROLE = "client";
+            NVIEWS = 1;
+            MAXC = 1;
+            HUB = false;
+            PEER.state = x0::Peer::up;
+            PEER.sessions = 1;
+            SNAP.ok = true;
+            FL["lifeguard"] = x0::Val::I(0);
+            FL["testgod"] = x0::Val::I(1);
+            auto fresh_pawn = [&] {
+                ME = add("gk_me", "BP_Stalker2Character_C /Game:PersistentLevel.gk_me", true);
+                W[ME].uid = 9100 + (int)W.size();
+                W[ME].hp = W[ME].mx = 100.0;
+                W[ME].alive = true;
+            };
+            double t = 300000.0;
+            auto run = [&](double secs) {
+                for (const double end = t + secs; t < end; t += 0.1)
+                {
+                    NOW = t;
+                    SNAP.recv = NOW;
+                    ROWS["testGod"]();
+                    ROWS["lifeGuard"]();
+                }
+            };
+            fresh_pawn();
+            GODSETS = 0;
+            GODBITS = 2;
+            GODBITS_READS = 0;
+            run(0.5);
+            ck(GODSETS == 1, "god_keep: testgod takes the flag once");
+            run(40.0);
+            ck(GODSETS >= 26 && GODSETS <= 33, "god_keep: re-set about once a second in the first 30 s");
+            const int afterWindow = GODSETS;
+            run(20.0);
+            ck(GODSETS - afterWindow <= 1, "god_keep: a flag that reads set is re-set only every 30 s afterwards");
+            ck(GODBITS_READS > 0, "god_keep: the flag is read back on a settled pawn");
+
+            GODBITS = 0;
+            int sets0 = GODSETS, reads0 = GODBITS_READS;
+            run(14.0);
+            ck(GODSETS - sets0 >= 8 && GODBITS_READS - reads0 >= 8,
+               "god_keep: a flag that reads clear is re-set every second and keeps being read");
+            GODBITS = 2;
+            run(8.0);
+
+            // Unreadable field: reads stop only after a sustained run on a settled pawn.
+            fresh_pawn();
+            GODBITS = -1;
+            reads0 = GODBITS_READS;
+            run(9.0);
+            ck(GODBITS_READS == reads0, "god_keep: no raw reads before the new pawn settles");
+            run(16.0);
+            ck(GODBITS_READS - reads0 >= 5, "god_keep: a few unreadable samples shortly after the pawn do not latch");
+            run(20.0);
+            reads0 = GODBITS_READS;
+            sets0 = GODSETS;
+            run(70.0);
+            ck(GODBITS_READS == reads0, "god_keep: sustained unreadable samples on a settled pawn stop the reads");
+            ck(GODSETS - sets0 >= 2, "god_keep: the flag is still re-set at a low rate while reads fail");
+            ++LOADBEGINS;
+            reads0 = GODBITS_READS;
+            run(12.0);
+            ck(GODBITS_READS > reads0, "god_keep: a load begin re-enables the reads");
+            GODBITS = -1;
+            run(60.0);
+            reads0 = GODBITS_READS;
+            run(10.0);
+            ck(GODBITS_READS == reads0, "god_keep: unreadable again, latched again");
+            ++x0::W_EPOCH;
+            run(12.0);
+            ck(GODBITS_READS > reads0, "god_keep: a world epoch change re-enables the reads");
+            GODBITS = -1;
+            run(60.0);
+            reads0 = GODBITS_READS;
+            fresh_pawn();
+            run(12.0);
+            ck(GODBITS_READS > reads0, "god_keep: a pawn change re-enables the reads");
+            GODBITS = 2;
+            FL["testgod"] = x0::Val::I(0);
+            run(1.0);
+        }
+
+        // Wired: a peer that goes down is announced once per down edge, except where the revpartner banner already
+        // names it, and never with a single peer.
+        {
+            auto toasts = [&](const char *id) {
+                int n = 0;
+                for (const std::string &u : x0::UIREC)
+                    n += u.find(std::string("MSG ") + id + " ") == 0;
+                return n;
+            };
+            ROLE = "host";
+            NVIEWS = 3;
+            MAXC = 3;
+            HUB = true;
+            MYPID = 0;
+            FL["lifeguard"] = x0::Val::I(1);
+            FL["testgod"] = x0::Val::I(0);
+            FL["reviveitem"] = x0::Val::I(1);
+            FL["revmsg"] = x0::Val::I(1);
+            FL["reviveradius"] = x0::Val::F(300.0);
+            FL["downhp"] = x0::Val::I(5);
+            FL["downfreeze"] = x0::Val::I(0);
+            FL["downgod"] = x0::Val::I(0);
+            FL["bothdown"] = x0::Val::I(0);
+            FL["bothdie"] = x0::Val::I(0);
+            for (int v = 0; v < 3; ++v)
+            {
+                PEERV[v].state = x0::Peer::up;
+                PEERV[v].left = false;
+                PEERV[v].id = "pn" + std::to_string(v);
+                PEERV[v].sessions = 1;
+                SNAPV[v].ok = true;
+                SNAPV[v].has_pos = true;
+                SNAPV[v].x = v == 0 ? 300.0 : v == 1 ? 400.0 : 900.0;
+                SNAPV[v].y = 0.0;
+                SNAPV[v].z = 0.0;
+                SNAPV[v].pid = v + 1;
+                X1V[v]["L"] = "a,100,100";
+                X1V[v]["RV"] = "0,0,0";
+                TEST_PEER_NAME_V[v].clear();
+            }
+            TEST_PEER_NAME.clear();
+            ME = add("pn_me", "BP_Stalker2Character_C /Game:PersistentLevel.pn_me", true);
+            W[ME].x = W[ME].y = W[ME].z = 0.0;
+            W[ME].hp = W[ME].mx = 100.0;
+            W[ME].alive = true;
+            W[ME].uid = 0;
+            double t = 400000.0;
+            auto tick = [&](double secs) {
+                for (const double end = t + secs; t < end; t += 0.1)
+                {
+                    NOW = t;
+                    for (int v = 0; v < 3; ++v)
+                        SNAPV[v].recv = t;
+                    ROWS["lifeGuard"]();
+                    ROWS["revive"]();
+                }
+            };
+            x0::UIREC.clear();
+            tick(1.0);
+            ck(toasts("revpeerdown0") + toasts("revpeerdown1") + toasts("revpeerdown2") == 0,
+               "peer_notice: nobody down, no toast");
+            // The closest downed peer is already named by the revpartner banner.
+            TEST_PEER_NAME_V[1] = "Wolf";
+            X1V[1]["L"] = "w,15,100";
+            tick(2.0);
+            ck(toasts("revpeerdown1") == 0 && toasts("revpartner") >= 1,
+               "peer_notice: the peer the revpartner banner names gets no second line");
+
+            // A second downed peer is not named by it: announced once, after its name or the 3 s fallback.
+            X1V[2]["L"] = "w,15,100";
+            tick(2.0);
+            ck(toasts("revpeerdown2") == 0, "peer_notice: waits for the peer's name before raising");
+            tick(1.5);
+            ck(toasts("revpeerdown2") == 1 &&
+                   std::any_of(x0::UIREC.begin(), x0::UIREC.end(),
+                               [](const std::string &u) {
+                                   return u == "MSG revpeerdown2 PLAYER 3 is down! Revive with F + medkit (9 m) 6";
+                               }),
+               "peer_notice: a non-closest peer going down raises one toast with the fallback name and distance");
+
+            // Flap inside the cooldown stays silent.
+            X1V[2]["L"] = "a,100,100";
+            tick(0.5);
+            X1V[2]["L"] = "w,15,100";
+            tick(4.0);
+            ck(toasts("revpeerdown2") == 1, "peer_notice: down, up, down inside the cooldown is silent");
+            tick(10.0);
+            ck(toasts("revpeerdown2") == 1, "peer_notice: staying down does not repeat the toast");
+
+            // A new session resets the slot: the peer that is still down is announced again.
+            x0::UIREC.clear();
+            PEERV[2].sessions = 2;
+            tick(4.0);
+            ck(toasts("revpeerdown2") == 1, "peer_notice: a new peer session announces a peer that is still down");
+
+            // One peer only: the existing banner stands alone.
+            NVIEWS = 1;
+            MAXC = 1;
+            HUB = false;
+            x0::UIREC.clear();
+            PEERV[0].sessions = 7;
+            X1V[0]["L"] = "w,15,100";
+            tick(5.0);
+            ck(toasts("revpeerdown0") == 0 && toasts("revpartner") >= 1,
+               "peer_notice: with one peer only the revpartner banner shows");
+
+            // With the local player down nothing else names the peers, so every downed peer is announced.
+            NVIEWS = 3;
+            MAXC = 3;
+            HUB = true;
+            x0::UIREC.clear();
+            X1V[0]["L"] = "a,100,100";
+            X1V[1]["L"] = "a,100,100";
+            X1V[2]["L"] = "a,100,100";
+            tick(1.0);
+            W[ME].hp = 2.0;
+            tick(1.0);
+            ck(s2m::damage::local_downed(), "peer_notice: local player is down for the next case");
+            PEERV[1].sessions = 5;
+            tick(0.5);
+            X1V[1]["L"] = "w,15,100";
+            tick(4.0);
+            ck(toasts("revpeerdown1") == 1, "peer_notice: a downed local player still sees the peer-down toast");
+            ck(std::any_of(x0::UIREC.begin(), x0::UIREC.end(),
+                           [](const std::string &u) {
+                               return u.rfind("MSG revpeerdown1 ", 0) == 0 &&
+                                      u.find("is down too") != std::string::npos &&
+                                      u.find("Revive") == std::string::npos;
+                           }),
+               "peer_notice: a downed local player is not told to revive the peer");
+        }
+
+        // Wired: hold HOME while downed to be moved beside the nearest standing peer.
+        {
+            ROLE = "client";
+            NVIEWS = 1;
+            MAXC = 1;
+            HUB = false;
+            MYPID = 1;
+            PEER.state = x0::Peer::up;
+            PEER.left = false;
+            PEER.sessions = 11;
+            PEER.id = "rescue_p";
+            SNAP.ok = true;
+            SNAP.has_pos = true;
+            SNAP.x = 1500.0;
+            SNAP.y = 0.0;
+            SNAP.z = 20.0;
+            SNAP.yaw = 90.0;
+            X1["L"] = "a,100,100";
+            FL["lifeguard"] = x0::Val::I(1);
+            FL["testgod"] = x0::Val::I(0);
+            FL["downrescue"] = x0::Val::I(1);
+            FL["downhp"] = x0::Val::I(5);
+            FL["downsecs"] = x0::Val::I(3000);
+            FL["downfreeze"] = x0::Val::I(1);
+            FL["downgod"] = x0::Val::I(0);
+            FL["revmsg"] = x0::Val::I(1);
+            FL["reviveitem"] = x0::Val::I(1);
+            FL["tpfloor"] = x0::Val::I(0);
+            FL["bothdown"] = x0::Val::I(0);
+            FL["bothdie"] = x0::Val::I(0);
+            FL["cine"] = x0::Val::I(1);
+            s2m::damage::links().host_cine = [] { return CINE; };
+            // Continues with the downed pawn from the previous case.
+            W[ME].x = W[ME].y = W[ME].z = 0.0;
+            double t = NOW + 0.1;
+            auto tick = [&](double secs) {
+                for (const double end = t + secs; t < end; t += 0.1)
+                {
+                    NOW = t;
+                    SNAP.recv = t;
+                    ROWS["lifeGuard"]();
+                }
+            };
+            auto count = [&](const std::string &prefix) {
+                int n = 0;
+                for (const std::string &u : x0::UIREC)
+                    n += u.find(prefix) == 0;
+                return n;
+            };
+            auto hold = [&](double secs) {
+                HOMEDOWN = true;
+                tick(secs);
+                HOMEDOWN = false;
+                tick(0.3);
+            };
+            x0::UIREC.clear();
+            tick(1.5);
+            ck(s2m::damage::local_downed(), "rescue: local player is downed");
+            ck(std::any_of(x0::UIREC.begin(), x0::UIREC.end(),
+                           [](const std::string &u) {
+                               return u.find("TOP revdown ") == 0 && u.find("Hold HOME for 5 s") != std::string::npos;
+                           }),
+               "rescue: the down message tells the player about the key");
+            TELES.clear();
+
+            // Not while something else is moving or loading the player.
+            struct Guard
+            {
+                const char *name;
+                bool *flag;
+            };
+            for (const Guard &g : {Guard{"load screen hold", &LSHOLD_BUSY}, Guard{"fast-travel prep", &TPF_BUSY},
+                                   Guard{"join in progress", &JOIN_BUSY}, Guard{"cinematic", &CINE}})
+            {
+                x0::UIREC.clear();
+                *g.flag = true;
+                hold(6.5);
+                *g.flag = false;
+                ck(TELES.empty() && count("MSG s2m_rescue") == 0,
+                   (std::string("rescue: no move during ") + g.name).c_str());
+            }
+            BODY_GATE = false;
+            hold(6.5);
+            BODY_GATE = true;
+            FT_LOCK = "dialog";
+            hold(6.5);
+            FT_LOCK.clear();
+            ck(TELES.empty() && count("MSG s2m_rescue") == 0,
+               "rescue: no move while bodies are gated or the travel lock is held");
+            FL["downrescue"] = x0::Val::I(0);
+            hold(6.5);
+            FL["downrescue"] = x0::Val::I(1);
+            ck(TELES.empty(), "rescue: the flag switches it off");
+
+            // A stall in the samples is not a continuous hold.
+            x0::UIREC.clear();
+            HOMEDOWN = true;
+            tick(3.0);
+            HOMEDOWN = false;
+            t += 0.8;
+            HOMEDOWN = true;
+            tick(3.0);
+            HOMEDOWN = false;
+            tick(0.3);
+            ck(TELES.empty(), "rescue: 3 s, a stall over 0.5 s, 3 s does not complete a 5 s hold");
+
+            // Hold 5 s: progress, then one move beside the peer at the peer's own height.
+            x0::UIREC.clear();
+            SUPPRESS_FT = 0;
+            hold(5.3);
+            ck(count("MSG s2m_rescue Rescue in 5 s") == 1 && count("MSG s2m_rescue Rescue in 1 s") == 1,
+               "rescue: one progress line per second while holding");
+            ck(TELES.size() == 1 && TELES[0].z == 20.0 && TELES[0].yaw == 90.0 && SUPPRESS_FT == 1 && PULLS == 0,
+               "rescue: one plain teleport at the peer's height with fast-travel detection suppressed");
+            ck(TELES.size() == 1 && std::fabs(std::hypot(TELES[0].x - 1500.0, TELES[0].y - 0.0) - 120.0) < 1e-6,
+               "rescue: lands 120 cm beside the peer");
+            ck(count("MSG s2m_rescue Moved beside") == 1, "rescue: success is reported");
+            ck(s2m::damage::local_downed(), "rescue: the player is still downed afterwards");
+
+            // Cooldown.
+            x0::UIREC.clear();
+            TELES.clear();
+            hold(1.5);
+            ck(TELES.empty() && count("MSG s2m_rescue Rescue is cooling down") == 1,
+               "rescue: a second hold inside the cooldown is refused with a notice");
+            tick(10.0);
+
+            // Blocked destination: every ring position refuses, no cooldown, and a retry works.
+            x0::UIREC.clear();
+            TELEOK = false;
+            hold(5.3);
+            ck(TELES.size() == 8 && count("MSG s2m_rescue Rescue blocked") == 1,
+               "rescue: eight ring positions tried, then reported");
+            TELEOK = true;
+            TELES.clear();
+            hold(5.3);
+            ck(TELES.size() == 1, "rescue: a failed move has no cooldown");
+            tick(10.0);
+
+            // Far peer: the travel pull only when the floor teleport is enabled and travel is ready.
+            SNAP.x = 50000.0;
+            W[ME].x = W[ME].y = W[ME].z = 0.0;
+            x0::UIREC.clear();
+            TELES.clear();
+            TRAVEL_READY = false;
+            hold(5.3);
+            ck(TELES.empty() && PULLS == 0 &&
+                   count("MSG s2m_rescue Rescue unavailable: the nearest standing player is too far") == 1,
+               "rescue: a far peer is refused when the travel pull is not allowed");
+            FL["tpfloor"] = x0::Val::I(1);
+            TRAVEL_READY = true;
+            hold(5.3);
+            ck(PULLS == 1 && TELES.size() == 1 && TELES[0].z == 20.0, "rescue: a far peer uses the travel pull, once");
+            tick(10.0);
+
+            // Nobody standing.
+            X1["L"] = "w,15,100";
+            x0::UIREC.clear();
+            TELES.clear();
+            hold(5.3);
+            ck(TELES.empty() && count("MSG s2m_rescue Rescue unavailable: no standing player") == 1,
+               "rescue: no standing peer is reported");
+            X1["L"] = "a,100,100";
+            FL["tpfloor"] = x0::Val::I(0);
+            FL["cine"] = x0::Val::I(0);
+            s2m::damage::links().host_cine = [] { return false; };
         }
 
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);

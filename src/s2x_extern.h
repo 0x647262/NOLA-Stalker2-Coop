@@ -12,6 +12,7 @@ extern "C"
     bool s2x_nd_send_ok_view(int v);
     bool s2x_nd_apply_ok();
     void s2x_nd_sent(double amount);
+    void s2m_damage_nd_hit(int view, uint32_t atk, double dmg, const char *bone);
     void s2x_nd_applied(double amount, double hp0, double hp1);
     bool s2n_nat_is_own(uint64_t a);
     bool s2n_nat_is_own_non_vendor_spawn(uint64_t a);
