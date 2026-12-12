@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import collections
 import concurrent.futures
+import importlib
 import importlib.util
 import json
 import os
@@ -136,15 +137,41 @@ def parse_clang_tidy_version(exe: str) -> tuple[int, int, int] | None:
 
 def find_clang_tidy(explicit: str | None = None) -> tuple[str, tuple[int, int, int]]:
     candidates: list[str] = []
+    seen_keys: set[str] = set()
+
+    def _add(path: str | pathlib.Path | None) -> None:
+        if not path:
+            return
+        s = str(path)
+        key = _norm_key(s)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            candidates.append(s)
+
     if explicit:
-        candidates.append(explicit)
+        _add(explicit)
     else:
-        on_path = shutil.which("clang-tidy")
-        if on_path:
-            candidates.append(on_path)
+        try:
+            wheel_exe = importlib.import_module("clang_tidy").get_executable(
+                "clang-tidy"
+            )
+        except Exception:
+            wheel_exe = None
+        if wheel_exe and pathlib.Path(wheel_exe).is_file():
+            _add(wheel_exe)
+        if sys.executable:
+            _add(
+                shutil.which(
+                    os.path.join(str(pathlib.Path(sys.executable).parent), "clang-tidy")
+                )
+            )
+        for raw_dir in os.environ.get("PATH", "").split(os.pathsep):
+            d = raw_dir.strip().strip('"')
+            if d:
+                _add(shutil.which(os.path.join(d, "clang-tidy")))
         for p in LOCAL_LLVM_CANDIDATES:
             if p.is_file():
-                candidates.append(str(p))
+                _add(p)
 
     seen_versions: list[str] = []
     for cand in candidates:

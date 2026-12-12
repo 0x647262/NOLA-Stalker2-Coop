@@ -3156,6 +3156,111 @@ class TestRunClangTidy(unittest.TestCase):
             exe, ver = rct.find_clang_tidy("clang-tidy.exe")
         self.assertEqual((exe, ver), ("clang-tidy.exe", (22, 1, 8)))
 
+    def test_find_clang_tidy_skips_older_path_hit_for_venv_wheel_or_later_path(self):
+        exe_name = "clang-tidy.exe" if os.name == "nt" else "clang-tidy"
+
+        def _mk_exe(directory):
+            os.makedirs(directory, exist_ok=True)
+            p = rct.pathlib.Path(directory) / exe_name
+            p.write_bytes(b"")
+            os.chmod(p, 0o755)
+            return p
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vs_dir = os.path.join(tmp, "vs_llvm")
+            venv_dir = os.path.join(tmp, "venv_scripts")
+            later_dir = os.path.join(tmp, "later_llvm")
+            wheel_dir = os.path.join(tmp, "wheel_bin")
+            empty_py_dir = os.path.join(tmp, "bare_py")
+            os.makedirs(empty_py_dir, exist_ok=True)
+
+            vs_exe = _mk_exe(vs_dir)
+            venv_exe = _mk_exe(venv_dir)
+            later_exe = _mk_exe(later_dir)
+            wheel_exe = _mk_exe(wheel_dir)
+
+            versions = {
+                rct._norm_key(vs_exe): (19, 1, 5),
+                rct._norm_key(venv_exe): (22, 1, 8),
+                rct._norm_key(later_exe): (22, 1, 8),
+                rct._norm_key(wheel_exe): (22, 1, 8),
+            }
+
+            def fake_ver(cand):
+                return versions.get(rct._norm_key(cand))
+
+            # 1. Older VS LLVM first on PATH, pinned binary next to sys.executable.
+            with (
+                mock.patch.dict(os.environ, {"PATH": vs_dir}),
+                mock.patch.object(
+                    rct.sys, "executable", os.path.join(venv_dir, "python.exe")
+                ),
+                mock.patch.object(rct, "LOCAL_LLVM_CANDIDATES", ()),
+                mock.patch.object(
+                    rct, "parse_clang_tidy_version", side_effect=fake_ver
+                ),
+                mock.patch("importlib.import_module", side_effect=ImportError),
+            ):
+                exe, ver = rct.find_clang_tidy()
+            self.assertEqual(rct._norm_key(exe), rct._norm_key(venv_exe))
+            self.assertEqual(ver, (22, 1, 8))
+
+            # 2. Older VS LLVM first on PATH, pinned binary in a later PATH entry.
+            with (
+                mock.patch.dict(
+                    os.environ, {"PATH": os.pathsep.join([vs_dir, later_dir])}
+                ),
+                mock.patch.object(
+                    rct.sys, "executable", os.path.join(empty_py_dir, "python.exe")
+                ),
+                mock.patch.object(rct, "LOCAL_LLVM_CANDIDATES", ()),
+                mock.patch.object(
+                    rct, "parse_clang_tidy_version", side_effect=fake_ver
+                ),
+                mock.patch("importlib.import_module", side_effect=ImportError),
+            ):
+                exe, ver = rct.find_clang_tidy()
+            self.assertEqual(rct._norm_key(exe), rct._norm_key(later_exe))
+            self.assertEqual(ver, (22, 1, 8))
+
+            # 3. Older VS LLVM first on PATH, pinned binary exposed by clang_tidy wheel.
+            fake_pkg = mock.Mock()
+            fake_pkg.get_executable.return_value = str(wheel_exe)
+            with (
+                mock.patch.dict(os.environ, {"PATH": vs_dir}),
+                mock.patch.object(
+                    rct.sys, "executable", os.path.join(empty_py_dir, "python.exe")
+                ),
+                mock.patch.object(rct, "LOCAL_LLVM_CANDIDATES", ()),
+                mock.patch.object(
+                    rct, "parse_clang_tidy_version", side_effect=fake_ver
+                ),
+                mock.patch("importlib.import_module", return_value=fake_pkg),
+            ):
+                exe, ver = rct.find_clang_tidy()
+            self.assertEqual(rct._norm_key(exe), rct._norm_key(wheel_exe))
+            self.assertEqual(ver, (22, 1, 8))
+
+            # 4. All candidates mismatched -> still raises RuntimeError listing versions.
+            versions[rct._norm_key(later_exe)] = (20, 1, 8)
+            with (
+                mock.patch.dict(
+                    os.environ, {"PATH": os.pathsep.join([vs_dir, later_dir])}
+                ),
+                mock.patch.object(
+                    rct.sys, "executable", os.path.join(empty_py_dir, "python.exe")
+                ),
+                mock.patch.object(rct, "LOCAL_LLVM_CANDIDATES", ()),
+                mock.patch.object(
+                    rct, "parse_clang_tidy_version", side_effect=fake_ver
+                ),
+                mock.patch("importlib.import_module", side_effect=ImportError),
+                self.assertRaises(RuntimeError) as cm,
+            ):
+                rct.find_clang_tidy()
+            self.assertIn("19.1.5", str(cm.exception))
+            self.assertIn("20.1.8", str(cm.exception))
+
     def test_header_filter_regex_matches_repo_src_and_include_only(self):
         rx = rct.re.compile(rct._header_filter_regex(rct.REPO), rct.re.IGNORECASE)
         self.assertIsNotNone(rx.search(str(rct.SRC_DIR / "s2x.h")))
