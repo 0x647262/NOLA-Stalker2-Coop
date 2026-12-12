@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <optional>
 
 namespace lg = m01::lg;
 
@@ -96,12 +98,33 @@ int main()
 
     // Actor-vs-capsule-vs-mesh policy: an actor with collision disabled makes the engine report
     // NoCollision for every component under it, which is what silently emptied the whole bone hitbox.
-    // The proxy therefore keeps the actor flag on and switches off only the capsule; that capsule is
-    // what would otherwise shove the local player or answer an interaction trace.
-    lg::TgtCollPolicy hit = lg::tgt_coll_policy(true);
-    CHECK(hit.actor && hit.capsule == 0 && hit.mesh == 3, "hit proxy keeps actor collision, disables only the capsule");
-    lg::TgtCollPolicy nocoll = lg::tgt_coll_policy(false);
-    CHECK(!nocoll.actor && nocoll.mesh == 0 && nocoll.capsule == 0, "collision-off mode clears actor and mesh");
+    // The proxy therefore keeps the actor flag on and drives only the capsule. The capsule is the only
+    // blocker the local player meets (the puppet is non-colliding), so it is ON when clear and OFF only
+    // while overlapping the player or during a cinematic; actor and mesh stay on in every state so the
+    // bone hitboxes survive point-blank overlap.
+    lg::TgtCollPolicy clear = lg::tgt_coll_policy(true, false);
+    CHECK(clear.actor && clear.capsule && clear.mesh == 3, "clear state: capsule on, actor and mesh hitbox on");
+    lg::TgtCollPolicy overlap = lg::tgt_coll_policy(true, true);
+    CHECK(overlap.actor && !overlap.capsule && overlap.mesh == 3,
+          "overlap/cine state: capsule off, actor and mesh hitbox still on");
+    lg::TgtCollPolicy nocoll = lg::tgt_coll_policy(false, false);
+    CHECK(!nocoll.actor && nocoll.mesh == 0 && !nocoll.capsule, "collision-off mode clears actor, capsule and mesh");
+    CHECK(!lg::tgt_coll_policy(false, true).actor && !lg::tgt_coll_policy(false, true).capsule &&
+              lg::tgt_coll_policy(false, true).mesh == 0,
+          "collision-off mode ignores the overlap state");
+    for (int ch = 0; ch < 32; ch++)
+    {
+        const int r = lg::tgt_capsule_response(ch);
+        CHECK(r == 0 || r == 2, "capsule responses are Ignore or Block");
+    }
+    CHECK(lg::tgt_capsule_response(2) == 2, "the clear capsule blocks Pawn so the local player cannot walk through");
+    CHECK(lg::tgt_capsule_response(lg::tgt_interact_channel()) == 0,
+          "the clear capsule ignores the interaction channel so [F] is never hijacked");
+    CHECK(lg::tgt_capsule_response(3) == 0 && lg::tgt_capsule_response(4) == 0, "visibility and camera pass through");
+    CHECK(lg::tgt_capsule_response(20) == 0 && lg::tgt_capsule_response(31) == 0,
+          "game trace channels never stop on the capsule ahead of the bone bodies");
+    CHECK(lg::tgt_channel_blocked(3) && lg::tgt_capsule_response(3) == 0,
+          "bullet traces resolve on the mesh, not the capsule");
     CHECK(lg::tgt_ce_effective(3, false) == 0, "a disabled actor masks the component's QueryAndPhysics mode");
     CHECK(lg::tgt_ce_effective(3, true) == 3, "an enabled actor reports the real component mode");
     CHECK(lg::tgt_ce_needs_fix(0, true) && lg::tgt_ce_needs_fix(1, true),
@@ -138,6 +161,102 @@ int main()
           "a standing peer mirrors the puppet clip at the puppet rate");
     CHECK(!lg::tgt_pose_src(false, false, false, std::nullopt).ok, "no puppet clip means nothing to mirror");
     CHECK(near(lg::tgt_pose_src(false, false, true, std::nullopt).rate, 1.0), "an unknown rate plays at 1x");
+
+    // A uid outlives its pawn (body_remove/view_gone only clear the pawn), so it is reported
+    // only while the pawn is valid, and the cgcmc keep list never pins a dead body's uid.
+    CHECK(!lg::live_uid(std::optional<int64_t>(77), false), "a uid with an invalid pawn is not live");
+    CHECK(lg::live_uid(std::optional<int64_t>(77), true) == std::optional<int64_t>(77),
+          "a uid with a valid pawn is live");
+    CHECK(!lg::live_uid(std::nullopt, true), "no uid stays no uid");
+    {
+        lg::KeepBody bodies[4] = {{true, 10}, {false, 11}, {true, std::nullopt}, {true, 0}};
+        uint32_t out[8];
+        size_t n = lg::keep_uid_collect(bodies, 4, out, 8);
+        CHECK(n == 1 && out[0] == 10, "keep list holds only valid pawns with a positive uid");
+        // view_gone resets the view's bodies (pawn gone); the republish must drop the stale uids.
+        bodies[0] = lg::KeepBody{};
+        bodies[3] = lg::KeepBody{};
+        CHECK(lg::keep_uid_collect(bodies, 4, out, 8) == 0, "keep list is empty once the pawns are gone");
+        lg::KeepBody many[5] = {{true, 1}, {true, 2}, {true, 3}, {true, 4}, {true, 5}};
+        CHECK(lg::keep_uid_collect(many, 5, out, 3) == 3 && out[2] == 3, "keep list is capped");
+    }
+
+    // Registered own-body checks that call back into is_own_body: a module already on the stack is
+    // skipped (a cycle ends), every other module still runs (the legitimate nested path keeps its
+    // loot-body check).
+    {
+        enum class Mod : unsigned char
+        {
+            x0,
+            items,
+            pop,
+            lock
+        };
+        using Check = std::function<bool(int)>;
+        std::vector<std::pair<Mod, Check>> reg;
+        uint32_t active = 0;
+        int reentries = 0, nest = 0, maxNest = 0;
+        std::function<bool(int, std::initializer_list<Mod>)> isOwn = [&](int r, std::initializer_list<Mod> skip) {
+            bool re = false;
+            ++nest;
+            maxNest = std::max(maxNest, nest);
+            const bool own = lg::own_body_run(active, re, [&] { return r == 1; }, reg, skip, r);
+            --nest;
+            reentries += re ? 1 : 0;
+            return own;
+        };
+        int itemsRuns = 0, popRuns = 0, lockRuns = 0;
+        reg.push_back({Mod::pop, [&](int r) {
+                           ++popRuns;
+                           // as pop's vend build does: ask again without pop and x0
+                           return isOwn(r, {Mod::pop, Mod::x0});
+                       }});
+        reg.push_back({Mod::items, [&](int r) {
+                           ++itemsRuns;
+                           return r == 100;
+                       }});
+
+        CHECK(isOwn(100, {}), "the loot-body check still runs on the nested path from another module");
+        CHECK(reentries == 0 && active == 0 && popRuns == 1 && itemsRuns == 1,
+              "the legitimate nested path is not a re-entry and releases its modules");
+        CHECK(!isOwn(2, {}) && reentries == 0 && itemsRuns == 3, "a non-own body walks every module once per level");
+        CHECK(isOwn(1, {}) && popRuns == 2 && active == 0, "structural checks answer before any registered check");
+
+        // True cycle: pop's check re-enters with no skip list, so pop reappears on its own stack.
+        reg.clear();
+        popRuns = itemsRuns = 0;
+        reentries = 0;
+        nest = maxNest = 0;
+        reg.push_back({Mod::pop, [&](int r) {
+                           ++popRuns;
+                           return isOwn(r, {});
+                       }});
+        reg.push_back({Mod::items, [&](int r) {
+                           ++itemsRuns;
+                           return r == 100;
+                       }});
+        CHECK(!isOwn(2, {}), "a self re-entering check terminates and reports not-own");
+        CHECK(popRuns == 1 && maxNest == 2 && reentries == 1 && active == 0,
+              "the cycle is cut at the second level, reported once, and the mask is restored");
+        CHECK(isOwn(100, {}) && active == 0, "a cycle through pop still lets the other modules answer");
+
+        // Two modules calling each other: lock -> items -> lock must also end.
+        reg.clear();
+        itemsRuns = lockRuns = 0;
+        reentries = 0;
+        nest = maxNest = 0;
+        reg.push_back({Mod::lock, [&](int r) {
+                           ++lockRuns;
+                           return isOwn(r, {});
+                       }});
+        reg.push_back({Mod::items, [&](int r) {
+                           ++itemsRuns;
+                           return isOwn(r, {});
+                       }});
+        CHECK(!isOwn(2, {}), "mutually re-entering checks terminate");
+        CHECK(maxNest <= 3 && lockRuns == 2 && itemsRuns == 2 && reentries >= 1 && active == 0,
+              "mutual re-entry stays bounded and restores the mask");
+    }
 
     std::printf(g_fail ? "FAILED\n" : "OK\n");
     return g_fail ? 1 : 0;

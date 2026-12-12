@@ -356,6 +356,8 @@ struct SvScope
     SvScope &operator=(const SvScope &) = delete;
 };
 
+// m01::target_uid() reports a uid only while the target's pawn is valid (lg::live_uid), so a stale uid
+// from a destroyed twin never reaches pick_attacker / foe_uid.
 bool tgt_uid(int64_t &out, int view = -1)
 {
     auto u = m01::target_uid(view >= 0 ? view : g_sv);

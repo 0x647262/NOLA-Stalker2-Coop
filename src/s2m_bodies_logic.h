@@ -2370,21 +2370,29 @@ inline bool tgt_ce_ok(int collisionEnabled)
 // component's own mode, so the actor flag stays on and only the capsule is switched off; that capsule
 // is what would otherwise push the local player and answer interaction traces. The mesh keeps a mode
 // that creates the kinematic PhysicsAsset bodies bullets resolve per bone.
+//
+// The capsule is the only part the local player's movement sweep can be blocked by, because the
+// visible puppet is non-colliding by design: it is ON while the player stands clear of the proxy and
+// OFF only while the player overlaps it (75/95 cm hysteresis) or a cinematic parks the proxy. Turning
+// it off everywhere made the remote player walk-through for the client.
 struct TgtCollPolicy
 {
     bool actor = true;
-    int capsule = 0; // NoCollision on the CapsuleComponent only
-    int mesh = 3;    // QueryAndPhysics on every SkeletalMeshComponent
+    bool capsule = true; // CapsuleComponent QueryAndPhysics + tgt_capsule_response() when true, NoCollision when false
+    int mesh = 3;        // QueryAndPhysics on every SkeletalMeshComponent
 };
 
-inline TgtCollPolicy tgt_coll_policy(bool collide)
+inline TgtCollPolicy tgt_coll_policy(bool collide, bool overlap)
 {
     TgtCollPolicy p;
     if (!collide)
     {
         p.actor = false;
+        p.capsule = false;
         p.mesh = 0;
+        return p;
     }
+    p.capsule = !overlap;
     return p;
 }
 
@@ -2444,6 +2452,29 @@ inline int tgt_channel_response(int channel)
 inline bool tgt_channel_blocked(int channel)
 {
     return tgt_channel_response(channel) == 2;
+}
+
+// Responses the proxy's capsule carries while it is ON. The capsule exists only to stop the local
+// player's capsule sweep, so Pawn blocks; the world/physics/vehicle/destructible channels follow the
+// engine's standard capsule setup. Visibility, Camera, the interaction channel and every game-specific
+// trace channel (bullet traces among them) ignore: a bullet must resolve on the mesh's PhysicsAsset
+// bone bodies, and an enclosing capsule that blocked the same trace would swallow the hit.
+inline int tgt_capsule_response(int channel)
+{
+    if (channel == tgt_interact_channel())
+        return 0; // ECR_Ignore
+    switch (channel)
+    {
+    case 0:       // WorldStatic
+    case 1:       // WorldDynamic
+    case 2:       // Pawn
+    case 5:       // PhysicsBody
+    case 6:       // Vehicle
+    case 7:       // Destructible
+        return 2; // ECR_Block
+    default:
+        return 0; // ECR_Ignore
+    }
 }
 
 // A hit proxy must never be leader-posed: the engine refuses to create physics state on a
@@ -4309,5 +4340,71 @@ inline NullMeshAct null_mesh_step(std::optional<double> &nullAt, bool hasAsset, 
     if (now - *nullAt >= grace)
         return NullMeshAct::recycle;
     return NullMeshAct::ok;
+}
+
+// A body keeps its last `uid` after its pawn is gone (body_remove / view_gone only clear the pawn),
+// and the engine recycles UIDs, so a consumer that acts on that value can address a stranger.
+// Only a body whose pawn is still valid has a live uid.
+inline std::optional<int64_t> live_uid(const std::optional<int64_t> &uid, bool pawnValid)
+{
+    return pawnValid ? uid : std::nullopt;
+}
+
+struct KeepBody
+{
+    bool pawnValid = false;
+    std::optional<int64_t> uid;
+};
+
+// UIDs the corpse/centre cache must keep pinned: every live body's positive uid, capped at `cap`.
+inline size_t keep_uid_collect(const KeepBody *bodies, size_t n, uint32_t *out, size_t cap)
+{
+    size_t k = 0;
+    for (size_t i = 0; i < n && k < cap; ++i)
+    {
+        const std::optional<int64_t> u = live_uid(bodies[i].uid, bodies[i].pawnValid);
+        if (u && *u > 0)
+            out[k++] = static_cast<uint32_t>(*u);
+    }
+    return k;
+}
+
+// Registered own-body checks (pop's vend check, ...) may call back into is_own_body, either through a
+// different module's check (legitimate: pop's vend build asks is_own_body_except(r, {pop, x0}) so the
+// loot-body check still runs) or around a cycle. `active` is a bitmask of the modules whose check is
+// on the call stack right now: a module already in it is skipped (a real cycle, reported through
+// `reentered`) while every other module still runs. The structural checks are plain reads and always
+// run. `entries` holds {module, check} pairs, `skip` the modules the caller excludes.
+template <class Structural, class Entries, class Skip, class Arg>
+inline bool own_body_run(uint32_t &active, bool &reentered, Structural &&structural, const Entries &entries,
+                         const Skip &skip, const Arg &r)
+{
+    reentered = false;
+    if (structural())
+        return true;
+    for (const auto &e : entries)
+    {
+        if (!e.second || std::find(skip.begin(), skip.end(), e.first) != skip.end())
+            continue;
+        const uint32_t bit = 1u << static_cast<unsigned>(e.first);
+        if (active & bit)
+        {
+            reentered = true;
+            continue;
+        }
+        active |= bit;
+        struct Leave
+        {
+            uint32_t &a;
+            uint32_t b;
+            ~Leave()
+            {
+                a &= ~b;
+            }
+        } leave{active, bit};
+        if (e.second(r))
+            return true;
+    }
+    return false;
 }
 } // namespace m01::lg

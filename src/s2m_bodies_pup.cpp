@@ -403,17 +403,18 @@ Pl &VW(int v)
 }
 void publish_keep_uids()
 {
-    uint32_t uids[cgcmc::kMaxKeepUids];
-    size_t n = 0;
+    // valid(), not has(): has() is only `raw != nullptr`, which stays true for a destroyed pawn.
+    lg::KeepBody bodies[2 * x0::kMaxClients];
+    size_t nb = 0;
     const St &st = S();
-    for (int v = 0; v < x0::kMaxClients && n < cgcmc::kMaxKeepUids; ++v)
+    for (int v = 0; v < x0::kMaxClients; ++v)
     {
         const Pl &pl = st.pl[v];
-        if (has(pl.pup.pawn) && pl.pup.uid && *pl.pup.uid > 0 && n < cgcmc::kMaxKeepUids)
-            uids[n++] = static_cast<uint32_t>(*pl.pup.uid);
-        if (has(pl.tgt.pawn) && pl.tgt.uid && *pl.tgt.uid > 0 && n < cgcmc::kMaxKeepUids)
-            uids[n++] = static_cast<uint32_t>(*pl.tgt.uid);
+        bodies[nb++] = {valid(pl.pup.pawn), pl.pup.uid};
+        bodies[nb++] = {valid(pl.tgt.pawn), pl.tgt.uid};
     }
+    uint32_t uids[cgcmc::kMaxKeepUids];
+    const size_t n = lg::keep_uid_collect(bodies, nb, uids, cgcmc::kMaxKeepUids);
     cgcmc::set_keep_uids(uids, n);
 }
 std::string pup_key(int v)
@@ -4787,6 +4788,8 @@ void view_gone(const char *why)
         destroy_actor(p.far.actor);
     p = Pl{};
     p.gone = true;
+    // The reset dropped both pawns; without a republish their uids stay pinned in the cgcmc keep list.
+    publish_keep_uids();
 }
 bool view_check()
 {
@@ -5900,16 +5903,21 @@ bool pend_body(const x0::Ref &r)
 }
 static bool own_body_impl(const x0::Ref &r, std::initializer_list<x0::Mod> skip)
 {
-    if (is_m1_body(r))
-        return true;
-    if (pawn_out(r))
-        return true;
-    if (pend_body(r))
-        return true;
-    for (auto &c : S().own)
-        if (std::find(skip.begin(), skip.end(), c.first) == skip.end() && c.second && c.second(r))
-            return true;
-    return false;
+    // A registered check (pop's vend check, ...) can call back into is_own_body. Only a module whose
+    // check is already on the stack is skipped, so a cycle ends while the other modules' checks still
+    // run on the legitimate nested path.
+    thread_local uint32_t active = 0;
+    static std::atomic<int> reenters{0};
+    bool reentered = false;
+    const bool own = lg::own_body_run(
+        active, reentered, [&] { return is_m1_body(r) || pawn_out(r) || pend_body(r); }, S().own, skip, r);
+    if (reentered)
+    {
+        const int n = reenters.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n == 1 || n % 1024 == 0)
+            LOG(fmt("body.own_reenter n=%d skip=cycle", n));
+    }
+    return own;
 }
 bool is_own_body(const x0::Ref &r)
 {
@@ -5972,21 +5980,26 @@ bool adopt_pending()
             return true;
     return false;
 }
+// The stored uid outlives the pawn; only a body with a valid pawn reports one (lg::live_uid).
 std::optional<int64_t> puppet_uid()
 {
-    return S().pl[0].pup.uid;
+    const Body &B = S().pl[0].pup;
+    return lg::live_uid(B.uid, valid(B.pawn));
 }
 std::optional<int64_t> target_uid()
 {
-    return S().pl[0].tgt.uid;
+    const Body &B = S().pl[0].tgt;
+    return lg::live_uid(B.uid, valid(B.pawn));
 }
 std::optional<int64_t> puppet_uid(int view)
 {
-    return VW(view).pup.uid;
+    const Body &B = VW(view).pup;
+    return lg::live_uid(B.uid, valid(B.pawn));
 }
 std::optional<int64_t> target_uid(int view)
 {
-    return VW(view).tgt.uid;
+    const Body &B = VW(view).tgt;
+    return lg::live_uid(B.uid, valid(B.pawn));
 }
 std::string puppet_state()
 {
