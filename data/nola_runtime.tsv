@@ -53,7 +53,6 @@ file	quest_log.txt	b	s2m_quest_host.cpp, s2n_join.cpp			quest log
 file	quest_log.id	b	s2m_quest_host.cpp, s2n_join.cpp			quest log campaign id
 file	quest_log.slot	b	s2m_quest_host.cpp			quest log active campaign slot
 file	s2_blk_ledger.txt	b	s2m_lock.cpp			blocked object ledger
-file	farlook.txt	b	s2m_bodies_pup.cpp			far body look captured from the live puppet
 file	nola_lasthost.txt	b	s2m_menu.cpp			last host for the join menu
 file	nola_name.txt	b	s2m_console.cpp			custom player display name
 file	nola_player.txt	b	s2m_pid.cpp			player id

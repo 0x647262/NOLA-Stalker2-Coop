@@ -21,6 +21,8 @@ constexpr uint8_t kPartyLeader = 29;
 constexpr uint8_t kHubLeader = 30;
 constexpr int kViews = 4;
 constexpr int kMaxDead = 64;
+constexpr int kWpMaxPerPeer = 16;
+constexpr int kWpMaxSlots = kViews * kWpMaxPerPeer; // 64 slots x 2 parities = 128 UIDs (0x0BB30000..0x0BB3007F)
 constexpr uint8_t kExplored = 3;
 constexpr uint32_t kUidBase = 0x0BB00000u;
 constexpr uint32_t kDeadUidBase = 0x0BB10000u;
@@ -93,22 +95,6 @@ inline int map_view_of(int32_t uid)
     return is_map_synthetic(u) ? static_cast<int>(u - kMapUidBase) : -1;
 }
 
-inline int32_t wp_uid_for(int view)
-{
-    return static_cast<int32_t>(kWpUidBase + static_cast<uint32_t>(view));
-}
-
-inline bool is_wp_synthetic(uint32_t uid)
-{
-    return uid >= kWpUidBase && uid < kWpUidBase + static_cast<uint32_t>(kViews);
-}
-
-inline int wp_view_of(int32_t uid)
-{
-    uint32_t u = static_cast<uint32_t>(uid);
-    return is_wp_synthetic(u) ? static_cast<int>(u - kWpUidBase) : -1;
-}
-
 // The compass HUD binds each marker widget to its UID for a whole UI tick, so removing and re-adding
 // the same UID inside one frame can leave the widget drawing the pre-rebucket position. Every view
 // therefore owns two UIDs and each recreate alternates them, which guarantees the add never aliases
@@ -144,6 +130,37 @@ inline int mark_parity_of(int32_t uid, int32_t base, int views)
 inline int mark_parity_next(int parity)
 {
     return parity ^ 1;
+}
+
+inline int32_t wp_slot_uid(int slot, int parity)
+{
+    return mark_uid(static_cast<int32_t>(kWpUidBase), slot, parity);
+}
+
+inline bool is_wp_synthetic(uint32_t uid)
+{
+    return mark_synthetic(static_cast<int32_t>(uid), static_cast<int32_t>(kWpUidBase), kWpMaxSlots);
+}
+
+inline int wp_slot_of(int32_t uid)
+{
+    return mark_view_of(uid, static_cast<int32_t>(kWpUidBase), kWpMaxSlots);
+}
+
+inline int wp_parity_of(int32_t uid)
+{
+    return mark_parity_of(uid, static_cast<int32_t>(kWpUidBase), kWpMaxSlots);
+}
+
+inline int32_t wp_uid_for(int view)
+{
+    return wp_slot_uid(view, 0);
+}
+
+inline int wp_view_of(int32_t uid)
+{
+    int sl = wp_slot_of(uid);
+    return (sl >= 0 && sl < kViews) ? sl : -1;
 }
 
 inline bool is_any_synthetic(uint32_t uid)
@@ -434,6 +451,388 @@ inline std::vector<WpOp> plan_wp(const WpStates &present, const WpStates &want, 
             ops.push_back({WpAction::Create, v, w.mark, w.x, w.y, w.z});
         else if (p.mark != w.mark || wp_moved(p, w, moveCm))
             ops.push_back({WpAction::Move, v, w.mark, w.x, w.y, w.z});
+    }
+    return ops;
+}
+
+// Multi-pin waypoint sync (up to 16 pins/peer, 64 slots total, keyed by (pid, remote_uid)).
+struct WpPin
+{
+    int32_t uid = 0;
+    uint8_t mark = kFollowLandmark;
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+struct WpPeerWant
+{
+    int pid = -1;
+    std::vector<WpPin> pins;
+};
+
+struct WpSlot
+{
+    bool used = false;
+    int pid = -1;
+    int32_t remote_uid = 0;
+    uint8_t mark = kFollowLandmark;
+    uint8_t parity = 0;
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+using WpSlotTable = std::array<WpSlot, kWpMaxSlots>;
+using WpSlotFlags = std::array<bool, kWpMaxSlots>;
+
+enum class WpSlotAction : uint8_t
+{
+    Create = 0,
+    MoveInPlace,
+    Recreate,
+    Remove
+};
+
+struct WpSlotOp
+{
+    WpSlotAction action = WpSlotAction::Remove;
+    int slot = 0;
+    int32_t oldUid = 0;
+    int32_t newUid = 0;
+    int pid = -1;
+    int32_t remote_uid = 0;
+    uint8_t mark = kFollowLandmark;
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+namespace detail
+{
+inline bool parse_wp_i32(std::string_view tok, int32_t &out)
+{
+    if (tok.empty() || tok.size() > 11)
+        return false;
+    size_t i = 0;
+    bool neg = false;
+    if (tok[i] == '-')
+    {
+        neg = true;
+        ++i;
+    }
+    else if (tok[i] == '+')
+    {
+        ++i;
+    }
+    if (i >= tok.size())
+        return false;
+    uint64_t v = 0;
+    for (; i < tok.size(); ++i)
+    {
+        if (tok[i] < '0' || tok[i] > '9')
+            return false;
+        v = v * 10u + static_cast<uint64_t>(tok[i] - '0');
+        if (v > 0x80000000ULL)
+            return false;
+    }
+    if (neg)
+    {
+        if (v > 0x80000000ULL)
+            return false;
+        out = static_cast<int32_t>(0 - v);
+    }
+    else
+    {
+        if (v > 0x7FFFFFFFULL)
+            return false;
+        out = static_cast<int32_t>(v);
+    }
+    return true;
+}
+} // namespace detail
+
+inline bool wp_pin_valid(const WpPin &p)
+{
+    return is_player_landmark(p.mark) && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+           std::fabs(p.x) <= kWpMaxCoordCm && std::fabs(p.y) <= kWpMaxCoordCm && std::fabs(p.z) <= kWpMaxCoordCm;
+}
+
+inline std::string format_wp_list(const std::vector<WpPin> &pins)
+{
+    std::vector<WpPin> clean;
+    clean.reserve(pins.size());
+    for (const auto &p : pins)
+    {
+        if (!wp_pin_valid(p))
+            continue;
+        bool dup = false;
+        for (const auto &e : clean)
+        {
+            if (e.uid == p.uid)
+            {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup)
+            clean.push_back(p);
+    }
+    if (clean.empty())
+        return {};
+    // Stable sort by uid so unchanged pins never churn the wire payload.
+    for (size_t i = 1; i < clean.size(); ++i)
+    {
+        WpPin key = clean[i];
+        size_t j = i;
+        while (j > 0 && clean[j - 1].uid > key.uid)
+        {
+            clean[j] = clean[j - 1];
+            --j;
+        }
+        clean[j] = key;
+    }
+    if (clean.size() > static_cast<size_t>(kWpMaxPerPeer))
+        clean.resize(static_cast<size_t>(kWpMaxPerPeer));
+    std::string out;
+    out.reserve(clean.size() * 36);
+    for (size_t i = 0; i < clean.size(); ++i)
+    {
+        if (i > 0)
+            out.push_back(';');
+        char buf[80];
+        long long ix = std::llround(clean[i].x);
+        long long iy = std::llround(clean[i].y);
+        long long iz = std::llround(clean[i].z);
+        int n = std::snprintf(buf, sizeof buf, "%d,%u,%lld,%lld,%lld", static_cast<int>(clean[i].uid),
+                              static_cast<unsigned>(clean[i].mark), ix, iy, iz);
+        if (n <= 0 || static_cast<size_t>(n) >= sizeof buf)
+            return {};
+        out.append(buf, static_cast<size_t>(n));
+    }
+    return out;
+}
+
+inline bool parse_wp_list(std::string_view s, std::vector<WpPin> &out)
+{
+    out.clear();
+    if (s.empty() || s == "0")
+        return true;
+    // Backward-compatible 1-pin format: "mark,x,y,z" (no ';' and 3 commas).
+    if (s.find(';') == std::string_view::npos)
+    {
+        int commas = 0;
+        for (char c : s)
+            if (c == ',')
+                ++commas;
+        if (commas == 3)
+        {
+            WpState single{};
+            if (!parse_wp(s, single))
+                return false;
+            if (single.on)
+                out.push_back({0, single.mark, single.x, single.y, single.z});
+            return true;
+        }
+    }
+    size_t pos = 0;
+    while (pos <= s.size())
+    {
+        size_t semi = s.find(';', pos);
+        const bool last = (semi == std::string_view::npos);
+        std::string_view item = s.substr(pos, last ? std::string_view::npos : semi - pos);
+        if (item.empty())
+        {
+            out.clear();
+            return false;
+        }
+        size_t c0 = item.find(',');
+        size_t c1 = (c0 == std::string_view::npos) ? std::string_view::npos : item.find(',', c0 + 1);
+        size_t c2 = (c1 == std::string_view::npos) ? std::string_view::npos : item.find(',', c1 + 1);
+        size_t c3 = (c2 == std::string_view::npos) ? std::string_view::npos : item.find(',', c2 + 1);
+        if (c3 == std::string_view::npos || item.find(',', c3 + 1) != std::string_view::npos)
+        {
+            out.clear();
+            return false;
+        }
+        WpPin p{};
+        if (!detail::parse_wp_i32(item.substr(0, c0), p.uid) ||
+            !detail::parse_wp_u8(item.substr(c0 + 1, c1 - c0 - 1), p.mark) || !is_player_landmark(p.mark) ||
+            !detail::parse_wp_coord(item.substr(c1 + 1, c2 - c1 - 1), p.x) ||
+            !detail::parse_wp_coord(item.substr(c2 + 1, c3 - c2 - 1), p.y) ||
+            !detail::parse_wp_coord(item.substr(c3 + 1), p.z))
+        {
+            out.clear();
+            return false;
+        }
+        bool dup = false;
+        for (const auto &e : out)
+        {
+            if (e.uid == p.uid)
+            {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup && out.size() < static_cast<size_t>(kWpMaxPerPeer))
+            out.push_back(p);
+        if (last)
+            break;
+        pos = semi + 1;
+    }
+    return true;
+}
+
+inline std::vector<WpSlotOp> plan_wp_slots(WpSlotTable &slots, const WpSlotFlags &liveRec,
+                                           const std::vector<WpPeerWant> &peers, bool on, double moveCm = kWpMoveCm)
+{
+    struct WantItem
+    {
+        int pid = -1;
+        WpPin pin{};
+    };
+    std::vector<WantItem> wanted;
+    if (on)
+    {
+        for (const auto &peer : peers)
+        {
+            if (peer.pid < 0)
+                continue;
+            int perPeer = 0;
+            for (const auto &pin : peer.pins)
+            {
+                if (perPeer >= kWpMaxPerPeer || static_cast<int>(wanted.size()) >= kWpMaxSlots)
+                    break;
+                if (!wp_pin_valid(pin))
+                    continue;
+                bool dup = false;
+                for (const auto &w : wanted)
+                {
+                    if (w.pid == peer.pid && w.pin.uid == pin.uid)
+                    {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup)
+                    continue;
+                wanted.push_back({peer.pid, pin});
+                ++perPeer;
+            }
+        }
+    }
+
+    auto want_index = [&](int pid, int32_t ruid) -> int {
+        for (size_t i = 0; i < wanted.size(); ++i)
+        {
+            if (wanted[i].pid == pid && wanted[i].pin.uid == ruid)
+                return static_cast<int>(i);
+        }
+        return -1;
+    };
+
+    std::vector<WpSlotOp> ops;
+
+    // Pass 1: remove stale, cleared, or ghost records. Preserve slot.parity so immediate reuse allocates a new UID.
+    for (int s = 0; s < kWpMaxSlots; ++s)
+    {
+        WpSlot &sl = slots[static_cast<size_t>(s)];
+        const bool isLive = liveRec[static_cast<size_t>(s)];
+        const bool stillWanted = on && sl.used && (want_index(sl.pid, sl.remote_uid) >= 0);
+        if (!stillWanted)
+        {
+            if (isLive)
+                ops.push_back({WpSlotAction::Remove, s, wp_slot_uid(s, sl.parity), 0, sl.pid, sl.remote_uid, sl.mark,
+                               sl.x, sl.y, sl.z});
+            const uint8_t keepParity = sl.parity;
+            sl = WpSlot{};
+            sl.parity = keepParity;
+        }
+    }
+
+    // Pass 2: update existing slots (in-place move or parity-rotated recreate) and allocate fresh slots.
+    const double move2 = moveCm * moveCm;
+    for (const auto &w : wanted)
+    {
+        int found = -1;
+        for (int s = 0; s < kWpMaxSlots; ++s)
+        {
+            const WpSlot &sl = slots[static_cast<size_t>(s)];
+            if (sl.used && sl.pid == w.pid && sl.remote_uid == w.pin.uid)
+            {
+                found = s;
+                break;
+            }
+        }
+        if (found >= 0 && liveRec[static_cast<size_t>(found)])
+        {
+            WpSlot &sl = slots[static_cast<size_t>(found)];
+            const double dx = sl.x - w.pin.x;
+            const double dy = sl.y - w.pin.y;
+            const double dz = sl.z - w.pin.z;
+            const bool moved = (dx * dx + dy * dy + dz * dz) > move2;
+            const bool markChanged = (sl.mark != w.pin.mark);
+            const bool cellChanged = (cell(sl.x, sl.y) != cell(w.pin.x, w.pin.y));
+            if (markChanged || (moved && cellChanged))
+            {
+                const int32_t oldUid = wp_slot_uid(found, sl.parity);
+                sl.parity = static_cast<uint8_t>(mark_parity_next(sl.parity));
+                const int32_t newUid = wp_slot_uid(found, sl.parity);
+                sl.mark = w.pin.mark;
+                sl.x = w.pin.x;
+                sl.y = w.pin.y;
+                sl.z = w.pin.z;
+                ops.push_back({WpSlotAction::Recreate, found, oldUid, newUid, w.pid, w.pin.uid, w.pin.mark, w.pin.x,
+                               w.pin.y, w.pin.z});
+            }
+            else if (moved)
+            {
+                const int32_t curUid = wp_slot_uid(found, sl.parity);
+                sl.x = w.pin.x;
+                sl.y = w.pin.y;
+                sl.z = w.pin.z;
+                ops.push_back({WpSlotAction::MoveInPlace, found, curUid, curUid, w.pid, w.pin.uid, w.pin.mark, w.pin.x,
+                               w.pin.y, w.pin.z});
+            }
+            continue;
+        }
+        int targetSlot = found;
+        if (targetSlot < 0)
+        {
+            for (int s = 0; s < kWpMaxSlots; ++s)
+            {
+                if (!slots[static_cast<size_t>(s)].used && !liveRec[static_cast<size_t>(s)])
+                {
+                    targetSlot = s;
+                    break;
+                }
+            }
+            if (targetSlot < 0)
+            {
+                for (int s = 0; s < kWpMaxSlots; ++s)
+                {
+                    if (!slots[static_cast<size_t>(s)].used)
+                    {
+                        targetSlot = s;
+                        break;
+                    }
+                }
+            }
+        }
+        if (targetSlot < 0)
+            break;
+        WpSlot &sl = slots[static_cast<size_t>(targetSlot)];
+        sl.parity = static_cast<uint8_t>(mark_parity_next(sl.parity));
+        const int32_t newUid = wp_slot_uid(targetSlot, sl.parity);
+        sl.used = true;
+        sl.pid = w.pid;
+        sl.remote_uid = w.pin.uid;
+        sl.mark = w.pin.mark;
+        sl.x = w.pin.x;
+        sl.y = w.pin.y;
+        sl.z = w.pin.z;
+        ops.push_back(
+            {WpSlotAction::Create, targetSlot, 0, newUid, w.pid, w.pin.uid, w.pin.mark, w.pin.x, w.pin.y, w.pin.z});
     }
     return ops;
 }

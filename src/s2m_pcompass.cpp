@@ -120,9 +120,10 @@ struct St
     int mapFails = 0;
     bool mapFailed = false;
 
-    // Synced PDA custom peer waypoints (kWpUidBase, gated by pwpsync)
+    // Synced PDA custom peer waypoints (kWpUidBase, 64 slots x 2 parities, gated by pwpsync)
     std::mutex wpMu;
     std::string localWpWire;
+    pcomp::WpSlotTable wpSlots{};
     double wpScanAt = -1e9;
     int wpFails = 0;
     bool wpFailed = false;
@@ -724,12 +725,16 @@ void fail_map(const char *what, int view)
              view >= 0 ? static_cast<uint32_t>(pcomp::map_uid_for(view)) : 0u, g.mapFails, g.mapFailed ? 1 : 0);
 }
 
-void fail_wp(const char *what, int view)
+void fail_wp(const char *what, int slot)
 {
     if (++g.wpFails >= 3)
         g.wpFailed = true;
-    x0::logf(x0::LogLevel::Warn, "pcompass.wp_fail ok=0 act=%s view=%d uid=0x%x fails=%d disabled=%d", what, view,
-             view >= 0 ? static_cast<uint32_t>(pcomp::wp_uid_for(view)) : 0u, g.wpFails, g.wpFailed ? 1 : 0);
+    const uint32_t u =
+        (slot >= 0 && slot < pcomp::kWpMaxSlots)
+            ? static_cast<uint32_t>(pcomp::wp_slot_uid(slot, g.wpSlots[static_cast<size_t>(slot)].parity))
+            : 0u;
+    x0::logf(x0::LogLevel::Warn, "pcompass.wp_fail ok=0 act=%s slot=%d uid=0x%x fails=%d disabled=%d", what, slot, u,
+             g.wpFails, g.wpFailed ? 1 : 0);
 }
 
 void clear_local_wp()
@@ -738,14 +743,23 @@ void clear_local_wp()
     g.localWpWire.clear();
 }
 
-int find_wp_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp::kViews], pcomp::WpStates &present)
+bool del_wp_slot_marks(uint64_t m, int slot)
+{
+    bool any = false;
+    for (int p = 0; p < pcomp::kMarkParities; ++p)
+        any = del_seh(m, pcomp::wp_slot_uid(slot, p)) || any;
+    return any;
+}
+
+int find_wp_recs_raw(uint64_t m, uint64_t recs[pcomp::kWpMaxSlots], int32_t uids[pcomp::kWpMaxSlots],
+                     int counts[pcomp::kWpMaxSlots])
 {
     int n = 0;
-    present = {};
-    for (int v = 0; v < pcomp::kViews; ++v)
+    for (int s = 0; s < pcomp::kWpMaxSlots; ++s)
     {
-        recs[v] = 0;
-        counts[v] = 0;
+        recs[s] = 0;
+        uids[s] = 0;
+        counts[s] = 0;
     }
     __try
     {
@@ -759,31 +773,16 @@ int find_wp_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp:
             if (!rec)
                 continue;
             int32_t uid = *reinterpret_cast<int32_t *>(rec + 0x38);
-            int v = pcomp::wp_view_of(uid);
-            if (v < 0)
+            int s = pcomp::wp_slot_of(uid);
+            if (s < 0)
                 continue;
             ++n;
-            if (!recs[v])
+            if (!recs[s])
             {
-                recs[v] = rec;
-                uint8_t mt = *reinterpret_cast<uint8_t *>(rec + 0x81);
-                float fx = *reinterpret_cast<float *>(rec + 0x20);
-                float fy = *reinterpret_cast<float *>(rec + 0x24);
-                float fz = *reinterpret_cast<float *>(rec + 0x28);
-                present[v].on = true;
-                if (std::isfinite(fx) && std::isfinite(fy) && std::isfinite(fz))
-                {
-                    present[v].mark = mt;
-                    present[v].x = static_cast<double>(fx);
-                    present[v].y = static_cast<double>(fy);
-                    present[v].z = static_cast<double>(fz);
-                }
-                else
-                {
-                    present[v].mark = 0;
-                }
+                recs[s] = rec;
+                uids[s] = uid;
             }
-            ++counts[v];
+            ++counts[s];
         }
     }
     __except (NOLA_SEH_FILTER(__func__))
@@ -793,45 +792,42 @@ int find_wp_recs_raw(uint64_t m, uint64_t recs[pcomp::kViews], int counts[pcomp:
     return n;
 }
 
-int find_wp_recs(uint64_t m, uint64_t recs[pcomp::kViews], pcomp::WpStates &present)
+int find_wp_recs(uint64_t m, uint64_t recs[pcomp::kWpMaxSlots], int32_t uids[pcomp::kWpMaxSlots])
 {
-    int counts[pcomp::kViews]{};
-    int n = find_wp_recs_raw(m, recs, counts, present);
+    int counts[pcomp::kWpMaxSlots]{};
+    int n = find_wp_recs_raw(m, recs, uids, counts);
     if (n <= 0)
         return n;
     bool wipedAny = false;
-    for (int v = 0; v < pcomp::kViews; ++v)
+    for (int s = 0; s < pcomp::kWpMaxSlots; ++s)
     {
-        if (counts[v] > 1)
+        if (counts[s] > 1)
         {
-            int32_t uid = pcomp::wp_uid_for(v);
-            int dels = std::min(counts[v], 8);
+            int dels = std::min(counts[s], 8);
             int okDel = 0;
             for (int k = 0; k < dels; ++k)
-                if (del_seh(m, uid))
+                if (del_wp_slot_marks(m, s))
                     ++okDel;
-            x0::logf(x0::LogLevel::Warn, "pcompass.wp_dedup view=%d uid=0x%x wiped=%d dup=%d", v,
-                     static_cast<uint32_t>(uid), okDel, counts[v]);
+            x0::logf(x0::LogLevel::Warn, "pcompass.wp_dedup slot=%d uid=0x%x wiped=%d dup=%d", s,
+                     static_cast<uint32_t>(pcomp::wp_slot_uid(s, 0)), okDel, counts[s]);
             wipedAny = true;
         }
     }
     if (wipedAny)
-        n = find_wp_recs_raw(m, recs, counts, present);
+        n = find_wp_recs_raw(m, recs, uids, counts);
     return n;
 }
 
-int find_local_landmark_seh(uint64_t m, pcomp::WpState &out)
+int find_local_landmarks_seh(uint64_t m, pcomp::WpPin *out, int cap, int &outN)
 {
-    out = {};
-    pcomp::WpState fallback{};
-    bool foundFollow = false;
+    outN = 0;
     __try
     {
         int32_t cnt = *reinterpret_cast<int32_t *>(m + 0x188);
         uint64_t arr = *reinterpret_cast<uint64_t *>(m + 0x180);
         if (cnt <= 0 || cnt > 100000 || !arr)
             return 0;
-        for (int32_t i = 0; i < cnt; ++i)
+        for (int32_t i = 0; i < cnt && outN < cap; ++i)
         {
             uint64_t rec = *reinterpret_cast<uint64_t *>(arr + uint64_t(i) * 0x40 + 8);
             if (!rec)
@@ -850,25 +846,15 @@ int find_local_landmark_seh(uint64_t m, pcomp::WpState &out)
             float fz = *reinterpret_cast<float *>(rec + 0x28);
             if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz))
                 continue;
-            if (mt == pcomp::kFollowLandmark)
-            {
-                out = {true, mt, static_cast<double>(fx), static_cast<double>(fy), static_cast<double>(fz)};
-                foundFollow = true;
-            }
-            else if (!foundFollow)
-            {
-                fallback = {true, mt, static_cast<double>(fx), static_cast<double>(fy), static_cast<double>(fz)};
-            }
+            out[outN++] = {uid, mt, static_cast<double>(fx), static_cast<double>(fy), static_cast<double>(fz)};
         }
     }
     __except (NOLA_SEH_FILTER(__func__))
     {
-        out = {};
+        outN = 0;
         return -1;
     }
-    if (!foundFollow && fallback.on)
-        out = fallback;
-    return out.on ? 1 : 0;
+    return outN;
 }
 
 void tick_wp(uint64_t m, bool held, bool gateOk, double now)
@@ -881,13 +867,18 @@ void tick_wp(uint64_t m, bool held, bool gateOk, double now)
     else if (!held && now - g.wpScanAt >= kWpScanInterval)
     {
         g.wpScanAt = now;
-        pcomp::WpState local{};
-        int rc = find_local_landmark_seh(m, local);
-        if (rc >= 0)
+        pcomp::WpPin rawPins[pcomp::kWpMaxPerPeer * 2]{};
+        int rawN = 0;
+        if (find_local_landmarks_seh(m, rawPins, pcomp::kWpMaxPerPeer * 2, rawN) >= 0)
         {
-            std::string wire;
-            if (local.on && x0::in_world(local.x, local.y, local.z))
-                wire = pcomp::format_wp(true, local.x, local.y, local.z, local.mark);
+            std::vector<pcomp::WpPin> local;
+            local.reserve(static_cast<size_t>(rawN));
+            for (int i = 0; i < rawN; ++i)
+            {
+                if (x0::in_world(rawPins[i].x, rawPins[i].y, rawPins[i].z))
+                    local.push_back(rawPins[i]);
+            }
+            std::string wire = pcomp::format_wp_list(local);
             std::lock_guard<std::mutex> l(g.wpMu);
             g.localWpWire = std::move(wire);
         }
@@ -896,67 +887,116 @@ void tick_wp(uint64_t m, bool held, bool gateOk, double now)
     if (g.wpFailed)
         return;
 
-    pcomp::WpStates want{};
-    bool peerUp[pcomp::kViews]{};
+    std::vector<pcomp::WpPeerWant> peers;
     if (wpOn && !held)
     {
         for (int v = 0; v < pcomp::kViews; ++v)
         {
             if (v >= x0::kMaxClients || !m01::view_live(v) || x0::peer(v).state != x0::Peer::up)
                 continue;
-            peerUp[v] = true;
+            int pid = x0::view_pid(v);
+            if (pid < 0)
+                pid = v;
             std::string raw;
-            pcomp::WpState wp{};
-            if (x0::rpart("WP", raw, v) && pcomp::parse_wp(raw, wp) && wp.on && x0::in_world(wp.x, wp.y, wp.z))
-                want[v] = wp;
+            std::vector<pcomp::WpPin> parsed;
+            if (!x0::rpart("WP", raw, v) || !pcomp::parse_wp_list(raw, parsed) || parsed.empty())
+                continue;
+            pcomp::WpPeerWant pw;
+            pw.pid = pid;
+            pw.pins.reserve(parsed.size());
+            for (const auto &p : parsed)
+            {
+                if (x0::in_world(p.x, p.y, p.z))
+                    pw.pins.push_back(p);
+            }
+            if (!pw.pins.empty())
+                peers.push_back(std::move(pw));
         }
     }
 
-    uint64_t recs[pcomp::kViews]{};
-    pcomp::WpStates present{};
-    if (find_wp_recs(m, recs, present) < 0)
+    uint64_t recs[pcomp::kWpMaxSlots]{};
+    int32_t uids[pcomp::kWpMaxSlots]{};
+    if (find_wp_recs(m, recs, uids) < 0)
         return fail_wp("read_markers", -1);
 
-    std::vector<pcomp::WpOp> ops = pcomp::plan_wp(present, want, wpOn && !held);
-    for (const pcomp::WpOp &op : ops)
+    pcomp::WpSlotFlags liveRec{};
+    for (int s = 0; s < pcomp::kWpMaxSlots; ++s)
     {
-        int32_t uid = pcomp::wp_uid_for(op.view);
-        if (op.action == pcomp::WpAction::Remove)
+        liveRec[static_cast<size_t>(s)] = (recs[s] != 0);
+        if (recs[s] != 0)
         {
-            if (!del_seh(m, uid))
-                return fail_wp("del", op.view);
-            const char *why =
-                !wpOn ? "flag_off" : (held ? "save_hold" : (peerUp[op.view] ? "wp_cleared" : "peer_gone"));
-            x0::logf("pcompass.wp_remove view=%d uid=0x%x why=%s", op.view, static_cast<uint32_t>(uid), why);
-            if (find_wp_recs(m, recs, present) < 0)
-                return fail_wp("read_after_del", op.view);
+            int par = pcomp::wp_parity_of(uids[s]);
+            if (par >= 0)
+                g.wpSlots[static_cast<size_t>(s)].parity = static_cast<uint8_t>(par);
+        }
+    }
+
+    const pcomp::WpSlotTable prevSlots = g.wpSlots;
+    const std::vector<pcomp::WpSlotOp> ops = pcomp::plan_wp_slots(g.wpSlots, liveRec, peers, wpOn && !held);
+    bool needsRescan = false;
+    for (const pcomp::WpSlotOp &op : ops)
+    {
+        if (op.action == pcomp::WpSlotAction::Remove)
+        {
+            if (!del_wp_slot_marks(m, op.slot))
+                return fail_wp("del", op.slot);
+            const char *why = !wpOn ? "flag_off" : (held ? "save_hold" : "wp_cleared");
+            x0::logf("pcompass.wp_remove slot=%d pid=%d uid=0x%x why=%s", op.slot, op.pid,
+                     static_cast<uint32_t>(op.oldUid), why);
+            recs[op.slot] = 0;
+            uids[op.slot] = 0;
+            needsRescan = true;
+            continue;
+        }
+        if (op.action == pcomp::WpSlotAction::MoveInPlace)
+        {
+            if (needsRescan)
+            {
+                if (find_wp_recs(m, recs, uids) < 0)
+                    return fail_wp("read_before_move", op.slot);
+                needsRescan = false;
+            }
+            if (!recs[op.slot])
+                continue;
+            double pos[3] = {op.x, op.y, op.z};
+            bool rebucket = false;
+            if (!place_seh(recs[op.slot], pos, rebucket))
+                return fail_wp("move_place", op.slot);
             continue;
         }
         if (!gateOk)
+        {
+            // Restore pre-plan slot state so Create/Recreate retries once gate opens.
+            g.wpSlots[static_cast<size_t>(op.slot)] = prevSlots[static_cast<size_t>(op.slot)];
             continue;
-        const bool moved = (op.action == pcomp::WpAction::Move);
-        if (moved && !del_seh(m, uid))
-            return fail_wp("move_del", op.view);
-        if (!add_type_seh(m, uid, op.mark))
-            return fail_wp(moved ? "move_add" : "add", op.view);
-        if (find_wp_recs(m, recs, present) < 0 || !recs[op.view])
-            return fail_wp(moved ? "move_lookup" : "add_missing", op.view);
+        }
+        const bool recreated = (op.action == pcomp::WpSlotAction::Recreate);
+        if (recreated && !del_seh(m, op.oldUid))
+            return fail_wp("recreate_del", op.slot);
+        if (!add_type_seh(m, op.newUid, op.mark))
+            return fail_wp(recreated ? "recreate_add" : "add", op.slot);
+        if (find_wp_recs(m, recs, uids) < 0 || !recs[op.slot])
+            return fail_wp(recreated ? "recreate_lookup" : "add_missing", op.slot);
+        needsRescan = false;
         int st0 = -1, st1 = -1;
-        if (!state_seh(recs[op.view], st0, st1))
-            return fail_wp(moved ? "move_state" : "state", op.view);
+        if (!state_seh(recs[op.slot], st0, st1))
+            return fail_wp(recreated ? "recreate_state" : "state", op.slot);
         double pos[3] = {op.x, op.y, op.z};
         bool rebucket = false;
-        if (!place_seh(recs[op.view], pos, rebucket))
-            return fail_wp(moved ? "move_place" : "place", op.view);
-        x0::logf("pcompass.wp_create view=%d uid=0x%x mark=%u moved=%d state_from=%d state_to=%d x=%.0f y=%.0f z=%.0f "
-                 "cell=%u",
-                 op.view, static_cast<uint32_t>(uid), static_cast<unsigned>(op.mark), moved ? 1 : 0, st0, st1, op.x,
-                 op.y, op.z, pcomp::cell(op.x, op.y));
+        if (!place_seh(recs[op.slot], pos, rebucket))
+            return fail_wp(recreated ? "recreate_place" : "place", op.slot);
+        x0::logf("pcompass.wp_create slot=%d pid=%d uid=0x%x old=0x%x mark=%u recreated=%d state_from=%d state_to=%d "
+                 "x=%.0f y=%.0f z=%.0f cell=%u",
+                 op.slot, op.pid, static_cast<uint32_t>(op.newUid), static_cast<uint32_t>(op.oldUid),
+                 static_cast<unsigned>(op.mark), recreated ? 1 : 0, st0, st1, op.x, op.y, op.z,
+                 pcomp::cell(op.x, op.y));
     }
+    if (needsRescan && find_wp_recs(m, recs, uids) < 0)
+        return fail_wp("read_after_ops", -1);
 
     int active = 0;
-    for (int v = 0; v < pcomp::kViews; ++v)
-        if (recs[v] != 0)
+    for (int s = 0; s < pcomp::kWpMaxSlots; ++s)
+        if (recs[s] != 0)
             ++active;
     g.wpActive = active;
     g.wpFails = 0;
@@ -1437,8 +1477,8 @@ void tick_tooltip(uint64_t m, double now)
         reset_tip_cache();
         return;
     }
-    SynTipCand cands[pcomp::kViews * 3]{};
-    nc = collect_syn_cands_seh(m, cands, pcomp::kViews * 3);
+    SynTipCand cands[128]{};
+    nc = collect_syn_cands_seh(m, cands, 128);
     uid = nc > 0 ? match_hover_marker_seh(reinterpret_cast<const uint8_t *>(hover.get()), cands, nc) : 0;
     if (!uid)
     {
@@ -1460,7 +1500,21 @@ void tick_tooltip(uint64_t m, double now)
     if (v < 0)
         v = pcomp::map_view_of(uid);
     if (v < 0)
-        v = pcomp::wp_view_of(uid);
+    {
+        int sl = pcomp::wp_slot_of(uid);
+        if (sl >= 0 && g.wpSlots[static_cast<size_t>(sl)].used)
+        {
+            const int targetPid = g.wpSlots[static_cast<size_t>(sl)].pid;
+            for (int cv = 0; cv < pcomp::kViews; ++cv)
+            {
+                if (cv < x0::kMaxClients && x0::view_pid(cv) == targetPid)
+                {
+                    v = cv;
+                    break;
+                }
+            }
+        }
+    }
     std::string label = (v >= 0) ? s2m_session::peer_name(v) : std::string();
     if (label.empty())
         label = "Co-op Partner";
@@ -1497,6 +1551,7 @@ void tick()
         g.wpFails = 0;
         g.wpScanAt = -1e9;
         g.wpActive = 0;
+        g.wpSlots = {};
         clear_local_wp();
         for (int v = 0; v < pcomp::kViews; ++v)
         {
@@ -1885,12 +1940,19 @@ extern "C" void s2m_pcompass_before_save()
     int wn = 0;
     if (!g.wpFailed)
     {
-        uint64_t wpRecs[pcomp::kViews]{};
-        pcomp::WpStates wpPres{};
-        if (find_wp_recs(m, wpRecs, wpPres) >= 0)
-            for (int v = 0; v < pcomp::kViews; ++v)
-                if (wpRecs[v] && del_seh(m, pcomp::wp_uid_for(v)))
+        uint64_t wpRecs[pcomp::kWpMaxSlots]{};
+        int32_t wpUids[pcomp::kWpMaxSlots]{};
+        if (find_wp_recs(m, wpRecs, wpUids) >= 0)
+        {
+            for (int s = 0; s < pcomp::kWpMaxSlots; ++s)
+            {
+                if (wpRecs[s] && del_wp_slot_marks(m, s))
                     ++wn;
+                const uint8_t keepPar = g.wpSlots[static_cast<size_t>(s)].parity;
+                g.wpSlots[static_cast<size_t>(s)] = {};
+                g.wpSlots[static_cast<size_t>(s)].parity = keepPar;
+            }
+        }
         g.wpActive = 0;
     }
     int on = purge_orphan_synthetic(m, true);

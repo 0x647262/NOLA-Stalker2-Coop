@@ -257,6 +257,7 @@ ftqmax	i	300			internal	0	0
 ftrad	i	10000			internal	0	0
 ftsettle	i	3			internal	0	0
 ftwait	i	45			internal	0	0
+fwarsafe	i	1			user	0	0
 god	i	1			internal	0	0
 godlayers	s	none			internal	0	0
 godown	i	1			internal	0	0

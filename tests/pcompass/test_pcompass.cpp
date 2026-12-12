@@ -171,11 +171,110 @@ int main()
         check(is_any_synthetic(pu) && is_any_synthetic(du) && is_any_synthetic(mu) && is_any_synthetic(wu),
               "is_any_synthetic matches all 4 synthetic UID ranges");
     }
-    check(wp_uid_for(1) == wp_uid_for(0) + 1 && wp_uid_for(3) != wp_uid_for(2), "one wp uid per view");
+    check(wp_uid_for(1) == wp_uid_for(0) + 2 && wp_uid_for(3) != wp_uid_for(2),
+          "wp parity uids are 2-strided per slot");
     check(!is_wp_synthetic(0) && !is_wp_synthetic(3216) &&
-              !is_wp_synthetic(static_cast<uint32_t>(wp_uid_for(kViews))) && wp_view_of(77) == -1 &&
-              wp_view_of(wp_uid_for(kViews)) == -1 && !is_any_synthetic(0) && !is_any_synthetic(3216),
-          "stock and out-of-range uids are never wp or any synthetic");
+              !is_wp_synthetic(static_cast<uint32_t>(wp_slot_uid(kWpMaxSlots, 0))) && wp_slot_of(77) == -1 &&
+              wp_slot_of(wp_slot_uid(kWpMaxSlots, 0)) == -1 && !is_any_synthetic(0) && !is_any_synthetic(3216),
+          "stock and out-of-range uids (>= 128 wp uids) are never wp or any synthetic");
+
+    // Multi-pin 128-UID span (64 slots x 2 parities: 0x0BB30000..0x0BB3007F)
+    for (int s = 0; s < kWpMaxSlots; ++s)
+    {
+        for (int p = 0; p < kMarkParities; ++p)
+        {
+            const int32_t u = wp_slot_uid(s, p);
+            const uint32_t uu = static_cast<uint32_t>(u);
+            check(uu >= 0x0BB30000u && uu <= 0x0BB3007Fu, "wp slot uid inside 128-UID span");
+            check(is_wp_synthetic(uu) && is_any_synthetic(uu), "wp slot uid recognized as wp + any synthetic");
+            check(wp_slot_of(u) == s && wp_parity_of(u) == p, "wp slot uid maps back to slot and parity");
+        }
+    }
+    check(!is_wp_synthetic(0x0BB30080u) && !is_any_synthetic(0x0BB30080u), "0x0BB30080 is outside 128-UID span");
+
+    // Multi-pin #WP wire format (1-pin backward-compatible + 16-pin list)
+    {
+        std::vector<WpPin> parsedList;
+        check(parse_wp_list("5,402400,-578998,126", parsedList) && parsedList.size() == 1 && parsedList[0].uid == 0 &&
+                  parsedList[0].mark == 5 && parsedList[0].x == 402400.0,
+              "parse_wp_list backward-compatible with legacy 1-pin wire format");
+
+        std::vector<WpPin> twenty;
+        for (int i = 20; i >= 1; --i)
+            twenty.push_back({1000 + i, static_cast<uint8_t>(5 + (i % 5)), 1000.0 * i, -2000.0 * i, 100.0});
+        const std::string wire = format_wp_list(twenty);
+        check(!wire.empty() && wire.size() < 640, "format_wp_list caps 16 pins cleanly within single-frame budget");
+        check(parse_wp_list(wire, parsedList) && parsedList.size() == static_cast<size_t>(kWpMaxPerPeer) &&
+                  parsedList[0].uid == 1001 && parsedList[15].uid == 1016,
+              "format_wp_list sorts deterministically by uid and round-trips 16 pins");
+        check(!parse_wp_list("1001,5,100,200,300;bad", parsedList) && parsedList.empty(),
+              "parse_wp_list rejects malformed multi-pin entries");
+    }
+
+    // Multi-pin slot planner: fair 16/peer quota (64 total), zero same-UID Del+Add on icon type change,
+    // and 3-4P disconnect pid stability across view reindexing
+    {
+        WpSlotTable slots{};
+        WpSlotFlags live{};
+
+        // 4 peers each asking for 18 pins -> fair 16/peer = 64 total, zero starvation
+        std::vector<WpPeerWant> fourPeers;
+        for (int pid = 1; pid <= 4; ++pid)
+        {
+            WpPeerWant pw;
+            pw.pid = pid;
+            for (int k = 1; k <= 18; ++k)
+                pw.pins.push_back({pid * 100 + k, 5, 500.0 * k, 500.0 * pid, 100.0});
+            fourPeers.push_back(std::move(pw));
+        }
+        auto ops4 = plan_wp_slots(slots, live, fourPeers, true);
+        int perPid[5]{};
+        for (const auto &op : ops4)
+        {
+            check(op.action == WpSlotAction::Create && op.newUid != 0, "fresh multi-pin op is Create");
+            if (op.pid >= 1 && op.pid <= 4)
+                ++perPid[op.pid];
+            live[static_cast<size_t>(op.slot)] = true;
+        }
+        check(ops4.size() == 64 && perPid[1] == 16 && perPid[2] == 16 && perPid[3] == 16 && perPid[4] == 16,
+              "4 peers x 18 requested pins allocate fair 16/peer (64 total)");
+
+        // Icon type change on pid=3 pin 301 -> Recreate with newUid != oldUid (NEVER same-UID Del+Add!)
+        fourPeers[2].pins[0].mark = kPlayerLandmarkDanger;
+        auto opsType = plan_wp_slots(slots, live, fourPeers, true);
+        check(opsType.size() == 1 && opsType[0].action == WpSlotAction::Recreate && opsType[0].pid == 3 &&
+                  opsType[0].remote_uid == 301 && opsType[0].oldUid != opsType[0].newUid &&
+                  is_wp_synthetic(static_cast<uint32_t>(opsType[0].newUid)),
+              "icon type change rotates parity UID (zero same-frame Del+Add on same UID)");
+
+        // Pure move (> 100 cm) within same cell & same mark -> MoveInPlace (no Del+Add!)
+        fourPeers[2].pins[1].x += 150.0;
+        auto opsMove = plan_wp_slots(slots, live, fourPeers, true);
+        check(opsMove.size() == 1 && opsMove[0].action == WpSlotAction::MoveInPlace && opsMove[0].pid == 3 &&
+                  opsMove[0].remote_uid == 302,
+              "in-cell move (> 100 cm) updates in place without Del+Add");
+
+        // 3-4P disconnect: pid=2 leaves; remaining peers [pid=1, pid=3, pid=4] shift view indices ->
+        // ONLY pid=2's 16 slots are removed; pid=3 and pid=4 keep their exact slots untouched!
+        std::vector<WpPeerWant> afterLeave = {fourPeers[0], fourPeers[2], fourPeers[3]};
+        auto opsLeave = plan_wp_slots(slots, live, afterLeave, true);
+        int remPid2 = 0;
+        bool touchedOther = false;
+        for (const auto &op : opsLeave)
+        {
+            if (op.action == WpSlotAction::Remove && op.pid == 2)
+                ++remPid2;
+            else
+                touchedOther = true;
+            live[static_cast<size_t>(op.slot)] = false;
+        }
+        check(remPid2 == 16 && !touchedOther,
+              "3-4P disconnect removes only departed pid's 16 pins; remaining pids stay stable across view shift");
+
+        // Save/disable strip: pwpsync=0 removes all 48 remaining active slots cleanly
+        auto opsStrip = plan_wp_slots(slots, live, afterLeave, false);
+        check(opsStrip.size() == 48, "pwpsync=0 / save-hold strips all remaining active multi-pin slots");
+    }
 
     // format_wp / parse_wp round-trip & malformed rejection
     check(format_wp(false, 100.0, 200.0, 300.0, kFollowLandmark).empty(), "format_wp cleared produces empty string");

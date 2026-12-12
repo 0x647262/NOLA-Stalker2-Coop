@@ -1,4 +1,5 @@
 #include "s2m_bodies_logic.h"
+#include "s2m_bodies_tp_logic.h"
 
 #include <cstdio>
 #include <cstring>
@@ -60,6 +61,77 @@ int main()
         // After stall elapsed (t=28) -> releases cleanly.
         std::string msg = lg::hold_step(h, true, true, 2, 28.0, 60.0, 8.0);
         check(!h.held && msg.find("qholdstall") != std::string::npos, "hold_step releases after stall duration");
+    }
+
+    // pid-keyed farLookByPid LRU cache (cap 16, 3-4P disconnect stability, single-pid redress invalidation)
+    {
+        namespace tplg = m01::tplg;
+        tplg::FarLookLru<std::string> cache;
+        for (int pid = 1; pid <= 16; ++pid)
+            cache.put(pid, "mesh_" + std::to_string(pid));
+        check(cache.size() == tplg::kFarLookCap, "farLookByPid fills to cap 16");
+        // Touch pid 1 so pid 2 becomes LRU
+        check(cache.find(1) && *cache.find(1) == "mesh_1", "farLookByPid find returns entry and refreshes LRU");
+        cache.put(17, "mesh_17");
+        check(cache.size() == tplg::kFarLookCap && cache.peek(1) != nullptr && cache.peek(2) == nullptr &&
+                  cache.peek(17) != nullptr,
+              "farLookByPid evicts LRU pid (2) while keeping touched pid (1) and new pid (17)");
+        // Single-pid redress invalidation leaves all other peers untouched (3-4P isolation)
+        check(cache.erase(3) && cache.peek(3) == nullptr && cache.peek(4) != nullptr && *cache.peek(4) == "mesh_4",
+              "farLookByPid single-pid invalidation preserves other peers' cached looks");
+    }
+
+    // Bounded post-teleport cleanup (G.gone settle-wait + deadline ceiling, G.late cap 8, proto SID vs MaxHP, cine
+    // gate)
+    {
+        namespace tplg = m01::tplg;
+        check(tplg::tpdrop_allowed(true, false, true), "tpdrop allowed on host when host cine off");
+        check(!tplg::tpdrop_allowed(true, true, false), "tpdrop gated on host when host cine on");
+        check(tplg::tpdrop_allowed(false, true, false), "tpdrop allowed on client when remote cine off");
+        check(!tplg::tpdrop_allowed(false, false, true), "tpdrop gated on client when remote cine on");
+
+        // Candidate matching: SID takes precedence over MaxHP (modded high-HP boss with readable SID is never killed)
+        check(tplg::tpkill_match(false, false, false, true, "Nola_RemotePlayer", false, 0.0),
+              "tpkill matches Nola_RemotePlayer by prototype SID");
+        check(tplg::tpkill_match(false, false, false, true, "Nola_RemoteTarget", false, 0.0),
+              "tpkill matches Nola_RemoteTarget by prototype SID");
+        check(!tplg::tpkill_match(false, false, false, true, "ModBoss_Strelok", true, 5000.0),
+              "tpkill rejects modded 5000-HP NPC when readable SID is non-NOLA");
+        check(!tplg::tpkill_match(false, false, false, true, "ModBoss_Tank", true, 100000.0),
+              "tpkill rejects modded 100000-HP NPC when readable SID is non-NOLA");
+        check(tplg::tpkill_match(false, false, false, false, "", true, 100000.0),
+              "tpkill falls back to MaxHP 100000 only when SID unavailable");
+        check(tplg::tpkill_match(false, false, false, false, "", true, 5000.0),
+              "tpkill falls back to MaxHP 5000 only when SID unavailable");
+        check(!tplg::tpkill_match(false, false, false, false, "", true, 250.0),
+              "tpkill fallback rejects normal NPC MaxHP");
+        check(!tplg::tpkill_match(true, false, false, true, "Nola_RemotePlayer", true, 100000.0),
+              "tpkill skips active body across all views");
+        check(!tplg::tpkill_match(false, true, false, true, "Nola_RemotePlayer", true, 100000.0),
+              "tpkill skips natOwn actor");
+        check(!tplg::tpkill_match(false, false, true, true, "Nola_RemotePlayer", true, 100000.0),
+              "tpkill skips storyNpc actor");
+
+        // G.gone settle-wait releases early when destroyed addrs vanish, or at bodywait + 2s ceiling
+        tplg::TpKillState st;
+        st.on_teleport(100.0, 5.0, {0x1001, 0x1002});
+        check(st.gone_busy(101.0, {0x1001}), "G.gone stays busy while tracked destroyed actor still exists");
+        check(!st.gone_busy(102.0, {}), "G.gone releases early once all tracked actors vanish");
+
+        st.on_teleport(200.0, 5.0, {0x2001});
+        check(st.gone_busy(206.9, {0x2001}), "G.gone stays busy before bodywait + 2s ceiling");
+        check(!st.gone_busy(207.0, {0x2001}), "G.gone releases at bodywait + 2s ceiling even if GC delayed");
+
+        // G.late throttled at 0.5 s and capped at 8 kills per teleport
+        check(st.should_scan_late(200.0), "G.late runs immediate first scan");
+        check(!st.should_scan_late(200.3), "G.late throttles scans within 0.5s");
+        check(st.should_scan_late(200.5), "G.late permits scan after 0.5s");
+        for (int i = 0; i < tplg::TpKillState::kLateCap; ++i)
+        {
+            check(st.can_kill_late(), "G.late permits up to 8 kills");
+            st.note_late_kill();
+        }
+        check(!st.can_kill_late() && !st.should_scan_late(201.5), "G.late stops after 8-kill cap");
     }
 
     std::printf("%s (%d failures)\n", fails ? "FAILED" : "ALL PASS", fails);

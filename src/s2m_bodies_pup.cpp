@@ -1,5 +1,6 @@
 #include "nola_seh.h"
 #include "s2m_bodies_internal.h"
+#include "s2n_equip_raw.h"
 
 extern "C" uint64_t s2m_bodies_spawn_actor_none(const wchar_t *, double, double, double, double, double, double)
 {
@@ -1168,6 +1169,31 @@ int quests_pending()
     return quests_pending_seh(p);
 }
 
+__declspec(noinline) bool body_proto_sid_seh(uintptr_t pawn, char *out, int cap)
+{
+    if (out && cap > 0)
+        out[0] = 0;
+    if (pawn < s2n::off::kMinValidPtr || !out || cap <= 1)
+        return false;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (base < s2n::off::kMinValidPtr)
+        return false;
+    constexpr uintptr_t kBodyProtoSid = 0x688;
+    __try
+    {
+        const uintptr_t core = s2n::equip_raw::pawn_core_unchecked(pawn);
+        if (!core)
+            return false;
+        const int32_t handle = *reinterpret_cast<const volatile int32_t *>(core + kBodyProtoSid);
+        return s2n::equip_raw::sid_read_ascii_unchecked(base + s2n::off::kGlobStrTab, handle, out, cap, true) > 0;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        out[0] = 0;
+        return false;
+    }
+}
+
 bool body_gate()
 {
     St &s = S();
@@ -1193,6 +1219,7 @@ bool body_gate()
     }
     auto drop = [&](const std::string &why, bool destroy = false) {
         bool had = false;
+        std::vector<uint64_t> destroyedAddrs;
         for (Pl &p : s.pl)
         {
             Body &P = p.pup;
@@ -1201,6 +1228,12 @@ bool body_gate()
             had = had || has(P.pawn) || has(T.pawn) || P.spawnAt || T.spawnAt || has(F.actor);
             if (destroy)
             {
+                if (valid(T.pawn))
+                    destroyedAddrs.push_back(T.pawn.address());
+                if (valid(P.pawn))
+                    destroyedAddrs.push_back(P.pawn.address());
+                if (valid(F.actor))
+                    destroyedAddrs.push_back(F.actor.address());
                 body_remove(T, "target");
                 body_remove(P, "puppet");
                 if (valid(F.actor))
@@ -1213,10 +1246,13 @@ bool body_gate()
             F.actor.reset();
             F.main.reset();
             F.buildIdx = 0;
-            F.main.reset();
             F.on = false;
             F.hidden.reset();
         }
+        if (destroy)
+            G.tp.on_teleport(now, FL("bodywait", 5), destroyedAddrs);
+        else
+            G.tp.clear();
         LOG(fmt("body.gate_drop why=%s destroy=%d had=%d", lf_quote(why).c_str(), destroy ? 1 : 0, had ? 1 : 0));
     };
     if (key != G.key)
@@ -1232,7 +1268,7 @@ bool body_gate()
         lg::hold_arm(G.hold, key.has_value() && FL("qhold", 1) == 1, now);
     }
     double tp = FL("tpdrop", 5000);
-    if (key && tp > 0)
+    if (key && tp > 0 && m01::tplg::tpdrop_allowed(x0::is_host(), s2m_travel_cine_on(), s2m_travel_remote_cine()))
     {
         Vec3 q;
         if (loc(pw, q))
@@ -1249,7 +1285,48 @@ bool body_gate()
             G.lp = std::make_pair(q.x, q.y);
         }
     }
-    bool stable = key.has_value() && now - G.since.value_or(now) >= FL("bodywait", 5);
+    bool goneBusy = false;
+    const bool wantGone = G.tp.goneUntil.has_value();
+    const bool wantLate = G.tp.should_scan_late(now);
+    if (wantGone || wantLate)
+    {
+        const auto humans = x0::all_of(L"BP_AI_Human_C", 0.5);
+        if (wantGone)
+        {
+            std::unordered_set<uint64_t> stillValid;
+            for (const Ref &o : humans)
+                if (valid(o))
+                    stillValid.insert(o.address());
+            goneBusy = G.tp.gone_busy(now, stillValid);
+        }
+        if (wantLate)
+        {
+            for (const Ref &o : humans)
+            {
+                if (!G.tp.can_kill_late())
+                    break;
+                if (!valid(o))
+                    continue;
+                const uint64_t addr = o.address();
+                const bool ownBody = is_body(o);
+                const bool natOwn = s2n_nat_is_own(addr);
+                const bool story = s2m_story_npc(addr, nullptr, 0);
+                if (ownBody || natOwn || story)
+                    continue;
+                char sidBuf[128] = {};
+                const bool sidOk = body_proto_sid_seh(static_cast<uintptr_t>(addr), sidBuf, sizeof sidBuf);
+                double mh = 0.0;
+                const bool hpOk = !sidOk && max_hp(o, mh);
+                if (!m01::tplg::tpkill_match(ownBody, natOwn, story, sidOk, sidBuf, hpOk, mh))
+                    continue;
+                const bool dok = destroy_actor(o);
+                G.tp.note_late_kill();
+                LOG(fmt("body.tpkill_late ok=%d killed=%d sid=%s hp=%.0f name=%s", dok ? 1 : 0, G.tp.lateKilled,
+                        sidOk ? lf_quote(sidBuf).c_str() : "-", mh, lf_quote(x0::obj_name(o)).c_str()));
+            }
+        }
+    }
+    bool stable = key.has_value() && !goneBusy && now - G.since.value_or(now) >= FL("bodywait", 5);
     if (G.hold.held)
     {
         std::string m = lg::hold_step(G.hold, FL("qhold", 1) == 1, stable, stable ? quests_pending() : 0, now,
@@ -1592,9 +1669,10 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
     P.gaveUp = false;
 }
 
-std::wstring far_file()
+int cur_far_pid()
 {
-    return x0::bridge_file(L"farlook.txt");
+    int pid = x0::view_pid(g_cv);
+    return pid >= 0 ? pid : 0;
 }
 int far_mesh_prio(const LookE &e)
 {
@@ -1616,7 +1694,7 @@ void far_trim_list(std::vector<LookE> &list)
     if (list.size() > 3)
         list.resize(3);
 }
-bool far_capture(const Ref &pawn)
+bool far_capture(int pid, const Ref &pawn)
 {
     St &s = S();
     std::vector<LookE> list;
@@ -1646,55 +1724,20 @@ bool far_capture(const Ref &pawn)
     if (list.empty())
         return false;
     far_trim_list(list);
-    std::string text;
-    for (size_t i = 0; i < list.size(); i++)
-    {
-        if (i)
-            text += "\n";
-        text += list[i].path + "|";
-        for (size_t j = 0; j < list[i].mats.size(); j++)
-            text += (j ? "," : "") + list[i].mats[j];
-    }
-    x0::write_text(far_file(), text, false);
-    LOG(fmt("body.farbody_capture meshes=%d", (int)list.size()));
-    s.farLook = list;
-    s.hasFarLook = true;
+    LOG(fmt("body.farbody_capture pid=%d meshes=%d", pid, (int)list.size()));
+    s.farLookByPid.put(pid, std::move(list));
     return true;
 }
-bool far_load()
+bool far_build_step(Far &F, int pid)
 {
     St &s = S();
-    std::string t;
-    if (!x0::read_text(far_file(), t))
+    auto *fl = s.farLookByPid.find(pid);
+    if (!fl)
         return false;
-    std::vector<LookE> list;
-    for (std::string ln : x0::split(t, '\n', true))
-    {
-        if (!ln.empty() && ln.back() == '\r')
-            ln.pop_back();
-        if (ln.empty() || ln[0] == '|')
-            continue;
-        size_t k = ln.find('|');
-        LookE e;
-        e.path = ln.substr(0, k);
-        if (k != std::string::npos)
-            e.mats = lg::split_nonempty(ln.substr(k + 1), ',');
-        list.push_back(e);
-    }
-    if (list.empty())
-        return false;
-    far_trim_list(list);
-    s.farLook = list;
-    s.hasFarLook = true;
-    return true;
-}
-bool far_build_step(Far &F)
-{
-    St &s = S();
-    size_t cap = std::min<size_t>(s.farLook.size(), 3);
+    size_t cap = std::min<size_t>(fl->size(), 3);
     if (!valid(F.actor) || F.buildIdx >= cap)
         return false;
-    LookE &e = s.farLook[F.buildIdx++];
+    LookE &e = (*fl)[F.buildIdx++];
     if (!valid(e.sk))
         e.sk = asset(e.path);
     if (valid(e.sk))
@@ -1733,14 +1776,15 @@ bool far_build_step(Far &F)
             F.buildIdx = 0;
             return false;
         }
-        LOG(fmt("body.farbody_create meshes=%d", (int)cap));
+        LOG(fmt("body.farbody_create pid=%d meshes=%d", pid, (int)cap));
     }
     return true;
 }
-bool far_build(Far &F, const Vec3 &pos)
+bool far_build(Far &F, int pid, const Vec3 &pos)
 {
     St &s = S();
-    if (s.farLook.empty())
+    auto *fl = s.farLookByPid.find(pid);
+    if (!fl || fl->empty())
         return false;
     uint64_t p = s2x_spawn_actor(L"/Script/Engine.Actor", pos.x, pos.y, pos.z, 0, 0, 0);
     Ref a = p ? Ref::addr(p) : Ref{};
@@ -1751,7 +1795,7 @@ bool far_build(Far &F, const Vec3 &pos)
     F.state.reset();
     F.fp.has = false;
     F.buildIdx = 0;
-    far_build_step(F);
+    far_build_step(F, pid);
     return valid(F.actor);
 }
 void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, double now, bool jgHold = false)
@@ -1759,10 +1803,11 @@ void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, doubl
     St &g = S();
     Pl &s = V();
     Body &P = s.pup;
+    const int pid = cur_far_pid();
     if (body_ok(P))
     {
-        if (!g.hasFarLook)
-            far_capture(P.pawn);
+        if (!g.farLookByPid.peek(pid))
+            far_capture(pid, P.pawn);
         pup_flash_clear(P);
         pup_pda_clear(P);
         pup_rev_stop(P);
@@ -1798,12 +1843,8 @@ void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, doubl
         body_remove(s.tgt, "target");
         drop_body(s.tgt);
     }
-    if (!g.hasFarLook)
-    {
-        if (far_load())
-            LOG("body.farbody_load ok=1 file=farlook.txt");
-    }
-    if (!g.hasFarLook)
+    auto *fl = g.farLookByPid.find(pid);
+    if (!fl || fl->empty())
         return;
     double age = now - r.recv;
     auto life = remote_life();
@@ -1816,12 +1857,12 @@ void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, doubl
         if (away || now < F.retryAt)
             return;
         F.retryAt = now + 5;
-        if (!far_build(F, Vec3{r.x, r.y, r.z - 90}))
+        if (!far_build(F, pid, Vec3{r.x, r.y, r.z - 90}))
             return;
     }
-    else if (!away && F.buildIdx < std::min<size_t>(g.farLook.size(), 3))
+    else if (!away && F.buildIdx < std::min<size_t>(fl->size(), 3))
     {
-        if (!far_build_step(F) && !valid(F.actor))
+        if (!far_build_step(F, pid) && !valid(F.actor))
             return;
     }
     if (away != F.hidden.value_or(false))
@@ -3882,7 +3923,7 @@ void pup_armor(Body &P)
         P.uroFor.reset();
         P.uroMesh.reset();
         P.flRedressAt = now;
-        S().hasFarLook = false;
+        S().farLookByPid.erase(cur_far_pid());
         int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
         LOG(fmt("body.armor_redress ok=1 noop=%d eq=%s gen=%s helmet=%s picks=%s meshes_before=%d meshes_after=%d",
                 noop, lf_quote(eqs).c_str(), lf_quote(res.suitGen).c_str(),
@@ -6039,11 +6080,16 @@ X0_MODULE(bodies)
         if (!x0::on_game_thread())
             return;
         wounded_prompt_name_restore();
-        for (LookE &le : S().farLook)
+        for (auto &[pid, ent] : S().farLookByPid.byPid)
         {
-            le.sk.reset();
-            le.matRefs.clear();
+            for (LookE &le : ent.value)
+            {
+                le.sk.reset();
+                le.matRefs.clear();
+            }
         }
+        S().farLookByPid.clear();
+        S().wg.tp.clear();
         for (Pl &pl : S().pl)
         {
             pup_pda_clear(pl.pup);
@@ -6102,9 +6148,9 @@ X0_MODULE(bodies)
     x0::status(MOD, [] {
         St &s = S();
         Pl &p = s.pl[0];
-        std::string o =
-            fmt("bodies: puppet=%s estado=%s target=%s dano_total=%.1f far=%s gate=%s", tf(valid(p.pup.pawn)),
-                m01::puppet_state().c_str(), tf(valid(p.tgt.pawn)), p.dmg.total, tf(p.far.on), tf(s.wg.open));
+        std::string o = fmt("bodies: puppet=%s estado=%s target=%s dano_total=%.1f far=%s farlook=%zu gate=%s",
+                            tf(valid(p.pup.pawn)), m01::puppet_state().c_str(), tf(valid(p.tgt.pawn)), p.dmg.total,
+                            tf(p.far.on), s.farLookByPid.size(), tf(s.wg.open));
         uint64_t rm = g_roLkMiss.load(std::memory_order_relaxed), lm = g_lnLkMiss.load(std::memory_order_relaxed),
                  am = g_abLkMiss.load(std::memory_order_relaxed);
         if (rm || lm || am)

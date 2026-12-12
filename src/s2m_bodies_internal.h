@@ -12,6 +12,7 @@
 #include "s2m_audio.h"
 #include "s2m_bodies_logic.h"
 #include "s2m_bodies_ro.h"
+#include "s2m_bodies_tp_logic.h"
 #include "s2m_avbones_logic.h"
 #include "s2m_cgcmc_logic.h"
 #include "s2m_equip_parse.h"
@@ -46,6 +47,8 @@
 #undef near
 
 bool s2m_travel_tpf_busy();
+bool s2m_travel_cine_on();
+bool s2m_travel_remote_cine();
 
 namespace s2m_bodies
 {
@@ -361,6 +364,7 @@ struct Gate
     std::optional<std::pair<double, double>> lp;
     bool open = false;
     lg::Hold hold;
+    m01::tplg::TpKillState tp;
 };
 struct Cmo
 {
@@ -493,8 +497,7 @@ struct St
     Offt offt;
     bool afOff = false;
     bool pmVelLog = false;
-    bool hasFarLook = false;
-    std::vector<LookE> farLook;
+    m01::tplg::FarLookLru<std::vector<LookE>> farLookByPid;
     SelfLook self;
     double eqNextAt = 0;
     uint64_t eqLastPawn = 0;
