@@ -2349,17 +2349,93 @@ int main(int argc, char **argv)
                "(redown / missing-getup paths never leak)");
         }
 
-        // Game-over reset on a pawn swap (death_watch): a destroyed old pawn still holds its handle, so a host swap
-        // clears GO; a first attach and a client swap keep it.
+        // Game-over reset on a pawn swap (death_watch). The helper reads the handle, so a destroyed pawn (handle set,
+        // valid() false) clears GO on a host swap; a first attach and a client swap keep it.
         {
             int goTag = 0;
             x0::Ref goNone{}, goDead{};
             goDead.raw = &goTag;
-            goDead.idx = 7;
+            goDead.idx = 999999;
+            ck(!goDead.valid(), "GO: a destroyed pawn handle reads invalid");
             ck(s2m::damage::should_clear_go_on_pawn_swap(goDead, true),
                "GO: host pawn swap over a destroyed old pawn clears GO");
             ck(!s2m::damage::should_clear_go_on_pawn_swap(goNone, true), "GO: first pawn attach keeps GO");
             ck(!s2m::damage::should_clear_go_on_pawn_swap(goDead, false), "GO: client pawn swap keeps GO");
+        }
+
+        // End to end through life_guard(): a host both-down raises game-over for the live pawn, then that pawn is
+        // destroyed and a new one attached. death_watch must clear GO on the swap; reverting its call site to
+        // RV.dwPawn's valid() leaves GO set and fails here.
+        {
+            ROLE = "host";
+            NVIEWS = 2;
+            MAXC = 3;
+            HUB = true;
+            MYPID = 0;
+            FL["lifeguard"] = x0::Val::I(1);
+            FL["downfreeze"] = x0::Val::I(1);
+            FL["downgod"] = x0::Val::I(1);
+            FL["downdie"] = x0::Val::I(1);
+            FL["downhp"] = x0::Val::F(15.0);
+            FL["reviveitem"] = x0::Val::I(1);
+            FL["bothdie"] = x0::Val::I(1);
+            FL["bothdown"] = x0::Val::I(1);
+            for (int v = 0; v < 2; ++v)
+            {
+                PEERV[v].state = x0::Peer::up;
+                PEERV[v].left = false;
+                PEERV[v].id = v == 0 ? "c1" : "c2";
+                PEERV[v].sessions = 1;
+                SNAPV[v].ok = true;
+                SNAPV[v].has_pos = true;
+                SNAPV[v].x = v == 0 ? 300.0 : 400.0;
+                SNAPV[v].y = 0.0;
+                SNAPV[v].z = 0.0;
+                SNAPV[v].pid = v + 1;
+                X1V[v]["L"] = "a,100,100";
+                X1V[v]["RV"] = "0,0,0";
+            }
+            auto new_pawn = [&](double hp) {
+                int pw = add("me", "BP_Stalker2Character_C /Game:PersistentLevel.me", true);
+                int cm = add("me.cm", "CharacterMovementComponent /Game:PersistentLevel.me.cm", false);
+                W[pw].cm = cm;
+                W[cm].pwn = pw;
+                W[cm].mm = 1;
+                W[pw].hp = hp;
+                W[pw].mx = 100;
+                W[pw].alive = true;
+                W[pw].uid = 0;
+                return pw;
+            };
+            // Time runs forward from t0 so timers set by earlier blocks cannot go backwards.
+            const double t0 = 100000.0;
+            auto tick = [&](double t) {
+                NOW = t;
+                for (int v = 0; v < 2; ++v)
+                    SNAPV[v].recv = t;
+                ROWS["lifeGuard"]();
+            };
+            ME = new_pawn(100.0);
+            tick(t0); // also expires a game-over latched earlier in this run (go_watch, 60 s)
+            W[ME].hp = 10.0;
+            tick(t0 + 0.1); // local pawn downed
+            X1V[0]["L"] = "w,15,100";
+            tick(t0 + 1.0);
+            X1V[1]["L"] = "w,15,100";
+            bool goRaised = false;
+            for (double t = t0 + 1.1; t <= t0 + 4.0 && !goRaised; t += 0.1)
+            {
+                tick(t);
+                goRaised = !TAGS["GO"]().empty();
+            }
+            ck(goRaised, "GO: a host both-down raises game-over for the live pawn");
+            const int oldMe = ME;
+            W[oldMe].live = false;
+            W[W[oldMe].cm].live = false;
+            ck(!ref_of(oldMe).valid(), "GO: the destroyed old pawn handle reads invalid");
+            ME = new_pawn(100.0);
+            tick(NOW + 0.1);
+            ck(goRaised && TAGS["GO"]().empty(), "GO: host pawn swap after a game-over clears GO");
         }
 
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);
