@@ -102,3 +102,23 @@ jobs:
 
       - name: ASan replay of offline fuzz targets
         run: uv run --no-project python -I tests/test_build.py --asan-fuzz
+
+  clang-tidy:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: clang-tidy Tier-1 offline sweep (pinned LLVM 22.1.8)
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            uv run --no-project --with clang-tidy==22.1.8 python -I tools/run_clang_tidy.py --ci-offline --changed "origin/${{ github.base_ref }}" --jobs 4
+          } else {
+            uv run --no-project --with clang-tidy==22.1.8 python -I tools/run_clang_tidy.py --ci-offline --all --jobs 4
+          }

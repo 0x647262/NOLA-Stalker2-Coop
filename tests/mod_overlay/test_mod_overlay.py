@@ -30,6 +30,7 @@ import gen_loot_sids
 import gen_pak
 import mod_overlay as mo
 import refresh_gamedata as rg
+import run_clang_tidy as rct
 import s2cfg
 import stage_dist as sd
 import symbolize as sz
@@ -3052,6 +3053,163 @@ class TestStageDistPdbArchive(unittest.TestCase):
                 sd._display_path("D:\\symbols\\x.pdb", "C:\\out"),
                 str(sd.Path("D:\\symbols\\x.pdb").resolve()),
             )
+
+
+class TestRunClangTidy(unittest.TestCase):
+    def test_rewrite_strips_incompatible_flags_and_replaces_cmake_pch(self):
+        repo = rct.REPO
+        cmd = (
+            r"cl.exe /nologo /TP /EHsc /WX /Ob3 /Gw /MP /FS /w14477 /Zc:lambda "
+            r"/Zc:preprocessor /external:anglebrackets -external:IC:\ext\inc "
+            r"/arch:AVX2 -std:c++latest /Ycfoo.hxx /Yufoo.hxx /Fpfoo.pch "
+            r"/FIC:/build/NolaNative.dir/cmake_pch.hxx /Foout.obj /Fdout.pdb -c x.cpp"
+        )
+        out = rct._rewrite_for_clang_tidy(cmd, repo)
+        for dropped in (
+            "/WX",
+            "/Ob3",
+            "/Gw",
+            "/MP",
+            "/FS",
+            "/w14477",
+            "/Zc:lambda",
+            "/Zc:preprocessor",
+            "/external:anglebrackets",
+            "/EHsc",
+        ):
+            self.assertNotIn(dropped, out)
+        self.assertFalse(
+            any(t.startswith(("/Yc", "/Yu", "/Fp", "/Fo", "/Fd")) for t in out)
+        )
+        self.assertIn("/EHa", out)
+        self.assertIn(r"-external:IC:\ext\inc", out)
+        self.assertIn("/arch:AVX2", out)
+        self.assertIn("-std:c++latest", out)
+        self.assertIn("/FI" + str(repo / "src" / "nola_pch.h"), out)
+
+    def test_load_local_entries_filters_to_repo_src_cpp_with_cl_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = [
+                {
+                    "directory": tmp,
+                    "command": "cl.exe /nologo -c a.cpp",
+                    "file": str(rct.SRC_DIR / "s2m_pid.cpp"),
+                },
+                {
+                    "directory": tmp,
+                    "command": "rc.exe /fo x.res s2x_data.rc",
+                    "file": str(rct.SRC_DIR / "s2x_data.rc"),
+                },
+                {
+                    "directory": tmp,
+                    "command": "cl.exe /nologo -c cmake_pch.cxx",
+                    "file": str(rct.REPO / "cppbuild" / "OutFast" / "cmake_pch.cxx"),
+                },
+                {
+                    "directory": tmp,
+                    "command": "cl.exe /nologo -c dep.cpp",
+                    "file": str(
+                        rct.REPO
+                        / "cppbuild"
+                        / "OutFast"
+                        / "_deps"
+                        / "fmt"
+                        / "src"
+                        / "format.cpp"
+                    ),
+                },
+            ]
+            with open(
+                os.path.join(tmp, "compile_commands.json"), "w", encoding="utf-8"
+            ) as f:
+                rct.json.dump(db, f)
+            got = rct.load_local_repo_entries(rct.pathlib.Path(tmp))
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0]["file"].endswith("s2m_pid.cpp"))
+
+    def test_find_clang_tidy_rejects_mismatched_version(self):
+        with (
+            mock.patch.object(rct, "parse_clang_tidy_version", return_value=(22, 1, 3)),
+            self.assertRaises(RuntimeError),
+        ):
+            rct.find_clang_tidy("clang-tidy.exe")
+        with mock.patch.object(
+            rct, "parse_clang_tidy_version", return_value=(22, 1, 8)
+        ):
+            exe, ver = rct.find_clang_tidy("clang-tidy.exe")
+        self.assertEqual((exe, ver), ("clang-tidy.exe", (22, 1, 8)))
+
+    def test_header_filter_regex_matches_repo_src_and_include_only(self):
+        rx = rct.re.compile(rct._header_filter_regex(rct.REPO), rct.re.IGNORECASE)
+        self.assertIsNotNone(rx.search(str(rct.SRC_DIR / "s2x.h")))
+        self.assertIsNotNone(rx.search(str(rct.INC_DIR / "nola_mod_api.h")))
+        self.assertIsNone(
+            rx.search(
+                str(
+                    rct.REPO
+                    / "cppbuild"
+                    / "OutFast"
+                    / "_deps"
+                    / "fmt-src"
+                    / "include"
+                    / "fmt.h"
+                )
+            )
+        )
+        self.assertIsNone(rx.search(r"C:\ext\RE-UE4SS\UE4SS\include\Unreal.hpp"))
+
+    def test_select_changed_tus_maps_headers_and_core_fallback(self):
+        db_files = [rct.SRC_DIR / "s2m_pid.cpp", rct.SRC_DIR / "s2r_bin.cpp"]
+        driver = rct.pathlib.Path(tempfile.gettempdir()) / "_nola_logic_driver.cpp"
+        logics = [rct.SRC_DIR / "s2m_pcompass_logic.h"]
+        sel, saw = rct.select_changed_tus(
+            [rct.SRC_DIR / "s2m_pid.h"], db_files, driver, logics
+        )
+        self.assertTrue(saw)
+        self.assertEqual(sel, [rct.SRC_DIR / "s2m_pid.cpp"])
+        sel_logic, saw_logic = rct.select_changed_tus(
+            [rct.SRC_DIR / "s2m_pcompass_logic.h"], db_files + [driver], driver, logics
+        )
+        self.assertTrue(saw_logic)
+        self.assertIn(driver, sel_logic)
+        sel_core, saw_core = rct.select_changed_tus(
+            [rct.SRC_DIR / "s2x.h"], db_files, driver, logics
+        )
+        self.assertTrue(saw_core)
+        self.assertEqual(sel_core, db_files)
+
+    def test_discover_offline_tus_includes_console_pure_and_logic_headers(self):
+        cpps, logics = rct.discover_offline_tus()
+        by_name = {p.name: pure for p, pure in cpps}
+        self.assertGreaterEqual(len(cpps), 57)
+        self.assertGreaterEqual(len(logics), 30)
+        for name in ("s2m_throw.cpp", "s2m_wshot.cpp", "s2m_console.cpp"):
+            self.assertTrue(
+                by_name.get(name), f"{name} must be compiled with S2M_CONSOLE_PURE"
+            )
+        self.assertIn("s2m_damage.cpp", by_name)
+        for ext_name in (
+            "s2m_audio.cpp",
+            "s2m_save_x0.cpp",
+            "s2m_world_x0.cpp",
+            "dllmain.cpp",
+        ):
+            self.assertNotIn(ext_name, by_name)
+
+    def test_git_changed_files_uses_three_dot_merge_base_not_two_dot(self):
+        seen_cmds = []
+
+        def fake_run(cmd, **_kw):
+            seen_cmds.append(cmd)
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=0, stdout="", stderr=""
+            )
+
+        with mock.patch.object(rct.subprocess, "run", side_effect=fake_run):
+            rct.git_changed_files("origin/dev")
+        self.assertIn(["git", "diff", "--name-only", "origin/dev...HEAD"], seen_cmds)
+        self.assertNotIn(["git", "diff", "--name-only", "origin/dev"], seen_cmds)
+        self.assertIn(["git", "diff", "--name-only", "HEAD"], seen_cmds)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ option(NOLA_LTO "enable /GL + /LTCG whole-program optimization (enable for relea
 option(NOLA_PCH "enable precompiled header for NolaNative" ON)
 option(NOLA_WERROR "treat compiler warnings as errors on NolaNative (MSVC /WX)" ON)
 option(NOLA_PDB "emit NolaNative.pdb beside the DLL for offline symbolization (never shipped in NOLA.zip)" ON)
+option(NOLA_ANALYZE "enable opt-in MSVC /analyze static analysis on NolaNative (isolated build dir; PREfast warnings stay non-fatal)" OFF)
 
 get_filename_component(NOLA_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(NOLA_GAME_DIR "C:/Program Files (x86)/Steam/steamapps/common/S.T.A.L.K.E.R. 2 Heart of Chornobyl" CACHE PATH "S.T.A.L.K.E.R. 2 install root")
@@ -167,6 +168,7 @@ if(MSVC)
         $<$<COMPILE_LANGUAGE:CXX>:/utf-8;/Zc:__cplusplus;/W4;/w14477;/external:anglebrackets;/external:W0>
         $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<OR:$<CONFIG:Game__Shipping__Win64>,$<CONFIG:Release>>>:/arch:AVX2;/Ob3;/Gw>
         $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:${NOLA_WERROR}>>:/WX>
+        $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:${NOLA_ANALYZE}>>:/analyze;/analyze:WX-;/analyze:external->
     )
     set(_nola_lld FALSE)
     if(CMAKE_LINKER)

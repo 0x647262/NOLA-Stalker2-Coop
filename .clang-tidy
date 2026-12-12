@@ -1,0 +1,47 @@
+---
+Checks: >
+  -*,
+  bugprone-use-after-move,
+  bugprone-dangling-handle,
+  bugprone-inaccurate-erase,
+  bugprone-infinite-loop,
+  bugprone-misplaced-widening-cast,
+  bugprone-redundant-branch-condition,
+  bugprone-sizeof-expression,
+  bugprone-sizeof-container,
+  bugprone-suspicious-memset-usage,
+  bugprone-suspicious-semicolon,
+  bugprone-suspicious-missing-comma,
+  bugprone-suspicious-string-compare,
+  bugprone-suspicious-stringview-data-usage,
+  bugprone-stringview-nullptr,
+  bugprone-string-constructor,
+  bugprone-copy-constructor-init,
+  bugprone-fold-init-type,
+  bugprone-integer-division,
+  bugprone-standalone-empty,
+  bugprone-unused-raii,
+  bugprone-unused-return-value,
+  bugprone-assert-side-effect,
+  bugprone-assignment-in-if-condition,
+  bugprone-parent-virtual-call,
+  bugprone-virtual-near-miss,
+  bugprone-undelegated-constructor,
+  bugprone-terminating-continue,
+  bugprone-swapped-arguments,
+  bugprone-macro-repeated-side-effects,
+  bugprone-multiple-statement-macro,
+  bugprone-move-forwarding-reference,
+  bugprone-bool-pointer-implicit-conversion,
+  bugprone-chained-comparison,
+  bugprone-inc-dec-in-conditions,
+  performance-unnecessary-copy-initialization,
+  performance-for-range-copy,
+  performance-move-const-arg,
+  misc-redundant-expression,
+  misc-unused-using-decls
+WarningsAsErrors: ''
+HeaderFilterRegex: '^.*[/\\](src|include)[/\\]'
+ExcludeHeaderFilterRegex: '[/\\](_deps|RE-UE4SS|cppbuild|VC[/\\]Tools|Windows Kits)[/\\]'
+SystemHeaders: false
+...
