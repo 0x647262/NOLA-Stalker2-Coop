@@ -3317,6 +3317,229 @@ int main()
         }
     }
 
+    // Bounded WAN simulator min-heap and arrival-stamped pose RX ring (1v1 + 3P Hub/T_PEER).
+    {
+        auto pick_port_local = []() -> int {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+        auto make_pose_hdr = [](const std::string &sid, int64_t f, double t, double x, double y, double z) {
+            js::V h = js::V::Object();
+            h.set("sid", js::V::Str(sid));
+            h.set("f", js::V::Int(f));
+            h.set("t", js::V::Real(t));
+            h.set("x", js::V::Real(x));
+            h.set("y", js::V::Real(y));
+            h.set("z", js::V::Real(z));
+            h.set("vx", js::V::Real(120.0));
+            h.set("vy", js::V::Real(-40.0));
+            h.set("yaw", js::V::Real(45.0));
+            h.set("pt", js::V::Real(-5.0));
+            return proto::pack(proto::T_HDR, h);
+        };
+        auto bind_loop = [](int port) {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = htons((uint16_t)port);
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            return s;
+        };
+
+        // WanSimQueue unit tests: FIFO clamp, reorder=1 out-of-order, 0-byte datagram, 4096 cap.
+        {
+            s2r::WanSimQueue q;
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = htons(12345);
+            // reorder=false: second packet with smaller jitter still clamps >= first release_at (FIFO).
+            check(q.push(10.0, 0.05, 0.10, false, 1.0, a, "first"), "wan sim: push first FIFO packet");
+            check(q.push(10.0, 0.05, 0.10, false, 0.0, a, "second"), "wan sim: push second FIFO packet");
+            s2r::WanSimQueue::HeldDg h1, h2;
+            check(q.pop_due(10.20, h1) && q.pop_due(10.20, h2) && h1.data == "first" && h2.data == "second" &&
+                      h2.release_at >= h1.release_at,
+                  "wan sim: reorder=0 clamps release_at monotonically and preserves FIFO order");
+
+            // reorder=true: second packet with smaller jitter releases before first.
+            q.clear();
+            check(q.push(10.0, 0.05, 0.10, true, 1.0, a, "slow"), "wan sim: push slow reorder packet");
+            check(q.push(10.0, 0.05, 0.10, true, 0.0, a, "fast"), "wan sim: push fast reorder packet");
+            check(std::fabs(q.next_at() - 10.05) < 1e-6, "wan sim: next_at exposes earliest min-heap deadline");
+            check(q.pop_due(10.06, h1) && h1.data == "fast" && !q.pop_due(10.06, h2),
+                  "wan sim: reorder=1 releases earlier jittered packet ahead of later packet");
+            check(q.pop_due(10.20, h2) && h2.data == "slow", "wan sim: remaining delayed packet releases on time");
+
+            // 0-byte datagram round-trips cleanly.
+            q.clear();
+            check(q.push(10.0, 0.01, 0.0, false, 0.0, a, std::string_view{}) && q.pop_due(10.02, h1) && h1.data.empty(),
+                  "wan sim: 0-byte datagram queued and released cleanly");
+
+            // 4096 cap rejects 4097th datagram.
+            q.clear();
+            bool all_pushed = true;
+            for (size_t k = 0; k < s2r::WanSimQueue::kMaxHeld; ++k)
+                all_pushed &= q.push(10.0, 0.05, 0.0, false, 0.0, a, "x");
+            check(all_pushed && q.size() == s2r::WanSimQueue::kMaxHeld && !q.push(10.0, 0.05, 0.0, false, 0.0, a, "y"),
+                  "wan sim: min-heap enforces 4096 cap and drops overflow");
+        }
+
+        // Live 1v1 UDP: WAN sim delay wakes before slow 250 ms loop_ms, pose_ring stamps nola::diag::now() after
+        // release, and retired T_HDR does NOT push to pose_ring.
+        {
+            const int rxp = pick_port_local(), txp = pick_port_local();
+            fs::path rxd = d / "pose_1v1_sim";
+            fs::create_directories(rxd);
+            Config rxc;
+            rxc.role = "host";
+            rxc.maxclients = 1;
+            rxc.listen = rxp;
+            rxc.peer_host = "127.0.0.1";
+            rxc.peer_port = txp;
+            rxc.dir = rxd.wstring();
+            rxc.loop_ms = 250;
+            rxc.local_only = true;
+            rxc.delay_ms = 35.0;
+            rxc.jitter_ms = 0.0;
+            Net rxnet;
+            rxnet.start(rxc, [](const std::string &) {});
+
+            SOCKET txs = bind_loop(txp);
+            sockaddr_in dst{};
+            dst.sin_family = AF_INET;
+            dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            dst.sin_port = htons((uint16_t)rxp);
+            Sleep(30);
+
+            const double t_diag0 = nola::diag::now();
+            const double t_qpc0 = clock_s();
+            const std::string dg1 = make_pose_hdr("pose-s1", 1, 100.5, 111.0, 222.0, 333.0);
+            sendto(txs, dg1.data(), (int)dg1.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+
+            s2r::PoseStamp ps[16];
+            size_t got_n = 0;
+            double dt_ms = 999.0;
+            for (int k = 0; k < 120 && got_n == 0; ++k)
+            {
+                got_n = rxnet.drain_poses(0, ps, 16);
+                if (got_n > 0)
+                    dt_ms = (clock_s() - t_qpc0) * 1000.0;
+                else
+                    Sleep(2);
+            }
+            const double t_diag1 = nola::diag::now();
+            check(got_n == 1 && ps[0].has_pos && ps[0].f == 1 && std::fabs(ps[0].t - 100.5) < 1e-6 &&
+                      ps[0].x == 111.0 && ps[0].y == 222.0 && ps[0].z == 333.0 &&
+                      ps[0].sid_hash == s2r::sid_hash_xxh64("pose-s1"),
+                  "pose ring 1v1: accepted T_HDR pushes exact pose fields into view 0 ring");
+            check(got_n == 1 && ps[0].at_s >= t_diag0 + 0.025 && ps[0].at_s <= t_diag1 + 0.05 && dt_ms >= 25.0 &&
+                      dt_ms < 160.0,
+                  "pose ring + wan sim: at_s uses nola::diag::now() stamped after 35 ms delay and wakes before 250 ms "
+                  "tick");
+
+            // Send T_BYE then delayed retired T_HDR: pose_ring must stay empty.
+            js::V bo = js::V::Object();
+            bo.set("sid", js::V::Str("pose-s1"));
+            const std::string bye_dg = proto::pack(proto::T_BYE, bo);
+            sendto(txs, bye_dg.data(), (int)bye_dg.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+            Sleep(70);
+            const std::string dg_ret = make_pose_hdr("pose-s1", 2, 101.0, 999.0, 0.0, 0.0);
+            sendto(txs, dg_ret.data(), (int)dg_ret.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+            Sleep(70);
+            check(rxnet.drain_poses(0, ps, 16) == 0,
+                  "pose ring 1v1: retired T_HDR after T_BYE does not push into pose_ring");
+
+            closesocket(txs);
+            rxnet.stop();
+        }
+
+        // Live 3P Hub + 2 clients: host receives client T_HDR poses, and client 1 receives client 2 T_PEER pose in
+        // view 1.
+        {
+            const int hp = pick_port_local(), cp1 = pick_port_local(), cp2 = pick_port_local();
+            fs::path hd = d / "pose_3p_h", c1d = d / "pose_3p_c1", c2d = d / "pose_3p_c2";
+            fs::create_directories(hd);
+            fs::create_directories(c1d);
+            fs::create_directories(c2d);
+
+            Config hc;
+            hc.role = "host";
+            hc.maxclients = 4;
+            hc.listen = hp;
+            hc.peer_host = "127.0.0.1";
+            hc.peer_port = cp1;
+            hc.dir = hd.wstring();
+            hc.loop_ms = 5;
+            hc.local_only = true;
+            hc.peer_gap = 0.0;
+
+            Config cc1 = hc;
+            cc1.role = "client";
+            cc1.maxclients = 1;
+            cc1.listen = cp1;
+            cc1.peer_port = hp;
+            cc1.dir = c1d.wstring();
+
+            Config cc2 = cc1;
+            cc2.listen = cp2;
+            cc2.dir = c2d.wstring();
+
+            Net host, c1, c2;
+            host.start(hc, [](const std::string &) {});
+            c1.start(cc1, [](const std::string &) {});
+            c2.start(cc2, [](const std::string &) {});
+            Sleep(30);
+
+            auto snap_json = [](const std::string &sid, int f, double t, double x) {
+                return "{\"v\":2,\"sid\":\"" + sid + "\",\"f\":" + std::to_string(f) + ",\"t\":" + std::to_string(t) +
+                       ",\"x\":" + std::to_string(x) +
+                       ",\"y\":50.0,\"z\":10.0,\"vx\":10.0,\"vy\":0.0,\"yaw\":0.0,\"pt\":0.0,\"x1\":\"\",\"apps\":[],"
+                       "\"npcs\":[]}";
+            };
+
+            const double t_diag0 = nola::diag::now();
+            bool got_peer_pose = false;
+            bool got_host_pose = false;
+            s2r::PoseStamp peer_ps{};
+            for (int iter = 1; iter <= 40 && (!got_peer_pose || !got_host_pose); ++iter)
+            {
+                host.put_out(snap_json("h3p", iter, 10.0 + iter * 0.05, 10.0 * iter));
+                c1.put_out(snap_json("c1-3p", iter, 20.0 + iter * 0.05, 200.0 + iter));
+                c2.put_out(snap_json("c2-3p", iter, 30.0 + iter * 0.05, 500.0 + iter));
+                Sleep(15);
+                s2r::PoseStamp buf[16];
+                if (!got_host_pose && host.drain_poses(0, buf, 16) > 0)
+                    got_host_pose = true;
+                size_t n1 = c1.drain_poses(1, buf, 16);
+                if (n1 > 0)
+                {
+                    peer_ps = buf[n1 - 1];
+                    if (peer_ps.sid_hash == s2r::sid_hash_xxh64("c2-3p"))
+                        got_peer_pose = true;
+                }
+            }
+            const double t_diag1 = nola::diag::now();
+            check(got_host_pose, "pose ring 3P: hub receives client T_HDR into host pose_ring");
+            check(got_peer_pose && peer_ps.x >= 501.0 && peer_ps.at_s >= t_diag0 - 0.05 &&
+                      peer_ps.at_s <= t_diag1 + 0.05,
+                  "pose ring 3P: client CRx pushes T_PEER into view 1 ring with nola::diag::now() timestamp");
+
+            c2.stop();
+            c1.stop();
+            host.stop();
+        }
+    }
+
     fs::remove_all(d, ec);
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;

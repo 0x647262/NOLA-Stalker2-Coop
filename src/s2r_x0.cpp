@@ -324,6 +324,11 @@ Config role_config(bool host, const RoleSnap &s)
     c.hot_retry = s.hotRetry;
     c.proxy_active = steam_proxy_active();
     c.sx_wan_kbps = static_cast<int>(std::clamp<int64_t>(x0::fi("sxwankbps", 256), 8, 100000));
+#ifdef S2X_DEVCMD
+    c.delay_ms = std::clamp(x0::fd("netdelay", 0.0), 0.0, 5000.0);
+    c.jitter_ms = std::clamp(x0::fd("netjitter", 0.0), 0.0, 5000.0);
+    c.reorder = x0::fi("netreorder", 0) == 1;
+#endif
     {
         std::string t;
         if (x0::data("mc_tags.tsv", t))
@@ -495,6 +500,14 @@ bool x0_in_view(int view, std::string &text)
     if (!g_net || !g_net->running() || view < 0 || view >= proto::MAXV)
         return false;
     return g_net->take_in(view, text, g_vseq[view]);
+}
+
+size_t x0_drain_poses(int view, PoseStamp *out, size_t max_out)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    if (!g_net || !g_net->running() || view < 0 || view >= proto::MAXV)
+        return 0;
+    return g_net->drain_poses(view, out, max_out);
 }
 
 bool x0_take_bye_view(int view, uint64_t &seen, std::string &sid, bool *real)

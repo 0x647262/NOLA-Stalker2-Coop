@@ -353,6 +353,28 @@ void Net::Impl::run()
             }
             last_in = now;
         };
+        auto push_pose = [&](int v, const PoseStamp &ps) {
+            if (v < 0 || v >= proto::MAXV || !ps.has_pos)
+                return;
+            std::lock_guard<std::mutex> g(mi);
+            if (pose_len[v] == kPoseCap)
+            {
+                pose_ring[v][pose_head[v]] = ps;
+                pose_head[v] = (pose_head[v] + 1) % kPoseCap;
+            }
+            else
+            {
+                pose_ring[v][(pose_head[v] + pose_len[v]) % kPoseCap] = ps;
+                ++pose_len[v];
+            }
+        };
+        auto clear_poses = [&](int v) {
+            if (v < 0 || v >= proto::MAXV)
+                return;
+            std::lock_guard<std::mutex> g(mi);
+            pose_head[v] = 0;
+            pose_len[v] = 0;
+        };
         auto view_bye = [&](int v, const std::string &bsid, bool real) {
             std::lock_guard<std::mutex> g(mi);
             if (v == 0)
@@ -360,12 +382,16 @@ void Net::Impl::run()
                 ++bye_n;
                 bye_sid = bsid;
                 bye_real = real;
+                pose_head[0] = 0;
+                pose_len[0] = 0;
             }
             else if (v > 0 && v < proto::MAXV)
             {
                 ++vbye_n[v];
                 vbye_sid[v] = bsid;
                 vbye_real[v] = real;
+                pose_head[v] = 0;
+                pose_len[v] = 0;
             }
         };
         auto publish = [&](const Roster &r) {
@@ -395,6 +421,7 @@ void Net::Impl::run()
             hub->warn = warn;
             hub->view_bye = view_bye;
             hub->publish = publish;
+            hub->push_pose = push_pose;
             std::string tl;
             for (auto &t : cfg.relay_tags)
                 tl += (tl.empty() ? "" : ",") + t;
@@ -414,6 +441,8 @@ void Net::Impl::run()
         crx.put_view = [&](int v, std::string rin, double now) {
             put_view(v, std::move(rin), proto::RenderX1Slot{}, bin::BinDeltaBatch{}, now);
         };
+        crx.push_pose = push_pose;
+        crx.clear_poses = clear_poses;
         double next_tick = clock_s() + step_s;
         bool first_iter = true;
         bool dirty_now = false;
@@ -424,6 +453,9 @@ void Net::Impl::run()
         uint64_t applied_bin_dirty = 0;
         proto::SxAimd sx_aimd;
         double sx_win_at = -1e9;
+#ifndef S2X_RELEASE
+        WanSimQueue wan_sim;
+#endif
         while (!stop)
         {
             double now = clock_s();
@@ -866,38 +898,24 @@ void Net::Impl::run()
                 static constexpr double kMaxRxBudgetS = 0.004;
                 const double rx_t0 = clock_s();
                 int rx_batch = 0;
-                while (true)
-                {
-                    if (rx_batch >= kMaxRxBatch || (rx_batch > 0 && (clock_s() - rx_t0) >= kMaxRxBudgetS))
+                auto process_dg = [&](std::string_view data, const sockaddr_in &from, bool from_held) {
+                    if (!from_held)
                     {
-                        rx_capped = true;
-                        break;
-                    }
-                    sockaddr_in from{};
-                    int fl = sizeof(from);
-                    int r = recvfrom(s.get(), buf.data(), (int)buf.size(), 0, reinterpret_cast<sockaddr *>(&from), &fl);
-                    if (r == SOCKET_ERROR)
-                    {
-                        int e = WSAGetLastError();
-                        if (e == WSAEWOULDBLOCK || e == WSAECONNRESET)
-                            break;
-                        if (e == WSAEMSGSIZE)
+                        st.rx_bytes += data.size();
+                        if (cfg.loss > 0 && uni(rng) < cfg.loss)
                         {
-                            ++rx_batch;
-                            st.badpeer++;
-                            warn("peer", "net.err act=recv err=oversize_65535");
-                            continue;
+                            st.lost++;
+                            return;
                         }
-                        warn("recv", fmt("net.err act=recv wsa=%d", e));
-                        break;
-                    }
-                    ++rx_batch;
-                    std::string_view data(buf.data(), (size_t)r);
-                    st.rx_bytes += data.size();
-                    if (cfg.loss > 0 && uni(rng) < cfg.loss)
-                    {
-                        st.lost++;
-                        continue;
+#ifndef S2X_RELEASE
+                        if (cfg.delay_ms > 0.0 || cfg.jitter_ms > 0.0)
+                        {
+                            if (!wan_sim.push(clock_s(), cfg.delay_ms * 0.001, cfg.jitter_ms * 0.001, cfg.reorder,
+                                              uni(rng), from, data))
+                                st.lost++;
+                            return;
+                        }
+#endif
                     }
                     if (data.size() >= 4 && data[0] == 'S' && data[1] == '2' && (uint8_t)data[2] == proto::PROTO &&
                         ((uint8_t)data[3] == proto::T_DISC || (uint8_t)data[3] == proto::T_DISCR))
@@ -930,16 +948,16 @@ void Net::Impl::run()
                                     ++disc_tx;
                             }
                         }
-                        continue;
+                        return;
                     }
                     if (hub)
                     {
                         last_rx = now;
                         hub->rx(data, from, now, st, tot_recv);
-                        continue;
+                        return;
                     }
                     if (!accept_1v1_peer_src(from, peer, peer_ok))
-                        continue;
+                        return;
                     std::string reasm;
                     bool from_frag = false;
                     const size_t wire_sz = data.size();
@@ -953,19 +971,19 @@ void Net::Impl::run()
                         {
                             st.badpeer++;
                             warn("peer", "net.frag err=corrupt_frag");
-                            continue;
+                            return;
                         }
                         if (rc == 0)
                         {
                             if (wg1v1.allow_data(cfg))
                                 last_rx = now;
-                            continue;
+                            return;
                         }
                         if (proto::is_frag(reasm))
                         {
                             st.badpeer++;
                             warn("peer", "net.frag err=nested_frag");
-                            continue;
+                            return;
                         }
                         if (wg1v1.allow_data(cfg))
                         {
@@ -1067,6 +1085,8 @@ void Net::Impl::run()
                                     bye_sid = bsid;
                                 }
                                 bye_real = true;
+                                pose_head[0] = 0;
+                                pose_len[0] = 0;
                             }
                             ++byes_rx;
                             bin_enc.reset(bin_str.epoch());
@@ -1181,6 +1201,7 @@ void Net::Impl::run()
                             if (ftyp == proto::T_HDR && asmb.hdr_n != h0)
                                 if (const js::V *h = asmb.hdr())
                                 {
+                                    push_pose(0, extract_pose_stamp(*h, 0, p1_now()));
                                     if (hdr_has_frag(*h))
                                         peer_frag = true;
                                     const bool new_pnb = hdr_netbin_val(*h, peer_netbin);
@@ -1271,7 +1292,60 @@ void Net::Impl::run()
                     {
                         rx_pkt(data, data.size());
                     }
+                };
+#ifndef S2X_RELEASE
+                WanSimQueue::HeldDg held_dg;
+                while (wan_sim.pop_due(clock_s(), held_dg))
+                {
+                    ++rx_batch;
+                    process_dg(held_dg.data, held_dg.from, true);
+                    if (rx_batch >= kMaxRxBatch || (clock_s() - rx_t0) >= kMaxRxBudgetS)
+                    {
+                        rx_capped = true;
+                        break;
+                    }
                 }
+#endif
+                while (!rx_capped)
+                {
+                    if (rx_batch >= kMaxRxBatch || (rx_batch > 0 && (clock_s() - rx_t0) >= kMaxRxBudgetS))
+                    {
+                        rx_capped = true;
+                        break;
+                    }
+                    sockaddr_in from{};
+                    int fl = sizeof(from);
+                    int r = recvfrom(s.get(), buf.data(), (int)buf.size(), 0, reinterpret_cast<sockaddr *>(&from), &fl);
+                    if (r == SOCKET_ERROR)
+                    {
+                        int e = WSAGetLastError();
+                        if (e == WSAEWOULDBLOCK || e == WSAECONNRESET)
+                            break;
+                        if (e == WSAEMSGSIZE)
+                        {
+                            ++rx_batch;
+                            st.badpeer++;
+                            warn("peer", "net.err act=recv err=oversize_65535");
+                            continue;
+                        }
+                        warn("recv", fmt("net.err act=recv wsa=%d", e));
+                        break;
+                    }
+                    ++rx_batch;
+                    process_dg(std::string_view(buf.data(), (size_t)r), from, false);
+                }
+#ifndef S2X_RELEASE
+                while (!rx_capped && wan_sim.pop_due(clock_s(), held_dg))
+                {
+                    ++rx_batch;
+                    process_dg(held_dg.data, held_dg.from, true);
+                    if (rx_batch >= kMaxRxBatch || (clock_s() - rx_t0) >= kMaxRxBudgetS)
+                    {
+                        rx_capped = true;
+                        break;
+                    }
+                }
+#endif
             }
             if (reload_req.exchange(false))
             {
@@ -1864,6 +1938,10 @@ void Net::Impl::run()
                     if (vfile_dirty[v] && vfile_next[v] < deadline)
                         deadline = vfile_next[v];
             }
+#ifndef S2X_RELEASE
+            if (!wan_sim.empty() && wan_sim.next_at() < deadline)
+                deadline = wan_sim.next_at();
+#endif
             double wait_ms = net_loop_wait_ms(deadline, clock_s(), rx_capped);
             if (wait_ms > 0.0)
             {

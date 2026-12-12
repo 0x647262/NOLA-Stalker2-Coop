@@ -263,6 +263,101 @@ int main()
               "pa_ov returns empty during artifact inspect");
     }
 
+    // 12. Continuous-time mover sample filter, 60 Hz g>0.004, 128-slot history & 2 s p90 jitter ring, cap_over.
+    {
+        // 60 Hz (dt=0.0167 s): g=0.0167 must update K.T below the old 0.05 default.
+        {
+            lg::Mover K;
+            double t = 10.0;
+            for (int i = 0; i < 60; ++i)
+            {
+                lg::ns_hist(K, i * 10.0, 0.0, 0.0, t, t + 0.05, true);
+                t += 1.0 / 60.0;
+            }
+            check(K.T.has_value() && *K.T < 0.025, "mover 60 Hz: g=0.0167 accepted and K.T converges below 25 ms");
+            check(K.h.size() >= 50 && K.h.size() <= 128,
+                  "mover 60 Hz: history ring retains >12 points over 1 s window");
+        }
+        // History ring caps at 128 entries and prunes points older than 1.0 s (min 12 pts).
+        {
+            lg::Mover K;
+            double t = 100.0;
+            for (int i = 0; i < 200; ++i)
+            {
+                lg::ns_hist(K, i * 5.0, 0.0, 0.0, t, t + 0.01, true);
+                t += 0.005; // 200 Hz -> 200 pts span 1.0 s -> capped at 128.
+            }
+            check(K.h.size() == 128, "mover history ring: caps at 128 entries without heap vector growth");
+            // Advance 2.0 s at 10 Hz -> older >1.0 s entries pruned while keeping >= 12 pts.
+            for (int i = 0; i < 20; ++i)
+            {
+                t += 0.1;
+                lg::ns_hist(K, (200 + i) * 5.0, 0.0, 0.0, t, t + 0.01, true);
+            }
+            check(K.h.size() >= 12 && K.h.size() <= 20, "mover history ring: prunes samples older than 1.0 s (min 12)");
+        }
+        // Continuous-time -expm1 offset decay at dt=1.0 s matches 1 - 0.98^10 (~0.1829) without overshoot.
+        {
+            lg::Mover K;
+            lg::ns_hist(K, 0.0, 0.0, 0.0, 10.0, 10.0, true);
+            // Offset starts at 0.0. One sample 1.0 s later with offset o=1.0 -> expected ~0.18293 (not old 0.02!).
+            lg::ns_hist(K, 100.0, 0.0, 0.0, 11.0, 12.0, true);
+            const double expected = 1.0 - std::pow(0.98, 10.0);
+            check(K.off.has_value() && std::fabs(*K.off - expected) < 0.005,
+                  "mover expm1 decay: dt=1.0 s offset step matches continuous-time 1 - 0.98^10");
+        }
+        // Exact 2 s p90 jitter quantile: 20% burst captured, isolated 5% spike rejected, >2 s spikes age out.
+        {
+            lg::Mover K;
+            // Anchor baseline offset = 0.0 at t=10.0.
+            lg::ns_hist(K, 0.0, 0.0, 0.0, 10.0, 10.0, true);
+            // Push 2 jittered samples (o=0.10) + 7 quiet samples -> 2/10 = 20% -> p90 captures spike (~0.095).
+            lg::ns_hist(K, 10.0, 0.0, 0.0, 10.05, 10.15, true);
+            lg::ns_hist(K, 20.0, 0.0, 0.0, 10.10, 10.20, true);
+            for (int i = 1; i <= 7; ++i)
+            {
+                const double ts = 10.10 + i * 0.05;
+                lg::ns_hist(K, 20.0 + i * 10.0, 0.0, 0.0, ts, ts, true);
+            }
+            const double jit_burst = K.jit;
+            // Advance > 2.1 s with clean zero-jitter samples -> old spikes age out completely.
+            for (int i = 0; i < 12; ++i)
+            {
+                const double ts = 12.6 + i * 0.05;
+                lg::ns_hist(K, 200.0 + i * 10.0, 0.0, 0.0, ts, ts, true);
+            }
+            const double jit_aged = K.jit;
+            // Push 1 isolated spike followed by 19 clean samples (5% < 10%) -> exact p90 stays near 0.
+            lg::ns_hist(K, 400.0, 0.0, 0.0, 13.30, 13.45, true);
+            for (int i = 1; i <= 19; ++i)
+            {
+                const double ts = 13.30 + i * 0.05;
+                lg::ns_hist(K, 400.0 + i * 10.0, 0.0, 0.0, ts, ts, true);
+            }
+            check(jit_burst >= 0.08 && jit_aged < 0.005 && K.jit < 0.005,
+                  "mover jitter ring: 2 s p90 captures 20% burst, drops >2 s old spikes, ignores 5% outlier");
+        }
+        // cap_over non-reversing extrapolation preserved when av=true.
+        {
+            lg::Mover K;
+            K.av = true;
+            K.off = 0.0;
+            K.T = 0.05;
+            K.jit = 0.0;
+            K.h.push_back({10.0, 0.0, 0.0, 0.0});
+            K.h.push_back({10.1, 100.0, 0.0, 0.0});
+            lg::NB nb;
+            // D = 0.05 + 0.05 = 0.10; at now=10.35 -> rt=10.25 -> over=0.15 == cap_over=0.15 -> vx must clamp to 0.
+            auto p_mid = lg::ns_path(C, nb, K, 10.25); // rt=10.15 -> over=0.05 < cap_over -> vx > 0
+            auto p_cap = lg::ns_path(C, nb, K, 10.35); // rt=10.25 -> over=0.15 >= cap_over -> vx == 0, non-reversing
+            auto p_far =
+                lg::ns_path(C, nb, K, 10.50); // rt=10.40 -> clamped at cap_over, x == p_cap->x (never reverses)
+            check(p_mid && p_cap && p_far && p_mid->vx > 0.0 && p_cap->vx == 0.0 &&
+                      std::fabs(p_far->x - p_cap->x) < 1e-6 && p_far->x >= p_mid->x,
+                  "mover cap_over: avatar extrapolation clamps monotonically without reversing");
+        }
+    }
+
     std::printf("r7b: %s (%d failures)\n", g_fails ? "FAIL" : "ALL PASS", g_fails);
     return g_fails ? 1 : 0;
 }

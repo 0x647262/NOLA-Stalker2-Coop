@@ -13,6 +13,11 @@ double p1_now()
     return nola::diag::now();
 }
 
+uint64_t sid_hash_xxh64(std::string_view sid)
+{
+    return sid.empty() ? 0 : nola::hash::xxh64(sid.data(), sid.size());
+}
+
 std::string lf_quote(std::string_view s)
 {
     if (s.empty())

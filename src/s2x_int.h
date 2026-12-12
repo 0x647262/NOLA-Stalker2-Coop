@@ -380,9 +380,23 @@ struct Cfg
     bool nrdoor = false;
     double netrelmax = 120, netrelhold = 6, netrelseen = 300, peersilent = 5, netlockkeep = 0, peerleft = 60;
     bool peerbye = true;
+    bool iostamp = true;
     int netrelper = 40, appsper = 2;
 };
 Cfg bridge_cfg();
+
+struct PoseSample
+{
+    int64_t f = 0;
+    double t = -1.0;
+    double at_s = 0.0;
+    double x = 0.0, y = 0.0, z = 0.0;
+    double vx = 0.0, vy = 0.0;
+    float yaw = 0.0f, pt = 0.0f;
+    uint64_t sid_hash = 0;
+    int pid = -1;
+    bool has_pos = false;
+};
 
 struct Bridge
 {
@@ -421,6 +435,15 @@ struct Bridge
         std::vector<std::string> app_keys;
         int sess_seen = 0;
         bool new_sess = false;
+        static constexpr size_t kPoseCap = 16;
+        PoseSample pose_q[kPoseCap]{};
+        size_t pose_head = 0;
+        size_t pose_len = 0;
+        uint64_t snap_sid_hash = 0;
+        uint64_t last_pose_sid_hash = 0;
+        double last_pose_t = -1.0;
+        double last_pose_at = -1.0;
+        bool has_last_pose = false;
     };
     std::array<View, kMaxClients> vw;
     Snap &snap = vw[0].snap;
@@ -523,6 +546,7 @@ struct Bridge
     {
         bool ok = false;
         double x = 0, y = 0, z = 0, vx = 0, vy = 0, yaw = 0, pt = 0;
+        double at = 0;
     };
     LocalIn last_local;
     std::string sid;
@@ -544,6 +568,7 @@ struct Bridge
         std::function<bool(int, uint64_t &, std::string &, bool &)> vbye;
         std::function<bool(Roster &)> roster;
         std::function<int(int)> budget;
+        std::function<size_t(int, PoseSample *, size_t)> vpose;
     };
     Mbox mbox;
     uint64_t &bye_seen = vw[0].bye_seen;
@@ -573,6 +598,8 @@ struct Bridge
     // Frame-rate receive drain: only queued mailbox datagrams, never the disk
     // bridge file and never the 30 Hz io_step timers or transmit path.
     bool io_rx_drain_fast(double t);
+    bool drain_pose_ring(int v);
+    size_t drain_view_poses(int v, PoseSample *out, size_t max_out);
     void run_producers_p0();
     std::string make_x1_p0(double now, const Cfg &c);
     std::string make_body_p0(const LocalIn &L, double now, const Cfg &c);

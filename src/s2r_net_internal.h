@@ -25,6 +25,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <queue>
 #include <random>
 #include <stdexcept>
 #include <thread>
@@ -179,6 +180,112 @@ inline double net_loop_wait_ms(double deadline, double now, bool rx_capped)
 {
     return rx_capped ? 0.0 : (deadline - now) * 1000.0;
 }
+
+inline PoseStamp extract_pose_stamp(const js::V &obj, int pid, double at_s)
+{
+    PoseStamp ps;
+    ps.at_s = at_s;
+    ps.pid = pid;
+    if (obj.t != js::V::object)
+        return ps;
+    if (const js::V *v = obj.get("f"); v && v->is_num())
+        ps.f = (int64_t)v->num();
+    if (const js::V *v = obj.get("t"); v && v->is_num())
+        ps.t = v->num();
+    const js::V *vx = obj.get("x");
+    const js::V *vy = obj.get("y");
+    const js::V *vz = obj.get("z");
+    if (vx && vy && vz && vx->is_num() && vy->is_num() && vz->is_num())
+    {
+        ps.x = vx->num();
+        ps.y = vy->num();
+        ps.z = vz->num();
+        ps.has_pos = true;
+    }
+    if (const js::V *v = obj.get("vx"); v && v->is_num())
+        ps.vx = v->num();
+    if (const js::V *v = obj.get("vy"); v && v->is_num())
+        ps.vy = v->num();
+    if (const js::V *v = obj.get("yaw"); v && v->is_num())
+        ps.yaw = (float)v->num();
+    if (const js::V *v = obj.get("pt"); v && v->is_num())
+        ps.pt = (float)v->num();
+    if (const js::V *sv = obj.get("sid"); sv && sv->t == js::V::string && !sv->s.empty())
+        ps.sid_hash = sid_hash_xxh64(sv->s);
+    return ps;
+}
+
+#ifndef S2X_RELEASE
+struct WanSimQueue
+{
+    static constexpr size_t kMaxHeld = 4096;
+    struct HeldDg
+    {
+        double release_at = 0.0;
+        uint64_t seq = 0;
+        sockaddr_in from{};
+        std::string data;
+    };
+    struct HeldCmp
+    {
+        bool operator()(const HeldDg &a, const HeldDg &b) const
+        {
+            if (a.release_at != b.release_at)
+                return a.release_at > b.release_at;
+            return a.seq > b.seq;
+        }
+    };
+    std::priority_queue<HeldDg, std::vector<HeldDg>, HeldCmp> pq;
+    uint64_t next_seq = 0;
+    double last_release_at = -1e9;
+
+    bool empty() const
+    {
+        return pq.empty();
+    }
+    size_t size() const
+    {
+        return pq.size();
+    }
+    double next_at() const
+    {
+        return pq.top().release_at;
+    }
+    void clear()
+    {
+        while (!pq.empty())
+            pq.pop();
+        last_release_at = -1e9;
+    }
+    bool push(double now, double delay_s, double jitter_s, bool reorder, double u01, const sockaddr_in &from,
+              std::string_view data)
+    {
+        if (pq.size() >= kMaxHeld)
+            return false;
+        double d = std::max(0.0, delay_s) + std::max(0.0, jitter_s) * std::clamp(u01, 0.0, 1.0);
+        double rel = now + d;
+        if (!reorder && rel < last_release_at)
+            rel = last_release_at;
+        if (rel > last_release_at)
+            last_release_at = rel;
+        HeldDg h;
+        h.release_at = rel;
+        h.seq = ++next_seq;
+        h.from = from;
+        h.data.assign(data.data(), data.size());
+        pq.push(std::move(h));
+        return true;
+    }
+    bool pop_due(double now, HeldDg &out)
+    {
+        if (pq.empty() || pq.top().release_at > now)
+            return false;
+        out = pq.top();
+        pq.pop();
+        return true;
+    }
+};
+#endif
 
 // A peer on a private or link-local address has no routed hop between the two
 // ends, so link speed rather than measured path latency bounds a save transfer.
@@ -520,6 +627,7 @@ struct Hub
     std::function<void(const char *, const std::string &)> warn;
     std::function<void(int, const std::string &, bool)> view_bye;
     std::function<void(const Roster &)> publish;
+    std::function<void(int, const PoseStamp &)> push_pose;
     std::vector<Conn> c;
     nola::StrMap<int> by_addr;
     nola::StrMap<PreFrag> pre_frag;
@@ -1077,6 +1185,8 @@ struct Hub
             if (k.asmb.hdr_n != h0)
                 if (const V *h = k.asmb.hdr())
                 {
+                    if (push_pose)
+                        push_pose(i, extract_pose_stamp(*h, k.pid, p1_now()));
                     if (hdr_has_frag(*h))
                         k.peer_frag = true;
                     const bool new_pnb = hdr_netbin_val(*h, k.peer_netbin);
@@ -2060,6 +2170,8 @@ struct CRx
     std::function<void(const Roster &)> publish;
     std::function<Roster()> roster;
     std::function<void(int, std::string, double)> put_view;
+    std::function<void(int, const PoseStamp &)> push_pose;
+    std::function<void(int)> clear_poses;
     int you = -1, max = 1;
     bool full = false;
     double full_at = -1e9;
@@ -2072,6 +2184,8 @@ struct CRx
         say(fmt("net.peer act=drop why=%s pid=%d view=%d sid=%s", lf_quote(why).c_str(), cv[v].pid, v,
                 cv[v].sid.empty() ? "-" : cv[v].sid.c_str()));
         view_bye(v, cv[v].sid, false);
+        if (clear_poses)
+            clear_poses(v);
         cv[v] = CView{};
     }
     void rx(std::string_view data, uint8_t typ, double now, Stats &st)
@@ -2259,6 +2373,8 @@ struct CRx
         m.set("pid", js::V::Int(pid));
         m.set("apps", js::V::Arr());
         m.set("npcs", js::V::Arr());
+        if (push_pose)
+            push_pose(v, extract_pose_stamp(obj, (int)pid, p1_now()));
         put_view(v, js::dumps(m, false), now);
     }
 };
@@ -2291,6 +2407,10 @@ struct Net::Impl
     uint64_t vin_seq[proto::MAXV] = {};
     proto::RenderX1Slot vin_x1[proto::MAXV];
     bin::BinDeltaBatch vin_bin[proto::MAXV];
+    static constexpr size_t kPoseCap = 16;
+    PoseStamp pose_ring[proto::MAXV][kPoseCap]{};
+    size_t pose_head[proto::MAXV] = {};
+    size_t pose_len[proto::MAXV] = {};
     std::atomic<bool> bye_req{false};
     std::atomic<bool> bye_done{false};
     uint64_t bye_n = 0;

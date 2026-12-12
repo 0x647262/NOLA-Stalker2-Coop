@@ -1,6 +1,7 @@
 #include "s2x_int.h"
 #include "s2x_fr.h"
 #include "nola_diag.h"
+#include "nola_hash.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1301,6 +1302,7 @@ Cfg bridge_cfg()
     c.netlockkeep = f_netlockkeep.d();
     c.peerleft = f_peerleft.d();
     c.peerbye = f_peerbye.i() == 1;
+    c.iostamp = x0::fi("iostamp", 1) == 1;
     c.appsper = (int)f_appsper.i();
     return c;
 }
@@ -2151,9 +2153,9 @@ const std::string &Bridge::make_x1(double t, const Cfg &c)
         else if (nv == 1)
         {
             size_t plen = personal_len(v);
+            xv.swap(nx);
             if (plen)
-                nx.reserve(nx.size() + plen);
-            xv = std::move(nx);
+                xv.reserve(xv.size() + plen);
             append_personal(v, xv);
         }
         else
@@ -2215,10 +2217,11 @@ std::string Bridge::make_body(const LocalIn &L, double t, const Cfg &c)
         if (!o->cache.empty())
             npcs = o->cache;
     char b[512];
+    const double pose_t = (c.iostamp && L.at > 0.0) ? L.at : t;
     int blen = std::snprintf(b, sizeof b,
                              "{\"v\":2,\"sid\":\"%s\",\"f\":%lld,\"t\":%.3f,\"x\":%.1f,\"y\":%.1f,\"z\":%.1f,\"vx\":%."
                              "1f,\"vy\":%.1f,\"yaw\":%.1f,\"pt\":%.1f,",
-                             sid.c_str(), (long long)f, t, L.x, L.y, L.z, L.vx, L.vy, L.yaw, L.pt);
+                             sid.c_str(), (long long)f, pose_t, L.x, L.y, L.z, L.vx, L.vy, L.yaw, L.pt);
     size_t head_len = blen > 0 ? std::min<size_t>((size_t)blen, sizeof(b) - 1) : 0;
     size_t vx_est = 0;
     if (!vx1.empty())
@@ -2282,6 +2285,10 @@ bool Bridge::io_step(const LocalIn &L, double t)
             std::lock_guard<std::mutex> g(mu);
             bool was = peer.p.left;
             peer.on_bye(t, bsid, real);
+            vw[0].pose_head = 0;
+            vw[0].pose_len = 0;
+            vw[0].has_last_pose = false;
+            vw[0].snap_sid_hash = 0;
             if (!real)
                 vw[0].snap.recv = -1;
             if (!was && peer.p.left)
@@ -2303,6 +2310,8 @@ bool Bridge::io_step(const LocalIn &L, double t)
     bool changed = false;
     if (use_mb)
     {
+        if (drain_pose_ring(0))
+            changed = true;
         if (!npc_bin.empty() && npc_bin.size() <= 0x7fffffffu)
         {
             const uint32_t blen = (uint32_t)npc_bin.size();
@@ -2375,6 +2384,10 @@ bool Bridge::io_step(const LocalIn &L, double t)
                 std::lock_guard<std::mutex> g(mu);
                 bool was = w.peer.p.left;
                 w.peer.on_bye(t, bsid, real);
+                w.pose_head = 0;
+                w.pose_len = 0;
+                w.has_last_pose = false;
+                w.snap_sid_hash = 0;
                 if (!real)
                     w.snap.recv = -1;
                 if (!was && w.peer.p.left)
@@ -2387,6 +2400,8 @@ bool Bridge::io_step(const LocalIn &L, double t)
         std::string tv;
         if (use_mb)
         {
+            if (drain_pose_ring(v))
+                changed = true;
             std::string nx;
             if (mbox.vget && mbox.vget(v, nx))
             {
@@ -2414,6 +2429,77 @@ bool Bridge::io_step(const LocalIn &L, double t)
     return changed;
 }
 
+bool Bridge::drain_pose_ring(int v)
+{
+    if (!mbox.vpose || v < 0 || v >= kMaxClients)
+        return false;
+    PoseSample buf[View::kPoseCap];
+    const size_t n = mbox.vpose(v, buf, View::kPoseCap);
+    if (n == 0)
+        return false;
+    bool any = false;
+    std::lock_guard<std::mutex> g(mu);
+    View &w = vw[(size_t)v];
+    for (size_t i = 0; i < n; ++i)
+    {
+        const PoseSample &ps = buf[i];
+        if (!ps.has_pos)
+            continue;
+        if (w.pose_len == View::kPoseCap)
+        {
+            w.pose_q[w.pose_head] = ps;
+            w.pose_head = (w.pose_head + 1) % View::kPoseCap;
+        }
+        else
+        {
+            w.pose_q[(w.pose_head + w.pose_len) % View::kPoseCap] = ps;
+            ++w.pose_len;
+        }
+        w.last_pose_sid_hash = ps.sid_hash;
+        w.last_pose_t = ps.t;
+        w.last_pose_at = ps.at_s;
+        w.has_last_pose = true;
+        if (w.snap.ok && ps.sid_hash != 0 && ps.sid_hash == w.snap_sid_hash)
+        {
+            const bool dup = ps.t >= 0.0 && w.snap.t >= 0.0 && std::fabs(ps.t - w.snap.t) < 1e-6 && ps.x == w.snap.x &&
+                             ps.y == w.snap.y && ps.z == w.snap.z;
+            if (!dup)
+            {
+                w.snap.t = ps.t;
+                w.snap.x = ps.x;
+                w.snap.y = ps.y;
+                w.snap.z = ps.z;
+                w.snap.vx = ps.vx;
+                w.snap.vy = ps.vy;
+                w.snap.yaw = ps.yaw;
+                w.snap.pt = ps.pt;
+                w.snap.has_pos = true;
+                w.snap.recv = ps.at_s;
+                ++w.snap.seq;
+                w.pending = true;
+                any = true;
+            }
+        }
+    }
+    return any;
+}
+
+size_t Bridge::drain_view_poses(int v, PoseSample *out, size_t max_out)
+{
+    if (v < 0 || v >= kMaxClients || !out || max_out == 0)
+        return 0;
+    std::lock_guard<std::mutex> g(mu);
+    View &w = vw[(size_t)v];
+    const size_t n = std::min(w.pose_len, max_out);
+    for (size_t i = 0; i < n; ++i)
+    {
+        out[i] = w.pose_q[w.pose_head];
+        w.pose_head = (w.pose_head + 1) % View::kPoseCap;
+    }
+    w.pose_len -= n;
+    return n;
+}
+
 // Frame-rate receive fast path. Only datagrams that are already queued are
 // drained: the disk bridge file, the idle keep-alive touch, the byte counters
 // and every transmit path stay on the 30 Hz io_step cadence.
@@ -2423,7 +2509,7 @@ bool Bridge::io_rx_drain_fast(double t)
         return false;
     constexpr int kPerView = 4;
     const Cfg cfg = bridge_cfg();
-    bool any = false;
+    bool any = drain_pose_ring(0);
     std::string text;
     for (int i = 0; i < kPerView && mbox.get(text); ++i)
     {
@@ -2441,9 +2527,13 @@ bool Bridge::io_rx_drain_fast(double t)
         any = true;
     }
     const int nv = views_n();
-    if (nv > 1 && mbox.vget)
+    if (nv > 1)
         for (int v = 1; v < nv; ++v)
         {
+            if (drain_pose_ring(v))
+                any = true;
+            if (!mbox.vget)
+                continue;
             View &w = vw[(size_t)v];
             std::string tv;
             for (int i = 0; i < kPerView && mbox.vget(v, tv); ++i)
@@ -2778,13 +2868,23 @@ std::string Bridge::take_in_view(int v, const std::string &text, double t, bool 
             it = rapps.erase(it);
         else
             ++it;
+    const uint64_t sid_h = s.sid.empty() ? 0 : nola::hash::xxh64(s.sid.data(), s.sid.size());
+    if (w.snap.ok && sid_h != w.snap_sid_hash)
+    {
+        w.pose_head = 0;
+        w.pose_len = 0;
+        if (!w.has_last_pose || w.last_pose_sid_hash != sid_h)
+            w.has_last_pose = false;
+    }
     bool isnew = !w.snap.ok || (s.t >= 0 ? s.t != w.snap.t : (s.x != w.snap.x || s.y != w.snap.y || s.z != w.snap.z));
     if (!s.has_pos)
         isnew = false;
+    const bool pose_match = w.has_last_pose && sid_h != 0 && sid_h == w.last_pose_sid_hash && s.t >= 0.0 &&
+                            std::fabs(s.t - w.last_pose_t) < 1e-6;
     if (isnew)
     {
         s.seq = w.snap.seq + 1;
-        s.recv = t;
+        s.recv = pose_match ? w.last_pose_at : t;
         changed = true;
         ++ins;
         S2FR(fr::rx_snap(v, view_pid(v), text, s.sid, s.x1raw));
@@ -2792,8 +2892,9 @@ std::string Bridge::take_in_view(int v, const std::string &text, double t, bool 
     else
     {
         s.seq = w.snap.seq;
-        s.recv = w.snap.recv;
+        s.recv = pose_match ? w.last_pose_at : w.snap.recv;
     }
+    w.snap_sid_hash = sid_h;
     w.rneed.clear();
     for (auto h : split_nonempty(s.need, ','))
         w.rneed.insert(std::string(h));
@@ -3104,6 +3205,10 @@ void coop_session_reset()
         w.nr.sess(nullptr);
         w.x1_idx.clear();
         w.snap = Snap{};
+        w.pose_head = 0;
+        w.pose_len = 0;
+        w.has_last_pose = false;
+        w.snap_sid_hash = 0;
     }
     B.ros = Roster{};
     B.sid.clear();

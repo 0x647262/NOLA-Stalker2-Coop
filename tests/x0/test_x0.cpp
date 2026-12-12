@@ -4,6 +4,7 @@
 #include "s2x_hot.h"
 #include "s2m_oodle.h"
 #include "s2m_csave_logic.h"
+#include "s2m_bodies_logic.h"
 #include "nola_fs.h"
 #include "s2m_vault.h"
 #include "tables_check.h"
@@ -3875,6 +3876,140 @@ static void t_round11b(const std::wstring &dir)
     }
 }
 
+static void t_pose_ring_and_iostamp()
+{
+    // 1. iostamp: make_body serializes L.at when iostamp=1 and falls back to t when iostamp=0.
+    {
+        Bridge b;
+        Bridge::LocalIn L;
+        L.ok = true;
+        L.x = 123.0;
+        L.y = 456.0;
+        L.z = 78.0;
+        L.at = 100.125;
+        Cfg c_on = bridge_cfg();
+        c_on.iostamp = true;
+        const std::string body_on = b.make_body(L, 100.500, c_on);
+        check(body_on.find("\"t\":100.125,") != std::string::npos,
+              "iostamp: make_body uses L.at captured before producers when enabled");
+        Cfg c_off = c_on;
+        c_off.iostamp = false;
+        const std::string body_off = b.make_body(L, 100.500, c_off);
+        check(body_off.find("\"t\":100.500,") != std::string::npos,
+              "iostamp: make_body falls back to io_step time t when disabled");
+    }
+
+    // 2. Wired pose_ring -> mbox.vpose -> Bridge::io_rx_drain_fast (view 0 + 3P view 1) -> Mover::ns_sample.
+    {
+        Bridge b;
+        b.ros.on = true;
+        b.ros.max = 3;
+        b.ros.you = 1;
+        b.ros.peers = {{1, "self-s", "up"}, {2, "peer-v1", "up"}};
+
+        std::deque<PoseSample> q0, q1;
+        b.mbox.on = [] { return true; };
+        b.mbox.get = [](std::string &) { return false; };
+        b.mbox.vget = [](int, std::string &) { return false; };
+        b.mbox.vpose = [&](int v, PoseSample *out, size_t max_out) -> size_t {
+            auto &q = (v == 0) ? q0 : q1;
+            size_t n = 0;
+            while (n < max_out && !q.empty())
+            {
+                out[n++] = q.front();
+                q.pop_front();
+            }
+            return n;
+        };
+
+        auto snap_str = [](const std::string &sid, int f, double t, double x) {
+            char buf[256];
+            std::snprintf(buf, sizeof buf,
+                          "{\"v\":2,\"sid\":\"%s\",\"f\":%d,\"t\":%.3f,\"x\":%.1f,\"y\":20.0,\"z\":30.0,\"vx\":60.0,"
+                          "\"vy\":0.0,\"yaw\":10.0,\"pt\":0.0,\"x1\":\"\",\"apps\":[],\"npcs\":[]}",
+                          sid.c_str(), f, t, x);
+            return std::string(buf);
+        };
+
+        bool ch = false;
+        b.take_in_view(0, snap_str("host-s", 1, 10.000, 100.0), 10.050, ch);
+        b.take_in_view(1, snap_str("peer-v1", 1, 20.000, 500.0), 20.050, ch);
+        const uint64_t h_host = nola::hash::xxh64("host-s", 6);
+        const uint64_t h_p1 = nola::hash::xxh64("peer-v1", 7);
+
+        // Enqueue 3 intermediate 60 Hz arrival-stamped poses on view 0 and 1 pose on view 1.
+        for (int i = 1; i <= 3; ++i)
+        {
+            PoseSample ps;
+            ps.f = 1 + i;
+            ps.t = 10.000 + i * (1.0 / 60.0);
+            ps.at_s = ps.t + 0.020; // exact arrival timestamp
+            ps.x = 100.0 + i * 5.0;
+            ps.y = 20.0;
+            ps.z = 30.0;
+            ps.vx = 300.0;
+            ps.sid_hash = h_host;
+            ps.pid = 0;
+            ps.has_pos = true;
+            q0.push_back(ps);
+        }
+        {
+            PoseSample ps;
+            ps.f = 2;
+            ps.t = 20.050;
+            ps.at_s = 20.065;
+            ps.x = 540.0;
+            ps.y = 20.0;
+            ps.z = 30.0;
+            ps.sid_hash = h_p1;
+            ps.pid = 2;
+            ps.has_pos = true;
+            q1.push_back(ps);
+        }
+
+        // Drain on a delayed game-thread frame (+80 ms late): snap.recv must stay stamped at ps.at_s!
+        const bool drained = b.io_rx_drain_fast(10.150);
+        check(drained && std::fabs(b.vw[0].snap.recv - (10.000 + 3.0 / 60.0 + 0.020)) < 1e-6 && b.vw[0].snap.x == 115.0,
+              "pose ring bridge: io_rx_drain_fast updates view 0 snap with exact arrival at_s");
+        check(std::fabs(b.vw[1].snap.recv - 20.065) < 1e-6 && b.vw[1].snap.x == 540.0,
+              "pose ring bridge: io_rx_drain_fast updates 3P view 1 snap with exact arrival at_s");
+
+        // Drain intermediate poses into Mover::ns_sample and verify all 3 60 Hz points enter Mover::h.
+        PoseSample out[16];
+        const size_t n0 = b.drain_view_poses(0, out, 16);
+        m01::lg::Ctx mctx;
+        mctx.fl = [](const char *, double def) { return def; };
+        mctx.fstr = [](const char *) { return std::string(); };
+        mctx.log = [](const std::string &) {};
+        m01::lg::Mover K;
+        for (size_t i = 0; i < n0; ++i)
+            m01::lg::ns_sample(mctx, K, out[i].x, out[i].y, out[i].z, (double)out[i].yaw, out[i].t, out[i].at_s,
+                               out[i].vx, out[i].vy, 0.0, false);
+        check(n0 == 3 && K.h.size() == 3 && K.T.has_value() && *K.T < 0.05,
+              "pose ring -> Mover: 3 intermediate 60 Hz arrival-stamped poses feed Mover::h and K.T");
+
+        // Subsequent JSON take_in_view for the same timestamp must preserve arrival-stamped recv (not overwrite with GT
+        // t).
+        const double saved_recv = b.vw[0].snap.recv;
+        b.take_in_view(0, snap_str("host-s", 4, 10.050, 115.0), 10.250, ch);
+        check(std::fabs(b.vw[0].snap.recv - saved_recv) < 1e-6,
+              "pose ring bridge: subsequent JSON take_in_view preserves arrival-stamped recv");
+
+        // Session change on view 0 clears buffered pose_q (no cross-session bleed).
+        PoseSample stale_ps;
+        stale_ps.f = 5;
+        stale_ps.t = 10.100;
+        stale_ps.at_s = 10.120;
+        stale_ps.x = 120.0;
+        stale_ps.sid_hash = h_host;
+        stale_ps.has_pos = true;
+        q0.push_back(stale_ps);
+        b.io_rx_drain_fast(10.260);
+        b.take_in_view(0, snap_str("host-s-new", 1, 1.000, 10.0), 10.300, ch);
+        check(b.drain_view_poses(0, out, 16) == 0, "pose ring bridge: session sid change clears buffered poses");
+    }
+}
+
 static void t_gt_assert()
 {
     static std::atomic<int> calls{0};
@@ -4092,6 +4227,7 @@ int main(int argc, char **argv)
         check(!b.iw_in_world(0) && !b.iw_loading(0), "iw: a dropped peer is neither in-world nor loading");
     }
     t_gt_assert();
+    t_pose_ring_and_iostamp();
     t_bridge_nonrecursive_mu();
     t_io_atomic(dir);
     t_nola_fs_atomic(dir);

@@ -313,6 +313,7 @@ ientoggle	i	1			internal	1	0
 inodes	i	4			internal	0	0
 io20	i	1			internal	0	0
 iohz	i	30			user	1	0
+iostamp	i	1			dev	0	0
 isame	i	0			internal	0	0
 istate	i	1			internal	1	0
 itake	i	1			internal	1	0
@@ -509,9 +510,11 @@ natwpnsid	i	1			internal	0	0
 ndlos	i	1			internal	0	0
 ndlosr	f	12000			internal	0	0
 netbin	i	1			user	1	0
+netdelay	f	0			dev	0	0
 netdx	f	0			dev	0	0
 neteoswait	f	30			internal	0	0
 netfiles	i	0			dev	0	0
+netjitter	f	0			dev	0	0
 netlisten	i	0			user	0	0
 netlocal	i	0			internal	0	0
 netlockkeep	i	60			internal	0	0
@@ -526,6 +529,7 @@ netrelhold	i	6			internal	0	0
 netrelmax	i	120			internal	0	0
 netrelper	i	40			internal	0	0
 netrelseen	i	300			internal	0	0
+netreorder	i	0			dev	0	0
 netsteamwait	f	60			internal	0	0
 newgame	i	1			internal	0	0
 newgamesecs	i	600			internal	0	0

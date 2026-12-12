@@ -147,6 +147,8 @@ bool Net::start(const Config &c, LogFn log)
             p_->vin_seq[i] = 0;
             p_->vin_x1[i] = proto::RenderX1Slot{};
             p_->vin_bin[i].clear();
+            p_->pose_head[i] = 0;
+            p_->pose_len[i] = 0;
         }
         p_->ros = Roster{};
         p_->bye_n = 0;
@@ -211,6 +213,21 @@ void Net::put_out(std::string text)
 bool Net::take_in(std::string &text, uint64_t &seq)
 {
     return take_in(0, text, seq);
+}
+
+size_t Net::drain_poses(int view, PoseStamp *out, size_t max_out)
+{
+    if (view < 0 || view >= proto::MAXV || !out || max_out == 0)
+        return 0;
+    std::lock_guard<std::mutex> g(p_->mi);
+    const size_t n = std::min(p_->pose_len[view], max_out);
+    for (size_t i = 0; i < n; ++i)
+    {
+        out[i] = p_->pose_ring[view][p_->pose_head[view]];
+        p_->pose_head[view] = (p_->pose_head[view] + 1) % Impl::kPoseCap;
+    }
+    p_->pose_len[view] -= n;
+    return n;
 }
 
 bool Net::take_in(int view, std::string &text, uint64_t &seq)

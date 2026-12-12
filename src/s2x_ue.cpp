@@ -191,6 +191,16 @@ void setup()
         return s2r::x0_take_bye_view(v, seen, sid, &real);
     };
     B.mbox.budget = nullptr;
+    B.mbox.vpose = [](int v, PoseSample *out, size_t max_out) -> size_t {
+        s2r::PoseStamp tmp[Bridge::View::kPoseCap];
+        const size_t cap = std::min<size_t>(max_out, Bridge::View::kPoseCap);
+        const size_t n = s2r::x0_drain_poses(v, tmp, cap);
+        for (size_t i = 0; i < n; ++i)
+            out[i] =
+                PoseSample{tmp[i].f,  tmp[i].t,   tmp[i].at_s, tmp[i].x,        tmp[i].y,   tmp[i].z,      tmp[i].vx,
+                           tmp[i].vy, tmp[i].yaw, tmp[i].pt,   tmp[i].sid_hash, tmp[i].pid, tmp[i].has_pos};
+        return n;
+    };
     B.mbox.roster = [](Roster &r) {
         s2r::Roster n;
         if (!s2r::x0_roster(n))
@@ -343,6 +353,7 @@ void io_tick()
         if (call_v(pawn, L"K2_GetActorLocation", p))
         {
             L.ok = true;
+            L.at = now();
             L.x = p.x;
             L.y = p.y;
             L.z = p.z;

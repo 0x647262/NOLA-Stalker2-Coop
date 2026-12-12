@@ -6,6 +6,7 @@
 namespace s2r
 {
 struct Config;
+struct PoseStamp;
 struct Roster;
 struct Stats;
 Config x0_config();
@@ -22,6 +23,7 @@ bool x0_bye(int wait_ms);
 void x0_pre_exit();
 bool x0_take_bye(uint64_t &seen, std::string &sid, bool *real = nullptr);
 bool x0_in_view(int view, std::string &text);
+size_t x0_drain_poses(int view, PoseStamp *out, size_t max_out);
 bool x0_take_bye_view(int view, uint64_t &seen, std::string &sid, bool *real = nullptr);
 bool x0_roster(Roster &r);
 int x0_x1_budget(int view);

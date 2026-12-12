@@ -9,6 +9,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -2781,12 +2782,132 @@ struct HPt
 {
     double t, x, y, z;
 };
+struct HPtRing
+{
+    static constexpr size_t kCap = 128;
+    HPt buf[kCap]{};
+    size_t head = 0;
+    size_t len = 0;
+
+    size_t size() const
+    {
+        return len;
+    }
+    bool empty() const
+    {
+        return len == 0;
+    }
+    void clear()
+    {
+        head = 0;
+        len = 0;
+    }
+    HPt &front()
+    {
+        return buf[head];
+    }
+    const HPt &front() const
+    {
+        return buf[head];
+    }
+    HPt &back()
+    {
+        return buf[(head + len - 1) % kCap];
+    }
+    const HPt &back() const
+    {
+        return buf[(head + len - 1) % kCap];
+    }
+    HPt &operator[](size_t i)
+    {
+        return buf[(head + i) % kCap];
+    }
+    const HPt &operator[](size_t i) const
+    {
+        return buf[(head + i) % kCap];
+    }
+    void push_back(const HPt &pt)
+    {
+        if (len == kCap)
+        {
+            buf[head] = pt;
+            head = (head + 1) % kCap;
+        }
+        else
+        {
+            buf[(head + len) % kCap] = pt;
+            ++len;
+        }
+    }
+    void pop_front()
+    {
+        if (len == 0)
+            return;
+        head = (head + 1) % kCap;
+        --len;
+    }
+    HPtRing &operator=(std::initializer_list<HPt> il)
+    {
+        clear();
+        for (const auto &pt : il)
+            push_back(pt);
+        return *this;
+    }
+};
+struct JitterRing
+{
+    static constexpr size_t kCap = 128;
+    struct Entry
+    {
+        double at = 0.0;
+        double j = 0.0;
+    };
+    Entry buf[kCap]{};
+    size_t head = 0;
+    size_t len = 0;
+
+    void clear()
+    {
+        head = 0;
+        len = 0;
+    }
+    void push(double at, double j)
+    {
+        if (len == kCap)
+        {
+            buf[head] = Entry{at, j};
+            head = (head + 1) % kCap;
+        }
+        else
+        {
+            buf[(head + len) % kCap] = Entry{at, j};
+            ++len;
+        }
+    }
+    double p90(double now, double win_s = 2.0) const
+    {
+        double scratch[kCap];
+        size_t cnt = 0;
+        for (size_t i = 0; i < len; ++i)
+        {
+            const Entry &e = buf[(head + i) % kCap];
+            if (e.at <= now && (now - e.at) <= win_s)
+                scratch[cnt++] = e.j;
+        }
+        if (cnt == 0)
+            return 0.0;
+        const size_t idx = (cnt - 1) * 9 / 10;
+        std::nth_element(scratch, scratch + idx, scratch + cnt);
+        return scratch[idx];
+    }
+};
 struct Mover
 {
     bool has = false;
     double x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, st = 0;
     std::optional<double> ts, yaw;
-    std::vector<HPt> h;
+    HPtRing h;
+    JitterRing jit_ring;
     std::optional<double> hAt, off, T, dx, dy, mvAt, at, nbvx, nbvy, rt;
     bool stopped = false;
     bool drive = false;
@@ -2845,6 +2966,8 @@ inline void ns_hist(Mover &K, double x, double y, double z, std::optional<double
     if (hasL && t < L.t - 1)
     {
         h.clear();
+        K.jit_ring.clear();
+        K.jit = 0.0;
         K.off.reset();
         hasL = false;
     }
@@ -2858,22 +2981,33 @@ inline void ns_hist(Mover &K, double x, double y, double z, std::optional<double
         }
         return;
     }
+    static constexpr double kOffTau = 4.949831645250911; // -0.1 / log(0.98): matches 0.02 step at 10 Hz
+    static constexpr double kIntervalTau = 0.28;         // matches ~0.30 weight at 10 Hz
+    static constexpr double kHistKeepS = 1.0;
+    const double dt_arr = K.hAt ? std::clamp(now - *K.hAt, 0.0, 1.0) : 0.1;
     double o = now - t;
     if (!K.off || o < *K.off)
         K.off = o;
     else
-        K.off = *K.off + (o - *K.off) * 0.02;
+    {
+        const double a_off = -std::expm1(-dt_arr / kOffTau);
+        K.off = *K.off + (o - *K.off) * a_off;
+    }
     {
         double j = std::max(0.0, o - *K.off);
-        K.jit = j > K.jit ? K.jit + (j - K.jit) * 0.4 : K.jit * 0.90;
+        K.jit_ring.push(now, j);
+        K.jit = K.jit_ring.p90(now, 2.0);
     }
     if (hasL)
     {
         double g = t - L.t, T = K.T.value_or(0.05);
         if (moved && g > std::max(2.5 * T, 0.4) && !(fresh && xcap > 0))
             h.push_back({t - T, L.x, L.y, L.z});
-        else if (moved && g > 0.02 && g < 0.25)
-            K.T = T * 0.7 + g * 0.3;
+        else if (moved && g > 0.004 && g < 0.25)
+        {
+            const double a_t = -std::expm1(-std::clamp(g, 0.0, 1.0) / kIntervalTau);
+            K.T = T + (g - T) * a_t;
+        }
         if (moved)
         {
             K.dx = x - L.x;
@@ -2885,8 +3019,8 @@ inline void ns_hist(Mover &K, double x, double y, double z, std::optional<double
         K.mvAt = now;
     h.push_back({t, x, y, z});
     K.hAt = now;
-    while (h.size() > 12)
-        h.erase(h.begin());
+    while (h.size() > 12 && (t - h.front().t) > kHistKeepS)
+        h.pop_front();
 }
 
 struct PathPt
@@ -3096,7 +3230,7 @@ inline bool ns_sample(const Ctx &C, Mover &K, double x, double y, double z, std:
     }
     double dt = (K.ts && ts) ? (*ts - *K.ts) : 0;
     double vx2 = 0, vy2 = 0, vz2 = 0;
-    if (dt > 0.02 && dt < 1)
+    if (dt > 0.004 && dt < 1)
     {
         vx2 = dx / dt;
         vy2 = dy / dt;
@@ -4087,6 +4221,8 @@ inline bool spawn_turn(int me, const bool *spawning, int n)
 inline void ns_jump_reset(Mover &K)
 {
     K.h.clear();
+    K.jit_ring.clear();
+    K.jit = 0.0;
     K.T.reset();
     K.dx.reset();
     K.dy.reset();

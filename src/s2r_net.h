@@ -887,8 +887,27 @@ struct Config
     bool hot_retry = false;
     bool proxy_active = false;
     int sx_wan_kbps = 256;
+    double delay_ms = 0.0;
+    double jitter_ms = 0.0;
+    bool reorder = false;
     std::unordered_map<std::string, uint8_t> tag_lanes;
 };
+
+struct PoseStamp
+{
+    int64_t f = 0;
+    double t = -1.0;
+    double at_s = 0.0; // receiver arrival time in nola::diag::now() epoch
+    double x = 0.0, y = 0.0, z = 0.0;
+    double vx = 0.0, vy = 0.0;
+    float yaw = 0.0f, pt = 0.0f;
+    uint64_t sid_hash = 0;
+    int pid = -1;
+    bool has_pos = false;
+};
+static_assert(std::is_trivially_copyable_v<PoseStamp>, "PoseStamp must stay trivially copyable POD");
+
+uint64_t sid_hash_xxh64(std::string_view sid);
 
 struct RosterEnt
 {
@@ -964,6 +983,7 @@ class Net
     bool take_in(std::string &text, uint64_t &seq);
     bool take_in(int view, std::string &text, uint64_t &seq);
     bool peek_in(std::string &text, uint64_t &seq);
+    size_t drain_poses(int view, PoseStamp *out, size_t max_out);
     bool bye(int wait_ms);
     bool take_bye(uint64_t &seen, std::string &sid, bool *real = nullptr);
     bool take_bye(int view, uint64_t &seen, std::string &sid, bool *real = nullptr);
