@@ -3358,6 +3358,16 @@ void rwLedgerPrune()
     log(F("quest.reward_trunc dropped=%zu log=%zu", before - S.rw->ledger.size(), S.qs.log.size()));
 }
 
+// Save kh of a quest log: the seq of its last event the loaded save holds (non-live), 0 when the save holds none.
+uint64_t save_kh_of(const std::vector<LogE> &L)
+{
+    uint64_t kh = 0;
+    for (size_t i = 0; i < L.size(); ++i)
+        if (!L[i].live)
+            kh = static_cast<uint64_t>(i + 1);
+    return kh;
+}
+
 void questRollback()
 {
     if (!host() || fl("qsync", 0) != 1)
@@ -3405,7 +3415,7 @@ void questRollback()
           static_cast<int>(Q.log.size() - keep.size())));
     Q.log = keep;
     qlogRewrite();
-    S.evHost.truncate(Q.log.size(), static_cast<uint64_t>(rbGen() + 2));
+    S.evHost.truncate(Q.log.size(), static_cast<uint64_t>(rbGen() + 2), save_kh_of(Q.log));
     S.evSynced = false;
     rwLedgerPrune();
     Q.cu.reset();
@@ -5570,27 +5580,19 @@ void tick100()
 }
 
 // Seeds the client #EV cursor from the loaded save's kh. role_changed() runs before the vault records that kh, so this
-// is polled every tick: a known kh (re)seeds the cursor, and the 0 fallback applies only once the pawn has settled and
-// no vault restore runs, for a vault that never records a kh. Until seeded nothing is acked, so the host keeps this
-// joiner's seed pending instead of replaying its log from the top.
+// is polled every tick until the cursor is seeded. Until then nothing is acked, so the host keeps this joiner's seed
+// pending instead of replaying its log from the top.
 bool evCliSeed()
 {
-    const int kh = E->client_loaded_kh();
-    if (kh >= 0)
-    {
-        if (static_cast<int64_t>(kh) != S.evCli.seededKh)
-        {
-            S.evCli.seed(static_cast<uint64_t>(kh));
-            SQ().evBase = static_cast<uint64_t>(kh);
-        }
-        return true;
-    }
-    if (S.evCli.seededKh >= 0)
-        return true;
-    if (!rbReadyI() || E->vault_restore_busy())
+    const int64_t want = s2m_save::ev_cli_seed_kh(E->client_loaded_kh(), S.evCli.seededKh, E->pawn() != 0,
+                                                  E->lshold_busy(), rbReadyI(), E->vault_restore_busy());
+    if (want < 0)
         return false;
-    S.evCli.seed(0);
-    SQ().evBase = 0;
+    if (want != S.evCli.seededKh)
+    {
+        S.evCli.seed(static_cast<uint64_t>(want));
+        SQ().evBase = static_cast<uint64_t>(want);
+    }
     return true;
 }
 
@@ -5606,15 +5608,10 @@ void evStreamTick()
         {
             std::vector<std::string> items;
             items.reserve(S.qs.log.size());
-            uint64_t kh = 0;
-            for (size_t i = 0; i < S.qs.log.size(); ++i)
-            {
-                items.push_back(S.qs.log[i].e);
-                if (!S.qs.log[i].live)
-                    kh = static_cast<uint64_t>(i + 1);
-            }
+            for (const auto &x : S.qs.log)
+                items.push_back(x.e);
+            S.evHost.set_save_kh(save_kh_of(S.qs.log));
             S.evHost.sync_from_log(items, ep);
-            S.evHost.set_save_kh(kh);
             S.evSynced = true;
         }
         int NV = std::min(4, std::max(1, nv()));
@@ -6121,23 +6118,13 @@ uint64_t digest_applied()
 {
     if (!E)
         return 0;
-    uint64_t h = 0;
     if (host())
     {
-        // The host applies into its quest log, not SQ().ap: hash the same (event, count) multiset the client holds.
+        // The host applies into its quest log: hash the (event, count) multiset the client holds.
         qlogLoad();
-        std::map<std::string_view, int> counts;
-        for (const auto &x : S.qs.log)
-            ++counts[x.e];
-        for (const auto &kv : counts)
-            h = s2m::digest::set_add(h, s2m::digest::fnv64_i64(kv.second, s2m::digest::fnv64_str(kv.first)));
-        return h;
+        return s2m_save::applied_digest_log(S.qs.log, [](const LogE &x) -> std::string_view { return x.e; });
     }
-    // Positive counts only: the same multiset the host derives from its log.
-    for (const auto &kv : E->applied())
-        if (kv.second > 0)
-            h = s2m::digest::set_add(h, s2m::digest::fnv64_i64(kv.second, s2m::digest::fnv64_str(kv.first)));
-    return h;
+    return s2m_save::applied_digest(E->applied());
 }
 bool is_hub_autodoor_node_sid(std::string_view sid)
 {

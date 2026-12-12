@@ -1,11 +1,13 @@
 #pragma once
 #include "nola_loglevel.h"
+#include "s2m_digest_logic.h"
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -165,21 +167,24 @@ inline void ev_mark(QState &Q, const std::string &ev, uint64_t ep, uint64_t seq)
     }
 }
 
-// True when this delivery must be skipped as already covered. Untagged events and indexed events at or below a known
-// evBase are inside the loaded save, so the save's string counts decide. Above the base each (ep, seq) applies once
-// while the same string at another seq applies again; an unknown base never falls back to string counts for tagged
-// events. A #S ahead-count, when present, covers one occurrence and is consumed here.
-// Callers must sync Q.ap to the current pawn (applied()) first.
+// True when this delivery must be skipped as already covered. Tagged events at or below a known evBase are inside the
+// loaded save, so the save's string counts decide. Above the base each (ep, seq) applies once while the same string at
+// another seq applies again; an unknown base never falls back to string counts for tagged events. Untagged events (seq
+// 0) carry no identity: only a #S ahead-count can cover them. A #S ahead-count, when present, covers one occurrence and
+// is consumed here. Callers must sync Q.ap to the current pawn (applied()) first.
 inline bool ev_covered(QState &Q, const std::string &ev, uint64_t ep, uint64_t seq)
 {
-    if (!above_base(Q, seq))
+    if (seq > 0 && !above_base(Q, seq))
     {
         auto it = Q.ap.find(ev);
         return it != Q.ap.end() && it->second > 0;
     }
-    ev_sync_epoch(Q, ep);
-    if (Q.evApplied.count(seq))
-        return true;
+    if (seq > 0)
+    {
+        ev_sync_epoch(Q, ep);
+        if (Q.evApplied.count(seq))
+            return true;
+    }
     if (Q.csAhead && Q.csAhead->count(ev) && (*Q.csAhead)[ev] > 0)
     {
         (*Q.csAhead)[ev] -= 1;
@@ -187,6 +192,40 @@ inline bool ev_covered(QState &Q, const std::string &ev, uint64_t ep, uint64_t s
         return true;
     }
     return false;
+}
+
+// Loaded-save kh the client #EV cursor seeds from, or -1 while the seed must wait. A recorded kh seeds at once and a
+// cursor already seeded keeps its value. The 0 fallback, for a vault that never records a kh, waits until the pawn is
+// in the world, no load is holding and no vault restore runs: a joiner's host save may still be on its way.
+inline int64_t ev_cli_seed_kh(int loadedKh, int64_t seededKh, bool hasPawn, bool loadHold, bool rbReady, bool vaultBusy)
+{
+    if (loadedKh >= 0)
+        return loadedKh;
+    if (seededKh >= 0)
+        return seededKh;
+    if (!hasPawn || loadHold || !rbReady || vaultBusy)
+        return -1;
+    return 0;
+}
+
+// Order-independent digest of quest-event counts. Each event string folds in with its positive count, so zero entries
+// add nothing. The host's quest log and the client's applied counts both hash through here.
+template <typename CountMap> inline uint64_t applied_digest(const CountMap &counts)
+{
+    uint64_t h = 0;
+    for (const auto &kv : counts)
+        if (kv.second > 0)
+            h = s2m::digest::set_add(h, s2m::digest::fnv64_i64(kv.second, s2m::digest::fnv64_str(kv.first)));
+    return h;
+}
+
+// Digest of a host quest log: equal event strings count together before hashing as applied_digest does.
+template <typename Log, typename EvOf> inline uint64_t applied_digest_log(const Log &log, EvOf evOf)
+{
+    std::map<std::string_view, int> counts;
+    for (const auto &x : log)
+        ++counts[evOf(x)];
+    return applied_digest(counts);
 }
 
 class Env

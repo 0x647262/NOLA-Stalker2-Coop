@@ -47,12 +47,16 @@ struct Host
 
     void sync_from_log(const std::vector<std::string> &items, uint64_t newEpoch)
     {
-        if (newEpoch != epoch || items.size() < log.size())
+        const uint64_t ep = newEpoch ? newEpoch : 1;
+        if (ep != epoch || items.size() < log.size())
         {
-            epoch = newEpoch ? newEpoch : 1;
+            // A new epoch restarts each view at the loaded save: no ack may stay above saveKh, set by the caller.
+            const bool epChanged = ep != epoch;
+            const uint64_t cap = epChanged ? std::min<uint64_t>(saveKh, items.size()) : items.size();
+            epoch = ep;
             log.clear();
             for (auto &a : ackV)
-                a = std::min<uint64_t>(a, items.size());
+                a = std::min<uint64_t>(a, cap);
         }
         for (size_t i = log.size(); i < items.size(); ++i)
             log.push_back({static_cast<uint64_t>(i + 1), items[i]});
@@ -65,15 +69,20 @@ struct Host
         return s;
     }
 
-    void truncate(size_t newLen, uint64_t newEpoch)
+    // Rolls the log back to newLen. An epoch change also moves the loaded-save base to newSaveKh; no ack may stay above
+    // that base or above the shorter log.
+    void truncate(size_t newLen, uint64_t newEpoch, uint64_t newSaveKh)
     {
         if (newLen < log.size())
             log.resize(newLen);
+        const bool epChanged = newEpoch != 0 && newEpoch != epoch;
+        if (epChanged)
+            saveKh = newSaveKh;
         if (newEpoch)
             epoch = newEpoch;
+        const uint64_t cap = epChanged ? std::min<uint64_t>(saveKh, newLen) : static_cast<uint64_t>(newLen);
         for (auto &a : ackV)
-            if (a > newLen)
-                a = newLen;
+            a = std::min<uint64_t>(a, cap);
     }
 
     void on_ack(int v, std::string_view raw)
@@ -185,10 +194,11 @@ struct Client
             return false;
         if (epoch != ep)
         {
-            // A real epoch change (host rollback) restarts the log at the new save kh. The first epoch after a seed
-            // keeps the seeded cursor: it already covers the loaded save.
+            // A real epoch change (host rollback) moves the cursor back to the new save kh when it is ahead of it. A
+            // cursor at or below that kh keeps its place: a trailing cursor replays events the save already holds, and
+            // the save's string counts dedupe them. The first epoch after a seed keeps the seeded cursor.
             if (epoch != 0)
-                nextSeq = skh + 1;
+                nextSeq = std::min(nextSeq, skh + 1);
             epoch = ep;
             buf.clear();
         }

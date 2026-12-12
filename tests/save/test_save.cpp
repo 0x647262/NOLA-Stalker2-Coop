@@ -724,6 +724,57 @@ static std::string rest(std::istringstream &is)
     return r;
 }
 
+// Quest event log helpers for the #EV rollback tests: live events E1..En, and a rolled-back log whose first kh events
+// survive the save and whose rest is a new timeline.
+static std::vector<std::string> ev_live(uint64_t n)
+{
+    std::vector<std::string> out;
+    for (uint64_t q = 1; q <= n; ++q)
+        out.push_back("E" + std::to_string(q));
+    return out;
+}
+
+static std::vector<std::string> ev_rolled(const std::vector<std::string> &live, uint64_t kh, uint64_t newLen)
+{
+    std::vector<std::string> out(live.begin(), live.begin() + static_cast<std::ptrdiff_t>(kh));
+    for (uint64_t q = kh + 1; q <= newLen; ++q)
+        out.push_back("R" + std::to_string(q));
+    return out;
+}
+
+static std::vector<uint64_t> ev_seqs(uint64_t from, uint64_t to)
+{
+    std::vector<uint64_t> out;
+    for (uint64_t q = from; q <= to; ++q)
+        out.push_back(q);
+    return out;
+}
+
+// One host-to-client round trip on view 0: the batch, the client's ingest and drain up to stopAt, then its ack back.
+static void ev_round(s2m_evstream::Host &h, s2m_evstream::Client &c, uint64_t stopAt, std::vector<uint64_t> &got)
+{
+    uint64_t skh = 0;
+    const std::string batch = h.emit(0);
+    if (!batch.empty())
+        c.ingest(batch, skh);
+    c.drain(
+        [&](uint64_t sq, const std::string &, bool) {
+            if (sq > stopAt)
+                return false;
+            got.push_back(sq);
+            return true;
+        },
+        64);
+    const std::string ea = c.ack();
+    h.on_ack(0, std::string_view(ea).substr(4));
+}
+
+static void ev_run(s2m_evstream::Host &h, s2m_evstream::Client &c, uint64_t stopAt, std::vector<uint64_t> &got)
+{
+    for (int r = 0; r < 400; ++r)
+        ev_round(h, c, stopAt, got);
+}
+
 static int runUnitTests()
 {
     int fails = 0;
@@ -2246,6 +2297,112 @@ static int runUnitTests()
             },
             64);
         chk(back.size() == 2 && back.front() == 3201, "rollback: the new epoch resumes at its saveKh + 1, not 3450");
+    }
+
+    // Host rollback drives the real Host and Client together: no stall, and no event skipped, whatever the client's
+    // cursor was when the epoch changed.
+    {
+        const std::vector<std::string> live = ev_live(100);
+        s2m_evstream::Host h;
+        h.reset(1, 0);
+        h.sync_from_log(live, 1);
+        s2m_evstream::Client c;
+        c.reset(0);
+        std::vector<uint64_t> got;
+        ev_run(h, c, UINT64_MAX, got);
+        chk(h.ackV[0] == 100 && c.nextSeq == 101, "rollback, no save kh: the live log is acked through 100");
+        got.clear();
+        h.set_save_kh(0);
+        h.sync_from_log(ev_rolled(live, 0, 50), 2);
+        ev_run(h, c, UINT64_MAX, got);
+        chk(got == ev_seqs(1, 50), "rollback, no save kh: a client ahead of a host with saveKh 0 replays 1..50");
+        chk(c.nextSeq == 51 && h.ackV[0] == 50, "rollback, no save kh: client and host cursors settle at 50");
+    }
+    {
+        const std::vector<std::string> live = ev_live(3450);
+        s2m_evstream::Host h;
+        h.reset(1, 0);
+        h.sync_from_log(live, 1);
+        s2m_evstream::Client c;
+        c.reset(0);
+        std::vector<uint64_t> got;
+        ev_run(h, c, 3100, got);
+        chk(h.ackV[0] == 3100 && c.nextSeq == 3101, "rollback, lagging client: the cursor stops at 3101");
+        got.clear();
+        h.set_save_kh(3200);
+        h.sync_from_log(ev_rolled(live, 3200, 3210), 2);
+        ev_run(h, c, UINT64_MAX, got);
+        chk(got == ev_seqs(3101, 3210), "rollback, lagging client: 3101..3210 arrive with none skipped");
+    }
+    {
+        const std::vector<std::string> live = ev_live(3450);
+        s2m_evstream::Host h;
+        h.reset(1, 0);
+        h.sync_from_log(live, 1);
+        s2m_evstream::Client c;
+        c.reset(0);
+        std::vector<uint64_t> got;
+        ev_run(h, c, UINT64_MAX, got);
+        chk(h.ackV[0] == 3450 && c.nextSeq == 3451, "rollback, ahead client: the live log is acked through 3450");
+        got.clear();
+        h.set_save_kh(3200);
+        h.sync_from_log(ev_rolled(live, 3200, 3210), 2);
+        ev_run(h, c, UINT64_MAX, got);
+        chk(got == ev_seqs(3201, 3210), "rollback, ahead client: the ack clamps to the save and 3201..3210 arrive");
+    }
+
+    // Client #EV seed gate: a recorded kh seeds at once; the 0 fallback waits for the pawn, a settled load and the
+    // vault.
+    {
+        chk(s2m_save::ev_cli_seed_kh(3400, -1, false, true, false, true) == 3400,
+            "seed: a recorded kh seeds through every gate");
+        chk(s2m_save::ev_cli_seed_kh(-1, -1, false, false, true, false) == -1, "seed: no pawn yet means no zero seed");
+        chk(s2m_save::ev_cli_seed_kh(-1, -1, true, true, true, false) == -1,
+            "seed: a load still holding means no zero seed");
+        chk(s2m_save::ev_cli_seed_kh(-1, -1, true, false, true, true) == -1,
+            "seed: a running vault restore means no zero seed");
+        chk(s2m_save::ev_cli_seed_kh(-1, -1, true, false, false, false) == -1,
+            "seed: an unready round means no zero seed");
+        chk(s2m_save::ev_cli_seed_kh(-1, -1, true, false, true, false) == 0,
+            "seed: a settled pawn with no recorded kh seeds zero");
+        chk(s2m_save::ev_cli_seed_kh(-1, 3400, false, true, false, true) == 3400,
+            "seed: a seeded cursor is kept whatever the gates say");
+    }
+
+    // Untagged deliveries (seq 0) consume only a #S ahead-count; tagged events at or below the save read its string
+    // counts; above an unknown base a tagged event never falls back to string counts.
+    {
+        s2m_save::QState n;
+        n.evBase = 3400;
+        n.csAhead = s2m_save::Counts{{"U", 1}};
+        chk(s2m_save::ev_covered(n, "U", 5, 0), "untagged: a #S count covers an untagged delivery");
+        chk(!s2m_save::ev_covered(n, "U", 5, 0), "untagged: the #S count is consumed once");
+        chk(n.ap["U"] == 1, "untagged: the covered delivery is counted exactly once");
+
+        s2m_save::QState z;
+        z.evBase = 3400;
+        z.ap["Z"] = 1;
+        chk(s2m_save::ev_covered(z, "Z", 5, 3000), "inside the save: a tagged event dedupes against string counts");
+        chk(!s2m_save::ev_covered(z, "W", 5, 3000), "inside the save: an uncounted string still applies");
+
+        s2m_save::QState u;
+        u.evBase = UINT64_MAX;
+        u.ap["DUP"] = 1;
+        chk(!s2m_save::ev_covered(u, "DUP", 5, 10), "unknown base: string counts never cover a tagged event at seq 10");
+        s2m_save::ev_mark(u, "DUP", 5, 10);
+        chk(!s2m_save::ev_covered(u, "DUP", 5, 11), "unknown base: the same string at seq 11 still applies");
+    }
+
+    // #SD fam=quest: the host's quest log and the client's applied counts hash the same multiset.
+    {
+        const std::vector<std::string> hostLog{"A", "B", "A", "C"};
+        const uint64_t hostHash =
+            s2m_save::applied_digest_log(hostLog, [](const std::string &ev) -> std::string_view { return ev; });
+        const s2m_save::Counts cliApplied{{"A", 2}, {"B", 1}, {"C", 1}, {"Z", 0}};
+        const uint64_t cliHash = s2m_save::applied_digest(cliApplied);
+        chk(hostHash != 0 && hostHash == cliHash, "digest: a host log and the matching client counts hash identically");
+        chk(s2m_save::applied_digest(s2m_save::Counts{{"A", 1}, {"B", 1}, {"C", 1}}) != cliHash,
+            "digest: a changed count moves the hash");
     }
 
     fs::remove_all(base, ec);
