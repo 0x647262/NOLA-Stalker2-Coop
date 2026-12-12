@@ -512,6 +512,10 @@ class XEnv : public Env
     {
         return x0::peer().state == x0::Peer::silent;
     }
+    bool peerLoading(int v) override
+    {
+        return x0::peer_loading(v);
+    }
     bool remote(double &x, double &y, double &recv) override
     {
         const x0::Snap &s = x0::remote();

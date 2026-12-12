@@ -75,6 +75,12 @@ class Env
     virtual bool peerLoopback() = 0;
     virtual int peerSessions() = 0;
     virtual bool peerSilent() = 0;
+    // Peer view `v` explicitly signalled loading (in_world == 0). Unlike peerSilent(), a short
+    // network hitch never reports loading.
+    virtual bool peerLoading(int /*view*/)
+    {
+        return false;
+    }
     virtual bool remote(double &x, double &y, double &recv) = 0;
     virtual bool lookOn() = 0;
     virtual std::string lookPut(const std::string &text) = 0;

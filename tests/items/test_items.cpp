@@ -4464,6 +4464,65 @@ static int track9AFixes()
               "9A-#16g: frame-0 dropPre race cancels pending 1P inspect artifact once IsInspectingArtifact latches");
     }
 
+    // Container K claims: an explicit peerLoading signal releases the peer's claim at once and blocks its
+    // re-grant while loading; a silent view without that signal never fires the loading release.
+    // Drop registry: the near-cap warning is rate-limited, and a client reload clears stale rseen dedupe.
+    {
+        struct PeerLoadWorld : public GroundWorld
+        {
+            std::map<int, bool> loadingView;
+            std::vector<std::string> logs;
+            bool peerLoading(int v) override
+            {
+                return loadingView[v];
+            }
+            void log(const std::string &line) override
+            {
+                logs.push_back(line);
+                GroundWorld::log(line);
+            }
+            int countLog(const std::string &sub) const
+            {
+                int n = 0;
+                for (const auto &l : logs)
+                    if (l.find(sub) != std::string::npos)
+                        ++n;
+                return n;
+            }
+        };
+        PeerLoadWorld w;
+        w.mcOn = true;
+        w.nviews = 2;
+        w.fl["locks"] = FlagV{true, 1, ""};
+        w.vparts[1]["K"] = pure::lockId("BP_StaticItemContainer_C", 5180, 300, 100);
+        w.step(1);
+        check(S().mc.kh.size() == 1 && S().mc.kh[0].pid == 2, "10F-#1a: peer #K claim is held by that peer's pid");
+        w.loadingView[1] = true;
+        w.step(2);
+        check(S().mc.kh.empty() && w.countLog("items.cont_release why=peer_loading pid=2") == 1,
+              "10F-#1b: explicit peerLoading releases the peer's container claim at once");
+        w.step(3);
+        check(S().mc.kh.empty(), "10F-#1c: a loading peer's claim is not re-granted while it loads");
+        w.loadingView[1] = false;
+        w.step(4);
+        check(S().mc.kh.size() == 1, "10F-#1d: the claim is granted again once loading ends");
+        w.logs.clear();
+        w.vdown[1] = true;
+        w.step(5);
+        check(w.countLog("items.cont_release") == 0,
+              "10F-#1e: a silent view without a loading signal is not released by the loading path");
+
+        PeerLoadWorld d;
+        d.step(1);
+        for (int i = 1; i <= 55; ++i)
+            s2m_items::detail::dropHostAdd(0, i, "0.0", "Bread", "SM_Bread", 1, 5200, 300, 10, "");
+        check(d.countLog("drop.registry_near_cap") == 1 && d.countLog("drop.registry_near_cap count=50 cap=60") == 1,
+              "10F-#2a: registry near the 60-entry cap logs one rate-limited warning");
+        S().drop.rseen["0.0:M:1:1"] = 1.0;
+        roleChanged();
+        check(S().drop.rseen.empty(), "10F-#2b: client reload clears stale drop dedupe so re-sent drops apply");
+    }
+
     // Track 10E: items.lock_deny reactive toast + raw-'F' aim-cone McOff toast ("lock_loot", debounced 3.0s)
     // plus io_urgent("item_claim") on #K state changes.
     {

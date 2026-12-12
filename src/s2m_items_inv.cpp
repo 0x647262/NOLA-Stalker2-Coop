@@ -3168,9 +3168,19 @@ void mcKTick()
     if (own)
         claims.push_back({0, *own});
     std::string k;
+    std::vector<int> loading;
     for (int v = 0; v < E().views(); ++v)
+    {
+        // Explicit loading signal: the peer's container claims are released at once. A silent
+        // peer (short hitch) keeps them through netlockkeep instead.
+        if (E().peerLoading(v))
+        {
+            loading.push_back(E().viewPid(v));
+            continue;
+        }
         if (PARTV("K", k, v) && !k.empty())
             claims.push_back({E().viewPid(v), k});
+    }
     if (busy)
     {
         for (auto it = M.kexp.begin(); it != M.kexp.end();)
@@ -3189,6 +3199,18 @@ void mcKTick()
                      claims.end());
     }
     const std::vector<McHold> prevKh = M.kh;
+    for (int pid : loading)
+        for (auto it = M.kh.begin(); it != M.kh.end();)
+        {
+            if (it->pid != pid)
+            {
+                ++it;
+                continue;
+            }
+            LOG(sf("items.cont_release why=peer_loading pid=%d held_s=%.1f key=%s", pid, NOW() - it->since,
+                   lf_q(it->key).c_str()));
+            it = M.kh.erase(it);
+        }
     mcArb(M.kh, claims, !FON("lockfirst") && !busy, "container");
     if (!busy)
     {

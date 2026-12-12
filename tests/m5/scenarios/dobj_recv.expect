@@ -23,7 +23,7 @@ LOG world.dobj_recv ok=1 ent=80,0,0@2 fx=0 kind=destroy mode=replay vfx=1 sfx=1 
 CALL P7.SetActorHiddenInGame(true)
 CALL P7.SetActorEnableCollision(false)
 LOG world.dobj_recv ok=1 ent=90,0,0 fx=0 kind=? act=hide act_ok=1
-LOG world.dobj_recv ok=0 why=not_found ent=11,11,11
+LOG world.dobj_recv ok=0 why=not_found pending=1 ent=11,11,11
 TICK 3
 TICK 4
 END fails=0 flushes=0

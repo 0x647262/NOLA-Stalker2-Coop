@@ -286,6 +286,11 @@ std::string dropHostAdd(int owner, long long seq, const std::string &tok, const 
     if (!st.empty())
         LOG("drop.reg_state id=" + id + " state=" + lf_q(st));
     long long mx = FI("idropmax", 60);
+    if (D.ents.size() >= 50 && NOW() - D.nearCapAt >= 10.0)
+    {
+        D.nearCapAt = NOW();
+        LOGW(sf("drop.registry_near_cap count=%d cap=%lld", (int)D.ents.size(), mx));
+    }
     while ((long long)D.ents.size() > mx)
     {
         LOGW("drop.reg_drop why=registry_full id=" + D.ents.front().id);
@@ -296,6 +301,9 @@ std::string dropHostAdd(int owner, long long seq, const std::string &tok, const 
 void dropClear(const char *why)
 {
     Drop &D = S().drop;
+    // Dedupe memory belongs to the registry generation it was built for; a reload must not
+    // suppress fresh drops, so it clears with the registry on every path.
+    D.rseen.clear();
     if (D.loc.empty() && D.ents.empty() && D.pre.empty() && D.cl.empty() && D.takes.empty() && D.parked.empty())
     {
         D.lastBody.clear();

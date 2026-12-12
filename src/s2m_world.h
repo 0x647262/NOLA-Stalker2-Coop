@@ -393,6 +393,7 @@ class World
         std::string key;
         bool open = false;
         double at = 0;
+        uint32_t seq = 0; // door/lock transition counter; rides the O wire text to defeat NetRel's 300 s dedupe
     };
     struct DoorPend
     {
@@ -414,6 +415,7 @@ class World
         std::map<std::string, LockSeen> lseen;
         std::vector<OutEnt> lout;
         std::unordered_map<std::string, char> lapp;
+        std::unordered_map<std::string, uint32_t> tseq; // per-key transition counter, never reset with the door
         std::map<std::string, DoorPend> lpend;
         std::map<std::string, double> lans;
         double list_at = 0;
@@ -477,6 +479,10 @@ class World
         std::optional<std::string> wkey;
         std::optional<std::string> level;
         std::unordered_set<std::string> broken;
+        // Remote-broken keys the loaded world has not resolved yet. Kept out of `broken` so digest()
+        // and the hide/rehide path only see keys that are actually resolved.
+        std::unordered_set<std::string> pending;
+        double pend_at = -1e9;
         std::vector<std::string> restored_broken;
         std::map<std::string, DSeen> seen;
         std::map<std::string, DMiss> miss;

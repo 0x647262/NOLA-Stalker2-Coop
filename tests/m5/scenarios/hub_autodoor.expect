@@ -8,7 +8,7 @@ TICK 7
 TICK 8
 LOG world.door_state key=10000,10000,0 open=1 y0=0 yaw=90
 LOG world.ien_state key=10000,10000,0 on=1
-OUT #O:10000,10000,0;1
+OUT #O:10000,10000,0;1;1
 OUT #P:10000,10000,0;1
 TICK 9
 CALL D_Q.ForceCloseDoor()
@@ -20,6 +20,6 @@ LOG world.ien_skip why=hub_autodoor key=50003,53022,79 cls=BP_BunkerDoor_06_C
 CALL D_Q.Toggle()
 CALL D_Q.StateChange()
 LOG world.ien_apply ok=1 act=Toggle+StateChange want=0 key=10000,10000,0
-OUT #O:10000,10000,0;1
+OUT #O:10000,10000,0;1;1
 OUT #P:10000,10000,0;1
 END fails=0 flushes=0

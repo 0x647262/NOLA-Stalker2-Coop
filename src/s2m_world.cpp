@@ -630,6 +630,31 @@ template <class V> void put_out(std::vector<V> &v, const std::string &key, V &&e
     v.push_back(std::move(e));
 }
 
+// Door/lock transition counter carried on O entries. Only a real state change or an ask/reply bumps it;
+// re-sends keep the current value so a repeated state stays textually identical.
+template <class DoorT> uint32_t door_tseq(DoorT &D, const std::string &k, bool bump)
+{
+    uint32_t &s = D.tseq[k];
+    if (bump)
+        ++s;
+    return s;
+}
+
+// O wire entry: "<key>;<st>" or "<key>;<st>;<seq>" with a one-char state. The trailing seq is accepted on
+// receive and otherwise ignored; it only makes a re-opened door's text unique for NetRel's 300 s dedupe.
+bool o_parse(const std::string &ent, std::string &k, char &st)
+{
+    size_t a = ent.find(';');
+    if (a == std::string::npos || a == 0 || a + 2 > ent.size())
+        return false;
+    if (a + 2 < ent.size() &&
+        (ent[a + 2] != ';' || a + 3 == ent.size() || !all_of_set(ent.substr(a + 3), "0123456789")))
+        return false;
+    k = ent.substr(0, a);
+    st = ent[a + 1];
+    return all_of_set(k, "-0123456789,");
+}
+
 const char *kLeverPrefix = "BP_Lever";
 const char *kHatchEvent =
     "BndEvt__BP_BunkerHatch_Valve_SingleClick_K2Node_ComponentBoundEvent_4_InteractSignature__DelegateSignature";
@@ -1066,7 +1091,7 @@ void World::lock_scan(Ref o, const std::string &k, double now)
     {
         if (lk && !env_.is_host() && !echo)
         {
-            put_out(D.lout, k, OutEnt{k, true, now});
+            put_out(D.lout, k, OutEnt{k, true, now, door_tseq(D, k, true)});
             env_.log("world.doorlock_ask key=" + k);
             if (now <= aux_of(this).ixtap_flushUntil)
                 env_.flush_out();
@@ -1077,7 +1102,7 @@ void World::lock_scan(Ref o, const std::string &k, double now)
     D.lapp[k] = st;
     if (echo)
         return;
-    put_out(D.lout, k, OutEnt{k, lk, now});
+    put_out(D.lout, k, OutEnt{k, lk, now, door_tseq(D, k, true)});
     aux_of(this).door_activeUntil = std::max(aux_of(this).door_activeUntil, now + 4.0);
     env_.log(fmt("world.doorlock_state key=%s locked=%d", k.c_str(), lk ? 1 : 0));
     if (now <= aux_of(this).ixtap_flushUntil)
@@ -1146,7 +1171,7 @@ void World::lock_receive(const std::string &k, char st, double now, ListOnce *li
         D.lans[k] = now;
         if (!cur)
         {
-            put_out(D.lout, lk, OutEnt{lk, false, now});
+            put_out(D.lout, lk, OutEnt{lk, false, now, door_tseq(D, lk, true)});
             env_.log("world.doorlock_reply act=resend_unlocked key=" + k);
         }
         return;
@@ -1274,7 +1299,7 @@ void World::door_tick()
                     }
                     if (e.open || e.chg)
                     {
-                        put_out(D.out, k, OutEnt{k, e.open, now});
+                        put_out(D.out, k, OutEnt{k, e.open, now, door_tseq(D, k, false)});
                         ++c;
                     }
                 }
@@ -1291,7 +1316,7 @@ void World::door_tick()
                         }
                         if (e.chg)
                         {
-                            put_out(D.lout, k, OutEnt{k, e.locked, now});
+                            put_out(D.lout, k, OutEnt{k, e.locked, now, door_tseq(D, k, false)});
                             ++lc;
                         }
                     }
@@ -1311,12 +1336,9 @@ void World::door_tick()
     if (mc_on() ? rem_merge("O", rem, vm_o_, true) : env_.remote("O", rem))
         for (auto &ent : split_nonempty(rem, '|'))
         {
-            size_t sc = ent.rfind(';');
-            if (sc == std::string::npos || sc + 2 != ent.size())
-                continue;
-            std::string k = ent.substr(0, sc);
-            char st = ent[sc + 1];
-            if (!all_of_set(k, "-0123456789,"))
+            std::string k;
+            char st = 0;
+            if (!o_parse(ent, k, st))
                 continue;
             if (st == 'u' || st == 'l')
             {
@@ -1556,7 +1578,7 @@ void World::door_tick()
         {
             s.open = open;
             s.chg = true;
-            put_out(D.out, k, OutEnt{k, open, now});
+            put_out(D.out, k, OutEnt{k, open, now, door_tseq(D, k, true)});
             D.applied[k] = open ? "1" : "0";
             D.pend.erase(k);
             aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
@@ -1597,7 +1619,7 @@ std::string World::out_o()
         {
             if (!t.empty())
                 t += '|';
-            t += e.key + ";" + (e.open ? "1" : "0");
+            t += e.key + ";" + (e.open ? "1" : "0") + ";" + std::to_string(e.seq);
             keep.push_back(e);
         }
     }
@@ -1609,7 +1631,7 @@ std::string World::out_o()
         {
             if (!t.empty())
                 t += '|';
-            t += e.key + ";" + (e.open ? "l" : "u");
+            t += e.key + ";" + (e.open ? "l" : "u") + ";" + std::to_string(e.seq);
             lkeep.push_back(e);
         }
     }
@@ -1647,7 +1669,7 @@ std::string World::out_o()
                     break;
                 }
             if (!in_out)
-                pool.push_back(k + ";" + (e.open ? "1" : "0"));
+                pool.push_back(k + ";" + (e.open ? "1" : "0") + ";" + std::to_string(door_tseq(door_, k, false)));
         }
         if (lock_on())
         {
@@ -1668,7 +1690,7 @@ std::string World::out_o()
                         break;
                     }
                 if (!in_out)
-                    pool.push_back(k + ";" + (e.locked ? "l" : "u"));
+                    pool.push_back(k + ";" + (e.locked ? "l" : "u") + ";" + std::to_string(door_tseq(door_, k, false)));
             }
         }
         const int n_pool = (int)pool.size();
@@ -1721,6 +1743,8 @@ void World::dobj_reset()
 {
     Dobj &B = dobj_;
     B.broken.clear();
+    B.pending.clear();
+    B.pend_at = -1e9;
     B.seen.clear();
     B.miss.clear();
     B.out.clear();
@@ -2058,9 +2082,14 @@ void World::dobj_receive(double now)
     bool mc = mc_on();
     if (!(mc ? rem_union("Z", z) : env_.remote("Z", z)))
         z.clear();
-    if (z == B.last_z)
+    const bool changed = z != B.last_z;
+    if (changed)
+        B.last_z = z;
+    // Unresolved keys retry at a bounded cadence even while Z is steady, so a destructible that
+    // streams in later still resolves without waiting for Z to change.
+    const bool retry = !B.pending.empty() && now - B.pend_at >= 5.0;
+    if (!changed && !retry)
         return;
-    B.last_z = z;
     int gen = (int)env_.flag("dobjgen", 0);
     bool keep = mc && env_.is_host();
     struct RecvEnt
@@ -2099,14 +2128,16 @@ void World::dobj_receive(double now)
             rby_key.emplace(std::move(ek), idx);
         }
     };
-    for (auto &ent : split_nonempty(z, '|'))
-    {
-        if (B.broken.count(ent))
-            continue;
+    // Enter a key into the broken set. Runs before the apply so dg_apply sees it as broken.
+    auto admit = [&](const std::string &ent) {
         B.broken.insert(ent);
         aux_of(this).dobj_activeUntil = std::max(aux_of(this).dobj_activeUntil, now + 3.0);
         if (keep && std::find(B.mine.begin(), B.mine.end(), ent) == B.mine.end())
             B.mine.push_back(ent);
+    };
+    // Resolve one Z key against the loaded world. A miss parks the key in `pending` (logged once, on
+    // first sight); a hit migrates it into `broken` and applies it.
+    auto resolve = [&](const std::string &ent, bool first) {
         std::string k = ent;
         std::optional<int> ph;
         size_t at = ent.find('@');
@@ -2121,54 +2152,76 @@ void World::dobj_receive(double now)
             }
         }
         if (gen == 2)
+        {
+            B.pending.erase(ent);
             env_.log("world.dobj_recv dry=1 ent=" + ent);
+            admit(ent);
+            return;
+        }
+        ensure_index();
+        ++g_dgFindCalls;
+        Ref o;
+        std::string n;
+        bool hit = false;
+        auto kit = rby_key.find(k);
+        if (kit != rby_key.end())
+        {
+            const RecvEnt &re = rentries[kit->second];
+            o = re.o;
+            n = re.name;
+            hit = true;
+        }
         else
         {
-            ensure_index();
-            ++g_dgFindCalls;
-            Ref o;
-            std::string n;
-            bool hit = false;
-            auto kit = rby_key.find(k);
-            if (kit != rby_key.end())
+            long kx = 0, ky = 0, kz = 0;
+            std::string pre;
+            if (key_parts(k, pre, kx, ky, kz) && pre.empty())
             {
-                const RecvEnt &re = rentries[kit->second];
-                o = re.o;
-                n = re.name;
-                hit = true;
-            }
-            else
-            {
-                long kx = 0, ky = 0, kz = 0;
-                std::string pre;
-                if (key_parts(k, pre, kx, ky, kz) && pre.empty())
+                double nearR = env_.flag("dobjnear", 120);
+                double bd = nearR * nearR;
+                for (const RecvEnt &re : rentries)
                 {
-                    double nearR = env_.flag("dobjnear", 120);
-                    double bd = nearR * nearR;
-                    for (const RecvEnt &re : rentries)
-                    {
-                        double d = (re.q.x - kx * 10.0) * (re.q.x - kx * 10.0) +
-                                   (re.q.y - ky * 10.0) * (re.q.y - ky * 10.0) +
-                                   (re.q.z - kz * 10.0) * (re.q.z - kz * 10.0);
-                        if (d >= bd)
-                            continue;
-                        bool hidden = false;
-                        env_.prop_bool(re.o, "bHidden", hidden);
-                        if (hidden)
-                            continue;
-                        o = re.o;
-                        n = re.name;
-                        bd = d;
-                        hit = true;
-                    }
+                    double d = (re.q.x - kx * 10.0) * (re.q.x - kx * 10.0) +
+                               (re.q.y - ky * 10.0) * (re.q.y - ky * 10.0) +
+                               (re.q.z - kz * 10.0) * (re.q.z - kz * 10.0);
+                    if (d >= bd)
+                        continue;
+                    bool hidden = false;
+                    env_.prop_bool(re.o, "bHidden", hidden);
+                    if (hidden)
+                        continue;
+                    o = re.o;
+                    n = re.name;
+                    bd = d;
+                    hit = true;
                 }
             }
-            if (hit)
-                env_.log(fmt("world.dobj_recv ok=1 ent=%s fx=%d %s", ent.c_str(), (int)env_.flag("dobjfx", 0),
-                             dg_apply(o, n, k, ph, now).c_str()));
-            else
-                env_.log("world.dobj_recv ok=0 why=not_found ent=" + ent);
         }
+        if (!hit)
+        {
+            if (!first)
+                return;
+            if (B.pending.empty())
+                B.pend_at = now;
+            B.pending.insert(ent);
+            env_.log("world.dobj_recv ok=0 why=not_found pending=1 ent=" + ent);
+            return;
+        }
+        B.pending.erase(ent);
+        admit(ent);
+        env_.log(fmt("world.dobj_recv ok=1 ent=%s fx=%d %s", ent.c_str(), (int)env_.flag("dobjfx", 0),
+                     dg_apply(o, n, k, ph, now).c_str()));
+    };
+    if (changed)
+        for (auto &ent : split_nonempty(z, '|'))
+            if (!B.broken.count(ent) && !B.pending.count(ent))
+                resolve(ent, true);
+    if (retry)
+    {
+        B.pend_at = now;
+        const std::vector<std::string> due(B.pending.begin(), B.pending.end());
+        for (const std::string &ent : due)
+            resolve(ent, false);
     }
 }
 
@@ -5574,7 +5627,10 @@ void World::census(std::vector<CenRow> &out) const
 std::vector<std::string> World::export_dobj_broken() const
 {
     std::vector<std::string> out(dobj_.broken.begin(), dobj_.broken.end());
+    // Unresolved keys ride along so a save keeps what this client has not matched yet.
+    out.insert(out.end(), dobj_.pending.begin(), dobj_.pending.end());
     std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
 }
 

@@ -1479,7 +1479,7 @@ int run_throttle_selftest(const std::string &datadir)
         r.exec("tick");
         r.exec("time 6");
         r.exec("tick");
-        check(r.any_since("OUT #O:50,0,0;1|60,0,0;0"), "doorrot emits nearby open and closed-changed doors");
+        check(r.any_since("OUT #O:50,0,0;1;1|60,0,0;0;2"), "doorrot emits nearby open and closed-changed doors");
         r.exec("pawn 5000 0 0");
         r.exec("time 8.5");
         r.exec("tick");
@@ -2230,6 +2230,100 @@ int run_throttle_selftest(const std::string &datadir)
         r.exec("tick");
         check(r.any_since("CALL BB1/ExplosionParticle.Activate(true)"), "received bubble pop is replayed locally");
         check(!r.any_since("OUT #AN:"), "replayed bubble pop is not echoed back to the sender");
+    }
+
+    // 11. dobj: a remote key with no loaded actor waits in `pending` (digest stays clean) and migrates into
+    //     `broken` once its actor streams in, on the bounded retry cadence.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role client",
+            "flag dobj 1",
+            "flag doors 0",
+            "flag dobjgen 1",
+            "flag dobjfast 1",
+            "flag dobjfsec 0.15",
+            "flag dobjfmiss 1",
+            "flag dobjsec 1",
+            "flag dobjfx 0",
+            "flag meshsafe 1",
+            "flag dobjstat 1",
+            "level LvlA",
+            "gate k1 1",
+            "pawn 0 0 0",
+            "obj P1 BP_DestructibleObject_C DestructibleObject destr 300 0 0",
+            "mesh P1 SM_foo_potato_01_c",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("remote Z 90,0,0");
+        r.exec("time 1.5");
+        r.exec("tick");
+        check(r.any_since("world.dobj_recv ok=0 why=not_found pending=1 ent=90,0,0"),
+              "unresolved #Z key is parked as pending");
+        check(w.digest() == 0, "pending key stays out of the broken digest");
+        r.exec("obj P3 BP_DestructibleObject_C DestructibleObject destr 900 0 0");
+        r.exec("mesh P3 SM_foo_potato_01_c");
+        r.exec("time 6.0");
+        r.exec("tick");
+        check(!r.any_since("world.dobj_recv ok=1 ent=90,0,0"), "pending key waits for the retry cadence");
+        r.exec("time 6.8");
+        r.exec("tick");
+        check(r.any_since("world.dobj_recv ok=1 ent=90,0,0"), "pending key migrates once its actor streams in");
+        check(w.digest() != 0, "migrated key joins the broken digest");
+    }
+
+    // 12. O transition seq: every door transition gets a fresh seq on the wire, so a re-opened door is not
+    //     swallowed by NetRel's 300 s text dedupe. Receive accepts the seq form.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role host",       "flag doors 1", "flag doorfix 1", "flag doorrot 1", "flag doorr 2000",
+            "flag doorhold 2", "flag ien 0",   "flag dobj 0",    "pawn 0 0 0",     "obj D1 DoorView - door 500 0 0",
+            "yaw D1 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("setyaw D1 90");
+        r.exec("time 4");
+        r.exec("tick");
+        check(r.any_since("OUT #O:50,0,0;1;1"), "door open emits O text with transition seq 1");
+        r.exec("setyaw D1 0");
+        r.exec("time 8");
+        r.exec("tick");
+        check(r.any_since("OUT #O:50,0,0;0;2"), "door close emits O text with transition seq 2");
+        r.exec("setyaw D1 90");
+        r.exec("time 12");
+        r.exec("tick");
+        check(r.any_since("OUT #O:50,0,0;1;3"), "re-open emits a fresh O text (seq 3), distinct from the first open");
+    }
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role client", "flag doors 1", "flag doorfix 1", "pawn 0 0 0", "obj D1 DoorView - door 500 0 0", "yaw D1 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("remote O 50,0,0;1;7");
+        r.exec("time 2");
+        r.exec("tick");
+        check(r.any_since("CALL D1.ForceOpenDoor()"),
+              "remote O entry with a trailing seq applies like the legacy form");
     }
 
     std::printf("SELFTEST %s fails=%d\n", fails ? "FAIL" : "OK", fails);

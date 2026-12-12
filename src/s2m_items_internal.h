@@ -935,6 +935,7 @@ struct Drop
     std::unordered_set<Obj> parkedObjs;
     long long seq = 0, cseq = 0, nReg = 0, nSpawn = 0, nTake = 0, nLose = 0, nFix = 0;
     int err = 0;
+    double nearCapAt = -1e9;
 };
 struct QgWin
 {
@@ -1048,6 +1049,8 @@ bool dFar(Obj o, V3 &q);
 double dDist(const V3 &a, const V3 &b);
 const DEnt *dEnt(const std::string &id);
 void dropClear(const char *why);
+std::string dropHostAdd(int owner, long long seq, const std::string &tok, const std::string &sid,
+                        const std::string &mesh, long long n, double x, double y, double z, const std::string &st);
 void dropScan(Obj pw, double now, bool force);
 void dropPosTx(double now, bool fromFrame);
 void dropPosRxDrain(double now);

@@ -1,8 +1,8 @@
 TICK 1
 TICK 2
 LOG world.door_state key=50,0,0 open=1 y0=10 yaw=100
-OUT #O:50,0,0;1
+OUT #O:50,0,0;1;1
 TICK 3
-OUT #O:50,0,0;1
+OUT #O:50,0,0;1;1
 TICK 4
 END fails=0 flushes=0
