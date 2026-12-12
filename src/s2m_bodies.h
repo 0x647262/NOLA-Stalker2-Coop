@@ -27,6 +27,8 @@ void bodies(std::vector<x0::Ref> &out);
 bool view_live(int view);
 bool is_m1_body(const x0::Ref &r);
 bool is_own_body(const x0::Ref &r);
+// is_own_body without the checks registered by `skip` (pop's own check re-enters vendSet).
+bool is_own_body_except(const x0::Ref &r, x0::Mod skip);
 bool body_gate();
 bool far_on();
 bool far_on(int view);

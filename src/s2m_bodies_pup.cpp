@@ -5897,7 +5897,7 @@ bool pend_body(const x0::Ref &r)
         }
     return false;
 }
-bool is_own_body(const x0::Ref &r)
+static bool own_body_impl(const x0::Ref &r, const x0::Mod *skip)
 {
     if (is_m1_body(r))
         return true;
@@ -5906,9 +5906,17 @@ bool is_own_body(const x0::Ref &r)
     if (pend_body(r))
         return true;
     for (auto &c : S().own)
-        if (c.second && c.second(r))
+        if ((!skip || c.first != *skip) && c.second && c.second(r))
             return true;
     return false;
+}
+bool is_own_body(const x0::Ref &r)
+{
+    return own_body_impl(r, nullptr);
+}
+bool is_own_body_except(const x0::Ref &r, x0::Mod skip)
+{
+    return own_body_impl(r, &skip);
 }
 bool body_gate()
 {

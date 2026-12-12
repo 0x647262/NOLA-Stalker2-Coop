@@ -237,7 +237,7 @@ class XEnv : public Env
     bool ownBodyBase(Id p) override
     {
         x0::Ref r = ref(p);
-        return r.valid() && m01::is_own_body(r);
+        return r.valid() && m01::is_own_body_except(r, x0::Mod::pop);
     }
     bool natOwn(Id p) override
     {
