@@ -440,6 +440,8 @@ struct FakeWorld : s2m_lock::detail::World
     std::vector<std::string> phrases;
     std::vector<std::string> picked;
     int64_t scene_end_ms = 0;
+    bool open_ok = true;
+    int open_calls = 0;
 
     uint32_t dialog_npc_uid(const Ref &) override
     {
@@ -512,7 +514,8 @@ struct FakeWorld : s2m_lock::detail::World
     bool open_trade(const Ref &, bool up) override
     {
         emit(std::string("A open ") + (up ? "Upgrade" : "Trade"));
-        return true;
+        ++open_calls;
+        return open_ok;
     }
     int trade_hint_vis(const Ref &) override
     {
@@ -1197,6 +1200,54 @@ int run_self_tests()
         g_ms += 3100;
         eng.ld_tick();
         chk(eng.mine(), "ldown_allows_lock_after_cooldown");
+    }
+
+    // open_trade failing (lookup/invalid view) must restore the dialog answers the same tick, never raise
+    // vt.on (save/travel gates read vend_trade_open), and not retry while the same view stays open.
+    {
+        g_host = false;
+        g_ms = 1000;
+        g_peer_set = false;
+        g_lo_set = false;
+        g_mcnet = false;
+        g_flags.clear();
+        g_flags["vendtrade"] = x0::Val::I(1);
+        s2m_pop::loadVendorRows("k1\tk2\tk3\tt\tv\n"
+                                "srows\ti1\ti1\ti\t100\n"
+                                "srows\ti1\ti2\ti\t100\n"
+                                "srows\ti1\ti3\ti\t0\n"
+                                "srows\ti1\ti4\ts\ttrader\n"
+                                "srows\ti1\ti5\ts\tTraderAlpha\n");
+
+        FakeWorld w;
+        w.vis = 0;
+        w.view_on = true;
+        w.has_q = true;
+        w.q = Vec3{150, 100, 0};
+        w.open_ok = false;
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+
+        eng.vend_trade_tick();
+        chk(w.open_calls == 1, "vend_open_failed_attempted_once");
+        chk(w.vis == 0, "vend_open_failed_restores_answers_same_tick");
+        chk(!eng.vend_trade_open(), "vend_open_failed_leaves_vt_on_false");
+
+        for (int i = 0; i < 20; ++i)
+        {
+            g_ms += 300;
+            eng.vend_trade_tick();
+        }
+        chk(w.open_calls == 1 && w.vis == 0 && !eng.vend_trade_open(), "vend_open_failed_no_retry_while_view_open");
+
+        w.view_on = false;
+        g_ms += 300;
+        eng.vend_trade_tick();
+        w.view_on = true;
+        w.open_ok = true;
+        g_ms += 300;
+        eng.vend_trade_tick();
+        chk(w.open_calls == 2 && w.vis == 1 && eng.vend_trade_open(), "vend_open_retries_after_view_closes_and_succeeds");
     }
     return fails ? 1 : 0;
 }

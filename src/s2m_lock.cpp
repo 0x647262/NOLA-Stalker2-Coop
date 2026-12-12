@@ -1681,11 +1681,19 @@ struct Engine::Impl
                 W.set_answers_vis(vw, 1);
             }
             bool ok = W.open_trade(vw, tech);
+            x0::log(sf("lock.vend_open ok=%d kind=%s obj=%s dist_cm=%.0f hint=%d fn=%s", ok ? 1 : 0,
+                       lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist, hint, fn.c_str()));
+            if (!ok)
+            {
+                // No trade view will follow: put the dialog's answers back now instead of waiting out the 3 s
+                // `open` timeout, and keep vt.on false so the save/travel gates never see a phantom trade.
+                // vt.seen stays true, so this view is not retried until it closes.
+                vend_show(vw, "open_trade_failed");
+                return;
+            }
             vt.on = true;
             vt.st = "open";
             vt.t1 = now;
-            x0::log(sf("lock.vend_open ok=%d kind=%s obj=%s dist_cm=%.0f hint=%d fn=%s", ok ? 1 : 0,
-                       lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist, hint, fn.c_str()));
             return;
         }
         if (vt.st == "open")
