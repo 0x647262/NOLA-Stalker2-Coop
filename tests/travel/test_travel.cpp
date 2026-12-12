@@ -283,6 +283,7 @@ static void test_cine_camera_kind()
     h.dlgFound = true;
     h.dlgVis = true;
     h.pos = {0, 0, 0};
+    h.flags["cinehide"] = 0;
     Travel H(&h);
     H.tickA();
     CHECK(H.cineOn());
@@ -1393,6 +1394,280 @@ static void test_tpf_elevated_roof_hold()
     CHECK(std::fabs(e.pos.z - 3000) <= 20);
 }
 
+static FakeEnv hostDialogEnv()
+{
+    FakeEnv e;
+    e.host = true;
+    e.flags["cine"] = 1;
+    e.flags["cinedlg"] = 1;
+    e.dlgFound = true;
+    e.pos = {0, 0, 0};
+    return e;
+}
+
+static void test_cine_dialog_debounce()
+{
+    // The dialogue widget is up for only part of a conversation. A 16 s dialogue whose widget drops for
+    // 0.75 s keeps the host signal on without a gap, and a real end releases it after the hold only.
+    FakeEnv e = hostDialogEnv();
+    Travel T(&e);
+    e.dlgVis = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    for (int i = 0; i < 64; ++i)
+    {
+        const double at = i * 0.25;
+        e.dlgVis = !(at >= 5.0 && at < 5.75);
+        e.advance(0.25);
+        T.tickA();
+        CHECK(T.cineOn());
+    }
+    CHECK(e.countLog("travel.cine_host on=1") == 1);
+    CHECK(e.countLog("travel.cine_host on=0") == 0);
+    CHECK(T.outV().rfind("#V:1,0,d,", 0) == 0);
+
+    e.dlgVis = false;
+    const double t0 = e.t;
+    while (T.cineOn() && e.t - t0 < 5)
+    {
+        e.advance(0.25);
+        T.tickA();
+    }
+    CHECK(!T.cineOn());
+    CHECK(e.t - t0 >= 1.0 && e.t - t0 <= 1.25);
+    CHECK(e.countLog("travel.cine_host on=0") == 1);
+    // The conversation that just ended stays the wire kind, so the peer never reads it as a cutscene end.
+    CHECK(e.hasLog("travel.cine_host on=0 kind=dialog"));
+    CHECK(T.outV().rfind("#V:0,0,d,", 0) == 0);
+
+    // A gap longer than the hold ends the scene; a flicker shorter than it never does.
+    FakeEnv g = hostDialogEnv();
+    g.flags["cinedlgoff"] = 0.5;
+    Travel G(&g);
+    g.dlgVis = true;
+    g.advance(0.1);
+    G.tickA();
+    g.dlgVis = false;
+    for (int i = 0; i < 4; ++i)
+    {
+        g.advance(0.1);
+        G.tickA();
+        CHECK(G.cineOn());
+    }
+    g.advance(0.2);
+    G.tickA();
+    CHECK(!G.cineOn());
+}
+
+static void test_cine_scene_holds_and_caps()
+{
+    // An open host scene carries the signal through a widget that is gone, but it is not a camera scene.
+    FakeEnv e = hostDialogEnv();
+    Travel T(&e);
+    e.sceneOpen = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    CHECK(!T.cineSignal());
+    CHECK(T.outV().rfind("#V:1,0,d,", 0) == 0);
+    for (int i = 0; i < 80; ++i)
+    {
+        e.advance(0.25);
+        T.tickA();
+    }
+    CHECK(T.cineOn());
+    CHECK(e.countLog("travel.cine_host on=1") == 1);
+
+    // The widget dropped a moment ago, then the scene closes: the hold never outlives the close.
+    e.dlgVis = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineSignal());
+    e.dlgVis = false;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    e.sceneOpen = false;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(!T.cineOn());
+
+    // A quest-graph dialogue holds the signal the same way, and ends after the hold once it is gone.
+    FakeEnv q = hostDialogEnv();
+    Travel Q(&q);
+    q.questDlg = true;
+    q.advance(0.25);
+    Q.tickA();
+    CHECK(Q.cineOn() && Q.cineSignal());
+    q.questDlg = false;
+    q.advance(0.5);
+    Q.tickA();
+    CHECK(Q.cineOn());
+    q.advance(0.75);
+    Q.tickA();
+    CHECK(!Q.cineOn());
+}
+
+static void test_cine_camera_lock_unaffected()
+{
+    // An engine cutscene that no scene tracker lists still freezes and hides: the camera lock drives the
+    // signal alone, with no hold on its release, and keeps its kind when a dialogue signal joins it.
+    FakeEnv e = hostDialogEnv();
+    Travel T(&e);
+    e.cinLocked = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    CHECK(T.outV().rfind("#V:1,0,c,", 0) == 0);
+    CHECK(T.localCineCamera());
+    e.questDlg = true;
+    e.advance(0.25);
+    T.tickA();
+    e.cinLocked = false;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    CHECK(T.outV().rfind("#V:1,0,c,", 0) == 0);
+    e.questDlg = false;
+    e.advance(2.0);
+    T.tickA();
+    CHECK(!T.cineOn());
+
+    FakeEnv c = hostDialogEnv();
+    Travel C(&c);
+    c.cinLocked = true;
+    c.advance(0.25);
+    C.tickA();
+    CHECK(C.cineOn());
+    c.cinLocked = false;
+    c.advance(0.1);
+    C.tickA();
+    CHECK(!C.cineOn());
+}
+
+static void test_cine_hides_non_talking_player()
+{
+    // Host dialogue: the other players' bodies are hidden for the scene and shown again when it ends.
+    FakeEnv h = hostDialogEnv();
+    Travel H(&h);
+    h.dlgVis = true;
+    h.advance(0.25);
+    H.tickA();
+    CHECK(H.localCineCamera());
+    CHECK(H.remoteCineCameraView(0));
+    h.dlgVis = false;
+    h.advance(2.0);
+    H.tickA();
+    CHECK(!H.localCineCamera());
+    CHECK(!H.remoteCineCameraView(0));
+
+    FakeEnv off = hostDialogEnv();
+    off.flags["cinehide"] = 0;
+    Travel O(&off);
+    off.dlgVis = true;
+    off.advance(0.25);
+    O.tickA();
+    CHECK(O.cineOn());
+    CHECK(!O.localCineCamera());
+
+    // Client: the host's own body stays visible through a conversation, every other client is hidden.
+    FakeEnv c;
+    c.flags["cine"] = 1;
+    c.pos = {0, 0, 0};
+    Travel C(&c);
+    c.x1["V"] = "1,1,d,0";
+    C.tickA();
+    CHECK(!C.remoteCineCameraView(0));
+    CHECK(C.remoteCineCameraView(1));
+    c.x1["V"] = "0,1,d,0";
+    c.advance(0.1);
+    C.tickA();
+    CHECK(C.remoteCineCameraView(1));
+    c.advance(1.2);
+    C.tickA();
+    CHECK(!C.remoteCineCameraView(1));
+    c.x1["V"] = "1,2,c,0";
+    c.advance(0.1);
+    C.tickA();
+    CHECK(C.remoteCineCameraView(0));
+    CHECK(C.remoteCineCameraView(1));
+}
+
+static void test_cine_cjoin_once_per_scene()
+{
+    FakeEnv e;
+    e.flags["cine"] = 1;
+    e.flags["cjoin"] = 1;
+    e.pos = {0, 0, 0};
+    e.hasRemote = true;
+    e.remote = {50000, 100, 20, 0, false, e.t};
+    Travel T(&e);
+    auto tag = [&](const char *v, double dt) {
+        e.advance(dt);
+        e.remote.recv = e.t;
+        e.x1["V"] = v;
+        T.tickA();
+    };
+    tag("1,1,d,1", 0.25);
+    CHECK(e.countLog("act=dialog") == 1);
+    // The widget drops for 1.3 s inside the same conversation and the edge rises again: no second jump,
+    // even though the player is far from the host again.
+    e.pos = {0, 0, 0};
+    tag("0,1,d,1", 0.25);
+    for (int i = 0; i < 4; ++i)
+        tag("0,1,d,1", 0.25);
+    tag("1,1,d,1", 0.25);
+    CHECK(e.countLog("act=dialog") == 1);
+    CHECK(e.hasLog("travel.cjoin ok=0 why=same_scene"));
+    CHECK(e.pos.x == 0);
+    // A different conversation after the signal has been off for a while jumps again.
+    tag("0,1,d,1", 0.25);
+    for (int i = 0; i < 24; ++i)
+        tag("0,1,d,1", 0.25);
+    e.pos = {0, 0, 0};
+    tag("1,1,d,1", 0.25);
+    CHECK(e.countLog("act=dialog") == 2);
+}
+
+static void test_cine_scene_end_placement()
+{
+    auto run = [](double hide, const char *kind) {
+        FakeEnv e;
+        e.flags["cine"] = 1;
+        e.flags["cjoin"] = 1;
+        e.flags["cinehide"] = hide;
+        e.pos = {49900, 100, 20};
+        e.hasRemote = true;
+        e.remote = {50000, 100, 20, 0, false, e.t};
+        Travel T(&e);
+        auto tag = [&](const std::string &v, double dt) {
+            e.advance(dt);
+            e.remote.recv = e.t;
+            e.x1["V"] = v;
+            T.tickA();
+        };
+        tag(std::string("1,1,") + kind + ",1", 0.25);
+        CHECK(T.frozen());
+        // The scene carried the host away while this player stood still.
+        e.remote.x = 90000;
+        e.remote.recv = e.t;
+        e.pos = {49900, 100, 20};
+        tag(std::string("0,1,") + kind + ",1", 0.25);
+        for (int i = 0; i < 12; ++i)
+            tag(std::string("0,1,") + kind + ",1", 0.25);
+        CHECK(!T.frozen());
+        return e;
+    };
+    FakeEnv d = run(1, "d");
+    CHECK(d.countLog("travel.cjoin ok=1 act=scene_end") == 1);
+    CHECK(d.hasCall("set 90150,100,70"));
+    FakeEnv noHide = run(0, "d");
+    CHECK(noHide.countLog("act=scene_end") == 0);
+    FakeEnv cut = run(1, "c");
+    CHECK(cut.countLog("act=scene_end") == 0);
+}
+
 int main()
 {
     test_tsv();
@@ -1406,6 +1681,12 @@ int main()
     test_cine_mqpull();
     test_cine_follow();
     test_cine_cjoin_dialog();
+    test_cine_dialog_debounce();
+    test_cine_scene_holds_and_caps();
+    test_cine_camera_lock_unaffected();
+    test_cine_hides_non_talking_player();
+    test_cine_cjoin_once_per_scene();
+    test_cine_scene_end_placement();
     test_cj();
     test_cj_guards();
     test_tpf_now_basic();

@@ -5,6 +5,8 @@
 #include "s2m_damage.h"
 #include "s2m_lock.h"
 #include "s2m_dlgview.h"
+#include "s2m_qbranch.h"
+#include "s2m_solo_api.h"
 #include "s2m_bodies.h"
 #include "s2m_cine_x0.h"
 #include "s2x_hot_reg.h"
@@ -354,6 +356,18 @@ class XEnv : public s2t::Env
         return dlg_ &&
                s2m_dlgview::shown(x0::call_b(dlg_, L"IsInViewport", false), x0::call_b(dlg_, L"IsVisible", false));
     }
+    bool questDialogActive() override
+    {
+        if (s2m_lock::in_vendor() || s2m_lock::vend_trade_open())
+            return false;
+        return s2m_qbranch_dlg_active();
+    }
+    bool hostSceneOpen() override
+    {
+        if (s2m_lock::in_vendor() || s2m_lock::vend_trade_open())
+            return false;
+        return s2m_solo_host_scene_open();
+    }
 
     s2t::TraceHit trace(double ax, double ay, double az, double bx, double by, double bz) override
     {
@@ -575,6 +589,9 @@ X0_MODULE(travel)
     });
     m01::ext().remote_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_remote_cine_cam(); };
     m01::ext().local_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_local_cine_cam(); };
+    m01::ext().remote_cine_v = [](int view) {
+        return x0::port(x0::Mod::travel) && s2m_travel_remote_cine_cam_view(view);
+    };
     s2m::damage::links().host_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_cine_on(); };
     s2m::damage::links().cine_frozen = [] {
         return x0::fi("godown", 1) == 1 && x0::port(x0::Mod::travel) && s2m_travel_frozen();

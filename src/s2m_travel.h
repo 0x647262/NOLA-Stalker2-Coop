@@ -1,5 +1,6 @@
 #pragma once
 #include "nola_loglevel.h"
+#include "s2m_travel_logic.h"
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -101,6 +102,9 @@ struct Env
     virtual void dialogRescan() = 0;
     virtual bool dialogValid() = 0;
     virtual bool dialogVisible() = 0;
+    // An active quest-graph dialogue and an open host scene, both already false inside a vendor screen.
+    virtual bool questDialogActive() = 0;
+    virtual bool hostSceneOpen() = 0;
     virtual TraceHit trace(double ax, double ay, double az, double bx, double by, double bz) = 0;
     virtual ActorRef spawnStreamingSource(double x, double y, double z) = 0;
     virtual int streamReady(double x, double y, double z, double radius) = 0;
@@ -183,6 +187,7 @@ struct Freeze
 struct Cine
 {
     bool on = false;
+    bool signal = false; // `on` without the quest scene term
     int tseq = 0;
     std::string kind;
     bool sleep = false;
@@ -197,6 +202,8 @@ struct Cine
     bool rc = false;
     double hideUntil = 0;
     bool cjWant = false;
+    double offAt = -1e9; // when the remote cinematic edge last dropped
+    bool placeEnd = false;
     bool hasFollow = false;
     double followUntil = 0;
     bool hasRts = false;
@@ -336,6 +343,13 @@ class Travel
     {
         return cv_.on;
     }
+    // The host's cinematic/dialogue signal without the quest scene term, for the scene tracker that
+    // itself decides whether that scene is still open.
+    bool cineSignal() const
+    {
+        return cv_.signal;
+    }
+    bool remoteCineCameraView(int view);
     bool frozen() const
     {
         return cv_.fz.has_value();
@@ -407,7 +421,7 @@ class Travel
     bool cineRestore(const std::string &why);
 
     void cjTables();
-    bool cjBeside(double x, double y, double z);
+    bool cjBeside(double x, double y, double z, const char *why);
     bool cjFirstSight(const std::string &sid);
 
     std::optional<double> tpfFloor(double x, double y, double z);
@@ -463,6 +477,7 @@ class Travel
     std::string cjScene_;                     // scene the last remote-caused teleport served
     double cjSceneAt_ = -1e9;
     Cine cv_;
+    SceneHold hold_;
     MqStamp mq_;
     Leash lr_;
     std::string leashState_;
@@ -495,6 +510,8 @@ std::string s2m_travel_out_ft();
 bool s2m_travel_remote_cine();
 bool s2m_travel_local_cine();
 bool s2m_travel_cine_on();
+bool s2m_travel_cine_signal();
+bool s2m_travel_remote_cine_cam_view(int view);
 // The peer's body must stay visible through an in-world NPC conversation: only a camera-takeover
 // cutscene parks or hides it, so the puppet hide paths consume the camera-only predicate.
 bool s2m_travel_remote_cine_cam();

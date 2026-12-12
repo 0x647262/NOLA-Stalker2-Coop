@@ -1,4 +1,5 @@
 #include "../../src/s2m_session.h"
+#include "../../src/s2m_session_logic.h"
 #include "../../src/s2m_mod_detail.h"
 #include "../../src/s2m_wshot_fx_logic.h"
 #include "../../src/s2m_digest_logic.h"
@@ -975,7 +976,8 @@ static void tWeatherDoubleEmission()
         CHECK(f.weather == 7);
     }
 
-    // (f) If live XSwitchToWeather 7 fails to stick after 2s, XForceWeather_retry falls back to XForceWeather 7
+    // (f) If live XSwitchToWeather 7 fails to stick within the confirm window, XForceWeather_retry falls back to
+    // XForceWeather 7
     {
         Fake f;
         defaults(f);
@@ -992,7 +994,14 @@ static void tWeatherDoubleEmission()
         f.wxFail = true;
         f.rwx = 7;
         f.x1["E"] = "1,1";
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 3; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
+        CHECK(countCall(f, "XSwitchToWeather 7") == 1);
+        CHECK(countCall(f, "XForceWeather 7") == 0);
+        for (int i = 0; i < 5; ++i)
         {
             keepFresh(f, rt += 1.0);
             run(f, s, 1);
@@ -1035,6 +1044,44 @@ static void tWeatherDoubleEmission()
     }
 }
 
+// Completes one clock exchange with the peer, the point from which time corrections are allowed.
+static void primeClock(Fake &f, Session &s)
+{
+    std::string ck;
+    for (int i = 0; i < 40 && ck.compare(0, 4, "#CK:") != 0; ++i)
+    {
+        f.ri.recv = f.t;
+        run(f, s, 0.1);
+        ck = s.outClock();
+    }
+    CHECK(ck.compare(0, 4, "#CK:") == 0);
+    if (ck.compare(0, 4, "#CK:") != 0)
+        return;
+    std::string rest = ck.substr(4);
+    std::vector<std::string> p;
+    size_t at = 0;
+    for (;;)
+    {
+        size_t q = rest.find(',', at);
+        p.push_back(rest.substr(at, q == std::string::npos ? std::string::npos : q - at));
+        if (q == std::string::npos)
+            break;
+        at = q + 1;
+    }
+    if (p.size() != 3)
+        return;
+    long long t0 = std::atoll(p[1].c_str()), w0 = std::atoll(p[2].c_str());
+    f.t += 0.1;
+    long long t3 = (long long)std::llround(f.t * 1000.0);
+    long long t1 = t0 + 1050, t2 = t3 + 1000;
+    long long w1 = w0 + 1050, w2 = f.wall + 1000;
+    f.x1["CR"] = p[0] + "," + std::to_string(t1) + "," + std::to_string(t2) + "," + std::to_string(w1) + "," +
+                 std::to_string(w2);
+    s.tick100();
+    f.x1.erase("CR");
+    f.ri.recv = f.t;
+}
+
 static void tSynctime()
 {
     Fake f;
@@ -1042,7 +1089,9 @@ static void tSynctime()
     f.setNum("synctime", 1);
     f.setNum("syncthresh", 600);
     f.setNum("syncgap", 30);
+    f.setNum("syncslew", 0);
     Session s(f);
+    primeClock(f, s);
     f.clk.gs = 0;
     f.remoteGt = 10 * 3600;
     f.remoteWt = 10 * 3600;
@@ -1078,7 +1127,9 @@ static void tSynctimeAhead()
     f.setNum("synctime", 1);
     f.setNum("syncthresh", 600);
     f.setNum("syncgap", 30);
+    f.setNum("syncslew", 0);
     Session s(f);
+    primeClock(f, s);
     f.clk.gs = 150 * 3.0;
     f.remoteGt = 10 * 3600;
     f.remoteWt = 10 * 3600;
@@ -1125,6 +1176,7 @@ static void tSynctimeWtBackGuard()
         f.setNum("synctime", 1);
         f.setNum("syncthresh", 600);
         f.setNum("syncgap", 30);
+        f.setNum("syncslew", 0);
         f.ri.sid = "s1";
         f.ri.hello = "host,v37-b53,b205,Medium,HHH1";
         f.ri.t = 1;
@@ -1135,7 +1187,7 @@ static void tSynctimeWtBackGuard()
             return SetTime::Ok;
         };
         Session s(f);
-        s.tick100();
+        primeClock(f, s);
         f.clk.gs = 150 * 3.0; // gt = 12:00
         f.clk.wt = 14 * 3600;
         f.remoteGt = 10 * 3600;
@@ -1164,6 +1216,7 @@ static void tSynctimeWtBackGuard()
         f.t += 31;
         f.ri.recv = f.t;
         s.tick100();
+        primeClock(f, s);
         s.onSnapshot();
         CHECK(f.called("SetTime 10:0:0 w"));
         CHECK(!f.has("wt_back_guard_disable"));
@@ -1176,6 +1229,7 @@ static void tSynctimeWtBackGuard()
         f.setNum("synctime", 1);
         f.setNum("syncthresh", 600);
         f.setNum("syncgap", 30);
+        f.setNum("syncslew", 0);
         f.onCmdSetTime = [&](int h, int m, int sec, bool w) {
             if (w)
             {
@@ -1185,6 +1239,7 @@ static void tSynctimeWtBackGuard()
             return SetTime::Ok;
         };
         Session s(f);
+        primeClock(f, s);
         f.clk.gs = 150 * 3.0;
         f.clk.wt = 14 * 3600;
         f.remoteGt = 10 * 3600;
@@ -1213,6 +1268,7 @@ static void tSynctimeStale()
     f.setNum("syncthresh", 90);
     f.setNum("syncback", 1);
     Session s(f);
+    primeClock(f, s);
     f.clk.gs = 150 * 3.0;
     f.remoteGt = 12 * 3600 - 24 * 5;
     f.remoteWt = 12 * 3600 - 24 * 5;
@@ -1220,6 +1276,152 @@ static void tSynctimeStale()
     f.ri.recv = f.t - 5;
     s.onSnapshot();
     CHECK(!f.called("SetTime"));
+}
+
+static void tClockSlewMath()
+{
+    // Inside the cap the peer's time is taken as it is.
+    ClockSlew a = clock_slew(9 * 3600, 9 * 3600 + 600, 900);
+    CHECK(!a.slewed && a.target == 9 * 3600 + 600);
+    // Beyond the cap the step is exactly the cap, forward or back.
+    ClockSlew f = clock_slew(9 * 3600, 10 * 3600 + 480, 900);
+    CHECK(f.slewed && f.target == 9 * 3600 + 900);
+    ClockSlew b = clock_slew(14 * 3600, 10 * 3600, 900);
+    CHECK(b.slewed && b.target == 14 * 3600 - 900);
+    // The shorter way round midnight is taken and the result wraps.
+    ClockSlew w = clock_slew(23 * 3600 + 50 * 60, 3600, 900);
+    CHECK(w.slewed && w.target == 300);
+    ClockSlew w2 = clock_slew(300, 23 * 3600 + 30 * 60, 900);
+    CHECK(w2.slewed && w2.target == 86400 - 600);
+    // A cap of zero keeps the old single jump.
+    ClockSlew j = clock_slew(9 * 3600, 20 * 3600, 0);
+    CHECK(!j.slewed && j.target == 20 * 3600);
+}
+
+static void tSynctimeSlew()
+{
+    // A 4080 s gap (as after a reload) is closed in capped steps a few seconds apart, never in one jump,
+    // and stops inside the correction threshold.
+    Fake f;
+    defaults(f);
+    f.setNum("synctime", 1);
+    Session s(f);
+    primeClock(f, s);
+    f.clk.gs = 0;
+    f.clk.wt = 9 * 3600;
+    f.remoteGt = -1;
+    f.remoteWt = 9 * 3600 + 4080;
+    std::vector<double> steps;
+    double prev = f.clk.wt.value();
+    for (int i = 0; i < 12; ++i)
+    {
+        f.t += 3.1;
+        f.ri.recv = f.t;
+        s.onSnapshot();
+        double cur = f.clk.wt.value();
+        if (cur != prev)
+            steps.push_back(cur - prev);
+        prev = cur;
+    }
+    CHECK(steps.size() == 4);
+    for (double d : steps)
+        CHECK(d > 0 && d <= 900);
+    CHECK(f.has("session.time_set ok=1 cmd=XSetWeatherTime why=sync_wt_diff_4080s_slew"));
+    CHECK(f.remoteWt - f.clk.wt.value() <= 600);
+    // Steps come a few seconds apart: a second snapshot right after the first changes nothing.
+    Fake g;
+    defaults(g);
+    g.setNum("synctime", 1);
+    Session sg(g);
+    primeClock(g, sg);
+    g.clk.gs = 0;
+    g.clk.wt = 9 * 3600;
+    g.remoteGt = -1;
+    g.remoteWt = 9 * 3600 + 4080;
+    sg.onSnapshot();
+    g.calls.clear();
+    g.ri.recv = g.t;
+    sg.onSnapshot();
+    CHECK(g.calls.empty());
+}
+
+static void tSynctimeClockInvalid()
+{
+    // No clock sample yet (a fresh reload or session): the peer's time is not trusted, so nothing moves.
+    Fake f;
+    defaults(f);
+    f.setNum("synctime", 1);
+    f.setNum("syncslew", 0);
+    Session s(f);
+    f.clk.gs = 0;
+    f.clk.wt = 9 * 3600;
+    f.remoteGt = 10 * 3600;
+    f.remoteWt = 10 * 3600;
+    s.onSnapshot();
+    CHECK(!f.called("SetTime"));
+    CHECK(f.has("session.time_skip why=clock_invalid kind=gt"));
+    CHECK(f.has("session.time_skip why=clock_invalid kind=wt"));
+    // The first valid sample lifts the hold.
+    primeClock(f, s);
+    f.clk.gs = 0;
+    f.clk.wt = 9 * 3600;
+    f.t += 3.1;
+    f.ri.recv = f.t;
+    s.onSnapshot();
+    CHECK(f.called("SetTime 10:0:0 g"));
+    CHECK(f.called("SetTime 10:0:0 w"));
+}
+
+static void tWeatherConfirmWindow()
+{
+    // A smooth switch that has not shown up is given the confirm window before it is forced.
+    Fake f;
+    defaults(f);
+    Session s(f);
+    f.rwx = 3;
+    f.weather = 3;
+    for (int i = 0; i < 10; i++)
+    {
+        keepFresh(f, 2.0 + i);
+        run(f, s, 1);
+    }
+    f.rwx = 4;
+    f.wxFail = true;
+    double applyAt = -1, forceAt = -1;
+    for (int i = 0; i < 40 && forceAt < 0; i++)
+    {
+        keepFresh(f, 20.0 + i * 0.5);
+        run(f, s, 0.5);
+        if (applyAt < 0 && f.called("XSwitchToWeather 4"))
+            applyAt = f.t;
+        if (f.called("XForceWeather 4"))
+            forceAt = f.t;
+    }
+    CHECK(applyAt > 0 && forceAt > 0);
+    CHECK(forceAt - applyAt >= 5.5 - 1e-6);
+    CHECK(forceAt - applyAt <= 7.0);
+    CHECK(f.has("session.wx_retry ok=0 want=4"));
+
+    // A switch that lands during the window is confirmed and never forced.
+    Fake g;
+    defaults(g);
+    Session sg(g);
+    g.rwx = 3;
+    g.weather = 3;
+    for (int i = 0; i < 10; i++)
+    {
+        keepFresh(g, 2.0 + i);
+        run(g, sg, 1);
+    }
+    g.rwx = 4;
+    for (int i = 0; i < 20; i++)
+    {
+        keepFresh(g, 20.0 + i);
+        run(g, sg, 1);
+    }
+    CHECK(g.called("XSwitchToWeather 4"));
+    CHECK(!g.called("XForceWeather 4"));
+    CHECK(g.has("session.wx_confirm ok=1 want=4"));
 }
 
 static void tNoPause()
@@ -2988,6 +3190,10 @@ int main()
     tSynctimeAhead();
     tSynctimeWtBackGuard();
     tSynctimeStale();
+    tClockSlewMath();
+    tSynctimeSlew();
+    tSynctimeClockInvalid();
+    tWeatherConfirmWindow();
     tNoPause();
     tSleepStarter();
     tSleepAllConfirm();

@@ -32,6 +32,7 @@
 #include "nola_utf.h"
 
 bool s2m_travel_cine_on();
+bool s2m_travel_cine_signal();
 extern "C" void s2m_items_before_save();
 
 namespace
@@ -997,8 +998,8 @@ void scene_end(const char *why)
         const bool dlgActive = s2m_qbranch_dlg_active();
         const bool qsceneClose = SOLO_FI("qsceneclose", 1) == 1;
         const solo::SceneTeardownPlan plan =
-            solo::scene_teardown_plan(wasVid, dlgActive, superseded, whySv, s2m_lock_in_vendor(), s2m_travel_cine_on(),
-                                      !scene_active_low().empty(), qsceneClose);
+            solo::scene_teardown_plan(wasVid, dlgActive, superseded, whySv, s2m_lock_in_vendor(),
+                                      s2m_travel_cine_signal(), !scene_active_low().empty(), qsceneClose);
         if (plan.run)
         {
             bool triedClose = false;
@@ -1066,7 +1067,7 @@ void scene_tick()
         }
         g_sc.hPrev = shown;
         g_sc.hPrevView = view;
-        const bool cine = SOLO_FI("qscenecine", 1) == 1 && s2m_travel_cine_on();
+        const bool cine = SOLO_FI("qscenecine", 1) == 1 && s2m_travel_cine_signal();
         solo::SceneHostCfg cfg;
         cfg.wait = SOLO_FD("qscenewait", 8);
         cfg.deb = SOLO_FD("qscenedeb", 0.7);

@@ -37,6 +37,8 @@ struct FakeEnv : Env
     bool dlgValid = false;
     bool dlgVis = false;
     bool dlgFound = false;
+    bool questDlg = false;
+    bool sceneOpen = false;
     bool lifeDownV = false, lifeFrozenV = false, emGodV = false, ndDeadV = false, leadMine = false;
     bool accept = true;
     bool teleportAccept = true;
@@ -292,6 +294,14 @@ struct FakeEnv : Env
     bool dialogVisible() override
     {
         return dlgVis;
+    }
+    bool questDialogActive() override
+    {
+        return questDlg;
+    }
+    bool hostSceneOpen() override
+    {
+        return sceneOpen;
     }
     TraceHit trace(double ax, double ay, double az, double bx, double by, double bz) override
     {

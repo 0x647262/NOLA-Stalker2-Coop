@@ -1,4 +1,5 @@
 #include "s2m_session.h"
+#include "s2m_session_logic.h"
 #include "s2m_mod_detail.h"
 #include "s2m_text.h"
 #include "nola_diag.h"
@@ -511,6 +512,8 @@ struct SessionAux
 {
     bool wtBackFailed = false;
     int wtBackSess = -1;
+    // Time corrections skipped in a row because no clock sample is valid.
+    int clockSkipN = 0;
 };
 
 struct SessionAuxStore
@@ -652,10 +655,15 @@ void Session::onSnapshot()
     if (st && gtod_ && wtod_)
     {
         bool wtBackFailed = false;
+        // After a reload or a new peer session the clock exchange has not produced a sample yet, so the
+        // peer's time of day cannot be trusted to correct against; wait for the first valid sample.
+        const bool clockOk = ck_[0].valid || peer_.loopback;
         {
             auto &stAux = session_aux_store();
             std::lock_guard<std::mutex> lk(stAux.mu);
             auto &aux = stAux.map[this];
+            if (clockOk)
+                aux.clockSkipN = 0;
             if (aux.wtBackSess != peer_.sessions)
             {
                 aux.wtBackFailed = false;
@@ -685,6 +693,25 @@ void Session::onSnapshot()
                 double diff = std::fabs(tod - c.mine);
                 if (diff > 43200)
                     diff = 86400 - diff;
+                if (!clockOk)
+                {
+                    if (diff > F("syncthresh", 600) && env_.clock() > *c.at)
+                    {
+                        *c.at = env_.clock() + F("syncslewgap", 3);
+                        log(fmt("session.time_skip why=clock_invalid kind=%s diff_s=%.0f", c.k, diff));
+                        int skips;
+                        {
+                            auto &stAux = session_aux_store();
+                            std::lock_guard<std::mutex> lk(stAux.mu);
+                            skips = ++stAux.map[this].clockSkipN;
+                        }
+                        // About a minute without one valid clock sample: time sync is off until one arrives.
+                        if (skips == 40)
+                            env_.log(nola::LogLevel::Warn,
+                                     fmt("session.time_stuck why=clock_invalid skips=%d diff_s=%.0f", skips, diff));
+                    }
+                    continue;
+                }
                 bool ahead = lmod(tod - c.mine, 86400) > 43200;
                 bool blockBack = c.w ? (wtBackFailed || (F("syncbackwt", 1) != 1 && F("syncback", 0) != 1))
                                      : (F("syncback", 0) != 1);
@@ -708,13 +735,18 @@ void Session::onSnapshot()
                 }
                 if (diff > F("syncthresh", 600) && env_.clock() > *c.at)
                 {
-                    *c.at = env_.clock() + F("syncgap", 30);
+                    // A large gap is closed in capped steps a few seconds apart, not in one jump.
+                    const ClockSlew sl = clock_slew(c.mine, tod, F("syncslew", 900));
+                    *c.at = env_.clock() + (sl.slewed ? F("syncslewgap", 3) : F("syncgap", 30));
                     const bool wtBack = c.w && ahead;
                     std::optional<double> gsBefore = gameSecs_, gtBefore = gtod_, wtBefore = wtod_;
                     std::string why =
                         wtBack ? fmt("sync_wt_back_diff_%.0fs", diff) : fmt("sync_%s_diff_%.0fs", c.k, diff);
-                    bool ok = setGameTime((int)std::floor(tod / 3600), (int)std::floor(lmod(tod, 3600) / 60),
-                                          (int)std::floor(lmod(tod, 60)), why, c.w);
+                    if (sl.slewed)
+                        why += "_slew";
+                    const double tgt = sl.target;
+                    bool ok = setGameTime((int)std::floor(tgt / 3600), (int)std::floor(lmod(tgt, 3600) / 60),
+                                          (int)std::floor(lmod(tgt, 60)), why, c.w);
                     if (wtBack && ok)
                     {
                         double gsDelta = (gsBefore && gameSecs_) ? (*gameSecs_ - *gsBefore) : 0.0;
@@ -1158,7 +1190,7 @@ void Session::wxTick()
         {
             W.retried = true;
             bool ok = env_.cmdWeather(true, want);
-            W.checkAt = now + 2;
+            W.checkAt = now + 2; // the forced change is instant, so its own check needs no blend time
             W.checkHow = "XForceWeather_retry";
             log(fmt("session.wx_retry ok=%d want=%d mine=%d cmd=XForceWeather", ok ? 1 : 0, want, mine));
         }
@@ -1237,7 +1269,8 @@ void Session::wxTick()
         wxAt_ = now + 60;
         log(fmt("session.wx_apply ok=%d host=%d mine=%d cmd=%s em_mismatch=%d", ok ? 1 : 0, rwx, mine, how,
                 hard ? 1 : 0));
-        W.checkAt = now + 2;
+        // A smooth switch blends for several seconds; forcing before it has finished would snap the sky.
+        W.checkAt = now + (inst ? 2.0 : std::max(2.0, F("wxconfirm", 5.5)));
         W.checkWant = rwx;
         W.checkHow = how;
         if (rwx != 7 && !(rwx == 8 && emNow))

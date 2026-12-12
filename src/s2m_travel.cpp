@@ -567,6 +567,10 @@ bool Travel::localCineCamera()
 {
     if (fl("cine", 0) != 1)
         return false;
+    // The host is the talking player in its own conversation: the other players are not in the scene,
+    // so their bodies are hidden (and their hit proxies parked) until it ends.
+    if (env_->isHost() && cv_.on && cv_.kind == "d" && fl("cinehide", 1) == 1)
+        return true;
     // A visible dialogue marks an in-world conversation even when the player controller reports a
     // cinematic camera lock; the talking peer's body stays on screen and posed through it. On a
     // client the host's tag is the only kind available, and a host conversation can lock the local
@@ -574,6 +578,19 @@ bool Travel::localCineCamera()
     if (!cine_kind_camera(cv_.on ? cv_.kind : cv_.rk))
         return false;
     return env_->pcCinematicLocked() || (cv_.on && cv_.kind == "c");
+}
+
+bool Travel::remoteCineCameraView(int view)
+{
+    if (fl("cine", 0) != 1)
+        return false;
+    if (env_->isHost())
+        return localCineCamera();
+    // The host's own body follows the camera-only rule; every other client is a non-talking player and
+    // stays hidden for as long as the host's scene lasts, whatever its kind.
+    if (env_->viewPid(view) == 0)
+        return remoteCineCamera();
+    return fl("cinehide", 1) == 1 && (cv_.rc || env_->now() < cv_.hideUntil);
 }
 
 std::string Travel::outV()
@@ -597,7 +614,7 @@ void Travel::cineTick0()
     bool test = fl("cinetest", 0) == 1;
     if (host || test)
     {
-        bool on = env_->pcCinematicLocked();
+        bool cam = env_->pcCinematicLocked();
         if (fl("cinesleep", 0) == 1)
         {
             bool slp = env_->pawnSleeping();
@@ -606,25 +623,37 @@ void Travel::cineTick0()
                 cv_.sleep = slp;
                 log(fmt("travel.cine_sleep sleeping=%d", slp ? 1 : 0));
             }
-            on = on || slp;
+            cam = cam || slp;
         }
-        bool dlg = false;
-        if (fl("cinedlg", 0) == 1 && !on && (fl("lead", 0) != 1 || env_->leadLockMine()))
+        SceneSig sig;
+        sig.camera = cam;
+        if (fl("cinedlg", 0) == 1)
         {
-            if (!env_->dialogValid() || now - cv_.dwAt > 2)
+            if (!cam && (fl("lead", 0) != 1 || env_->leadLockMine()))
             {
-                cv_.dwAt = now;
-                env_->dialogRescan();
+                if (!env_->dialogValid() || now - cv_.dwAt > 2)
+                {
+                    cv_.dwAt = now;
+                    env_->dialogRescan();
+                }
+                if (env_->dialogValid())
+                    sig.dialog = env_->dialogVisible();
             }
-            if (env_->dialogValid())
-                dlg = env_->dialogVisible();
-            on = dlg;
+            sig.dialog = sig.dialog || env_->questDialogActive();
+            sig.scene = env_->hostSceneOpen();
         }
-        cv_.kind = dlg ? "d" : "c";
+        const SceneState st = scene_step(hold_, sig, now, fl("cinedlgoff", 1.0));
+        const bool on = st.on;
+        cv_.signal = st.signal;
+        // The kind is latched for the whole scene: a camera lock that drops mid-scene keeps the scene a
+        // cutscene, and the kind of the scene that just ended stays on the wire so the peer never
+        // mistakes the end of a conversation for the end of a cutscene.
+        if (!cv_.on || cam)
+            cv_.kind = cam ? "c" : (on ? "d" : cv_.kind);
         if (on != cv_.on)
         {
             cv_.on = on;
-            log(fmt("travel.cine_host on=%d kind=%s", on ? 1 : 0, dlg ? "dialog" : "cinematic"));
+            log(fmt("travel.cine_host on=%d kind=%s", on ? 1 : 0, cv_.kind == "d" ? "dialog" : "cinematic"));
         }
         Vec3 q;
         if (env_->pawnValid() && env_->pawnPos(q))
@@ -694,6 +723,7 @@ void Travel::cineTick0()
         {
             cv_.rc = false;
             cv_.hideUntil = now + 1;
+            cv_.offAt = now;
         }
         return;
     }
@@ -703,7 +733,16 @@ void Travel::cineTick0()
         if (cOn)
         {
             cv_.mEp = cv_.rm;
+            cv_.placeEnd = false;
             cv_.cjWant = (cv_.rk == "d");
+            // The same conversation can raise the edge again after a short gap; only the first edge
+            // of a scene brings the follower to the host.
+            const double rearm = fl("cjrearm", 4);
+            if (cv_.cjWant && !scene_rearmed(now, cv_.offAt, rearm))
+            {
+                cv_.cjWant = false;
+                log(fmt("travel.cjoin ok=0 why=same_scene gap_s=%.1f", now - cv_.offAt));
+            }
         }
         if (cOn && cv_.rk == "d")
         {
@@ -716,10 +755,13 @@ void Travel::cineTick0()
         else
         {
             cv_.hideUntil = now + 1;
+            cv_.offAt = now;
             cv_.cjWant = false;
             bool ok = mqOk();
             cv_.hasFollow = ok;
             cv_.followUntil = ok ? now + 3 : 0;
+            // A conversation hid this player; once it is over, the player is put beside the host.
+            cv_.placeEnd = ok && cv_.rk == "d" && fl("cinehide", 1) == 1;
             log(fmt("travel.cine_remote on=0 mq_ok=%d", ok ? 1 : 0));
         }
     }
@@ -761,6 +803,7 @@ void Travel::cineTick0()
         if (now > cv_.followUntil)
         {
             cv_.hasFollow = false;
+            cv_.placeEnd = false;
         }
         else
         {
@@ -769,6 +812,21 @@ void Travel::cineTick0()
             Vec3 q;
             if (hr && env_->pawnValid() && now - r.recv < 1 && env_->pawnPos(q))
             {
+                if (cv_.placeEnd)
+                {
+                    cv_.placeEnd = false;
+                    const double d3 = dist3(q, r.x, r.y, r.z);
+                    if (d3 > fl("cjoinm", 1500))
+                    {
+                        const bool ok = cjBeside(r.x, r.y, r.z, "scene_end");
+                        log(fmt("travel.cjoin ok=%d act=scene_end dist_cm=%.0f", ok ? 1 : 0, d3));
+                        if (ok)
+                        {
+                            cv_.hasFollow = false;
+                            return;
+                        }
+                    }
+                }
                 double d = dist2(r.x, r.y, q.x, q.y);
                 if (d > fl("cinejump", 3000))
                 {
@@ -905,12 +963,12 @@ void Travel::cjTables()
     }
 }
 
-bool Travel::cjBeside(double x, double y, double z)
+bool Travel::cjBeside(double x, double y, double z, const char *why)
 {
     double off = fl("cjoff", 150);
     double tx = x + off, tz = z + 50;
     if (fl("tpfloor", 0) == 1)
-        return tpfNow(tx - off, y, tz - 50, std::nullopt, "cjoin_scene");
+        return tpfNow(tx - off, y, tz - 50, std::nullopt, why);
     return env_->pawnSetLocation(tx, y, tz);
 }
 
@@ -932,7 +990,7 @@ double Travel::cjBeforeStart(const std::string &sid)
         return 0;
     if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500))
         return 0;
-    bool ok = cjBeside(r.x, r.y, r.z);
+    bool ok = cjBeside(r.x, r.y, r.z, "cjoin_scene");
     log(fmt("travel.cjoin ok=%d act=before_start sid=%s", ok ? 1 : 0, lfQuote(sid).c_str()));
     return ok ? fl("cjdelay", 0.7) : 0;
 }
@@ -974,7 +1032,7 @@ bool Travel::cjOnRemoteCause(const std::string &cause)
         return false;
     if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500))
         return false;
-    bool ok = cjBeside(r.x, r.y, r.z);
+    bool ok = cjBeside(r.x, r.y, r.z, "cjoin_scene");
     if (ok)
     {
         cjCauseAt_[cause] = now;
@@ -2181,6 +2239,14 @@ bool s2m_travel_local_cine()
 bool s2m_travel_cine_on()
 {
     return g_travel && g_travel->cineOn();
+}
+bool s2m_travel_cine_signal()
+{
+    return g_travel && g_travel->cineSignal();
+}
+bool s2m_travel_remote_cine_cam_view(int view)
+{
+    return g_travel && g_travel->remoteCineCameraView(view);
 }
 bool s2m_travel_remote_cine_cam()
 {
