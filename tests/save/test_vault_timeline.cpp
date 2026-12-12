@@ -2859,9 +2859,6 @@ int main()
                       mt::sav_mtime_in_window(1000000, 1000000 + mt::kStampWriteWindowMs) &&
                       !mt::sav_mtime_in_window(1000000, 1000000 + mt::kStampWriteWindowMs + 1),
                   "meta-window: the enqueue window is [enqueue - slack, enqueue + W]");
-            check(mt::env_ms_to_unix_ms(1700000000000ULL) == 1700000000000ULL &&
-                      mt::env_ms_to_unix_ms(1700000000000ULL + mt::kFiletimeEpochMs) == 1700000000000ULL,
-                  "meta-window: legacy FILETIME-ms envelope times normalize to unix ms");
             int hashCalls = 0;
             auto hashOf = [&](uint64_t v) {
                 return [&hashCalls, v]() -> std::optional<uint64_t> {
@@ -2878,35 +2875,47 @@ int main()
             sf.present = true;
             sf.size = 11;
             sf.mtime_ms = 4000000;
-            check(mt::judge_meta(h, sf, hashOf(77)) == mt::MetaVerdict::Stale && hashCalls == 0,
+            check(mt::judge_meta(h, sf, 0, hashOf(77)) == mt::MetaVerdict::Stale && hashCalls == 0,
                   "meta-judge: a stamped size mismatch is stale without reading the file");
             sf.size = 10;
-            check(mt::judge_meta(h, sf, hashOf(1)) == mt::MetaVerdict::StampMatch && hashCalls == 0,
+            check(mt::judge_meta(h, sf, 0, hashOf(1)) == mt::MetaVerdict::StampMatch && hashCalls == 0,
                   "meta-judge: equal size and write time match without hashing");
             sf.mtime_ms = 4100000;
-            check(mt::judge_meta(h, sf, hashOf(77)) == mt::MetaVerdict::StampMatch && hashCalls == 1,
+            check(mt::judge_meta(h, sf, 0, hashOf(77)) == mt::MetaVerdict::StampMatch && hashCalls == 1,
                   "meta-judge: a copied .sav (new mtime, same bytes) still matches by hash");
-            check(mt::judge_meta(h, sf, hashOf(78)) == mt::MetaVerdict::Stale,
+            check(mt::judge_meta(h, sf, 0, hashOf(78)) == mt::MetaVerdict::Stale,
                   "meta-judge: same size, different bytes is stale");
-            check(mt::judge_meta(h, sf, [] { return std::optional<uint64_t>(); }) == mt::MetaVerdict::Unproven,
+            check(mt::judge_meta(h, sf, 0, [] { return std::optional<uint64_t>(); }) == mt::MetaVerdict::Unproven,
                   "meta-judge: an unreadable .sav proves nothing");
             sf.present = false;
-            check(mt::judge_meta(h, sf, hashOf(0)) == mt::MetaVerdict::Unproven, "meta-judge: no .sav proves nothing");
+            check(mt::judge_meta(h, sf, 0, hashOf(0)) == mt::MetaVerdict::Unproven,
+                  "meta-judge: no .sav proves nothing");
             mt::EnvHeader u;
+            u.enq_seq = 1;
             u.unix_ms = 9000000;
             sf.present = true;
             sf.mtime_ms = 9000500;
-            check(mt::judge_meta(u, sf, hashOf(0)) == mt::MetaVerdict::WindowOk,
+            check(mt::judge_meta(u, sf, 0, hashOf(0)) == mt::MetaVerdict::WindowOk,
                   "meta-judge: an unstamped envelope accepts a .sav written right after its enqueue");
             sf.mtime_ms = 9000000 + mt::kStampWriteWindowMs + 1000;
-            check(mt::judge_meta(u, sf, hashOf(0)) == mt::MetaVerdict::Stale,
+            check(mt::judge_meta(u, sf, 0, hashOf(0)) == mt::MetaVerdict::Stale,
                   "meta-judge: an unstamped envelope rejects a .sav written long after its enqueue");
             sf.mtime_ms = 9000000 - mt::kStampSlackMs - 1000;
-            check(mt::judge_meta(u, sf, hashOf(0)) == mt::MetaVerdict::Stale,
+            check(mt::judge_meta(u, sf, 0, hashOf(0)) == mt::MetaVerdict::Stale,
                   "meta-judge: an unstamped envelope rejects a .sav older than its enqueue");
             u.unix_ms = 0;
-            check(mt::judge_meta(u, sf, hashOf(0)) == mt::MetaVerdict::Unproven,
-                  "meta-judge: an envelope without a time keeps legacy trust");
+            check(mt::judge_meta(u, sf, 0, hashOf(0)) == mt::MetaVerdict::Unproven,
+                  "meta-judge: an enqueue-written envelope without a time proves nothing");
+            mt::EnvHeader lg;
+            lg.unix_ms = 1796805744000ULL; // constant written by older builds, never compared
+            sf.mtime_ms = 5000000;
+            check(mt::judge_meta(lg, sf, 5000000 + mt::kLegacySlackMs, hashOf(0)) == mt::MetaVerdict::LegacyOk &&
+                      mt::judge_meta(lg, sf, 6000000, hashOf(0)) == mt::MetaVerdict::LegacyOk &&
+                      mt::judge_meta(lg, sf, 5000000 - mt::kLegacySlackMs, hashOf(0)) == mt::MetaVerdict::LegacyOk &&
+                      mt::judge_meta(lg, sf, 5000000 - mt::kLegacySlackMs - 1, hashOf(0)) == mt::MetaVerdict::Stale,
+                  "meta-judge: a legacy envelope is kept while the .sav is not newer than the meta file (+slack)");
+            check(mt::judge_meta(lg, sf, 0, hashOf(0)) == mt::MetaVerdict::Unproven,
+                  "meta-judge: a legacy envelope without a meta file time proves nothing");
 
             // Stamp fields round-trip; an envelope without them still decodes (backward compatibility).
             mt::EnvEnvelope e;
@@ -2999,7 +3008,11 @@ int main()
         auto putSav = [&](const std::string &g, std::string_view bytes) {
             raw_write_atomic(dataDir / (g + ".sav"), bytes);
         };
-        auto writeTaken = [&](const char *v) { raw_write_atomic(bridge / "taken.txt", std::string(v) + "\r\n"); };
+        // The ledger mirror worker may still be reading taken.txt after a load (which would fail the atomic replace).
+        auto writeTaken = [&](const char *v) {
+            s2m_vault::vault_flush_sync();
+            raw_write_atomic(bridge / "taken.txt", std::string(v) + "\r\n");
+        };
         auto takenNow = [&] {
             std::string t;
             raw_read_all(bridge / "taken.txt", t);
@@ -3068,11 +3081,11 @@ int main()
             s2m_vault::host_on_slm_enqueue(desc, &dg, false, true, readGuid);
             flush();
             mt::EnvEnvelope se;
-            check(sawLog("vault.enqueue_save save=CAFE0001 ") && sawLog("raw_b=0") && readMeta(gSlm, se) &&
-                      se.header.hguid == gSlm && se.header.enq_seq != 0 && !se.header.stamped() &&
+            check(sawLog("vault.enqueue_save save=CAFE0001 ") && sawLog("raw_b=0") && sawLog(" ms=") &&
+                      readMeta(gSlm, se) && se.header.hguid == gSlm && se.header.enq_seq != 0 && !se.header.stamped() &&
                       se.header.unix_ms >= before && se.header.unix_ms <= nowMs(),
-                  "save-hook: a delegate with DelegateSize=4 as arg3 is not read as bytes; the envelope is written "
-                  "from host state with the enqueue time");
+                  "save-hook: the enqueue entry writes the envelope from host state (no save bytes, raw_b=0) with "
+                  "the enqueue time, whatever the delegate argument holds");
 
             clearLogs();
             s2m_vault::host_on_slm_enqueue(desc, &dg, false, false, readGuid);
@@ -3204,7 +3217,10 @@ int main()
             s2m_vault::host_on_enqueue_save(gf, nullptr, 0);
             Sleep(200); // the worker has taken the batch and is holding it
             const bool onDiskBefore = fs::exists(metaPathOf(gf));
-            loadChecked(gf);
+            // (no flush here: it would wait for the held worker)
+            raw_write_atomic(bridge / "taken.txt", "loot_LIVE\r\n");
+            clearLogs();
+            s2m_vault::host_on_load(gf);
             money = 0;
             const bool restored = accepted() && s2m_vault::host_env_player_snapshot(gf, ckey, money, fk, lk) &&
                                   money == 654 && takenNow().find("loot_SAVE") != std::string::npos;
@@ -3213,6 +3229,48 @@ int main()
             mt::EnvEnvelope ef;
             check(!onDiskBefore && restored && readMeta(gf, ef) && ef.players[ckey].money == 654,
                   "meta-load: a load while the worker holds the enqueue's write commits the newest envelope itself");
+        }
+
+        // 3a. The rewrite keeps the host's own fresh record, not the one loaded with the previous save.
+        {
+            G.mockPawnReady = true;
+            G.mockRadiation = 42.0f;
+            const std::string gh0 = "5A2A5A2A5A2A5A2A5A2A5A2A5A2A5A2A";
+            enqueueFresh(gh0, 1);
+            mt::EnvEnvelope h0;
+            const bool haveHost = readMeta(gh0, h0) && !h0.header.host_ckey.empty() &&
+                                  h0.players.count(h0.header.host_ckey) &&
+                                  h0.players[h0.header.host_ckey].radiation == 42.0f;
+            check(haveHost, "meta-rewrite: setup captures the host's own record");
+            const std::string hostKey = h0.header.host_ckey;
+
+            // A previous save whose envelope holds an older host record, loaded into the shadow.
+            const std::string gOldHost = "5A3A5A3A5A3A5A3A5A3A5A3A5A3A5A3A";
+            mt::EnvEnvelope old;
+            old.header.hguid = gOldHost;
+            old.header.cid = "campN";
+            mt::EnvPlayer oldHost;
+            oldHost.ckey = hostKey;
+            oldHost.radiation = 7.0f;
+            old.players[hostKey] = oldHost;
+            auto ob = mt::encode_envelope(old);
+            raw_write_atomic(metaPathOf(gOldHost),
+                             std::string_view(reinterpret_cast<const char *>(ob.data()), ob.size()));
+            s2m_vault::host_on_load(gOldHost);
+            s2m_vault::host_set_timeline("campN", 10, false);
+            send_vb("P|" + std::to_string(++seqCtr) + "|" + gOldHost + "|" + ckey);
+
+            const std::string gNew = "5A4A5A4A5A4A5A4A5A4A5A4A5A4A5A4A";
+            s2m_vault::host_on_enqueue_save(gNew, nullptr, 0);
+            flush();
+            send_vb("S|36|" + gNew + "|" + ckey + "|0/1|V1|5|100;I|1|HostSid");
+            flush();
+            mt::EnvEnvelope hn;
+            check(readMeta(gNew, hn) && hn.players.count(hostKey) && hn.players[hostKey].radiation == 42.0f &&
+                      hn.players.count(ckey) && hn.players[ckey].money == 5,
+                  "meta-rewrite: the rewrite keeps the host's fresh record over the loaded older one");
+            G.mockPawnReady = false;
+            G.mockRadiation = 0.0f;
         }
 
         // 3c. Slots belong to the host session and are bounded.
@@ -3322,19 +3380,33 @@ int main()
             loadChecked(gAsync);
             check(accepted(), "meta-load: a meta file newer than the .sav is still accepted by its own enqueue time");
 
-            // Older build: FILETIME-ms in unix_ms.
-            const std::string gLeg = "6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E";
-            mt::EnvEnvelope legacy;
-            legacy.header.hguid = gLeg;
-            legacy.header.cid = "campN";
-            legacy.header.unix_ms = nowMs() + mt::kFiletimeEpochMs;
-            legacy.world.loot_taken = "loot_SAVE\n";
-            auto lb = mt::encode_envelope(legacy);
-            raw_write_atomic(metaPathOf(gLeg), std::string_view(reinterpret_cast<const char *>(lb.data()), lb.size()));
-            putSav(gLeg, "LEGACY");
-            freshTimeline();
-            loadChecked(gLeg);
-            check(accepted(), "meta-load: a legacy envelope (FILETIME ms, no stamp) is judged on the same window");
+            // Envelopes written by older builds carry no enq_seq and the same constant unix_ms whatever the save
+            // time (real files: 1796805744000), so only the file times can tell whether the slot was overwritten
+            // after the meta was written.
+            auto legacyFixture = [&](const std::string &g, uint64_t savAtMs, uint64_t metaAtMs) {
+                mt::EnvEnvelope legacy;
+                legacy.header.hguid = g;
+                legacy.header.cid = "campN";
+                legacy.header.unix_ms = 1796805744000ULL;
+                legacy.world.loot_taken = "loot_SAVE\n";
+                auto lb = mt::encode_envelope(legacy);
+                raw_write_atomic(metaPathOf(g), std::string_view(reinterpret_cast<const char *>(lb.data()), lb.size()));
+                putSav(g, "LEGACY_SAV");
+                setMtime(dataDir / (g + ".sav"), savAtMs);
+                setMtime(metaPathOf(g), metaAtMs);
+                freshTimeline();
+                loadChecked(g);
+            };
+            const uint64_t t0 = nowMs() - 3600000;
+            // A slot whose meta was written 7.5 minutes after its .sav and never overwritten since.
+            const std::string gLegKeep = "6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E6E";
+            legacyFixture(gLegKeep, t0, t0 + 459000);
+            check(accepted(), "meta-load: a legacy envelope whose .sav is older than the meta file is kept");
+            // A reused slot: the meta is a day old, the .sav was overwritten afterwards.
+            const std::string gLegReused = "6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F6F";
+            legacyFixture(gLegReused, t0, t0 - 86400000);
+            check(rejected(gLegReused, "legacy_sav_after_meta"),
+                  "meta-load: a legacy envelope whose slot was overwritten after the meta was written is stale");
         }
 
         // 6. Stamped envelopes: exact match, copied file, mismatch.

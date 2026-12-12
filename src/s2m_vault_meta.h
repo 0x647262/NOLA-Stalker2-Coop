@@ -92,8 +92,8 @@ struct EnvHeader
     std::string hguid;
     std::string cid;
     int32_t kh = -1;
-    // Wall time of the enqueue (unix ms). Envelopes written by older builds carry Windows FILETIME milliseconds
-    // (1601 epoch) here; use env_ms_to_unix_ms() before comparing.
+    // Wall time of the enqueue (unix ms) for envelopes that carry enq_seq. Envelopes from older builds (no enq_seq)
+    // hold a constant that is unrelated to the write time; never compare it with a file time.
     uint64_t unix_ms = 0;
     std::string pak_sig;
     std::string mod_manifest;
@@ -657,20 +657,16 @@ inline bool decode_envelope(std::span<const uint8_t> frame, EnvEnvelope &out, st
 
 // ---- Is this NolaMeta the one written for the Data\<hguid>.sav now on disk? ---------------------------------
 // The game reuses a slot GUID when it overwrites a save, so a NolaMeta named after the GUID can belong to an older
-// version of the slot. Two proofs, strongest first:
+// version of the slot. Three proofs, strongest first:
 //  * stamped: size/mtime/hash of the .sav, recorded once that file had landed (the enqueue runs before the write,
 //    so it cannot stamp);
-//  * unstamped: the envelope's own enqueue time against the .sav write time. The meta file's mtime is not used:
-//    it is written asynchronously (and Steam Cloud copies collapse mtimes).
-inline constexpr uint64_t kFiletimeEpochMs = 11644473600000ULL; // 1601 -> 1970
-inline constexpr uint64_t kStampSlackMs = 2000;                 // clock + filesystem timestamp granularity
-inline constexpr uint64_t kStampWriteWindowMs = 120000;         // longest enqueue -> .sav landed gap accepted
-
-inline uint64_t env_ms_to_unix_ms(uint64_t ms)
-{
-    // Real unix ms stay below 1.1644e13 until the year 2338; older builds stored FILETIME ms (>= that).
-    return ms >= kFiletimeEpochMs ? ms - kFiletimeEpochMs : ms;
-}
+//  * enqueue-written but not yet stamped (enq_seq != 0): the envelope's own enqueue time against the .sav write
+//    time. The meta file's mtime is not used here: it is written asynchronously and can land after the .sav;
+//  * legacy (no enq_seq, written by older builds): the slot was not overwritten after the meta was written, i.e.
+//    the .sav write time is not later than the meta file's write time (plus a small slack).
+inline constexpr uint64_t kStampSlackMs = 2000;         // clock + filesystem timestamp granularity
+inline constexpr uint64_t kStampWriteWindowMs = 120000; // longest enqueue -> .sav landed gap accepted
+inline constexpr uint64_t kLegacySlackMs = 5000;        // .sav may be this much newer than a legacy meta file
 
 // True when a .sav written at savMtimeMs can be the write that followed an enqueue at enqueueUnixMs.
 inline bool sav_mtime_in_window(uint64_t enqueueUnixMs, uint64_t savMtimeMs)
@@ -682,8 +678,9 @@ inline bool sav_mtime_in_window(uint64_t enqueueUnixMs, uint64_t savMtimeMs)
 enum class MetaVerdict : uint8_t
 {
     StampMatch, // stamped, and the .sav is the stamped one
-    WindowOk,   // unstamped, .sav written inside the enqueue window
-    Unproven,   // nothing to compare (no .sav / unreadable / envelope without a time): keep legacy trust
+    WindowOk,   // enqueue-written, unstamped, .sav written inside the enqueue window
+    LegacyOk,   // legacy envelope, .sav not newer than the meta file
+    Unproven,   // nothing to compare (no .sav / unreadable / no file time): keep trust
     Stale,      // proven to belong to another version of the slot
 };
 
@@ -694,10 +691,12 @@ struct SavFileId
     uint64_t mtime_ms = 0; // unix ms
 };
 
+// `metaFileMtimeMs` is the write time (unix ms) of the NolaMeta file, 0 when unknown; only legacy envelopes use it.
 // `hashSav` returns the xxh64 of the .sav, or nullopt when it cannot be read. It only runs when size matches and the
 // write times differ, so the common case needs no file read.
 template <class HashFn>
-inline MetaVerdict judge_meta(const EnvHeader &h, const SavFileId &sav, HashFn &&hashSav, const char **whyOut = nullptr)
+inline MetaVerdict judge_meta(const EnvHeader &h, const SavFileId &sav, uint64_t metaFileMtimeMs, HashFn &&hashSav,
+                              const char **whyOut = nullptr)
 {
     const char *why = "";
     MetaVerdict v = MetaVerdict::Unproven;
@@ -728,9 +727,24 @@ inline MetaVerdict judge_meta(const EnvHeader &h, const SavFileId &sav, HashFn &
             why = "stamp_hash";
         }
     }
+    else if (h.enq_seq == 0)
+    {
+        if (metaFileMtimeMs == 0)
+            why = "no_meta_time";
+        else if (sav.mtime_ms <= metaFileMtimeMs + kLegacySlackMs)
+        {
+            v = MetaVerdict::LegacyOk;
+            why = "legacy_file_times";
+        }
+        else
+        {
+            v = MetaVerdict::Stale;
+            why = "legacy_sav_after_meta";
+        }
+    }
     else
     {
-        const uint64_t at = env_ms_to_unix_ms(h.unix_ms);
+        const uint64_t at = h.unix_ms;
         if (at == 0)
             why = "no_time";
         else if (sav_mtime_in_window(at, sav.mtime_ms))

@@ -26,9 +26,11 @@ void host_set_timeline(const std::string &cid, int kh, bool loadBusy);
 double host_now_unix_sec();
 double host_sav_file_time(const std::string &hguid);
 void vault_flush_sync();
+#ifdef S2M_VAULT_TEST
 // Test support: hold the CDC worker thread between taking a batch and committing it (the queued operations are then
 // in flight, which vault_flush_sync() still drains). Pass false to release it.
 void vault_test_pause_cdc_worker(bool pause);
+#endif
 // Per-player legacy V1 loadout text, served from the save envelope's shadow record (no sidecar files).
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src);
 void host_save_payload(int view, const std::string &hguid, const std::string &ckey, const std::string &payload);

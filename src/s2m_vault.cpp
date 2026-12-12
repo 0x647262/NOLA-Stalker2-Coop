@@ -698,7 +698,9 @@ std::optional<uint64_t> hash_file_xxh64(const std::wstring &path)
 
 // Size, write time and content hash of a .sav that is (or may still be) being written: the three reads must agree
 // with a stat taken after the hash, otherwise the file moved under us and the attempt is repeated.
-bool compute_sav_stamp(const std::wstring &path, uint64_t &size, uint64_t &mtimeMs, uint64_t &hash)
+// On success the bytes read can be handed on through `bytesOut`.
+bool compute_sav_stamp(const std::wstring &path, uint64_t &size, uint64_t &mtimeMs, uint64_t &hash,
+                       std::vector<uint8_t> *bytesOut = nullptr)
 {
     for (int attempt = 0; attempt < 3; ++attempt)
     {
@@ -710,6 +712,8 @@ bool compute_sav_stamp(const std::wstring &path, uint64_t &size, uint64_t &mtime
             size = s1;
             mtimeMs = m1;
             hash = nola::hash::xxh64(bytes.data(), bytes.size());
+            if (bytesOut)
+                *bytesOut = std::move(bytes);
             return true;
         }
         if (attempt + 1 < 3)
@@ -943,9 +947,18 @@ void cdc_trim_slot_envs_locked()
     }
 }
 
+// Directory GC owed after a batch of writes (one scan per batch instead of one per file).
+struct MetaGcNote
+{
+    std::wstring root;
+    bool isHostStore = false;
+    bool needed = false;
+};
+
 // Writes (or deletes) one NolaMeta file, unless a newer operation on the same GUID has already gone through.
-// The slot's stamp is injected at write time, so a rewrite queued before the stamp landed still carries it.
-void cdc_commit_meta(const CdcState::PendingMetaWrite &w)
+// The slot's stamp is injected at write time, so a rewrite queued before the stamp landed still carries it. With
+// `gc` the directory GC is recorded for the caller to run once; without it the GC runs here.
+void cdc_commit_meta(const CdcState::PendingMetaWrite &w, MetaGcNote *gc = nullptr)
 {
     std::lock_guard<std::mutex> io(CDC.ioMu);
     meta::EnvHeader hdr;
@@ -1015,12 +1028,26 @@ void cdc_commit_meta(const CdcState::PendingMetaWrite &w)
     }
     NOLA_LOG_DEBUG("vault.meta_write ok=1 save=%s seq=%llu ver=%llu stamped=%d bytes=%zu", sub8(w.key).c_str(),
                    (unsigned long long)w.enqSeq, (unsigned long long)w.ver, hdr.stamped() ? 1 : 0, bytesOut);
-    (void)run_nola_meta_gc(w.hostRootForGc, w.isHostStoreForGc);
+    if (gc)
+    {
+        gc->root = w.hostRootForGc;
+        gc->isHostStore = w.isHostStoreForGc;
+        gc->needed = true;
+    }
+    else
+        (void)run_nola_meta_gc(w.hostRootForGc, w.isHostStoreForGc);
 }
 
+// The .sav bytes a stamp job read, kept for the preload of the same slot in the same batch.
+struct StampBytes
+{
+    std::string key;
+    std::vector<uint8_t> bytes;
+};
+
 // Stamps the slot's envelope with the .sav that followed its enqueue and rewrites it. Runs on the CDC worker: the
-// hash reads the whole file.
-void cdc_commit_stamp(const CdcState::PendingStamp &sj)
+// hash reads the whole file; `keep` receives those bytes when the job's slot is `keepKey`.
+void cdc_commit_stamp(const CdcState::PendingStamp &sj, MetaGcNote *gc, const std::string &keepKey, StampBytes *keep)
 {
     std::wstring savPath;
     uint64_t enqueueMs = 0;
@@ -1033,7 +1060,9 @@ void cdc_commit_stamp(const CdcState::PendingStamp &sj)
         enqueueMs = it->second.enqueueUnixMs;
     }
     uint64_t size = 0, mtimeMs = 0, hash = 0;
-    if (!compute_sav_stamp(savPath, size, mtimeMs, hash))
+    std::vector<uint8_t> savBytes;
+    const bool wantBytes = keep && !keepKey.empty() && sj.key == keepKey;
+    if (!compute_sav_stamp(savPath, size, mtimeMs, hash, wantBytes ? &savBytes : nullptr))
     {
         x0::log_everyf(x0::LogLevel::Warn, "vault.meta_stamp_unreadable", 30.0,
                        "vault.meta_stamp ok=0 save=%s why=unreadable", sub8(sj.key).c_str());
@@ -1068,7 +1097,12 @@ void cdc_commit_stamp(const CdcState::PendingStamp &sj)
     }
     x0::logf("vault.meta_stamp ok=1 save=%s seq=%llu size=%llu sav_at=%llu", sub8(sj.key).c_str(),
              (unsigned long long)w.enqSeq, (unsigned long long)size, (unsigned long long)mtimeMs);
-    cdc_commit_meta(w);
+    if (wantBytes)
+    {
+        keep->key = sj.key;
+        keep->bytes = std::move(savBytes);
+    }
+    cdc_commit_meta(w, gc);
 }
 
 // Makes the newest NolaMeta operation of one GUID land on disk before a host load reads it. The slot holds the
@@ -1101,10 +1135,12 @@ void cdc_commit_pending_for(const std::string &key)
         cdc_commit_meta(w);
 }
 
+#ifdef S2M_VAULT_TEST
 // Test support: while set, the worker thread holds each batch it has taken from the queues without committing it.
 std::atomic<bool> g_cdcWorkerPause{false};
+#endif
 
-void cdc_drain_pending(bool fromWorker = false)
+void cdc_drain_pending([[maybe_unused]] bool fromWorker = false)
 {
     for (;;)
     {
@@ -1135,8 +1171,12 @@ void cdc_drain_pending(bool fromWorker = false)
                     --CDC.busy;
             }
         } busyGuard;
+#ifdef S2M_VAULT_TEST
         while (fromWorker && g_cdcWorkerPause.load(std::memory_order_acquire))
             Sleep(1);
+#endif
+        MetaGcNote gc;
+        StampBytes stampBytes;
         {
             // Only the newest operation per GUID needs to reach the disk; the older ones in the same batch are
             // superseded (cdc_commit_meta re-checks against what already committed).
@@ -1150,10 +1190,13 @@ void cdc_drain_pending(bool fromWorker = false)
             }
             for (size_t i = 0; i < writes.size(); ++i)
                 if (newest[writes[i].key] == i)
-                    cdc_commit_meta(writes[i]);
+                    cdc_commit_meta(writes[i], &gc);
         }
+        const std::string preloadKey = loadGuid.empty() ? std::string() : slot_key(loadGuid);
         for (const auto &sj : stamps)
-            cdc_commit_stamp(sj);
+            cdc_commit_stamp(sj, &gc, preloadKey, &stampBytes);
+        if (gc.needed)
+            (void)run_nola_meta_gc(gc.root, gc.isHostStore);
         for (auto &job : idxJobs)
         {
             nola::cdc::WorldIndex wi = nola::cdc::build_index(std::move(job.hguid), std::move(job.raw));
@@ -1165,7 +1208,11 @@ void cdc_drain_pending(bool fromWorker = false)
             std::string fileBytes, rawStr, err, st;
             std::vector<uint8_t> rawDisk;
             uint32_t rs = 0;
-            if (read_binary_all(loadPath, rawDisk) && !rawDisk.empty())
+            // A stamp job of this batch already read the same file: reuse its bytes.
+            const bool reuse = !stampBytes.bytes.empty() && stampBytes.key == slot_key(loadGuid);
+            if (reuse)
+                rawDisk = std::move(stampBytes.bytes);
+            if ((reuse || read_binary_all(loadPath, rawDisk)) && !rawDisk.empty())
             {
                 fileBytes.assign(reinterpret_cast<const char *>(rawDisk.data()), rawDisk.size());
                 if (sav_split_raw(fileBytes, rs, st) && rs >= 16 && rs <= 256u * 1024u * 1024u &&
@@ -1309,6 +1356,15 @@ void cloud_shutdown_worker()
         CloseThreadpoolWork(cw);
     }
     const size_t drained = cloud_drain_pending();
+    {
+        // Only the envelopes must land before the DLL goes away. The save preload, index and stamp jobs would
+        // read and decode whole saves for results nobody will use (a lost stamp falls back to the enqueue window).
+        std::lock_guard<std::mutex> lk(CDC.mu);
+        CDC.preloadGuid.clear();
+        CDC.preloadSavPath.clear();
+        CDC.indexQueue.clear();
+        CDC.stampQueue.clear();
+    }
     cdc_drain_pending();
     const double elapsedMs =
         static_cast<double>(
@@ -4460,10 +4516,12 @@ void vault_flush_sync()
     cdc_drain_pending();
 }
 
+#ifdef S2M_VAULT_TEST
 void vault_test_pause_cdc_worker(bool pause)
 {
     g_cdcWorkerPause.store(pause, std::memory_order_release);
 }
+#endif
 
 void host_set_timeline(const std::string &cid, int kh, bool loadBusy)
 {
@@ -4535,6 +4593,14 @@ void host_rewrite_meta_after_save_reply(const std::string &hguid)
     meta::EnvEnvelope env = host_snapshot_envelope(hguid, nullptr);
     env.header = prev->header;
     env.world = prev->world;
+    // The host's own record is the fresh capture the enqueue took; the shadow may still hold the one loaded with
+    // the previous save.
+    if (!prev->header.host_ckey.empty())
+    {
+        const auto hit = prev->players.find(prev->header.host_ckey);
+        if (hit != prev->players.end())
+            env.players[hit->first] = hit->second;
+    }
     const size_t players = env.players.size();
     auto sp = std::make_shared<const meta::EnvEnvelope>(std::move(env));
     CdcState::PendingMetaWrite mw;
@@ -4763,18 +4829,36 @@ void host_on_load(const std::string &hguid)
                     const std::wstring judgeSavPath = hostRoot + L"Data\\" + wide(hguid) + L".sav";
                     meta::SavFileId sf;
                     sf.present = stat_file_unix_ms(judgeSavPath, sf.size, sf.mtime_ms);
+                    uint64_t metaSize = 0, metaFileAt = 0;
+                    (void)stat_file_unix_ms(metaPath, metaSize, metaFileAt);
                     const char *why = "";
-                    const meta::MetaVerdict verdict =
-                        meta::judge_meta(dec->header, sf, [&] { return hash_file_xxh64(judgeSavPath); }, &why);
+                    // Hashing the .sav (only when its size matches but its write time does not, e.g. a copied
+                    // slot) is the one expensive step on the game thread: it is timed and logged.
+                    bool hashed = false;
+                    const auto t0 = std::chrono::steady_clock::now();
+                    const meta::MetaVerdict verdict = meta::judge_meta(
+                        dec->header, sf, metaFileAt,
+                        [&] {
+                            hashed = true;
+                            return hash_file_xxh64(judgeSavPath);
+                        },
+                        &why);
+                    const long long judgeMs = static_cast<long long>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+                            .count());
                     if (verdict == meta::MetaVerdict::Stale)
                     {
                         x0::logf(x0::LogLevel::Warn,
-                                 "vault.meta_stale save=%s why=%s stamped=%d meta_at=%llu save_at=%llu",
+                                 "vault.meta_stale save=%s why=%s stamped=%d seq=%llu meta_file_at=%llu save_at=%llu "
+                                 "hashed=%d ms=%lld",
                                  sub8(hguid).c_str(), why, dec->header.stamped() ? 1 : 0,
-                                 (unsigned long long)meta::env_ms_to_unix_ms(dec->header.unix_ms),
-                                 (unsigned long long)sf.mtime_ms);
+                                 (unsigned long long)dec->header.enq_seq, (unsigned long long)metaFileAt,
+                                 (unsigned long long)sf.mtime_ms, hashed ? 1 : 0, judgeMs);
                         dec = std::unexpected(meta::MetaErr{});
                     }
+                    else if (hashed)
+                        x0::logf("vault.meta_verdict save=%s why=%s hashed=1 ms=%lld", sub8(hguid).c_str(), why,
+                                 judgeMs);
                     else
                         NOLA_LOG_DEBUG("vault.meta_verdict save=%s why=%s", sub8(hguid).c_str(), why);
                 }
@@ -5239,6 +5323,7 @@ void host_on_slm_enqueue(const uint8_t *saveDesc, const void *completionDelegate
 
 void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t rawLen)
 {
+    const auto enqT0 = std::chrono::steady_clock::now();
     if (!x0::is_host())
     {
         x0::log_everyf(x0::LogLevel::Debug, "vault.enqueue_skip.not_host", 60.0, "vault.enqueue_skip why=not_host");
@@ -5340,8 +5425,10 @@ void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t
             CDC.indexQueue.push_back(std::move(idxJob));
         cdc_submit_work_locked();
     }
-    x0::logf("vault.enqueue_save save=%s seq=%llu players=%zu raw_b=%zu store_gc=%d", sub8(hguid).c_str(),
-             (unsigned long long)seq, playerCount, rawLen, activeHostStore ? 1 : 0);
+    // The capture, ledger reads and envelope build run inside the game's own enqueue call: report the hitch.
+    const double enqMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - enqT0).count();
+    x0::logf("vault.enqueue_save save=%s seq=%llu players=%zu raw_b=%zu store_gc=%d ms=%.1f", sub8(hguid).c_str(),
+             (unsigned long long)seq, playerCount, rawLen, activeHostStore ? 1 : 0, enqMs);
 }
 
 std::string client_cdc_base_hguid()

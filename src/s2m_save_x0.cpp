@@ -29,6 +29,7 @@
 #include <ctime>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 
 extern "C"
@@ -1449,6 +1450,11 @@ void __fastcall slm_enqueue_save_detour(void *slm, const uint8_t *saveDesc, void
     if (g_slmEnqueueTramp != 0)
         reinterpret_cast<SlmEnqueueSaveFn>(g_slmEnqueueTramp)(slm, saveDesc, completionDelegate, arg4);
 }
+
+// The detour must have exactly the original's signature: a different arg3 type would make the callee (and this
+// hook) misread the delegate again.
+static_assert(std::is_same_v<decltype(&slm_enqueue_save_detour), SlmEnqueueSaveFn>,
+              "slm_enqueue_save_detour must match SaveLoadManager::EnqueueSaveWrite(slm, desc, delegate, arg4)");
 
 void slm_enqueue_install()
 {
