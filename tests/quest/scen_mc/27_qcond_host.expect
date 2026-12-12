@@ -9,6 +9,7 @@ CMD vpeer 2 up 1
 CMD vpart 0 QN c,1,E02_MQ03_Technical_Pin_0_CondTrigger
 CMD vpart 1 QN c,1,E02_MQ03_Technical_Pin_0_CondTrigger
 CMD run 1
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qcond act=enter sid=E02_MQ03_Technical_Pin_0_CondTrigger pid=1 in=1
 STUB trig 8B9D906B48385876AADC63B7E441CD0F hold

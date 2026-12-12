@@ -4,6 +4,7 @@ CMD t 1
 CMD pos 665580 618040 352.5
 CMD run 1
 LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.ev_seed act=fallback0 kh=0 prev=-1 loaded_kh=-1 pawn=1 lshold_busy=0 rb_ready=1 vault_busy=0 base=0 epoch=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 STUB ldTrig E05_MQ02_Trigger_Player_Skadovsk
 LOG quest.trig_enter sid=E05_MQ02_Trigger_Player_Skadovsk quest=E05_MQ02 dist_cm=268
@@ -83,6 +84,7 @@ CMD t 5
 CMD pos 0 0 0
 CMD part QN c,1,Skadovsk_Radio_OnTriggerEnterEvent_1|c,2,Skadovsk_Radio_OnTriggerExitEvent|c,3,Skadovsk_Radio_TeleportCharacter_BP_SquadPlaceholder_SkadovskGuard5_Pin_0_CondTrigger|c,4,E07_MQ03_OnTriggerExitEvent|c,5,ANCQ01_OnTriggerEnterEvent_Roof
 CMD run 1
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
 LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 STUB trig 35EA13774575CF2337E7258DEDB14432 x

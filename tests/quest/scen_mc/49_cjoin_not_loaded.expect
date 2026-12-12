@@ -9,6 +9,7 @@ LOG quest.host ev=1,H,E06_MQ03_C03_Trigger_DataCenterExit_1
 CMD part QN c,1,E06_MQ03_C03_Trigger_DataCenterExit_1
 CMD trigcode -6 -6 -6
 CMD run 4
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=1 rebuilt=1 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
 LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 STUB trig BA4592BE478CD77E23FA2CBCD5EEE2FC x

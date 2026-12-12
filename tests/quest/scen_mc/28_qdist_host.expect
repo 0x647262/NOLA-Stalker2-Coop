@@ -8,6 +8,7 @@ CMD vpeer 1 up 1
 CMD vpeer 2 up 1
 CMD vpart 0 QN c,1,C_E02_MQ01_Bar_Cutscene_Technical_Pin_0_CondDist
 CMD run 1
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qdist act=enter node=C_E02_MQ01_Bar_Cutscene_Technical_Pin_0 pid=1 rad_cm=250 in=1
 STUB aa XEndQuestNodeBySID C_E02_MQ01_Bar_Cutscene_Technical_Pin_0

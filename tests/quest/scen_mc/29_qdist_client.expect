@@ -4,6 +4,7 @@ CMD t 5
 CMD pos 404300 550600 713
 CMD run 1
 LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.ev_seed act=fallback0 kh=0 prev=-1 loaded_kh=-1 pawn=1 lshold_busy=0 rb_ready=1 vault_busy=0 base=0 epoch=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 STUB ldTrig E02_MQ03_OnTriggerEnterEvent_Bar
 LOG quest.trig_enter sid=E02_MQ03_OnTriggerEnterEvent_Bar quest=E02_MQ03 dist_cm=224

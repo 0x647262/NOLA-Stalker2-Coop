@@ -84,15 +84,52 @@ struct Host
             a = std::min<uint64_t>(a, cap);
     }
 
-    void on_ack(int v, std::string_view raw)
+    struct Snap
     {
-        if (v < 0 || v >= 4 || raw.empty())
-            return;
+        uint64_t epoch = 0;
+        uint64_t saveKh = 0;
+        size_t logSize = 0;
+        uint64_t ackV[4] = {};
+        uint8_t seedMask = 0;
+
+        bool operator==(const Snap &o) const
+        {
+            return epoch == o.epoch && saveKh == o.saveKh && logSize == o.logSize && seedMask == o.seedMask &&
+                   ackV[0] == o.ackV[0] && ackV[1] == o.ackV[1] && ackV[2] == o.ackV[2] && ackV[3] == o.ackV[3];
+        }
+    };
+
+    Snap snapshot() const
+    {
+        Snap s;
+        s.epoch = epoch;
+        s.saveKh = saveKh;
+        s.logSize = log.size();
+        for (int i = 0; i < 4; ++i)
+        {
+            s.ackV[i] = ackV[i];
+            if (seedPending[i])
+                s.seedMask |= static_cast<uint8_t>(1u << i);
+        }
+        return s;
+    }
+
+    static bool parse_ack(std::string_view raw, uint64_t &epOut, uint64_t &ackOut)
+    {
+        if (raw.empty())
+            return false;
         size_t c = raw.find(',');
         if (c == std::string_view::npos || c == 0 || c + 1 >= raw.size())
+            return false;
+        return parse_u64(raw.substr(0, c), epOut) && parse_u64(raw.substr(c + 1), ackOut);
+    }
+
+    void on_ack(int v, std::string_view raw)
+    {
+        if (v < 0 || v >= 4)
             return;
         uint64_t ep = 0, ack = 0;
-        if (!parse_u64(raw.substr(0, c), ep) || !parse_u64(raw.substr(c + 1), ack))
+        if (!parse_ack(raw, ep, ack))
             return;
         if (ack > log.size())
             ack = log.size();
@@ -256,10 +293,105 @@ struct Client
         return done;
     }
 
+    struct Snap
+    {
+        uint64_t epoch = 0;
+        uint64_t saveKh = 0;
+        uint64_t nextSeq = 1;
+        size_t bufSize = 0;
+        int64_t seededKh = -1;
+
+        bool operator==(const Snap &o) const
+        {
+            return epoch == o.epoch && saveKh == o.saveKh && nextSeq == o.nextSeq && bufSize == o.bufSize &&
+                   seededKh == o.seededKh;
+        }
+    };
+
+    Snap snapshot() const
+    {
+        return Snap{epoch, saveKh, nextSeq, buf.size(), seededKh};
+    }
+
     std::string ack() const
     {
         uint64_t acked = nextSeq > 0 ? nextSeq - 1 : 0;
         return "#EA:" + std::to_string(epoch) + "," + std::to_string(acked);
     }
 };
+
+inline std::string format_host_event(const char *act, int view, const Host::Snap &before, const Host::Snap &after,
+                                     bool rebuilt)
+{
+    std::string s = "quest.ev_host act=";
+    s += act;
+    s += " view=" + std::to_string(view);
+    s += " epoch_old=" + std::to_string(before.epoch);
+    s += " epoch_new=" + std::to_string(after.epoch);
+    s += " save_kh_old=" + std::to_string(before.saveKh);
+    s += " save_kh_new=" + std::to_string(after.saveKh);
+    s += " log_old=" + std::to_string(before.logSize);
+    s += " log_new=" + std::to_string(after.logSize);
+    s += " rebuilt=" + std::to_string(rebuilt ? 1 : 0);
+    s += " ack0=" + std::to_string(after.ackV[0]);
+    s += " ack1=" + std::to_string(after.ackV[1]);
+    s += " ack2=" + std::to_string(after.ackV[2]);
+    s += " ack3=" + std::to_string(after.ackV[3]);
+    s += " seed_pending=" + std::to_string(static_cast<unsigned>(after.seedMask));
+    return s;
+}
+
+inline std::string format_cli_seed(const char *act, uint64_t kh, int64_t prevSeededKh, int loadedKh, bool hasPawn,
+                                   bool lsholdBusy, bool rbReady, bool vaultBusy, uint64_t evBase, uint64_t epoch)
+{
+    std::string s = "quest.ev_seed act=";
+    s += act;
+    s += " kh=" + std::to_string(kh);
+    s += " prev=" + std::to_string(prevSeededKh);
+    s += " loaded_kh=" + std::to_string(loadedKh);
+    s += " pawn=" + std::to_string(hasPawn ? 1 : 0);
+    s += " lshold_busy=" + std::to_string(lsholdBusy ? 1 : 0);
+    s += " rb_ready=" + std::to_string(rbReady ? 1 : 0);
+    s += " vault_busy=" + std::to_string(vaultBusy ? 1 : 0);
+    s += " base=" + std::to_string(evBase);
+    s += " epoch=" + std::to_string(epoch);
+    return s;
+}
+
+inline std::string format_cli_epoch(const Client::Snap &before, const Client::Snap &after, uint64_t skh,
+                                    uint64_t evBase)
+{
+    std::string s = "quest.ev_epoch first=";
+    s += (before.epoch == 0 ? "1" : "0");
+    s += " from=" + std::to_string(before.epoch);
+    s += " to=" + std::to_string(after.epoch);
+    s += " skh=" + std::to_string(skh);
+    s += " next_before=" + std::to_string(before.nextSeq);
+    s += " next_after=" + std::to_string(after.nextSeq);
+    s += " base=" + std::to_string(evBase);
+    s += " seeded_kh=" + std::to_string(after.seededKh);
+    s += " buf=" + std::to_string(after.bufSize);
+    return s;
+}
+
+inline std::string format_cli_ack(const Client::Snap &snap, bool first)
+{
+    const uint64_t acked = snap.nextSeq > 0 ? snap.nextSeq - 1 : 0;
+    return "quest.ev_ack epoch=" + std::to_string(snap.epoch) + " acked=" + std::to_string(acked) +
+           " first=" + (first ? "1" : "0");
+}
+
+inline std::string format_cli_apply(uint64_t epoch, uint64_t applied, uint64_t skipped, uint64_t covered,
+                                    uint64_t failed, uint64_t firstSeq, uint64_t lastSeq, uint64_t windowSec)
+{
+    std::string s = "quest.ev_apply epoch=" + std::to_string(epoch);
+    s += " applied=" + std::to_string(applied);
+    s += " skipped=" + std::to_string(skipped);
+    s += " covered=" + std::to_string(covered);
+    s += " failed=" + std::to_string(failed);
+    s += " first_seq=" + std::to_string(firstSeq);
+    s += " last_seq=" + std::to_string(lastSeq);
+    s += " window_s=" + std::to_string(windowSec);
+    return s;
+}
 } // namespace s2m_evstream

@@ -13,6 +13,11 @@
 #include <string>
 #include <vector>
 
+namespace s2m_quest
+{
+void on_view_join(int v);
+}
+
 namespace fs = std::filesystem;
 using namespace s2m_quest;
 
@@ -82,6 +87,7 @@ struct World
     uint64_t loadedGen = 0;
     Id apPawn = 0;
     s2m_save::Counts saveAp;
+    std::vector<std::pair<nola::LogLevel, std::string>> unitLogs;
 };
 
 static World Wd;
@@ -142,6 +148,14 @@ struct FakeEnv final : Env
     }
     void log(const std::string &line) override
     {
+        if (Wd.unitMode)
+            Wd.unitLogs.emplace_back(nola::LogLevel::Info, line);
+        emit("LOG " + line);
+    }
+    void log(nola::LogLevel lvl, const std::string &line) override
+    {
+        if (Wd.unitMode)
+            Wd.unitLogs.emplace_back(lvl, line);
         emit("LOG " + line);
     }
     void screen(const char *id, const std::string &text, double secs) override
@@ -897,6 +911,123 @@ static int runUnitTests()
         chk(QS.ap[e3] == 1 && QS.ap[e4] == 1 && h.ackV[0] == 4,
             "same-kh reload: host replays 3..4 instead of skipping them");
         chk(digest_applied() == hostLogDigest(h), "same-kh reload: quest digest matches host after replay");
+    }
+
+    // 7. Stream diagnostic logging: client seed/wait/epoch/ack/apply and host join/sync/trunc/ack_seed/ack_foreign.
+    {
+        auto countLog = [&](const std::string &sub) {
+            int n = 0;
+            for (const auto &e : Wd.unitLogs)
+                if (e.second.find(sub) != std::string::npos)
+                    ++n;
+            return n;
+        };
+        auto hasWarnLog = [&](const std::string &sub) {
+            for (const auto &e : Wd.unitLogs)
+                if (e.first == nola::LogLevel::Warn && e.second.find(sub) != std::string::npos)
+                    return true;
+            return false;
+        };
+
+        // Client wait throttling, fallback0 Warn, seed, reseed, epoch, ack, and apply counters (including skipped).
+        initUnit("diag_client", "client");
+        Wd.pw = 0;
+        Wd.loadedKh = -1;
+        Wd.loadedGen = 0;
+        Wd.t = 10.0;
+        tick100();
+        chk(countLog("quest.ev_wait why=pawn held_s=0") == 1, "diag client: logs initial pawn wait once");
+        Wd.t = 20.0;
+        tick100();
+        chk(countLog("quest.ev_wait why=pawn") == 1, "diag client: suppresses repeated pawn wait within 30 s");
+        Wd.t = 40.0;
+        tick100();
+        chk(countLog("quest.ev_wait why=pawn held_s=30") == 1, "diag client: repeats wait after 30 s");
+        Wd.pw = 100;
+        Wd.lshold = true;
+        Wd.t = 41.0;
+        tick100();
+        chk(countLog("quest.ev_wait why=lshold held_s=0") == 1, "diag client: logs transition to lshold wait");
+        Wd.lshold = false;
+        Wd.t = 42.0;
+        tick100();
+        chk(hasWarnLog("quest.ev_seed act=fallback0 kh=0 prev=-1 loaded_kh=-1"),
+            "diag client: fallback0 logs at Warn level");
+        chk(out_ea() == "#EA:0,0" && countLog("quest.ev_ack epoch=0 acked=0 first=1") == 1,
+            "diag client: first ack after fallback0 logs once with first=1");
+        out_ea();
+        chk(countLog("quest.ev_ack ") == 1, "diag client: steady-state eaOut emits no duplicate ack log");
+
+        // Reseed to stamped kh=2, ingest epoch 5 with 1 covered, 1 applied, 1 skipped (Z), 1 failed (aa=false).
+        Wd.loadedKh = 2;
+        Wd.loadedGen = 1;
+        Wd.saveAp = {{"J,q1,s1,Start,E1", 1}, {"J,q1,s2,Start,E2", 1}};
+        Wd.pw = 200;
+        Wd.t = 43.0;
+        tick100();
+        chk(countLog("quest.ev_seed act=reseed kh=2 prev=0 loaded_kh=2") == 1,
+            "diag client: reseed logs act=reseed at Info");
+        chk(out_ea() == "#EA:0,2" && countLog("quest.ev_ack epoch=0 acked=2 first=1") == 1,
+            "diag client: reseed triggers new first=1 ack log");
+
+        // Ingest epoch 5: seq 3 applies (r=1), seq 4 skips silently (Z -> r=-1), seq 5 covered (pre-marked), seq 6
+        // fails (aa=false -> r=0).
+        env.applied(); // latch pawn 200 before pre-marking seq 5 as already applied in epoch 5
+        QS.evAppliedEp = 5;
+        QS.evApplied.insert(5);
+        Wd.parts["EV"] = "5,2;3:J,q1,s3,Start,E3|4:Z,skip_node|5:J,q1,s5,Start,E5";
+        Wd.t = 44.0;
+        tick100();
+        chk(countLog("quest.ev_epoch first=1 from=0 to=5 skh=2 next_before=3 next_after=3 base=2 seeded_kh=2 buf=3") ==
+                1,
+            "diag client: logs first epoch transition");
+        out_ea();
+        chk(countLog("quest.ev_ack epoch=5 acked=5 first=0") == 1, "diag client: epoch change logs ack with first=0");
+        Wd.aa = false;
+        Wd.parts["EV"] = "5,2;6:J,q1,s6,Start,E6";
+        Wd.t = 45.0;
+        tick100();
+        Wd.parts.erase("EV");
+        Wd.t = 105.0; // >60 s window while idle (EV part empty) must still flush quest.ev_apply
+        tick100();
+        chk(countLog("quest.ev_apply epoch=5 applied=1 skipped=1 covered=1 failed=1 first_seq=3 last_seq=6") == 1,
+            "diag client: idle 60 s timer flushes applied/skipped/covered/failed breakdown");
+
+        // Host diagnostics: join, sync (silent on pure append), ack_seed (no repeat spam), ack_foreign (deduped),
+        // trunc.
+        initUnit("diag_host", "host");
+        {
+            std::ofstream f(BR / "quest_log.txt", std::ios::binary | std::ios::trunc);
+            f << "10.0\tJ,q1,s1,Start,N1\n120.0\tJ,q1,s2,Start,N2\n";
+        }
+        on_view_join(0);
+        chk(countLog("quest.ev_host act=join view=0") == 1, "diag host: on_view_join logs join event");
+        tick100();
+        chk(countLog("quest.ev_host act=sync view=-1") == 1, "diag host: first sync logs once");
+        const int syncBeforeAppend = countLog("quest.ev_host act=sync");
+        Wd.gs = 50.0;
+        console("s2q J q1 s3 Start L3");
+        tick100();
+        chk(countLog("quest.ev_host act=sync") == syncBeforeAppend, "diag host: pure append emits no sync log");
+        Wd.parts["EA"] = "0,3";
+        tick100();
+        chk(countLog("quest.ev_host act=ack_seed view=0") == 1, "diag host: initial seed ack logs ack_seed");
+        tick100();
+        chk(countLog("quest.ev_host act=ack_seed view=0") == 1,
+            "diag host: repeated epoch-0 ack at unchanged ackV does not spam");
+        Wd.parts["EA"] = "9,1";
+        tick100();
+        tick100();
+        chk(countLog("quest.ev_host act=ack_foreign view=0") == 1,
+            "diag host: foreign epoch ack logs once per (client_ep, host_ep) pair");
+        for (int hit = 0; hit < 3; ++hit)
+        {
+            Wd.gs = *Wd.gs + 1.0;
+            for (int k = 0; k < 5; ++k)
+                tick1000();
+        }
+        chk(countLog("quest.ev_host act=trunc view=-1") == 1 && countLog("kept=2 dropped=1") == 1,
+            "diag host: questRollback logs trunc with kept and dropped counts");
     }
 
     fs::remove_all(base, ec);

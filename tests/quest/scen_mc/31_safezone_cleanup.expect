@@ -16,6 +16,7 @@ STUB aa XStartQuestNodeBySID E04_MQ01_Despawn_E04_MQ01_SafeZone_BaseEntrance_1_S
 RET true true node:E04_MQ01_Despawn_E04_MQ01_SafeZone_BaseEntrance_1_S2C
 CMD part V 1,1,c,1
 CMD tick
+LOG quest.ev_seed act=fallback0 kh=0 prev=-1 loaded_kh=-1 pawn=1 lshold_busy=0 rb_ready=1 vault_busy=0 base=0 epoch=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qh_reset why=new_world
 LOG quest.qdrop_load ok=1 items=318

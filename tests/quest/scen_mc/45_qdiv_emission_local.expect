@@ -5,6 +5,7 @@ CMD t 100
 CMD pos 671669 469411 2888
 CMD run 2
 LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.ev_seed act=fallback0 kh=0 prev=-1 loaded_kh=-1 pawn=1 lshold_busy=0 rb_ready=1 vault_busy=0 base=0 epoch=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 STUB ldTrig E06_MQ01_Trigger_EmissionWarning
 LOG quest.trig_enter sid=E06_MQ01_Trigger_EmissionWarning quest=E06_MQ01 dist_cm=1

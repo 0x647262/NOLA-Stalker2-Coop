@@ -4,6 +4,7 @@ CMD peer up 1 0
 CMD t 100
 CMD pos 672350 459870 2632.5
 CMD run 2
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 STUB ldTrig E06_MQ02_OnTriggerEnterEvent_ElevatorToX11
 LOG quest.trig_enter sid=E06_MQ02_OnTriggerEnterEvent_ElevatorToX11 quest=E06_MQ02 dist_cm=0

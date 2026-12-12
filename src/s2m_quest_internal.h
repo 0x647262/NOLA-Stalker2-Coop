@@ -575,6 +575,26 @@ struct ActiveSafeZone
     const char *pendingWhy = nullptr;
 };
 
+struct EvDiag
+{
+    const char *waitWhy = "";
+    double waitSince = -1e9;
+    double waitLogAt = -1e9;
+    bool needAckLog = false;
+    uint64_t lastAckEp = 0;
+    uint64_t applyEp = 0;
+    uint64_t applied = 0;
+    uint64_t skipped = 0;
+    uint64_t covered = 0;
+    uint64_t failed = 0;
+    uint64_t firstSeq = 0;
+    uint64_t lastSeq = 0;
+    double applyT0 = -1e9;
+    bool foreignValid[4] = {};
+    uint64_t foreignCliEp[4] = {};
+    uint64_t foreignHostEp[4] = {};
+};
+
 struct State
 {
     Qi qi;
@@ -594,6 +614,7 @@ struct State
     s2m_evstream::Host evHost;
     s2m_evstream::Client evCli;
     bool evSynced = false;
+    EvDiag evDiag;
     std::vector<ActiveSafeZone> activeSafeZones;
     bool szCineOn = false;
     int qrN = 0, cuVN = 0, cuIRN = 0;

@@ -6,6 +6,7 @@ CMD pos 672350 459870 2632.5
 CMD muted E06_MQ02
 CMD run 2
 LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.ev_seed act=fallback0 kh=0 prev=-1 loaded_kh=-1 pawn=1 lshold_busy=0 rb_ready=1 vault_busy=0 base=0 epoch=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 STUB ldTrig E06_MQ02_OnTriggerEnterEvent_ElevatorToX11
 LOG quest.trig_enter sid=E06_MQ02_OnTriggerEnterEvent_ElevatorToX11 quest=E06_MQ02 dist_cm=0

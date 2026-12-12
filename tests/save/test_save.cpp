@@ -2407,6 +2407,94 @@ static int runUnitTests()
             "seed: a settled pawn with no recorded kh seeds zero");
         chk(s2m_save::ev_cli_seed_kh(-1, 3400, false, true, false, true) == 3400,
             "seed: a seeded cursor is kept whatever the gates say");
+
+        // Exhaustive parity between ev_cli_wait_why and ev_cli_seed_kh across all kh/seededKh/boolean combinations.
+        const int khVals[] = {-1, 0, 5};
+        const int64_t seededVals[] = {-1, 0, 5};
+        bool parityOk = true;
+        int combos = 0;
+        for (int lkh : khVals)
+            for (int64_t skh : seededVals)
+                for (int mask = 0; mask < 16; ++mask)
+                {
+                    const bool hasPawn = (mask & 1) != 0;
+                    const bool loadHold = (mask & 2) != 0;
+                    const bool rbReady = (mask & 4) != 0;
+                    const bool vaultBusy = (mask & 8) != 0;
+                    const int64_t seed = s2m_save::ev_cli_seed_kh(lkh, skh, hasPawn, loadHold, rbReady, vaultBusy);
+                    const char *why = s2m_save::ev_cli_wait_why(lkh, skh, hasPawn, loadHold, rbReady, vaultBusy);
+                    const bool empty = why && why[0] == '\0';
+                    if (empty != (seed >= 0))
+                        parityOk = false;
+                    ++combos;
+                }
+        chk(parityOk && combos == 144,
+            "wait_why: empty if and only if ev_cli_seed_kh is non-negative across all 144 combinations");
+        chk(std::string(s2m_save::ev_cli_wait_why(-1, -1, false, true, false, true)) == "pawn",
+            "wait_why: pawn gate reports pawn first");
+        chk(std::string(s2m_save::ev_cli_wait_why(-1, -1, true, true, false, true)) == "lshold",
+            "wait_why: lshold gate reports lshold");
+        chk(std::string(s2m_save::ev_cli_wait_why(-1, -1, true, false, false, true)) == "rb",
+            "wait_why: rb gate reports rb");
+        chk(std::string(s2m_save::ev_cli_wait_why(-1, -1, true, false, true, true)) == "vault",
+            "wait_why: vault gate reports vault");
+    }
+
+    // Host and Client snapshots and pure diagnostic formatters: non-mutating and reflect state transitions.
+    {
+        s2m_evstream::Host h;
+        h.reset(1, 6);
+        const auto s0a = h.snapshot();
+        const auto s0b = h.snapshot();
+        chk(s0a == s0b && s0a.epoch == 1 && s0a.saveKh == 6 && s0a.logSize == 0 && s0a.seedMask == 0,
+            "diag snap: initial host snapshot is pure and non-mutating");
+
+        h.sync_from_log({"N1", "N2", "N3", "N4", "N5", "N6"}, 1);
+        h.on_join(0);
+        const auto sJoinA = h.snapshot();
+        const auto sJoinB = h.snapshot();
+        chk(sJoinA == sJoinB && sJoinA.logSize == 6 && sJoinA.seedMask == 1u,
+            "diag snap: join sets view 0 seedPending bit without mutating on repeat snapshot");
+
+        h.on_ack(0, "1,6");
+        const auto sAck = h.snapshot();
+        chk(sAck.ackV[0] == 6 && sAck.seedMask == 0u, "diag snap: seed ack clears seedPending bit and records ackV[0]");
+
+        h.truncate(4, 2, 2);
+        const auto sTruncA = h.snapshot();
+        const auto sTruncB = h.snapshot();
+        chk(sTruncA == sTruncB && sTruncA.epoch == 2 && sTruncA.saveKh == 2 && sTruncA.logSize == 0 &&
+                sTruncA.ackV[0] == 2,
+            "diag snap: truncate updates epoch, saveKh, logSize, and clamped ackV");
+
+        const std::string truncLine = s2m_evstream::format_host_event("trunc", -1, sAck, sTruncA, false);
+        chk(truncLine ==
+                "quest.ev_host act=trunc view=-1 epoch_old=1 epoch_new=2 save_kh_old=6 save_kh_new=2 log_old=6 "
+                "log_new=0 rebuilt=0 ack0=2 ack1=0 ack2=0 ack3=0 seed_pending=0",
+            "diag format: host event line matches logfmt schema");
+
+        h.set_save_kh(2);
+        h.sync_from_log({"N1", "N2", "L3", "L4"}, 2);
+        const auto sRebuilt = h.snapshot();
+        chk(sRebuilt.epoch == 2 && sRebuilt.saveKh == 2 && sRebuilt.logSize == 4 && sRebuilt.ackV[0] == 2,
+            "diag snap: post-truncate sync records rebuilt log size");
+
+        s2m_evstream::Client c;
+        c.seed(4, 1);
+        const auto c0a = c.snapshot();
+        const auto c0b = c.snapshot();
+        chk(c0a == c0b && c0a.epoch == 0 && c0a.saveKh == 4 && c0a.nextSeq == 5 && c0a.seededKh == 4,
+            "diag snap: client snapshot is non-mutating after seed");
+        chk(s2m_evstream::format_cli_ack(c0a, true) == "quest.ev_ack epoch=0 acked=4 first=1",
+            "diag format: client ack line formats first seed ack");
+
+        uint64_t skh = 0;
+        c.ingest("#EV:5,4;5:E5|6:E6", skh);
+        const auto c1 = c.snapshot();
+        chk(c1.epoch == 5 && c1.bufSize == 2 && c1.nextSeq == 5, "diag snap: client ingest snapshot records epoch/buf");
+        chk(s2m_evstream::format_cli_epoch(c0a, c1, skh, 4) ==
+                "quest.ev_epoch first=1 from=0 to=5 skh=4 next_before=5 next_after=5 base=4 seeded_kh=4 buf=2",
+            "diag format: client epoch line formats first epoch transition");
     }
 
     // Untagged deliveries (seq 0) consume only a #S ahead-count; tagged events at or below the save read its string

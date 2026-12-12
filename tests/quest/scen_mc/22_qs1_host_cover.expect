@@ -6,6 +6,7 @@ CMD s2q E E01_MQ01_OnSignalReceived
 LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
 LOG quest.qev_fire role=host sid=E01_MQ01_OnSignalReceived type=OnSignalReceived quest=E01_MQ01
 CMD run 2
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
 LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
 LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318

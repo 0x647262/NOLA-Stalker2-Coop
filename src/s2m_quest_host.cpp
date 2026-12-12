@@ -3411,8 +3411,10 @@ void questRollback()
     for (auto &x : Q.log)
         if (x.live || x.t <= base)
             keep.push_back(x);
+    const size_t keptN = keep.size();
+    const size_t droppedN = Q.log.size() - keptN;
     log(F("quest.log_trunc why=older_save game_s=%.0f newest_s=%.0f dropped=%d", gt, newest,
-          static_cast<int>(Q.log.size() - keep.size())));
+          static_cast<int>(droppedN)));
     Q.log = keep;
     qlogRewrite();
     for (auto &e : Q.list)
@@ -3422,8 +3424,12 @@ void questRollback()
     for (auto &c : Q.cuv)
         c.cu.reset();
     rbBumpI("clock_rewound");
+    const s2m_evstream::Host::Snap truncBefore = S.evHost.snapshot();
     S.evHost.truncate(Q.log.size(), static_cast<uint64_t>(std::max<long long>(1, rbGen() + 1)), save_kh_of(Q.log));
     S.evSynced = false;
+    const s2m_evstream::Host::Snap truncAfter = S.evHost.snapshot();
+    log(s2m_evstream::format_host_event("trunc", -1, truncBefore, truncAfter, false) +
+        " kept=" + std::to_string(keptN) + " dropped=" + std::to_string(droppedN));
 }
 
 std::string questOutJ()
@@ -5581,6 +5587,30 @@ void tick100()
     tick100_qb();
 }
 
+bool evDiagHasApply()
+{
+    const EvDiag &D = S.evDiag;
+    return D.applied != 0 || D.skipped != 0 || D.covered != 0 || D.failed != 0;
+}
+
+void evDiagFlushApply()
+{
+    if (!evDiagHasApply())
+        return;
+    EvDiag &D = S.evDiag;
+    const double t = now();
+    const uint64_t winS = D.applyT0 > -1e8 ? static_cast<uint64_t>(std::max(0.0, t - D.applyT0)) : 0;
+    log(s2m_evstream::format_cli_apply(D.applyEp, D.applied, D.skipped, D.covered, D.failed, D.firstSeq, D.lastSeq,
+                                       winS));
+    D.applied = 0;
+    D.skipped = 0;
+    D.covered = 0;
+    D.failed = 0;
+    D.firstSeq = 0;
+    D.lastSeq = 0;
+    D.applyT0 = -1e9;
+}
+
 // Seeds the client #EV cursor from the loaded save's kh. role_changed() runs before the vault records that kh, so this
 // is polled every tick until the cursor is seeded. Until then nothing is acked, so the host keeps this joiner's seed
 // pending instead of replaying its log from the top.
@@ -5588,15 +5618,57 @@ bool evCliSeed()
 {
     const int loadedKh = E->client_loaded_kh();
     const uint64_t loadedGen = E->client_loaded_gen();
-    const int64_t want = s2m_save::ev_cli_seed_kh(loadedKh, S.evCli.seededKh, E->pawn() != 0, E->lshold_busy(),
-                                                  rbReadyI(), E->vault_restore_busy());
+    const bool hasPawn = E->pawn() != 0;
+    const bool lsholdBusy = E->lshold_busy();
+    const bool rbReady = rbReadyI();
+    const bool vaultBusy = E->vault_restore_busy();
+    const int64_t want = s2m_save::ev_cli_seed_kh(loadedKh, S.evCli.seededKh, hasPawn, lsholdBusy, rbReady, vaultBusy);
     if (want < 0)
+    {
+        const char *why =
+            s2m_save::ev_cli_wait_why(loadedKh, S.evCli.seededKh, hasPawn, lsholdBusy, rbReady, vaultBusy);
+        if (why[0] != '\0')
+        {
+            EvDiag &D = S.evDiag;
+            const double t = now();
+            if (std::strcmp(why, D.waitWhy) != 0)
+            {
+                D.waitWhy = why;
+                D.waitSince = t;
+                D.waitLogAt = t;
+                log(F("quest.ev_wait why=%s held_s=0", why));
+            }
+            else if (t - D.waitLogAt >= 30.0)
+            {
+                D.waitLogAt = t;
+                const uint64_t heldS = static_cast<uint64_t>(std::max(0.0, t - D.waitSince));
+                log(F("quest.ev_wait why=%s held_s=%llu", why, static_cast<unsigned long long>(heldS)));
+            }
+        }
         return false;
+    }
+    if (S.evDiag.waitWhy[0] != '\0')
+    {
+        S.evDiag.waitWhy = "";
+        S.evDiag.waitSince = -1e9;
+        S.evDiag.waitLogAt = -1e9;
+    }
     const bool reseed = want != S.evCli.seededKh || (loadedKh >= 0 && loadedGen != S.evCli.seededGen);
     if (reseed)
     {
+        evDiagFlushApply();
+        const int64_t prevSeeded = S.evCli.seededKh;
+        const char *act = loadedKh < 0 ? "fallback0" : (prevSeeded < 0 ? "seed" : "reseed");
         S.evCli.seed(static_cast<uint64_t>(want), loadedKh >= 0 ? loadedGen : S.evCli.seededGen);
         SQ().evBase = static_cast<uint64_t>(want);
+        S.evDiag.needAckLog = true;
+        const std::string line =
+            s2m_evstream::format_cli_seed(act, static_cast<uint64_t>(want), prevSeeded, loadedKh, hasPawn, lsholdBusy,
+                                          rbReady, vaultBusy, SQ().evBase, S.evCli.epoch);
+        if (loadedKh < 0)
+            log(nola::LogLevel::Warn, line);
+        else
+            log(line);
     }
     return true;
 }
@@ -5611,20 +5683,55 @@ void evStreamTick()
         const uint64_t ep = static_cast<uint64_t>(std::max<long long>(1, rbGen() + 1));
         if (!S.evSynced || S.evHost.log.size() != S.qs.log.size() || S.evHost.epoch != ep)
         {
+            const bool wasSynced = S.evSynced;
+            const s2m_evstream::Host::Snap before = S.evHost.snapshot();
             std::vector<std::string> items;
             items.reserve(S.qs.log.size());
             for (const auto &x : S.qs.log)
                 items.push_back(x.e);
-            S.evHost.set_save_kh(save_kh_of(S.qs.log));
+            const uint64_t newSaveKh = save_kh_of(S.qs.log);
+            const bool epChanged = ep != before.epoch;
+            const bool shrank = items.size() < before.logSize;
+            const bool saveKhChanged = newSaveKh != before.saveKh;
+            S.evHost.set_save_kh(newSaveKh);
             S.evHost.sync_from_log(items, ep);
             S.evSynced = true;
+            if (!wasSynced || epChanged || shrank || saveKhChanged)
+            {
+                const s2m_evstream::Host::Snap after = S.evHost.snapshot();
+                const bool rebuilt = epChanged || shrank || (!wasSynced && before.logSize == 0 && after.logSize > 0);
+                log(s2m_evstream::format_host_event("sync", -1, before, after, rebuilt));
+            }
         }
         int NV = std::min(4, std::max(1, nv()));
         for (int v = 0; v < NV; ++v)
         {
             std::string ea;
             if (has_partv(v, "EA", ea))
+            {
+                const s2m_evstream::Host::Snap before = S.evHost.snapshot();
+                const bool wasPending = S.evHost.seedPending[v];
+                uint64_t cliEp = 0, cliAck = 0;
+                const bool parsed = s2m_evstream::Host::parse_ack(ea, cliEp, cliAck);
                 S.evHost.on_ack(v, ea);
+                const s2m_evstream::Host::Snap after = S.evHost.snapshot();
+                if ((wasPending && !S.evHost.seedPending[v]) ||
+                    (!wasPending && parsed && cliEp == 0 && after.ackV[v] != before.ackV[v]))
+                {
+                    log(s2m_evstream::format_host_event("ack_seed", v, before, after, false) + " ea=" + lf_q(ea));
+                }
+                else if (!wasPending && parsed && cliEp != 0 && cliEp != before.epoch)
+                {
+                    if (!S.evDiag.foreignValid[v] || S.evDiag.foreignCliEp[v] != cliEp ||
+                        S.evDiag.foreignHostEp[v] != before.epoch)
+                    {
+                        S.evDiag.foreignValid[v] = true;
+                        S.evDiag.foreignCliEp[v] = cliEp;
+                        S.evDiag.foreignHostEp[v] = before.epoch;
+                        log(s2m_evstream::format_host_event("ack_foreign", v, before, after, false));
+                    }
+                }
+            }
         }
         return;
     }
@@ -5632,6 +5739,8 @@ void evStreamTick()
         return;
     if (!evCliSeed())
         return;
+    if (evDiagHasApply() && now() - S.evDiag.applyT0 >= 60.0)
+        evDiagFlushApply();
     // An autosave flush is pending (csWait) or queued (csQueue): hold #EV so quest events never apply mid-save.
     auto &Q = SQ();
     if (s2m_save::ev_held(Q))
@@ -5640,22 +5749,48 @@ void evStreamTick()
     if (!E->part("EV", evp) || evp.empty())
         return;
     uint64_t skh = 0;
-    const uint64_t prevEp = S.evCli.epoch;
+    const s2m_evstream::Client::Snap cliBefore = S.evCli.snapshot();
     S.evCli.ingest(evp, skh);
-    if (prevEp != 0 && S.evCli.epoch != prevEp)
+    if (cliBefore.epoch != 0 && S.evCli.epoch != cliBefore.epoch)
         Q.evBase = std::min(Q.evBase, skh);
+    if (S.evCli.epoch != cliBefore.epoch)
+    {
+        evDiagFlushApply();
+        log(s2m_evstream::format_cli_epoch(cliBefore, S.evCli.snapshot(), skh, Q.evBase));
+    }
     E->applied(); // syncs Q.ap to the current pawn before the identity dedupe reads it
     const uint64_t ep = S.evCli.epoch;
     S.evCli.drain(
         [&](uint64_t seq, const std::string &ev, bool live) -> bool {
+            EvDiag &D = S.evDiag;
+            auto noteSeq = [&]() {
+                if (!evDiagHasApply())
+                {
+                    D.applyEp = ep;
+                    D.firstSeq = seq;
+                    D.applyT0 = now();
+                }
+                D.lastSeq = seq;
+            };
             if (s2m_save::ev_covered(Q, ev, ep, seq))
+            {
+                noteSeq();
+                ++D.covered;
                 return true;
+            }
             Applied r = questApplyEv(ev, live);
             if (r.ok && (r.r == 1 || r.r == -1))
             {
                 s2m_save::ev_mark(Q, ev, ep, seq);
+                noteSeq();
+                if (r.r == 1)
+                    ++D.applied;
+                else
+                    ++D.skipped;
                 return true;
             }
+            noteSeq();
+            ++D.failed;
             return false;
         },
         8);
@@ -5677,6 +5812,14 @@ std::string eaOut()
     // Nothing is acked before the cursor is seeded: an unseeded #EA:0,0 would replay the log from the top.
     if (!evCliSeed())
         return "";
+    const uint64_t curEp = S.evCli.epoch;
+    if (S.evDiag.needAckLog || S.evDiag.lastAckEp != curEp)
+    {
+        const bool first = S.evDiag.needAckLog;
+        S.evDiag.needAckLog = false;
+        S.evDiag.lastAckEp = curEp;
+        log(s2m_evstream::format_cli_ack(S.evCli.snapshot(), first));
+    }
     return S.evCli.ack();
 }
 
@@ -5684,7 +5827,12 @@ std::string eaOut()
 void on_view_join(int v)
 {
     if (host())
+    {
+        const s2m_evstream::Host::Snap before = S.evHost.snapshot();
         S.evHost.on_join(v);
+        if (v >= 0 && v < 4)
+            log(s2m_evstream::format_host_event("join", v, before, S.evHost.snapshot(), false));
+    }
 }
 
 void tick100_rb()

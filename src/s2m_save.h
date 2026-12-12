@@ -208,6 +208,23 @@ inline int64_t ev_cli_seed_kh(int loadedKh, int64_t seededKh, bool hasPawn, bool
     return 0;
 }
 
+// First blocking gate while ev_cli_seed_kh() returns -1, or "" when a seed is ready (exact biconditional).
+inline const char *ev_cli_wait_why(int loadedKh, int64_t seededKh, bool hasPawn, bool loadHold, bool rbReady,
+                                   bool vaultBusy)
+{
+    if (loadedKh >= 0 || seededKh >= 0)
+        return "";
+    if (!hasPawn)
+        return "pawn";
+    if (loadHold)
+        return "lshold";
+    if (!rbReady)
+        return "rb";
+    if (vaultBusy)
+        return "vault";
+    return "";
+}
+
 // Order-independent digest of quest-event counts. Each event string folds in with its positive count, so zero entries
 // add nothing. The host's quest log and the client's applied counts both hash through here.
 template <typename CountMap> inline uint64_t applied_digest(const CountMap &counts)
