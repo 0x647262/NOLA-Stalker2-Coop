@@ -864,7 +864,7 @@ size_t cloud_drain_pending()
             batch.swap(CM.pending);
             nola::threads::stats().vault_q.store(0, std::memory_order_relaxed);
         }
-        const std::wstring bdir = x0::bridge_dir();
+        const std::wstring &bdir = x0::bridge_dir();
         const std::wstring mdir = resolve_mirror_dir();
         if (bdir.empty())
             continue;
@@ -2080,7 +2080,7 @@ void host_tick()
                          // host_on_load
                 (void)x0::read_text(x0::bridge_dir() + L"quest_log.txt", wantLog);
             auto [pak, man] = extract_mod_sig_and_manifest();
-            const std::string hkey = client_key();
+            const std::string &hkey = client_key();
             meta::EnvPlayer hostP;
             std::string v1;
             int wn = 0, pn = 0;
@@ -2480,7 +2480,7 @@ bool capture_env_player(const std::string &ckey, bool includeMods, meta::EnvPlay
         ++packNOut;
     }
 
-    const std::wstring bdir = x0::bridge_dir();
+    const std::wstring &bdir = x0::bridge_dir();
     if (!bdir.empty())
     {
         (void)x0::read_text(bdir + L"taken_mine.txt", pOut.taken_mine);
@@ -3631,7 +3631,7 @@ void client_tick()
             if (C.prefetchedEnv.has_value() &&
                 (ieq_ascii(C.prefetchedEnv->header.hguid, C.rGuid) || C.rGuid == "latest"))
             {
-                const std::string ckey = client_key();
+                const std::string &ckey = client_key();
                 auto pit = C.prefetchedEnv->players.find(ckey);
                 if (pit != C.prefetchedEnv->players.end())
                 {
@@ -3972,7 +3972,7 @@ void init()
         }
         meta::EnvEnvelope env = host_snapshot_envelope(snapGuid, nullptr);
         env.world.world_mod_kv = s2x_modbus::export_world_kv();
-        const std::string hkey = client_key();
+        const std::string &hkey = client_key();
         if (!hkey.empty())
         {
             std::string pkv = s2x_modbus::export_player_kv(-1);
@@ -4244,7 +4244,7 @@ bool host_load_payload(const std::string &hguid, const std::string &ckey, std::s
 
 void import_legacy_world_readonly(meta::EnvWorld &wOut)
 {
-    const std::wstring bdir = x0::bridge_dir();
+    const std::wstring &bdir = x0::bridge_dir();
     if (bdir.empty())
         return;
     if (wOut.loot_taken.empty())
@@ -4320,7 +4320,7 @@ void host_on_load(const std::string &hguid)
                 if (read_binary_all(metaPath, rawMeta))
                     dec = meta::decode_envelope_expected(rawMeta);
                 auto [curPak, curMan] = extract_mod_sig_and_manifest();
-                const std::string hkey = client_key();
+                const std::string &hkey = client_key();
                 if (dec)
                 {
                     meta::EnvEnvelope env = std::move(*dec);
@@ -4334,7 +4334,7 @@ void host_on_load(const std::string &hguid)
                     H.loadedPakSig = env.header.pak_sig;
                     s2m::world_restore_dobj_broken(env.world.dobj_broken);
                     H.curCid = env.header.cid;
-                    const std::wstring bdir = x0::bridge_dir();
+                    const std::wstring &bdir = x0::bridge_dir();
                     if (!bdir.empty())
                     {
                         if (!env.header.cid.empty())
@@ -4730,7 +4730,7 @@ void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t
 
     H.curGuid = hguid;
     auto [curPak, curMan] = extract_mod_sig_and_manifest();
-    const std::string hkey = client_key();
+    const std::string &hkey = client_key();
     meta::EnvPlayer hostP;
     std::string v1;
     int wn = 0, pn = 0;
@@ -4804,7 +4804,7 @@ std::string client_cdc_base_hguid()
             g_cdcClientHguid = nola::cdc::content_id(g_cdcClientRaw);
         return g_cdcClientHguid;
     }
-    const std::wstring bdir = x0::bridge_dir();
+    const std::wstring &bdir = x0::bridge_dir();
     if (bdir.empty())
         return {};
     // The base key is a digest of the raw bytes, so a cache written by a build that stored the slot GUID heals on
@@ -4829,7 +4829,7 @@ bool client_prefetched_spawn_input(const std::string &hguid, bool &sameCampaignO
         return false;
     if (!hguid.empty() && hguid != "latest" && !ieq_ascii(C.prefetchedEnv->header.hguid, hguid))
         return false;
-    const std::string ckey = client_key();
+    const std::string &ckey = client_key();
     auto pit = C.prefetchedEnv->players.find(ckey);
     sameCampaignOut = !C.prefetchedEnv->header.cid.empty() || pit != C.prefetchedEnv->players.end();
     if (pit != C.prefetchedEnv->players.end() && (pit->second.x != 0.0 || pit->second.y != 0.0 || pit->second.z != 0.0))
@@ -4950,7 +4950,7 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
         // The cached base cannot reconstruct this package (an overwritten slot, a truncated cache, or a corrupt
         // one). Drop it in RAM and on disk so the next join starts from a clean full copy instead of repeating
         // the same failure forever.
-        const std::wstring bdir = x0::bridge_dir();
+        const std::wstring &bdir = x0::bridge_dir();
         if (!bdir.empty())
         {
             (void)DeleteFileW((bdir + L"wp_raw_cache.hguid").c_str());
@@ -4995,7 +4995,7 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
     if (haveEv < khOut)
         x0::logf(x0::LogLevel::Warn, "vault.cdc_recv ap_short have=%d kh=%d", haveEv, khOut);
 
-    const std::wstring bdir = x0::bridge_dir();
+    const std::wstring &bdir = x0::bridge_dir();
     if (!bdir.empty() && tok_ok(hguidOut, 40))
     {
         (void)x0::write_text(bdir + L"wp_raw_cache.hguid", hguidOut + "\n", true);
@@ -5015,7 +5015,7 @@ void cloud_restore_on_boot()
     if (!x0::is_host())
         return;
     std::wstring mdir = resolve_mirror_dir();
-    std::wstring bdir = x0::bridge_dir();
+    const std::wstring &bdir = x0::bridge_dir();
     if (mdir.empty() || bdir.empty())
         return;
     {
