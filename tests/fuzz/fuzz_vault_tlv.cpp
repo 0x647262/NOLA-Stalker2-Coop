@@ -44,6 +44,12 @@ std::span<const uint8_t> as_bytes(std::string_view s)
     return {reinterpret_cast<const uint8_t *>(s.data()), s.size()};
 }
 
+std::vector<uint8_t> to_bytes(std::string_view s)
+{
+    const auto bytes = as_bytes(s);
+    return std::vector<uint8_t>(bytes.begin(), bytes.end());
+}
+
 // Walks every record and recurses into payloads up to a fixed depth, touching each typed accessor.
 void walk(std::span<const uint8_t> buf, int depth)
 {
@@ -207,14 +213,14 @@ void op_cdc(std::string_view in)
     std::string_view a, b;
     split2(in, a, b);
     const nola::cdc::Codec codec = identity_cdc();
-    const nola::cdc::WorldIndex base = nola::cdc::build_index("base", std::vector<uint8_t>(a.begin(), a.end()));
+    const nola::cdc::WorldIndex base = nola::cdc::build_index("base", to_bytes(a));
 
     std::vector<uint8_t> outRaw;
     std::string err, want;
     (void)nola::cdc::decode_delta(as_bytes(in), std::span<const uint8_t>(base.raw), base.contentId, &codec, outRaw,
                                   &err, &want);
 
-    const nola::cdc::WorldIndex target = nola::cdc::build_index("target", std::vector<uint8_t>(b.begin(), b.end()));
+    const nola::cdc::WorldIndex target = nola::cdc::build_index("target", to_bytes(b));
     std::vector<uint8_t> frame;
     if (!nola::cdc::encode_delta(target, &base, &codec, frame, nullptr, &err))
         return;

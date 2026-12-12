@@ -512,9 +512,38 @@ struct Step
 
 inline bool parse_hhmm(const std::string &s, int &h, int &m)
 {
-    if (sscanf(s.c_str(), "%d:%d", &h, &m) != 2)
+    char *end = nullptr;
+    const long hv = std::strtol(s.c_str(), &end, 10);
+    if (end == s.c_str() || *end != ':')
         return false;
+    const char *mp = end + 1;
+    const long mv = std::strtol(mp, &end, 10);
+    if (end == mp)
+        return false;
+    h = static_cast<int>(hv);
+    m = static_cast<int>(mv);
     return h >= 0 && h < 24 && m >= 0 && m < 60;
+}
+
+// Three comma-separated numbers: the "%lf,%lf,%lf" check without sscanf.
+inline bool parse_vec3(const std::string &s)
+{
+    const char *p = s.c_str();
+    for (int i = 0; i < 3; ++i)
+    {
+        char *end = nullptr;
+        std::strtod(p, &end);
+        if (end == p)
+            return false;
+        p = end;
+        if (i < 2)
+        {
+            if (*p != ',')
+                return false;
+            ++p;
+        }
+    }
+    return true;
 }
 
 inline bool parse_rel(const std::string &s, const char *base, double &v)
@@ -594,8 +623,7 @@ inline std::string check_step(const Step &s)
         if (t.size() < 2)
             return "tp <x,y,z|player+<m>|peer+<cm>|$var+<cm>>";
         double v;
-        double x, y, z;
-        if (sscanf(t[1].c_str(), "%lf,%lf,%lf", &x, &y, &z) == 3)
+        if (parse_vec3(t[1]))
             return "";
         if (parse_rel(t[1], "player", v) || parse_rel(t[1], "peer", v))
             return "";

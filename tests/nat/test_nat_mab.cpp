@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 #include "../../src/s2n_gait.h"
 #include "../../src/s2n_mab.h"
@@ -110,7 +112,8 @@ static void t_cloak()
             char row[64];
             std::snprintf(row, sizeof row, "%u", fl);
             unsigned back = 0;
-            CHECK(std::sscanf(row, "%u", &back) == 1 && back == fl, "fl survives the %%u wire field %08x", fl);
+            const auto parsed = std::from_chars(row, row + std::strlen(row), back);
+            CHECK(parsed.ec == std::errc{} && back == fl, "fl survives the %%u wire field %08x", fl);
         }
     CHECK(cur_of(1u | 1024u | host_bits(3, true, true, 1), 1, 3) == -1.f,
           "old host without cloak bits: client keeps the old path");

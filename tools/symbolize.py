@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+from typing import NoReturn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -37,7 +38,7 @@ _SEH_RE = re.compile(r"\bseh\.fault\s+(.*)$")
 _KV_RE = re.compile(r'(\w+)=("[^"]*"|\S+)')
 
 
-def fail(msg, code=EXIT_USAGE):
+def fail(msg, code=EXIT_USAGE) -> NoReturn:
     print("ERROR: " + msg, file=sys.stderr)
     sys.exit(code)
 

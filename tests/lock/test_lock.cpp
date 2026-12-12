@@ -2,6 +2,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -313,7 +314,7 @@ bool data_tsv(std::string_view name, std::vector<TsvRow> &rows, std::string *err
 }
 bool tsv_d1(const std::wstring &path, std::vector<TsvRow> &rows, std::string *err)
 {
-    std::ifstream f(std::string(path.begin(), path.end()), std::ios::binary);
+    std::ifstream f(std::filesystem::path(path), std::ios::binary);
     if (!f)
     {
         if (err)
@@ -666,7 +667,9 @@ struct PopEnv : s2m_pop::Env
     }
     bool readFile(const char *name, std::string &out) override
     {
-        std::ifstream f(std::string(g_data.begin(), g_data.end()) + name, std::ios::binary);
+        std::filesystem::path p = g_data;
+        p += name;
+        std::ifstream f(p, std::ios::binary);
         if (!f)
             return false;
         std::stringstream ss;

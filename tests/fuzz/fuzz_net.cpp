@@ -1,10 +1,12 @@
 #include "../../src/s2r_net_internal.h"
 #include "s2x_int.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 
 namespace fz
 {
@@ -187,12 +189,23 @@ static void run(const uint8_t *data, size_t size)
 }
 } // namespace fz
 
+static std::optional<std::string> envString(const char *name)
+{
+    char *value = nullptr;
+    size_t len = 0;
+    if (_dupenv_s(&value, &len, name) != 0 || !value)
+        return std::nullopt;
+    std::string out(value);
+    std::free(value);
+    return out;
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    static const char *cur = std::getenv("NOLA_FUZZ_CUR");
+    static const std::optional<std::string> cur = envString("NOLA_FUZZ_CUR");
     if (cur)
     {
-        std::string p = std::string(cur) + "\\cur_" + std::to_string(GetCurrentProcessId()) + ".bin";
+        std::string p = *cur + "\\cur_" + std::to_string(GetCurrentProcessId()) + ".bin";
         std::FILE *f = nullptr;
         fopen_s(&f, p.c_str(), "wb");
         if (f)

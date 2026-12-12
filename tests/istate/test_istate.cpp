@@ -147,53 +147,53 @@ int main()
 
     // Altered-item dynamic state rides on optional ext tokens; text without them is unchanged.
     {
-        IState b;
-        b.sid = "AArtifactWeirdBolt";
-        Altered none = alteredOf(b);
+        IState b2;
+        b2.sid = "AArtifactWeirdBolt";
+        Altered none = alteredOf(b2);
         check(!none.hasCharge && !none.hasBloom && !none.hasWeight, "altered state absent by default");
-        check(encSid(b) == "AArtifactWeirdBolt=", "altered-free text carries no token");
+        check(encSid(b2) == "AArtifactWeirdBolt=", "altered-free text carries no token");
 
-        Altered a;
-        a.hasCharge = true;
-        a.charge = kBoltChargeMax;
-        a.hasBloom = true;
-        a.bloom = kFlowerBloomMaxS;
-        a.hasWeight = true;
-        a.weightG = kBallWeightMaxG;
-        alteredSet(b, a);
-        check(enc(b) == "q300~b7200~w7500", "altered tokens encode in stable order");
+        Altered a2;
+        a2.hasCharge = true;
+        a2.charge = kBoltChargeMax;
+        a2.hasBloom = true;
+        a2.bloom = kFlowerBloomMaxS;
+        a2.hasWeight = true;
+        a2.weightG = kBallWeightMaxG;
+        alteredSet(b2, a2);
+        check(enc(b2) == "q300~b7200~w7500", "altered tokens encode in stable order");
         IState br;
-        br.sid = b.sid;
-        check(dec(enc(b), br) && same(b, br), "altered tokens round trip");
+        br.sid = b2.sid;
+        check(dec(enc(b2), br) && same(b2, br), "altered tokens round trip");
         Altered ar = alteredOf(br);
         check(ar.hasCharge && ar.charge == 300 && ar.hasBloom && ar.bloom == 7200 && ar.hasWeight && ar.weightG == 7500,
               "altered values decode");
 
         IState w = f;
-        alteredSet(w, a);
+        alteredSet(w, a2);
         IState wr;
         wr.sid = w.sid;
         check(dec(enc(w), wr) && same(w, wr) && wr.rounds == 17 && alteredOf(wr).bloom == 7200,
               "altered tokens coexist with the other aspects");
 
-        alteredSet(b, Altered{});
-        check(encSid(b) == "AArtifactWeirdBolt=" && !same(b, br), "clearing altered tokens restores legacy text");
+        alteredSet(b2, Altered{});
+        check(encSid(b2) == "AArtifactWeirdBolt=" && !same(b2, br), "clearing altered tokens restores legacy text");
 
-        IState bad;
-        bad.sid = "AArtifactWeirdBall";
-        bad.ext = {{kExtBallWeight, "8000"}, {kExtBoltCharge, "301"}, {kExtFlowerBloom, "72x0"}};
-        Altered ab = alteredOf(bad);
+        IState bad2;
+        bad2.sid = "AArtifactWeirdBall";
+        bad2.ext = {{kExtBallWeight, "8000"}, {kExtBoltCharge, "301"}, {kExtFlowerBloom, "72x0"}};
+        Altered ab = alteredOf(bad2);
         check(!ab.hasWeight && !ab.hasCharge && !ab.hasBloom, "out-of-range or malformed altered tokens are unknown");
-        bad.ext = {{kExtBallWeight, "499"}, {kExtBoltCharge, "0"}, {kExtFlowerBloom, "0"}};
-        ab = alteredOf(bad);
+        bad2.ext = {{kExtBallWeight, "499"}, {kExtBoltCharge, "0"}, {kExtFlowerBloom, "0"}};
+        ab = alteredOf(bad2);
         check(!ab.hasWeight && ab.hasCharge && ab.charge == 0 && ab.hasBloom && ab.bloom == 0,
               "altered lower bounds: weight floor rejected, zero charge and zero bloom accepted");
-        bad.ext = {{kExtBallWeight, "500"}, {kExtBoltCharge, "q7"}};
-        ab = alteredOf(bad);
+        bad2.ext = {{kExtBallWeight, "500"}, {kExtBoltCharge, "q7"}};
+        ab = alteredOf(bad2);
         check(ab.hasWeight && ab.weightG == 500 && !ab.hasCharge, "altered weight floor accepted");
 
-        bad.ext = {{kExtBallWeight, "1234"}};
-        check(dec(enc(bad), bad) && alteredOf(bad).weightG == 1234,
+        bad2.ext = {{kExtBallWeight, "1234"}};
+        check(dec(enc(bad2), bad2) && alteredOf(bad2).weightG == 1234,
               "altered token survives a real encode/decode cycle");
     }
 

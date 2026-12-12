@@ -262,7 +262,7 @@ static auto first_line(const std::wstring &p) -> std::string
     size_t e = d.find('\n');
     return trim(e == std::string::npos ? d : d.substr(0, e));
 }
-static auto wall_ms() -> int64_t
+[[maybe_unused]] static auto wall_ms() -> int64_t
 {
     FILETIME ft;
     GetSystemTimePreciseAsFileTime(&ft);
@@ -1171,7 +1171,7 @@ static auto quest_set(const std::wstring &br) -> std::unordered_set<std::string>
     }
     return q;
 }
-static auto split_csv(const std::string &s) -> std::vector<std::string>
+[[maybe_unused]] static auto split_csv(const std::string &s) -> std::vector<std::string>
 {
     std::vector<std::string> r;
     size_t p = 0;
