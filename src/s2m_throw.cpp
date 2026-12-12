@@ -48,6 +48,7 @@ x0::Flag F_thrvel("thrvel", int64_t(1));
 x0::Flag F_thrlife("thrlife", 8.0);
 x0::Flag F_thridle("thridle", 0.5);
 x0::Flag F_thrkeep("thrkeep", 6.0);
+x0::Flag F_thrfresh("thrfresh", 1.0);
 x0::Flag F_threset("threset", 3.0);
 x0::Flag F_pupmove("pupmove", 0.0);
 x0::Flag F_pupanim("pupanim", int64_t(0));
@@ -564,11 +565,14 @@ std::string out_th()
     if (F_thr.i() != 1 || g.own.empty())
         return "";
     std::vector<lg::Ent> v;
+    const double now = x0::now();
     for (auto &o : g.own)
     {
         if (!o.ready && o.e.st == 'f')
             continue;
         lg::Ent e = o.e;
+        if (e.st != 'f' && o.endAt >= 0)
+            e.age = std::max(0.0, now - o.endAt);
         if (e.k == 'g' && e.st == 'x')
         {
             e.path = o.ns;
@@ -717,7 +721,8 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
         }
         const lg::RxCopy &c = cit->second;
         const lg::Ent &e = c.e;
-        if (c.endAt >= 0)
+        // A landed throw still gets its resting copy once the mesh arrives; an exploded one has nothing left to show.
+        if (c.endAt >= 0 && e.st != 'r')
         {
             g.noMesh++;
             if (++g.missed <= 20)
@@ -738,7 +743,7 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
         {
             act[s] = a;
             g.flown++;
-            if (e.k == 'b')
+            if (e.k == 'b' && e.st == 'f')
                 bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
             fly_log(view, e, it->second.age_ms(now));
             it = P.erase(it);
@@ -775,7 +780,7 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
 {
     auto &V = g.rx[view];
     auto &act = g.actors[view];
-    lg::RxOut o = lg::rx_step(V, parsed, now, F_thrkeep.d(), F_threset.d());
+    lg::RxOut o = lg::rx_step(V, parsed, now, F_thrkeep.d(), F_threset.d(), F_thrfresh.d());
     for (int s : o.spawn)
     {
         const lg::Ent &e = V.cm[s].e;
@@ -785,7 +790,7 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
         {
             act[s] = a;
             g.flown++;
-            if (e.k == 'b')
+            if (e.k == 'b' && e.st == 'f')
                 bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
             fly_log(view, e, 0);
             continue;

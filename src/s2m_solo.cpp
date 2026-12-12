@@ -1072,6 +1072,7 @@ void scene_tick()
         cfg.wait = SOLO_FD("qscenewait", 8);
         cfg.deb = SOLO_FD("qscenedeb", 0.7);
         cfg.cap = SOLO_FD("qscenecap", 600);
+        cfg.blind = SOLO_FD("qsceneblind", 90);
         cfg.viewChange = SOLO_FI("qsceneview", 1) == 1;
         cfg.minOpen = g_sc.hst.vid ? 2.0 : 0.0; // a video needs a startup window before a close is accepted
         const bool probe = g_sc.hst.vid && g_sc.hst.st != solo::scClosed;

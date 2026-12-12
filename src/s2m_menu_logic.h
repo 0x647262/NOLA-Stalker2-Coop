@@ -154,6 +154,57 @@ struct Toggle
     }
 };
 
+// Generation guard for the menu "settle" chain (wait for the save store, wait out the menu animation,
+// then run a continuation). A chain that carries a continuation is a user chain: it owns the click
+// toggle and supersedes every older chain. A refresh-only chain (no continuation) never supersedes,
+// never touches the toggle, and is not started while a user chain is live.
+struct SettleChain
+{
+    int cur = 1;
+    bool userLive = false;
+
+    // Returns the generation to carry through the chain, or 0 when a refresh-only chain is redundant.
+    int start(bool user)
+    {
+        if (user)
+        {
+            userLive = true;
+            return ++cur;
+        }
+        return userLive ? 0 : cur;
+    }
+    // Something other than a chain (a park, a world change) took over the menu.
+    void supersede()
+    {
+        ++cur;
+        userLive = false;
+    }
+    // May stage of chain `gen` run? A superseded chain stops silently and releases nothing. A current chain
+    // whose menu is gone stops too (its continuation never runs); a user chain also frees the toggle it owns.
+    bool proceed(int gen, bool user, bool menuGone, Toggle &toggle)
+    {
+        if (gen != cur)
+            return false;
+        if (!menuGone)
+            return true;
+        if (user)
+        {
+            userLive = false;
+            toggle.done();
+        }
+        return false;
+    }
+    // The user chain `gen` reached its continuation: it frees the toggle and ends. False when superseded.
+    bool complete(int gen, Toggle &toggle)
+    {
+        if (gen != cur)
+            return false;
+        userLive = false;
+        toggle.done();
+        return true;
+    }
+};
+
 struct RefreshGate
 {
     int waits = 0;

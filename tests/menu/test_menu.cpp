@@ -541,11 +541,71 @@ static void test_steam_hot_repoint()
     check(!s2r::stale_join_target(lobby, lobby, false), "stale_join_target: non-leave notes keep the cached target");
 }
 
+static void test_settle_chain()
+{
+    nola::SettleChain c;
+    nola::Toggle t;
+
+    // A user chain's retry ticks all carry one generation: they never cancel themselves.
+    t.begin();
+    const int user = c.start(true);
+    bool alive = true;
+    for (int i = 0; i < 40; ++i)
+        alive = alive && c.proceed(user, true, false, t);
+    check(alive && !t.accept(), "settle: retry ticks of one chain are not self-cancelled and keep the toggle");
+    check(c.complete(user, t) && t.accept(),
+          "settle: the chain's last stage frees the toggle and runs the continuation");
+
+    // A newer user chain (or a park) supersedes an older one: the old chain neither runs its continuation nor
+    // frees the toggle the new owner holds.
+    const int old = c.start(true);
+    t.begin();
+    c.supersede();
+    const int fresh = c.start(true);
+    check(!c.proceed(old, true, false, t) && !c.proceed(old, true, true, t) && !c.complete(old, t) && !t.accept(),
+          "settle: a superseded chain stops silently and never releases a toggle it no longer owns");
+    check(c.proceed(fresh, true, false, t) && !t.accept(), "settle: the superseding chain keeps running");
+
+    // The menu disappearing mid-wait frees the toggle of the chain that owns it and skips the continuation.
+    check(!c.proceed(fresh, true, true, t) && t.accept(),
+          "settle: a pawn or a dead menu view mid-wait releases the toggle and skips the continuation");
+}
+
+static void test_settle_refresh_only()
+{
+    nola::SettleChain c;
+    nola::Toggle t;
+
+    // A refresh-only chain (no continuation) joins the current generation instead of superseding it.
+    const int user = c.start(true);
+    t.begin();
+    check(c.start(false) == 0, "settle: a refresh-only chain is skipped while a user chain is live");
+    check(c.proceed(user, true, false, t), "settle: the skipped refresh-only start left the user chain alone");
+
+    c.supersede();
+    const int before = c.cur;
+    const int refresh = c.start(false);
+    check(refresh == before && c.cur == before && !c.userLive,
+          "settle: a refresh-only start does not bump the generation");
+    t.begin(); // a caller just took the toggle
+    check(!c.proceed(refresh, false, true, t) && !t.accept(),
+          "settle: a refresh-only chain that loses its menu never releases a toggle it does not own");
+    check(c.proceed(refresh, false, false, t), "settle: a refresh-only chain keeps running while the menu exists");
+
+    // A user chain starting later supersedes the refresh-only one, which then stops silently.
+    t.done();
+    const int next = c.start(true);
+    check(next != refresh && !c.proceed(refresh, false, false, t),
+          "settle: a user chain supersedes an older refresh-only chain");
+}
+
 int main()
 {
     test_peers();
     test_peer_pick();
     test_plan();
+    test_settle_chain();
+    test_settle_refresh_only();
     test_both();
     test_host_store_paths();
     test_steam_hot_repoint();

@@ -519,6 +519,82 @@ int main()
         tl::rx_step(W, {ent(40, 'b', 'r', 0)}, 0, 6, 3);
         o = tl::rx_step(W, {ent(2, 'b', 'f', 0)}, 0.1, 6, 3);
         check(o.spawn.size() == 1 && W.maxSeq == 2, "TH2 seq going backwards resets done");
+
+        // A copy that is not moving is never extrapolated: gravity on a stale sample sinks it through the floor.
+        {
+            tl::Ent q;
+            q.seq = 4, q.k = 'b', q.st = 'f', q.x = 10, q.y = 20, q.z = 30;
+            double qx, qy, qz;
+            tl::fly(q, 0.3, 0.3, qx, qy, qz);
+            check(qx == 10 && qy == 20 && qz == 30, "TH5 a flying entry with no velocity stays at its last sample");
+            q.vx = 0.4, q.vy = 0.4, q.vz = 0.4;
+            tl::fly(q, 0.3, 0.3, qx, qy, qz);
+            check(qz == 30, "TH5 a speed under 1 is still treated as at rest");
+            q.vz = 1.0, q.vx = q.vy = 0;
+            tl::fly(q, 0.3, 0.3, qx, qy, qz);
+            check(qz < 30 - 40 && qz > 30 - 45, "TH5 a speed of 1 flies under gravity");
+            q.vz = -200;
+            tl::fly(q, 0.1, 0.3, qx, qy, qz);
+            check(std::fabs(qz - (30 - 20 - 4.9)) < 1e-6, "TH5 a falling entry still follows gravity");
+        }
+
+        // An ended entry carries its age in the unused vz slot, so the entry keeps its ten fields.
+        {
+            tl::Ent r = ent(5, 'b', 'r', 9);
+            r.age = 1.5;
+            tl::Ent xe = ent(6, 'g', 'x', 11);
+            xe.age = 0;
+            tl::Ent fl = ent(7, 'g', 'f', 0);
+            fl.vz = -300;
+            fl.age = 2; // never sent for a flying entry
+            tl::Ent un = ent(8, 'b', 'r', 3);
+            const std::string wire = tl::tag_str({r, xe, fl, un});
+            const auto pe = tl::cut(wire, ';');
+            bool ten = pe.size() == 4;
+            for (const auto &p : pe)
+                ten = ten && tl::cut(p, ',').size() == 10;
+            check(ten, "TH5 every entry keeps exactly ten fields");
+            check(wire.find(",r,9,0,0,0,0,-16,") != std::string::npos &&
+                      wire.find(",x,11,0,0,0,0,-1,") != std::string::npos,
+                  "TH5 an ended entry sends its age in tenths as a negative vz");
+            auto back = tl::parse(wire);
+            check(back.size() == 4 && back[0].age == 1.5 && back[0].vz == 0 && back[1].age == 0 && back[1].vz == 0,
+                  "TH5 age round trips and leaves no velocity behind");
+            check(back[2].age < 0 && back[2].vz == -300, "TH5 a flying entry keeps a negative vz and has no age");
+            check(back[3].age < 0 && back[3].vz == 0, "TH5 an ended entry without an age stays unaged");
+            check(tl::parse("1,b,r,1,2,3,0,0,0,").at(0).age < 0,
+                  "TH5 an ended entry from a previous-build host reads as unaged");
+        }
+
+        // Fresh window: an unseen ended throw plays its ending only while it is recent and only when allowed.
+        {
+            auto ended = [&](int s, char k, char st, double age) {
+                tl::Ent a = ent(s, k, st, 7);
+                a.age = age;
+                return a;
+            };
+            tl::RxView F;
+            auto q = tl::rx_step(F, {ended(1, 'b', 'r', 0.4)}, 10, 6, 3, 1.0);
+            check(q.spawn.size() == 1 && q.land.size() == 1 && q.boom.empty() && F.cm.at(1).endAt >= 0,
+                  "TH5 an unseen landed bolt within the window gets a resting copy and one landing");
+            q = tl::rx_step(F, {ended(1, 'b', 'r', 0.5)}, 10.05, 6, 3, 1.0);
+            check(q.spawn.empty() && q.land.empty() && q.boom.empty(),
+                  "TH5 the same landed entry repeating plays nothing again");
+            q = tl::rx_step(F, {ended(2, 'g', 'x', 0.2)}, 10.1, 6, 3, 1.0);
+            check(q.boom.size() == 1 && q.spawn.empty() && q.land.empty(), "TH5 an unseen recent explosion plays once");
+            q = tl::rx_step(F, {ended(2, 'g', 'x', 0.3)}, 10.2, 6, 3, 1.0);
+            check(q.boom.empty(), "TH5 a repeated explosion entry does not play twice");
+            q = tl::rx_step(F, {ended(3, 'g', 'x', 1.5)}, 10.3, 6, 3, 1.0);
+            check(q.boom.empty() && q.spawn.empty() && F.done.count(3),
+                  "TH5 an explosion older than the window is dropped");
+            q = tl::rx_step(F, {ended(4, 'b', 'r', -1)}, 10.4, 6, 3, 1.0);
+            check(q.spawn.empty() && q.land.empty() && F.done.count(4), "TH5 an unaged ended entry is dropped");
+            tl::RxView Z;
+            q = tl::rx_step(Z, {ended(1, 'g', 'x', 0.1)}, 10, 6, 3);
+            check(q.boom.empty() && q.spawn.empty(), "TH5 the default window is off: an unseen ending plays nothing");
+            q = tl::rx_step(F, {}, 17, 6, 3, 1.0);
+            check(q.despawn.size() == 2 && F.cm.empty(), "TH5 late copies despawn after thrkeep");
+        }
     }
     {
         lg::AcTx T;

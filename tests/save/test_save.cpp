@@ -2063,6 +2063,19 @@ static int runUnitTests()
         chk(dels.size() == 2 && dels[0] == "ORPHAN_1" && dels[1] == "ORPHAN_2",
             "11E-gc: Host store retains matched .sav + 5 newest orphans and deletes 2 oldest orphans");
 
+        // A batch that wrote to two roots owes a GC scan to each, once, in first-written order.
+        {
+            s2m_vault::meta::GcOwed owed;
+            owed.add(L"C:\\saves\\A\\Host\\", true);
+            owed.add(L"C:\\saves\\B\\Host\\", true);
+            owed.add(L"C:\\saves\\A\\Host\\", true);  // a second write to the first root adds nothing
+            owed.add(L"", true);                      // no root resolved: nothing to scan
+            owed.add(L"C:\\saves\\A\\Host\\", false); // the same path as a non-host store is a different scan
+            chk(owed.roots.size() == 3 && owed.roots[0].path == L"C:\\saves\\A\\Host\\" && owed.roots[0].isHostStore &&
+                    owed.roots[1].path == L"C:\\saves\\B\\Host\\" && !owed.roots[2].isHostStore,
+                "11E-gc: a batch writing to two roots owes both, deduplicated, in first-written order");
+        }
+
         // 5. clientarchgap=90 throttle
         World w2;
         reset();

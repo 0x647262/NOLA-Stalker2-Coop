@@ -182,6 +182,7 @@ std::atomic<nola::Mode> g_mode{nola::Mode::none};
 bool g_world = false;
 bool g_busy = false;
 nola::Toggle g_toggle;
+nola::SettleChain g_settle;
 bool g_relay = false;
 bool g_forcedOff = false;
 bool g_hostFailWorld = false;
@@ -639,6 +640,10 @@ void park_at_menu(const char *why, bool keepPendingSteamJoin, bool settleIt = tr
     relabel(MenuBtn::Join);
     if (!host_default_on())
         relabel(MenuBtn::Host);
+    // Whatever chain was in flight belongs to a menu state that no longer exists; a park never starts a
+    // continuation, so it also frees the click toggle that chain held.
+    g_settle.supersede();
+    g_toggle.done();
     if (settleIt && !pawn() && x0::save_store_switching())
         settle(why, nullptr);
 }
@@ -1393,7 +1398,13 @@ bool menu_animating()
     return false;
 }
 
-void settle_done(const char *why, std::function<void()> then)
+// Whether stage of settle chain `gen` may run; the menu is gone once a pawn exists or the view died.
+bool settle_go(int gen, bool user)
+{
+    return g_settle.proceed(gen, user, pawn() || !g_sv.valid(), g_toggle);
+}
+
+void settle_done(const char *why, std::function<void()> then, int gen)
 {
     if (!x0::save_store_ready())
         x0::logf(x0::LogLevel::Warn, "menu.settle ok=0 why=%s wait_s=10", lf_q(why).c_str());
@@ -1401,38 +1412,49 @@ void settle_done(const char *why, std::function<void()> then)
         refresh_menu(why);
     if (!then)
         return;
-    x0::after(x0::Mod::session, 0.1, [then] {
-        g_toggle.done();
-        then();
+    x0::after(x0::Mod::session, 0.1, [then, gen] {
+        if (settle_go(gen, true) && g_settle.complete(gen, g_toggle))
+            then();
     });
 }
 
-void settle_wait(const char *why, std::function<void()> then, nola::RefreshGate gate = {})
+void settle_wait(const char *why, std::function<void()> then, int gen, nola::RefreshGate gate = {})
 {
+    if (!settle_go(gen, static_cast<bool>(then)))
+        return;
     bool anim = x0::save_store_ready() && menu_animating();
     if (gate.allow(anim))
     {
         if (anim)
             x0::logf(x0::LogLevel::Warn, "menu.settle_anim why=%s wait_s=%.1f", lf_q(why).c_str(),
                      0.1 * nola::RefreshGate::kMax);
-        settle_done(why, then);
+        settle_done(why, then, gen);
         return;
     }
     if (gate.waits == 1)
         x0::logf("menu.settle_wait why=%s act=anim_wait", lf_q(why).c_str());
-    x0::after(x0::Mod::session, 0.1, [why, then, gate] { settle_wait(why, then, gate); });
+    x0::after(x0::Mod::session, 0.1, [why, then, gen, gate] { settle_wait(why, then, gen, gate); });
+}
+
+void settle_poll(const char *why, std::function<void()> then, int tries, int gen)
+{
+    x0::after(x0::Mod::session, 0.25, [why, then, tries, gen] {
+        if (!settle_go(gen, static_cast<bool>(then)))
+            return;
+        if (!x0::save_store_ready() && tries > 0)
+        {
+            settle_poll(why, then, tries - 1, gen);
+            return;
+        }
+        settle_wait(why, then, gen);
+    });
 }
 
 void settle(const char *why, std::function<void()> then, int tries)
 {
-    x0::after(x0::Mod::session, 0.25, [why, then, tries] {
-        if (!x0::save_store_ready() && tries > 0)
-        {
-            settle(why, then, tries - 1);
-            return;
-        }
-        settle_wait(why, then);
-    });
+    const int gen = g_settle.start(static_cast<bool>(then));
+    if (gen)
+        settle_poll(why, then, tries, gen);
 }
 
 std::wstring last_file()
@@ -2326,8 +2348,63 @@ bool steam_join_click()
     return true;
 }
 
+// Finds the main-menu view again after a hot reload (the new DLL never saw the menu being built).
+// `periodic` is the plain per-tick probe: it needs the build detour, stays silent during play, and logs
+// why it found nothing at Info. The Steam-join wait passes false: it is waiting at the menu for a view
+// to dial from, so every reason it cannot find one is a Warn. Each reason logs once per 30 s.
+void hot_rediscover(const char *trigger, bool periodic)
+{
+    static double probeAt[2] = {-1e9, -1e9};
+    const double now = x0::now();
+    double &at = probeAt[periodic ? 1 : 0];
+    if (now - at < 1.0)
+        return;
+    at = now;
+    uint8_t fst = 0xff;
+    const bool flowRead = rd_seh(exe() + kFlowState, &fst, 1);
+    const char *why = nullptr;
+    if (!F_menu.on())
+        why = "menu_off";
+    else if (periodic && !g_det)
+        why = "no_detour";
+    else if (periodic && g_world)
+        why = "world";
+    else if (pawn())
+        why = "pawn";
+    else if (flowRead && fst != kFlowMainMenu)
+        why = "flow_state";
+    if (periodic && why && (!F_menu.on() || pawn() || g_world))
+        return;
+    int views = 0;
+    if (!why)
+    {
+        why = "no_view";
+        for (const x0::Ref &sv : x0::all_of(L"MainMenuSubView", 0.0))
+        {
+            if (!sv.valid() || !x0::is_a(sv, L"MainMenuSubView"))
+                continue;
+            ++views;
+            if (!x0::call_b(sv, L"IsInViewport", false))
+            {
+                why = "not_in_viewport";
+                continue;
+            }
+            g_sv = sv;
+            x0::logf("menu.hot_rediscover ok=1 sv=0x%llx trigger=%s", static_cast<unsigned long long>(sv.address()),
+                     trigger);
+            refresh_menu("hot_rediscover", true);
+            return;
+        }
+    }
+    x0::log_everyf(periodic ? x0::LogLevel::Info : x0::LogLevel::Warn, std::string("menu.hot_rediscover.") + why, 30.0,
+                   "menu.hot_rediscover ok=0 why=%s trigger=%s views=%d flow=%d det=%d world=%d", why, trigger, views,
+                   flowRead ? static_cast<int>(fst) : -1, g_det ? 1 : 0, g_world ? 1 : 0);
+}
+
 void steam_tick()
 {
+    if (g_sjoinOn && !pawn() && !g_sv.valid())
+        hot_rediscover("steam_tick", false);
     if (g_sfind && x0::now() - g_sfindAt > 20)
     {
         x0::log("menu.steam_timeout wait_s=20 act=lan_fallback");
@@ -2373,10 +2450,10 @@ void on_click(MenuBtn which)
     {
         if (st.disarm)
         {
-            g_toggle.begin();
             if (host_default_on())
                 g_forcedOff = true;
             park_at_menu("host_reclicked", false, false);
+            g_toggle.begin();
             relabel(MenuBtn::Host);
             settle("host_reclicked",
                    [] { popup(tx(nola_text::T::popup_title_host), tx(nola_text::T::popup_host_off)); });
@@ -2407,8 +2484,8 @@ void on_click(MenuBtn which)
     }
     if (st.disarm)
     {
-        g_toggle.begin();
         park_at_menu("join_reclicked", false, false);
+        g_toggle.begin();
         relabel(MenuBtn::Join);
         settle("join_reclicked", [] {
             popup(tx(nola_text::T::popup_title_join),
@@ -2560,30 +2637,8 @@ void tick()
         }
     }
     s2r::steam_set_live_peer(x0::coop());
-    if (!g_world && F_menu.on() && g_det && !pawn() && !g_sv.valid())
-    {
-        static double g_hotProbeAt = -1e9;
-        double now = x0::now();
-        if (now - g_hotProbeAt >= 1.0)
-        {
-            g_hotProbeAt = now;
-            uint8_t fst = 0xff;
-            const bool flowOk = !rd_seh(exe() + kFlowState, &fst, 1) || fst == kFlowMainMenu;
-            if (flowOk)
-            {
-                for (const x0::Ref &sv : x0::all_of(L"MainMenuSubView", 0.0))
-                {
-                    if (sv.valid() && x0::is_a(sv, L"MainMenuSubView") && x0::call_b(sv, L"IsInViewport", false))
-                    {
-                        g_sv = sv;
-                        x0::logf("menu.hot_rediscover ok=1 sv=0x%llx", (unsigned long long)sv.address());
-                        refresh_menu("hot_rediscover", true);
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    if (!g_sv.valid())
+        hot_rediscover("tick", true);
     if (g_title.valid() || g_titleOv.valid() || (g_sv.valid() && g_titleErrs < 5))
         ensure_title();
     steam_tick();

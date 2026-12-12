@@ -814,4 +814,27 @@ inline std::vector<std::string> select_nola_meta_gc_deletes(bool isHostStore, in
         deletes.push_back(orphans[i].hguid);
     return deletes;
 }
+
+// The NolaMeta directories owed a GC after one batch of writes: each distinct (root, store kind) once, in the
+// order the batch first wrote to it. A batch can write to more than one root (the host switched slots between
+// enqueues), and every one of them is owed its scan.
+struct GcOwed
+{
+    struct Root
+    {
+        std::wstring path;
+        bool isHostStore = false;
+    };
+    std::vector<Root> roots;
+
+    void add(const std::wstring &path, bool isHostStore)
+    {
+        if (path.empty())
+            return;
+        for (const Root &r : roots)
+            if (r.isHostStore == isHostStore && r.path == path)
+                return;
+        roots.push_back({path, isHostStore});
+    }
+};
 } // namespace s2m_vault::meta

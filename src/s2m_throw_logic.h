@@ -18,7 +18,20 @@ struct Ent
     char st = 0;
     double x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0;
     std::string path;
+    // Seconds since the throw ended ('r' landed, 'x' exploded); negative when unknown. Only ended entries
+    // carry it, in the otherwise unused vertical velocity (see wire_vz), so peers on the previous build
+    // read the same ten fields and ignore it.
+    double age = -1;
 };
+
+// An ended entry has no velocity, so its vz slot carries the age as -(tenths of a second) - 1: always <= -1,
+// which a previous-build host (always 0 there) never sends and a previous-build receiver never reads.
+inline double wire_vz(const Ent &e)
+{
+    if (e.st == 'f' || e.age < 0)
+        return e.vz;
+    return -1.0 - std::round(std::min(e.age, 600.0) * 10.0);
+}
 
 inline std::string fmt_line(const char *f, ...)
 {
@@ -65,7 +78,7 @@ inline std::string ent_str(const Ent &e)
 {
     char b[200];
     std::snprintf(b, sizeof b, "%d,%c,%c,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,", e.seq, e.k, e.st, e.x, e.y, e.z, e.vx, e.vy,
-                  e.vz);
+                  wire_vz(e));
     return std::string(b) + (path_ok(e.path) ? e.path : std::string());
 }
 
@@ -128,6 +141,11 @@ inline std::vector<Ent> parse(const std::string &s)
             ok = num_ok(f[3 + i], *d[i]);
         if (!ok || !path_ok(f[9]))
             continue;
+        if (e.st != 'f' && e.vz <= -1)
+        {
+            e.age = (-e.vz - 1.0) / 10.0;
+            e.vz = 0;
+        }
         e.path = f[9];
         out.push_back(e);
         if (out.size() >= 8)
@@ -142,7 +160,9 @@ inline void fly(const Ent &e, double dt, double maxDt, double &x, double &y, dou
         dt = 0;
     if (dt > maxDt)
         dt = maxDt;
-    if (e.st != 'f')
+    // A copy that is not moving (an ended throw, or a flying entry that stopped before its landing arrived)
+    // must not be extrapolated: the last sample is old, and gravity alone would sink it through the floor.
+    if (e.st != 'f' || std::sqrt(e.vx * e.vx + e.vy * e.vy + e.vz * e.vz) < 1.0)
         dt = 0;
     x = e.x + e.vx * dt;
     y = e.y + e.vy * dt;
@@ -225,7 +245,11 @@ struct RxOut
     std::vector<int> spawn, boom, land, despawn;
 };
 
-inline RxOut rx_step(RxView &V, const std::vector<Ent> &in, double now, double keep, double resetEmpty)
+// `fresh` > 0 lets a throw that ended no more than that many seconds ago (as the sender reports its age) play its
+// ending even though no flight was seen: a landed throw spawns its resting copy, an explosion plays once. A
+// longer-dead or unaged entry stays dropped, as before.
+inline RxOut rx_step(RxView &V, const std::vector<Ent> &in, double now, double keep, double resetEmpty,
+                     double fresh = 0)
 {
     RxOut o;
     if (in.empty())
@@ -262,6 +286,24 @@ inline RxOut rx_step(RxView &V, const std::vector<Ent> &in, double now, double k
             if (e.st != 'f')
             {
                 V.done.insert(e.seq);
+                if (fresh > 0 && e.age >= 0 && e.age <= fresh)
+                {
+                    RxCopy c;
+                    c.e = e;
+                    c.rxAt = now;
+                    c.endAt = now;
+                    if (e.st == 'x')
+                    {
+                        c.fx = true;
+                        o.boom.push_back(e.seq);
+                    }
+                    else
+                    {
+                        o.spawn.push_back(e.seq);
+                        o.land.push_back(e.seq);
+                    }
+                    V.cm.emplace(e.seq, c);
+                }
                 continue;
             }
             RxCopy c;

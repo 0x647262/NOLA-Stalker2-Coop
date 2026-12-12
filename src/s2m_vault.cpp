@@ -947,18 +947,10 @@ void cdc_trim_slot_envs_locked()
     }
 }
 
-// Directory GC owed after a batch of writes (one scan per batch instead of one per file).
-struct MetaGcNote
-{
-    std::wstring root;
-    bool isHostStore = false;
-    bool needed = false;
-};
-
 // Writes (or deletes) one NolaMeta file, unless a newer operation on the same GUID has already gone through.
 // The slot's stamp is injected at write time, so a rewrite queued before the stamp landed still carries it. With
-// `gc` the directory GC is recorded for the caller to run once; without it the GC runs here.
-void cdc_commit_meta(const CdcState::PendingMetaWrite &w, MetaGcNote *gc = nullptr)
+// `gc` the directory GC is recorded for the caller to run once per root; without it the GC runs here.
+void cdc_commit_meta(const CdcState::PendingMetaWrite &w, meta::GcOwed *gc = nullptr)
 {
     std::lock_guard<std::mutex> io(CDC.ioMu);
     meta::EnvHeader hdr;
@@ -1029,11 +1021,7 @@ void cdc_commit_meta(const CdcState::PendingMetaWrite &w, MetaGcNote *gc = nullp
     NOLA_LOG_DEBUG("vault.meta_write ok=1 save=%s seq=%llu ver=%llu stamped=%d bytes=%zu", sub8(w.key).c_str(),
                    (unsigned long long)w.enqSeq, (unsigned long long)w.ver, hdr.stamped() ? 1 : 0, bytesOut);
     if (gc)
-    {
-        gc->root = w.hostRootForGc;
-        gc->isHostStore = w.isHostStoreForGc;
-        gc->needed = true;
-    }
+        gc->add(w.hostRootForGc, w.isHostStoreForGc);
     else
         (void)run_nola_meta_gc(w.hostRootForGc, w.isHostStoreForGc);
 }
@@ -1047,7 +1035,7 @@ struct StampBytes
 
 // Stamps the slot's envelope with the .sav that followed its enqueue and rewrites it. Runs on the CDC worker: the
 // hash reads the whole file; `keep` receives those bytes when the job's slot is `keepKey`.
-void cdc_commit_stamp(const CdcState::PendingStamp &sj, MetaGcNote *gc, const std::string &keepKey, StampBytes *keep)
+void cdc_commit_stamp(const CdcState::PendingStamp &sj, meta::GcOwed *gc, const std::string &keepKey, StampBytes *keep)
 {
     std::wstring savPath;
     uint64_t enqueueMs = 0;
@@ -1175,7 +1163,7 @@ void cdc_drain_pending([[maybe_unused]] bool fromWorker = false)
         while (fromWorker && g_cdcWorkerPause.load(std::memory_order_acquire))
             Sleep(1);
 #endif
-        MetaGcNote gc;
+        meta::GcOwed gc;
         StampBytes stampBytes;
         {
             // Only the newest operation per GUID needs to reach the disk; the older ones in the same batch are
@@ -1195,8 +1183,8 @@ void cdc_drain_pending([[maybe_unused]] bool fromWorker = false)
         const std::string preloadKey = loadGuid.empty() ? std::string() : slot_key(loadGuid);
         for (const auto &sj : stamps)
             cdc_commit_stamp(sj, &gc, preloadKey, &stampBytes);
-        if (gc.needed)
-            (void)run_nola_meta_gc(gc.root, gc.isHostStore);
+        for (const meta::GcOwed::Root &r : gc.roots)
+            (void)run_nola_meta_gc(r.path, r.isHostStore);
         for (auto &job : idxJobs)
         {
             nola::cdc::WorldIndex wi = nola::cdc::build_index(std::move(job.hguid), std::move(job.raw));

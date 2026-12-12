@@ -977,6 +977,7 @@ qreward	i	1			internal	1	0
 qrollback	i	1			internal	1	0
 qrwledger	i	1			internal	0	0
 qscene	i	1			internal	0	0
+qsceneblind	f	90			internal	0	0
 qscenecap	f	600			internal	0	0
 qscenecine	i	1			internal	0	0
 qsceneclose	i	1			internal	0	0
@@ -1109,6 +1110,7 @@ thgap	f	1			internal	0	0
 thopen	f	8			internal	0	0
 thr	i	1			internal	0	0
 threset	f	3			internal	0	0
+thrfresh	f	1			internal	0	0
 thrhot	f	3			internal	0	0
 thridle	f	0.5			internal	0	0
 thrkeep	f	6			internal	0	0

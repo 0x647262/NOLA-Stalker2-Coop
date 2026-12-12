@@ -63,6 +63,7 @@ static void test_video_lifecycle()
 {
     solo::SceneHostCfg cfg;
     cfg.minOpen = 2.0;
+    cfg.blind = 0; // the safety cap is the only bound here
     solo::SceneHostState s;
 
     // The Bink player replaces the cinematic lock right after starting: cine shows for a
@@ -101,6 +102,44 @@ static void test_video_lifecycle()
     ev = solo::scene_host_step(s, solo::SceneHostTick{1201.0, false, 0, false}, cfg);
     CHECK(ev == solo::SceneHostEv::timeout);
     CHECK(s.st == solo::scClosed);
+}
+
+static void test_video_blind_bound()
+{
+    solo::SceneHostCfg cfg;
+    cfg.minOpen = 2.0;
+    cfg.blind = 90.0;
+    solo::SceneHostState s;
+
+    // A video whose player was never observed holds the scene only up to `blind`, not the 600 s cap: an open
+    // scene freezes and hides the clients on the host.
+    solo::scene_host_begin(s, 500.0, true, false, false, 0);
+    solo::SceneHostEv ev = solo::scene_host_step(s, solo::SceneHostTick{501.0, false, 0, true}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{502.5, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{590.0, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::none && s.st == solo::scOpen); // 89 s after it opened: still held
+    ev = solo::scene_host_step(s, solo::SceneHostTick{591.5, false, 0, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::closed && s.st == solo::scClosed); // past the bound, quiet for 89 s
+
+    // Any sign of life past the bound keeps the scene open (the bound only replaces the blind hold).
+    solo::scene_host_begin(s, 700.0, true, false, false, 0);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{701.0, false, 0, true}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened);
+    for (double t = 710.0; t <= 900.0; t += 10.0)
+    {
+        ev = solo::scene_host_step(s, solo::SceneHostTick{t, false, 0, true}, cfg);
+        CHECK(ev == solo::SceneHostEv::none && s.st == solo::scOpen);
+    }
+
+    // A player that was seen is not subject to the bound; the normal close rules apply.
+    solo::scene_host_begin(s, 1000.0, true, false, false, 0);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{1000.5, false, 0, false, true}, cfg);
+    CHECK(ev == solo::SceneHostEv::opened && s.vidEverSeen);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{1010.0, false, 0, false, false}, cfg);
+    ev = solo::scene_host_step(s, solo::SceneHostTick{1010.8, false, 0, false, false}, cfg);
+    CHECK(ev == solo::SceneHostEv::closed);
 }
 
 static void test_video_widget_lifecycle()
@@ -254,6 +293,7 @@ int main()
 {
     test_chained_dialog();
     test_video_lifecycle();
+    test_video_blind_bound();
     test_video_widget_lifecycle();
     test_video_widget_probe();
     test_client_video();

@@ -84,6 +84,7 @@ struct SceneHostCfg
     double wait = 8.0;      // qscenewait: give up when nothing became visible
     double deb = 0.7;       // qscenedeb: close debounce once visible
     double cap = 600.0;     // qscenecap
+    double blind = 90.0;    // qsceneblind: longest an open video whose player was never seen holds the scene (0 = cap)
     double grace = 1.0;     // continuous-shown handoff grace
     double minOpen = 0.0;   // videos hold this long before a close is accepted
     bool viewChange = true; // qsceneview
@@ -189,8 +190,9 @@ inline SceneHostEv scene_host_step(SceneHostState &s, const SceneHostTick &t, co
     // Bink PlayVideo releases the cinematic lock within a few hundred milliseconds of
     // starting, so `cine` alone is never proof that the video ended. Until the video
     // widget/player itself has been seen, keep the scene open and let the next handoff
-    // or the safety cap close it.
-    if (s.vid && !s.everOpen)
+    // close it. A player the probe never finds still gives out after `blind`, not the
+    // safety cap: an open scene freezes and hides the clients on the host.
+    if (s.vid && !s.everOpen && (c.blind <= 0 || t.now - s.openAt < c.blind))
         held = false;
     if (deb && held)
     {
