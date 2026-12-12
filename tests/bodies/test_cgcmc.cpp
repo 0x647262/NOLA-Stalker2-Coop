@@ -132,6 +132,39 @@ int main()
               "keep_uids: caps at 16 entries (2 * kMaxCentres)");
     }
 
+    {
+        // holds_remote is "hook installed and flag on" on the host, independent of whether a centre
+        // happens to be fresh this frame: a lag spike must not park the host's far target.
+        check(cgcmc::holds_remote(true, true, true), "holds_remote: host, flag on, hook installed");
+        check(!cgcmc::holds_remote(false, true, true), "holds_remote: a client never holds a remote");
+        check(!cgcmc::holds_remote(true, false, true), "holds_remote: flag off");
+        check(!cgcmc::holds_remote(true, true, false), "holds_remote: hook failed to install");
+        // stale centre: no fresh view, so the per-frame wants_unit is false, but the hold is unchanged
+        std::vector<View> stale{{true, true, true, false, 30.0, {1.f, 2.f, 3.f}}};
+        const size_t nc = cgcmc::extra_centres(stale, 5.0).size();
+        check(nc == 0 && !cgcmc::wants_unit(true, true, nc), "stale centre: no centres this frame");
+    }
+    {
+        // client hold: only a good pawn read gives a centre, and only units near it are held
+        check(cgcmc::centre_ok(true, 100.f, 200.f, 30.f), "client hold: a real position is a centre");
+        check(!cgcmc::centre_ok(false, 100.f, 200.f, 30.f), "client hold: a failed read is no centre");
+        check(!cgcmc::centre_ok(true, 0.f, 0.f, 0.f), "client hold: the origin is never fed");
+        check(!cgcmc::centre_ok(true, std::nanf(""), 0.f, 1.f) && !cgcmc::centre_ok(true, 1.f, INFINITY, 1.f),
+              "client hold: non-finite positions are rejected");
+        P me{1000.f, 1000.f, 100.f};
+        check(cgcmc::hold_near(true, P{1000.f + 9000.f, 1000.f, 100.f}, me), "client hold: a unit at 90 m is held");
+        check(!cgcmc::hold_near(true, P{1000.f + 9600.f, 1000.f, 100.f}, me), "client hold: a unit at 96 m is not");
+        check(!cgcmc::hold_near(true, P{1000.f, 1000.f, 100.f + 9600.f}, me), "client hold: nor one far above");
+        check(!cgcmc::hold_near(false, P{1000.f, 1000.f, 100.f}, me), "client hold: no centre holds nothing");
+    }
+    {
+        // the extra grid passes belong to the host's remote centres only
+        check(cgcmc::grid_passes(true, false, 2) == 3, "grid passes: host with two remotes adds two");
+        check(cgcmc::grid_passes(true, true, 2) == 1, "grid passes: a client holding its surroundings adds none");
+        check(cgcmc::grid_passes(false, true, 2) == 1 && cgcmc::grid_passes(false, false, 2) == 1,
+              "grid passes: no hold, no passes");
+    }
+
     std::printf(fails ? "cgcmc: %d FAIL\n" : "cgcmc: all ok\n", fails);
     return fails ? 1 : 0;
 }

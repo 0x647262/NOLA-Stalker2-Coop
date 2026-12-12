@@ -1,5 +1,6 @@
 #include "nola_seh.h"
 #include "s2m_bodies_internal.h"
+#include "s2m_bodies.h"
 
 namespace s2m_bodies
 {
@@ -668,8 +669,9 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     double now = x0::now();
     lg::pa_turn_feed(C, Q.pa, r.yaw, r.t, r.recv, now);
     auto turn = lg::yaw_hold_turn(C, P.yh, lg::pa_turn_now(Q.pa, now));
-    lg::Mv mv = lg::mv_parse(rpart("MV").value_or(""));
-    std::string sec = lg::pa_sector(r.yaw, vx, vy, speed);
+    std::optional<double> secYaw = r.yaw;
+    lg::Mv mv = mv_view(now, &secYaw);
+    std::string sec = lg::pa_sector(secYaw, vx, vy, speed);
     std::string fam = P.wstr ? lg::pa_famc(C, *P.wstr) : (!P.pendFam.empty() ? P.pendFam : std::string("bh"));
     auto pk = lg::pa_pick(C, speed, sec, mv.c && *mv.c == "1", lg::pa_aim_mv(C, mv.a, fam, speed), mv.f && *mv.f == "1",
                           turn, lg::mv_ladder(mv));
@@ -1625,7 +1627,7 @@ void pa_lean(Body &P, double now)
         P.lnAt = 0;
     }
     int mode = (int)FL("palean", 1);
-    int want = (!P.wd && (mode == 1 || mode == 2)) ? lg::mv_lean(lg::mv_parse(rpart("MV").value_or(""))) : 0;
+    int want = (!P.wd && (mode == 1 || mode == 2)) ? lg::mv_lean(mv_view(now)) : 0;
     double deg = FL("paleandeg", 15);
     double dt = P.lnAt > 0 ? std::min(0.2, now - P.lnAt) : 0;
     P.lnAt = now;
@@ -2188,7 +2190,9 @@ std::string mv_str()
         else if (valid(cm) && fcCmFall.call_b(cm, L"IsFalling", b))
             falling = b;
         int f = lg::fall_hold(C, g_fallSince, falling, jumping, l == 1, x0::now());
-        std::string at = ac_poll(pawn);
+        // ac_poll reads the pawn (IsVaulting, montages, PDA): only while the body gate is open.
+        // m01:: is the read-only gate; detail::body_gate() mutates it.
+        std::string at = m01::body_gate() ? ac_poll(pawn) : std::string();
         int ln = 0;
         if (FL("palean", 1) == 1)
         {

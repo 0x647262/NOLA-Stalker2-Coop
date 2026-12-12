@@ -148,6 +148,37 @@ inline bool has_keep_uid(const uint32_t *uids, size_t n, uint32_t uid)
     return false;
 }
 
+// The host really holds the world online around a remote player: the far-offline hook is installed
+// and the flag is on. A momentarily stale centre (a lag spike) does not make this false, so it must
+// not be derived from the per-frame "centres are fresh" state.
+inline bool holds_remote(bool host, bool flagOn, bool hookInstalled)
+{
+    return host && flagOn && hookInstalled;
+}
+
+// Client hold: keep native units within this radius of the local pawn online.
+constexpr float kClHoldRadius = 9500.f;
+
+// A pawn position read is usable only when the read worked, is finite and is not the origin a
+// default-constructed vector would give.
+inline bool centre_ok(bool read, float x, float y, float z)
+{
+    return read && std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && !(x == 0.f && y == 0.f && z == 0.f);
+}
+
+inline bool hold_near(bool have, const P &u, const P &c, float rad = kClHoldRadius)
+{
+    return have && inside(u, c, rad);
+}
+
+// Extra grid passes bring units around the remote centres online (host only). A client that is holding
+// its own surroundings never adds passes.
+inline int grid_passes(bool aon, bool clHold, size_t centres)
+{
+    return (aon && !clHold) ? online_passes(true, centres) : 1;
+}
+
 void set_keep_uids(const uint32_t *uids, size_t n);
 bool online_radius(float &r, float &k);
+bool holds_remote();
 } // namespace cgcmc

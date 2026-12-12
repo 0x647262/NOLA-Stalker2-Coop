@@ -8,6 +8,7 @@ aiwatch	i	0	1		internal	0	0
 aiwatchm	i	4194303			internal	0	0
 aiwatchs	i	10			internal	0	0
 alifeclgate	i	1			internal	0	0
+alifeclhold	i	0			internal	0	0
 alifedeadage	f	15			internal	0	0
 alifedeadown	i	1			internal	0	0
 alifedeadr	f	5000			internal	0	0
@@ -38,6 +39,7 @@ autobridge	i	1			internal	0	0
 autocontinue	i	0			dev	0	0
 autowalk	i	0			dev	0	0
 avacc	i	5000			internal	0	0
+avanimd	i	0			internal	0	0
 avatar	i	1			internal	0	0
 avatarmode	s	npcpuppet			internal	0	0
 avbones	i	0			internal	0	0
@@ -258,6 +260,7 @@ emwait	i	20			internal	0	0
 eospeers	s				user	0	1
 eosrelay	i	1			user	0	0
 farbody	i	1			internal	0	0
+farhand	i	3			internal	0	0
 ffscale	f	1.0			user	1	0
 ffswallow	i	1			internal	0	0
 flightn	i	131072			dev	0	0
@@ -751,6 +754,7 @@ pashoot	i	1			internal	0	0
 pashootfb	i	1			internal	0	0
 pashrk	f	1			internal	0	0
 pashslot	s	FullBody			internal	0	0
+pasprintany	i	1			internal	0	0
 pathgap	f	2.5			internal	0	0
 pathold	i	1			internal	0	0
 pathr	i	1			internal	0	0

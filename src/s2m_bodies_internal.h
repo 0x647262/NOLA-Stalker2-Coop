@@ -342,6 +342,7 @@ struct LookE
     std::string path;
     std::vector<std::string> mats;
     bool main = false;
+    bool vis = true;
     Ref sk;
     std::vector<Ref> matRefs;
 };
@@ -354,6 +355,13 @@ struct Far
     lg::FarPos fp;
     double retryAt = 0;
     size_t buildIdx = 0;
+    double rate = 1.0;
+    // Far to near hand-off: the far body stays up, moving, until the near puppet is placed.
+    bool handoff = false;
+    double handoffAt = 0;
+    // Rejected-capture backoff (see lg::far_cap_next).
+    int capFails = 0;
+    double capRetryAt = 0;
 };
 struct Gate
 {
@@ -448,6 +456,7 @@ struct Pl
     Cmo cmo;
     lg::NB nb;
     lg::RVel rvel;
+    lg::MvRing mv;
     lg::SmStat sm;
     lg::PfState pf;
     lg::PfxH pfxH;
@@ -539,6 +548,10 @@ bool local_pos(Vec3 &v);
 
 bool remote_snap(lg::RSnap &r);
 std::optional<std::string> rpart(const char *tag);
+// Delayed MV animation state (see avanimd): the ring is fed from the puppet tick, readers get the
+// state in force one playout delay ago, or the live state when the ring is off or stale.
+void mv_feed(const lg::RSnap &r, double now);
+lg::Mv mv_view(double now, std::optional<double> *yaw = nullptr);
 std::optional<std::string> remote_life();
 bool remote_sleeping();
 bool remote_down();
@@ -558,7 +571,7 @@ bool remote_in(const lg::RSnap &r, const char *what);
 bool pawn_out(const Ref &o);
 
 void far_hide(Far &F);
-void pup_smoother_reset(Pl &s, int v);
+void pup_smoother_reset(Pl &s, int v, bool fromFar = false);
 bool lock_npc_flashlight(uint64_t pawnAddr);
 bool read_fl_lights_on(uint64_t fcAddr, bool &outOn);
 void aim_flash(const Body &P, int view);
@@ -623,8 +636,6 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
                const char *tag);
 
 std::wstring far_file();
-int far_mesh_prio(const LookE &e);
-void far_trim_list(std::vector<LookE> &list);
 bool far_capture(const Ref &pawn);
 bool far_load();
 bool far_build_step(Far &F);

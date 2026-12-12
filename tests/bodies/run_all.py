@@ -25,6 +25,8 @@ JOBS = [
     ("bodies/build_modanim", "test_modanim"),
     ("bodies/build_pcmark", "test_pcmark"),
     ("bodies/build_t5vis", "test_t5vis"),
+    ("bodies/build_farbody", "test_farbody"),
+    ("bodies/build_mvring", "test_mvring"),
 ]
 TARGETS = [name for name, _ in JOBS]
 

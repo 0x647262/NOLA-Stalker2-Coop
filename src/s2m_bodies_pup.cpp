@@ -504,6 +504,43 @@ std::optional<std::string> remote_life()
 {
     return lg::remote_life(rpart("L"));
 }
+// Record the remote's MV state (and yaw) at the time it was seen, so the animation can follow the
+// interpolated position's delay. Off unless avanimd and nsmooth are on.
+bool mv_delayed()
+{
+    return FL("avanimd", 0) == 1 && FL("nsmooth", 0) == 1;
+}
+void mv_feed(const lg::RSnap &r, double now)
+{
+    Pl &s = V();
+    if (!mv_delayed())
+    {
+        if (s.mv.n)
+            s.mv.clear();
+        return;
+    }
+    s.mv.push(lg::mv_rec(now, lg::mv_parse(rpart("MV").value_or("")), r.yaw));
+}
+// The MV state to animate from now. `yaw` (when given) is replaced by the remote yaw of the same
+// delayed instant. Falls back to the live state when the ring is off, empty or stale.
+lg::Mv mv_view(double now, std::optional<double> *yaw)
+{
+    Pl &s = V();
+    if (mv_delayed() && s.mv.n && now - s.mv.back()->t <= 1.0)
+    {
+        double D = 0;
+        auto it = S().ns.k.find(pup_key(g_cv));
+        if (it != S().ns.k.end())
+            D = lg::anim_playout_delay_s(C, it->second.k);
+        if (const lg::MvRec *e = s.mv.at(now - D))
+        {
+            if (yaw && e->yaw)
+                *yaw = e->yaw;
+            return lg::mv_unrec(*e);
+        }
+    }
+    return lg::mv_parse(rpart("MV").value_or(""));
+}
 bool remote_sleeping()
 {
     return lg::remote_sleeping(rpart("SL"));
@@ -608,16 +645,37 @@ void far_hide(Far &F)
     if (valid(F.actor))
         hide_actor(F.actor, true);
     F.hidden = true;
+    F.handoff = false;
 }
-void pup_smoother_reset(Pl &s, int v)
+// Throw the far body away so the next far entry rebuilds it from a fresh capture.
+void far_drop(Far &F)
+{
+    if (valid(F.actor))
+        destroy_actor(F.actor);
+    F.actor.reset();
+    F.main.reset();
+    F.state.reset();
+    F.hidden.reset();
+    F.buildIdx = 0;
+    F.rate = 1.0;
+    F.retryAt = 0;
+    F.handoff = false;
+}
+// `fromFar`: the far body was tracking the remote, so its velocity estimate is still current and
+// the respawned puppet starts moving at the remote's speed instead of from rest; the far body's
+// own smoothed position survives while it is still handing over.
+void pup_smoother_reset(Pl &s, int v, bool fromFar)
 {
     Body &P = s.pup;
     P.pos = lg::PupPos{};
     P.pmW.reset();
     P.lastT.reset();
     P.yaw.reset();
-    s.far.fp.has = false;
-    s.rvel = lg::RVel{};
+    if (!(fromFar && s.far.handoff))
+        s.far.fp.has = false;
+    if (!fromFar)
+        s.rvel = lg::RVel{};
+    s.mv.clear();
     s.sm = lg::SmStat{};
     s.nb = lg::NB{};
     S().ns.k.erase(pup_key(v));
@@ -1675,26 +1733,6 @@ int cur_far_pid()
     int pid = x0::view_pid(g_cv);
     return pid >= 0 ? pid : 0;
 }
-int far_mesh_prio(const LookE &e)
-{
-    if (e.main)
-        return 0;
-    std::string low = lg::det_lower(e.path);
-    if (low.find("head") != std::string::npos || low.find("face") != std::string::npos ||
-        low.find("hair") != std::string::npos)
-        return 1;
-    if (low.find("helmet") != std::string::npos || low.find("mask") != std::string::npos ||
-        low.find("hood") != std::string::npos)
-        return 2;
-    return 3;
-}
-void far_trim_list(std::vector<LookE> &list)
-{
-    std::stable_sort(list.begin(), list.end(),
-                     [](const LookE &x, const LookE &y) { return far_mesh_prio(x) < far_mesh_prio(y); });
-    if (list.size() > 3)
-        list.resize(3);
-}
 bool far_capture(int pid, const Ref &pawn)
 {
     St &s = S();
@@ -1720,12 +1758,20 @@ bool far_capture(int pid, const Ref &pawn)
         }
         e.path = sfull(a);
         e.main = x0::obj_name(c) == "CharacterMesh0";
+        bool vis = true;
+        e.vis = !bcall(c, L"IsVisible", vis) || vis;
         list.push_back(e);
     }
     if (list.empty())
         return false;
-    far_trim_list(list);
-    LOG(fmt("body.farbody_capture pid=%d meshes=%d", pid, (int)list.size()));
+    const int total = (int)list.size();
+    lg::far_trim(list);
+    if (list.empty())
+    {
+        LOG(fmt("body.farbody_capture ok=0 why=no_visible pid=%d meshes=%d", pid, total));
+        return false;
+    }
+    LOG(fmt("body.farbody_capture pid=%d meshes=%d seen=%d", pid, (int)list.size(), total));
     s.farLookByPid.put(pid, std::move(list));
     return true;
 }
@@ -1799,6 +1845,39 @@ bool far_build(Far &F, int pid, const Vec3 &pos)
     far_build_step(F, pid);
     return valid(F.actor);
 }
+// Move the far body to the remote's smoothed position and keep its loop clip at the remote's pace.
+void far_move(Far &F, const lg::RSnap &r, double now)
+{
+    Pl &s = V();
+    auto v = lg::r_vel(C, s.rvel, r, now);
+    lg::FarOut o = lg::far_step(C, F.fp, now, r.recv, r.x, r.y, r.z, r.yaw, v.first, v.second);
+    if (!set_loc(F.actor, Vec3{o.x, o.y, o.z}))
+        return;
+    set_yaw(F.actor, o.yaw - 90);
+    std::string st = lg::speed_state(o.speed);
+    if (!F.state || *F.state != st)
+    {
+        Ref q = seq_asset(st, lg::pup_anim(st));
+        if (valid(q) && valid(F.main) &&
+            Call(F.main, L"PlayAnimation").o(L"NewAnimToPlay", q).b(L"bLooping", true).run())
+        {
+            F.state = st;
+            F.rate = -1.0;
+        }
+    }
+    const double rate = lg::far_rate(C, st, o.speed);
+    if (F.state && valid(F.main) && std::fabs(rate - F.rate) > 0.05 &&
+        Call(F.main, L"SetPlayRate").f(L"Rate", (float)rate).run())
+        F.rate = rate;
+}
+void far_defer_puppet(Body &P)
+{
+    if (!P.hidden)
+    {
+        P.hidden = true;
+        hide_actor(P.pawn, true);
+    }
+}
 void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, double now, bool jgHold = false)
 {
     St &g = S();
@@ -1808,7 +1887,35 @@ void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, doubl
     if (body_ok(P))
     {
         if (!g.farLookByPid.peek(pid))
-            far_capture(pid, P.pawn);
+        {
+            // Nothing to copy yet: keep the near puppet (hidden) and retry on a backoff rather than
+            // destroy the only body this remote has.
+            switch (lg::far_cap_next(F.capFails, now, F.capRetryAt))
+            {
+            case lg::FarCap::capture:
+                if (far_capture(pid, P.pawn))
+                {
+                    F.capFails = 0;
+                    break;
+                }
+                F.capFails++;
+                F.capRetryAt = now + lg::far_cap_backoff(F.capFails);
+                LOG(fmt("body.farbody_capture_retry fails=%d wait_s=%.1f", F.capFails,
+                        lg::far_cap_backoff(F.capFails)));
+                if (F.capFails < lg::kFarCapMaxFails)
+                {
+                    far_defer_puppet(P);
+                    return;
+                }
+                LOG("body.farbody_capture_giveup");
+                break;
+            case lg::FarCap::wait:
+                far_defer_puppet(P);
+                return;
+            case lg::FarCap::giveup:
+                break;
+            }
+        }
         pup_flash_clear(P);
         pup_pda_clear(P);
         pup_rev_stop(P);
@@ -1873,19 +1980,29 @@ void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, doubl
     }
     if (away)
         return;
-    auto v = lg::r_vel(C, s.rvel, r, now);
-    lg::FarOut o = lg::far_step(C, F.fp, now, r.recv, r.x, r.y, r.z, r.yaw, v.first, v.second);
-    if (!set_loc(F.actor, Vec3{o.x, o.y, o.z}))
-        return;
-    set_yaw(F.actor, o.yaw - 90);
-    std::string st = lg::speed_state(o.speed);
-    if (!F.state || *F.state != st)
+    far_move(F, r, now);
+}
+// After far mode ends the far body stays up, moving, until the respawned near puppet is placed (or
+// a bounded wait runs out), so the remote never vanishes for the spawn gap.
+void far_handoff_tick(Far &F, const lg::RSnap &r, double now, bool jgHold)
+{
+    Body &P = V().pup;
+    auto life = remote_life();
+    const bool away = now - r.recv > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || any_cine() || jgHold;
+    const bool ready = body_ok(P) && P.pos.has && !P.hidden;
+    const double since = F.handoffAt;
+    const lg::FarHand h = lg::far_handoff_step(valid(F.actor), ready, away, now, since, FL("farhand", 3));
+    if (h == lg::FarHand::keep)
     {
-        Ref q = seq_asset(st, lg::pup_anim(st));
-        if (valid(q) && valid(F.main) &&
-            Call(F.main, L"PlayAnimation").o(L"NewAnimToPlay", q).b(L"bLooping", true).run())
-            F.state = st;
+        far_move(F, r, now);
+        return;
     }
+    LOG(fmt("body.farbody_handoff why=%s dt_s=%.2f",
+            h == lg::FarHand::done ? "puppet_ready"
+            : away                 ? "away"
+                                   : "timeout",
+            now - since));
+    far_hide(F);
 }
 
 Ns &ns_st()
@@ -2431,6 +2548,7 @@ bool pup_recycle(const char *why)
     P.pm = Pm{};
     P.pmW.reset();
     P.pos = lg::PupPos{};
+    V().mv.clear();
     P.retryAt = now + 2;
     publish_keep_uids();
     return ok;
@@ -3925,6 +4043,7 @@ void pup_armor(Body &P)
         P.uroMesh.reset();
         P.flRedressAt = now;
         S().farLookByPid.erase(cur_far_pid());
+        far_drop(V().far);
         int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
         LOG(fmt("body.armor_redress ok=1 noop=%d eq=%s gen=%s helmet=%s picks=%s meshes_before=%d meshes_after=%d",
                 noop, lf_quote(eqs).c_str(), lf_quote(res.suitGen).c_str(),
@@ -3950,7 +4069,7 @@ void pup_flash(Body &P, const Far &F)
         return;
     }
     double now = x0::now();
-    lg::Mv mv = lg::mv_parse(rpart("MV").value_or(""));
+    lg::Mv mv = mv_view(now);
     bool want = !P.hidden && !F.on && lg::mv_flash(mv);
 
     // Per-pawn init / pawn swap detection
@@ -4122,7 +4241,11 @@ void pup_tick()
         return;
     }
     if (!(hr && hl))
+    {
+        if (s.far.handoff)
+            far_hide(s.far);
         return;
+    }
     double now = x0::now();
     Far &F = s.far;
     auto pup_diag = [&](const char *cause) {
@@ -4158,20 +4281,28 @@ void pup_tick()
         if (!F.on && d2 > pf * pf)
         {
             F.on = true;
+            F.handoff = false;
             LOG(fmt("body.farbody_mode on=1 dist_cm=%.0f", std::sqrt(d2)));
         }
         else if (F.on && d2 < (pf - 1000) * (pf - 1000))
         {
             F.on = false;
-            far_hide(F);
-            pup_smoother_reset(s, g_cv);
+            F.capFails = 0;
+            F.capRetryAt = 0;
+            F.handoff = FL("farhand", 3) > 0 && valid(F.actor) && !F.hidden.value_or(false);
+            F.handoffAt = now;
+            if (!F.handoff)
+                far_hide(F);
+            pup_smoother_reset(s, g_cv, true);
             P.force = false;
-            LOG(fmt("body.farbody_mode on=0 dist_cm=%.0f", std::sqrt(d2)));
+            LOG(fmt("body.farbody_mode on=0 dist_cm=%.0f handoff=%d", std::sqrt(d2), F.handoff ? 1 : 0));
         }
     }
     else if (F.on)
     {
         F.on = false;
+        F.capFails = 0;
+        F.capRetryAt = 0;
         far_hide(F);
         pup_smoother_reset(s, g_cv);
     }
@@ -4182,6 +4313,8 @@ void pup_tick()
         far_tick(F, r, lp, now, jgHold);
         return;
     }
+    if (F.handoff)
+        far_handoff_tick(F, r, now, jgHold);
     bool meshOk = true;
     if (FL("bodysafe", 1) == 1 && has(P.pawn) && (FL("kzsafe", 0) != 1 || valid(P.pawn)))
     {
@@ -4360,9 +4493,11 @@ void pup_fast()
         auto it = S().ns.k.find(pup_key(g_cv));
         if (it != S().ns.k.end())
             lg::ns_jump_reset(it->second.k);
+        s.mv.clear();
         if (!locked)
             set_loc(P.pawn, Vec3{P.pos.x, P.pos.y, P.pos.z});
     }
+    mv_feed(r, now);
     lg::sm_stat(C, s.sm, r.recv, now, o.step);
     if (FL("pupfix", 0) == 1 && pfx_tick(P, o.speed, now))
         return;
@@ -5929,7 +6064,7 @@ bool is_own_body_except(const x0::Ref &r, std::initializer_list<x0::Mod> skip)
 }
 bool body_gate()
 {
-    return FL("bodysafe", 1) != 1 || S().wg.open;
+    return lg::gate_pass(FL("bodysafe", 1), S().wg.open);
 }
 bool far_on()
 {

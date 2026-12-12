@@ -1893,6 +1893,10 @@ inline std::optional<ClipPick> pa_clip(const Ctx &C, std::string st, const std::
             e = pa_ent(st, "bhn");
         if (!e)
             e = pa_ent(st, "any");
+        // No sprint clip for this family: the assault-rifle one is the only sprint there is, and it
+        // matches the ground speed better than the run clip the fallback chain lands on.
+        if (!e && st == "sprint" && fam != "ar" && C.f("pasprintany", 1) == 1)
+            e = pa_ent(st, "ar");
         if (e && load(*e))
             return ClipPick{e, st};
         const char *fb = pa_fb(st);
@@ -1961,6 +1965,112 @@ inline int mv_lcode(bool ladder, int lean, bool fl = false)
     int base = ladder ? 1 : (lean < 0 ? 2 : (lean > 0 ? 3 : 0));
     return base | (fl ? 4 : 0);
 }
+// The local pawn's gameplay reads (vault, PDA, montage polls) are only safe while the body gate is
+// open. `bodysafe` is the master flag: with it off the gate never blocks.
+inline bool gate_pass(double bodysafe, bool open)
+{
+    return bodysafe != 1.0 || open;
+}
+
+// One received MV state, kept compact so a ring of them costs no allocation. `f` is 0 when the
+// string carried an empty fall field, `l` is 0 when it carried no lean/flash code, `act` is empty
+// when it carried no action token (tokens are 3-8 chars, see ac_tok_ok).
+struct MvRec
+{
+    double t = 0;
+    bool ok = false;
+    char c = '0', a = '0', f = 0, l = 0;
+    char act[9] = {};
+    std::optional<double> yaw;
+};
+inline MvRec mv_rec(double t, const Mv &m, std::optional<double> yaw)
+{
+    MvRec r;
+    r.t = t;
+    r.yaw = yaw;
+    if (!m.c || m.c->empty() || !m.a || m.a->empty())
+        return r;
+    r.ok = true;
+    r.c = (*m.c)[0];
+    r.a = (*m.a)[0];
+    r.f = (m.f && !m.f->empty()) ? (*m.f)[0] : 0;
+    r.l = (m.l && !m.l->empty()) ? (*m.l)[0] : 0;
+    if (m.act)
+    {
+        const size_t n = std::min<size_t>(m.act->size(), sizeof r.act - 1);
+        std::memcpy(r.act, m.act->data(), n);
+        r.act[n] = 0;
+    }
+    return r;
+}
+inline Mv mv_unrec(const MvRec &r)
+{
+    Mv m;
+    if (!r.ok)
+        return m;
+    m.c = std::string(1, r.c);
+    m.a = std::string(1, r.a);
+    m.f = r.f ? std::string(1, r.f) : std::string();
+    if (r.l)
+        m.l = std::string(1, r.l);
+    if (r.act[0])
+        m.act = std::string(r.act);
+    return m;
+}
+inline bool mv_rec_same(const MvRec &x, const MvRec &y)
+{
+    return x.ok == y.ok && x.c == y.c && x.a == y.a && x.f == y.f && x.l == y.l && std::strcmp(x.act, y.act) == 0;
+}
+// Time-ordered ring of MV states (plus the remote yaw), so the animation can follow the same delayed
+// timeline as the interpolated position. Newest is at the back.
+struct MvRing
+{
+    static constexpr size_t kCap = 48;
+    static constexpr double kMinGap = 0.05;
+    MvRec r[kCap];
+    size_t head = 0, n = 0;
+    void clear()
+    {
+        head = 0;
+        n = 0;
+    }
+    const MvRec *back() const
+    {
+        return n ? &r[(head + n - 1) % kCap] : nullptr;
+    }
+    // A state identical to the newest one inside kMinGap adds nothing; anything else is appended. A
+    // timestamp that goes backwards drops the ring (a restarted peer must not mix two timelines).
+    void push(const MvRec &x)
+    {
+        const MvRec *b = back();
+        if (b && x.t < b->t)
+            clear();
+        else if (b && x.t - b->t < kMinGap && mv_rec_same(*b, x))
+            return;
+        if (n == kCap)
+        {
+            head = (head + 1) % kCap;
+            n--;
+        }
+        r[(head + n) % kCap] = x;
+        n++;
+    }
+    // The state in force at time `tq`: the newest entry stamped at or before it, else the oldest entry
+    // (the ring has not reached back that far yet), else null.
+    const MvRec *at(double tq) const
+    {
+        const MvRec *best = nullptr;
+        for (size_t i = 0; i < n; i++)
+        {
+            const MvRec &e = r[(head + i) % kCap];
+            if (e.t <= tq)
+                best = &e;
+            else
+                break;
+        }
+        return best ? best : (n ? &r[head] : nullptr);
+    }
+};
 struct LRot
 {
     double p = 0, y = 0, r = 0;
@@ -3048,19 +3158,27 @@ struct PathPt
     double x, y, z, g, dx, dy;
     double vx = 0, vy = 0, vz = 0;
 };
+// How far behind the newest sample the interpolated mover plays out, in seconds.
+inline double mover_playout_delay_s(const Ctx &C, const Mover &K)
+{
+    double D = std::min(std::max(K.T.value_or(0.05), 0.025), C.f("nsipmax", 0.5)) + C.f("nsippad", 0.05);
+    if (K.av)
+        D += std::min(K.jit * C.f("avjit", 1), C.f("avjitmax", 0.15));
+    return D;
+}
+// The delay the animation must follow: only an interpolating mover plays behind the newest sample.
+inline double anim_playout_delay_s(const Ctx &C, const Mover &K)
+{
+    return (C.f("nsip", 0) == 1 && K.off) ? mover_playout_delay_s(C, K) : 0.0;
+}
 inline std::optional<PathPt> ns_path(const Ctx &C, NB &B, Mover &K, double now)
 {
     auto &h = K.h;
     size_t n = h.size();
     if (n == 0 || !K.off)
         return std::nullopt;
-    double D = std::min(std::max(K.T.value_or(0.05), 0.025), C.f("nsipmax", 0.5)) + C.f("nsippad", 0.05);
-    double xtra = 0;
-    if (K.av)
-    {
-        D += std::min(K.jit * C.f("avjit", 1), C.f("avjitmax", 0.15));
-        xtra = C.f("avxtra", 0.25);
-    }
+    double D = mover_playout_delay_s(C, K);
+    double xtra = K.av ? C.f("avxtra", 0.25) : 0.0;
     double rt = now - *K.off - D;
     NB &S = nb_st(C, B, now);
     S.ip = S.ip + 1;
@@ -3581,6 +3699,77 @@ inline FarOut far_step(const Ctx &C, FarPos &F, double now, double recv, double 
     o.yaw = *F.yaw;
     o.speed = speed;
     return o;
+}
+
+// Far-body mesh choice. Meshes that are not visible on the source pawn (dummy heads, hidden armour
+// parts) are dropped before the cap so they can never evict a visible one.
+inline int far_mesh_prio(bool main, const std::string &path)
+{
+    if (main)
+        return 0;
+    std::string low = det_lower(path);
+    if (low.find("head") != std::string::npos || low.find("face") != std::string::npos ||
+        low.find("hair") != std::string::npos)
+        return 1;
+    if (low.find("helmet") != std::string::npos || low.find("mask") != std::string::npos ||
+        low.find("hood") != std::string::npos)
+        return 2;
+    return 3;
+}
+constexpr size_t kFarMeshMax = 3;
+template <class E> inline void far_trim(std::vector<E> &list)
+{
+    list.erase(std::remove_if(list.begin(), list.end(), [](const E &e) { return !e.vis; }), list.end());
+    std::stable_sort(list.begin(), list.end(), [](const E &x, const E &y) {
+        return far_mesh_prio(x.main, x.path) < far_mesh_prio(y.main, y.path);
+    });
+    if (list.size() > kFarMeshMax)
+        list.resize(kFarMeshMax);
+}
+
+// A rejected far-body capture (nothing visible to copy) keeps the near puppet, hidden, and retries
+// with a growing wait; after kFarCapMaxFails misses the near puppet is released as before.
+constexpr int kFarCapMaxFails = 4;
+inline double far_cap_backoff(int fails)
+{
+    return std::min(8.0, 0.5 * double(1 << std::min(std::max(fails, 0), 4)));
+}
+enum class FarCap
+{
+    capture,
+    wait,
+    giveup
+};
+inline FarCap far_cap_next(int fails, double now, double retryAt)
+{
+    if (fails >= kFarCapMaxFails)
+        return FarCap::giveup;
+    return now < retryAt ? FarCap::wait : FarCap::capture;
+}
+
+// Far-body footstep rate: the loop clip has a natural ground speed, so the rate follows the remote's.
+inline double far_rate(const Ctx &C, const std::string &st, double speed)
+{
+    const auto nat = pup_nat(st);
+    if (!nat || *nat <= 0.0 || speed < 30)
+        return 1.0;
+    return std::max(0.6, std::min(C.f("pamaxr", 2.5), speed / *nat));
+}
+
+// Far to near hand-off: the far body keeps moving until the respawned near puppet is in place.
+enum class FarHand
+{
+    keep,
+    done,
+    abort
+};
+inline FarHand far_handoff_step(bool actorValid, bool puppetReady, bool away, double now, double since, double maxS)
+{
+    if (!actorValid || away)
+        return FarHand::abort;
+    if (puppetReady)
+        return FarHand::done;
+    return now - since >= maxS ? FarHand::abort : FarHand::keep;
 }
 
 struct SmStat

@@ -361,6 +361,8 @@ CL_TESTS: list[tuple[str, str, list[str], list[str] | None]] = [
     # (target, stem, compile args, run args or None for compile-only)
     ("bodies/build_avbones", "test_avbones", ["test_avbones.cpp"], None),
     ("bodies/build_cgcmc", "test_cgcmc", ["test_cgcmc.cpp"], None),
+    ("bodies/build_farbody", "test_farbody", ["test_farbody.cpp"], None),
+    ("bodies/build_mvring", "test_mvring", ["test_mvring.cpp"], None),
     ("bodies/build_hold", "test_hold", ["test_hold.cpp"], None),
     ("bodies/build_modanim", "test_modanim", ["test_modanim.cpp"], None),
     ("bodies/build_pcmark", "test_pcmark", ["test_pcmark.cpp"], None),

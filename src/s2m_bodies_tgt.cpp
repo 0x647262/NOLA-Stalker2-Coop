@@ -962,9 +962,12 @@ void tgt_tick()
             if (!valid(local_pawn()))
                 body_lost();
         }
-        if (P.spawnAt || (!body_ok(P) && !(s.far.on && x0::is_host())))
+        // The host keeps a target for a far remote only while its A-Life hold is really installed;
+        // otherwise the target would spawn into a region nothing keeps loaded.
+        const bool farHold = s.far.on && x0::is_host() && cgcmc::holds_remote();
+        if (P.spawnAt || (!body_ok(P) && !farHold))
             return;
-        T.force = s.far.on && x0::is_host();
+        T.force = farHold;
         if (FL("avatar", 1) == 1 && now - r.recv < 5)
             pup_spawn(T, r, lp, now, "Nola_RemoteTarget", 4000, 6000, "target");
         return;
@@ -1104,7 +1107,7 @@ void tgt_tick()
     tgt_walk(T);
     tgt_cmc(T);
     {
-        lg::Mv mv = lg::mv_parse(rpart("MV").value_or(""));
+        lg::Mv mv = mv_view(now);
         tgt_crouch(T, mv.c && *mv.c == "1", now);
     }
     lg::PupPos pos = (s.far.on || !body_ok(P)) ? lg::PupPos{} : P.pos;

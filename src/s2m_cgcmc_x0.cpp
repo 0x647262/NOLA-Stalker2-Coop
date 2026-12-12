@@ -55,6 +55,9 @@ PLH::x64Detour *g_gdet = nullptr;
 PLH::x64Detour *g_fdet = nullptr;
 bool g_atried = false;
 volatile LONG g_aon = 0;
+volatile LONG g_cl = 0;
+cgcmc::P g_clp;
+volatile LONG64 g_clHeld = 0;
 volatile LONG64 g_held = 0, g_passes = 0, g_brought = 0;
 volatile LONG64 g_ring = 0;
 long long g_logHeld = -1;
@@ -305,6 +308,19 @@ uint64_t __fastcall far_detour(int64_t unit, float k)
         InterlockedIncrement64(&g_blockHeld);
         return r & ~0xffull;
     }
+    if (g_cl)
+    {
+        cgcmc::P u, c;
+        AcquireSRWLockShared(&g_lk);
+        c = g_clp;
+        ReleaseSRWLockShared(&g_lk);
+        if (pos_seh(unit, u) && cgcmc::hold_near(true, u, c))
+        {
+            InterlockedIncrement64(&g_clHeld);
+            return r & ~0xffull;
+        }
+        return r;
+    }
     if (!g_aon)
         return r;
     cgcmc::P u;
@@ -352,7 +368,7 @@ void __fastcall grid_detour(int64_t out, float *c, float r, int64_t ctx)
         return;
     cgcmc::P cs[kMax];
     int n = centres(cs);
-    int passes = cgcmc::online_passes(true, (size_t)n);
+    int passes = cgcmc::grid_passes(true, g_cl != 0, (size_t)n);
     for (int i = 1; i < passes; i++)
     {
         int added = 0;
@@ -468,10 +484,27 @@ void feed()
     int n = (int)cs.size() < kMax ? (int)cs.size() : kMax;
     bool guard = x0::fi("alifenull", 1) == 1;
     const bool clGate = !host && x0::coop() && x0::fi("alifeoff", 1) == 1 && x0::fi("alifeclgate", 1) == 1;
+    const bool clHold = !host && x0::coop() && x0::fi("alifeclhold", 0) == 1;
+    cgcmc::P clc;
+    bool clHave = false;
+    if (clHold)
+    {
+        static x0::FastCall fcLoc;
+        x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
+        x0::Vec3 v{};
+        const bool read = pw.valid() && fcLoc.call_v(pw, L"K2_GetActorLocation", v);
+        clHave = cgcmc::centre_ok(read, (float)v.x, (float)v.y, (float)v.z);
+        if (clHave)
+            clc = {(float)v.x, (float)v.y, (float)v.z};
+    }
     if (((on && n > 0) || guard) && !install())
         on = false;
-    if (((al && cgcmc::wants_unit(al, host, (size_t)n)) || guard || g_keepOn != 0 || clGate) && !install_alife())
+    if (((al && cgcmc::wants_unit(al, host, (size_t)n)) || guard || g_keepOn != 0 || clGate || clHold) &&
+        !install_alife())
+    {
         al = false;
+        clHave = false;
+    }
     if (!clGate && g_blockOn)
     {
         AcquireSRWLockExclusive(&g_blockLk);
@@ -485,7 +518,10 @@ void feed()
     for (int i = 0; i < n; i++)
         g_cs[i] = cs[i];
     g_n = n;
+    if (clHave)
+        g_clp = clc;
     ReleaseSRWLockExclusive(&g_lk);
+    InterlockedExchange(&g_cl, clHave ? 1 : 0);
     InterlockedExchange(&g_on, on && n > 0 ? 1 : 0);
     InterlockedExchange(&g_aon, cgcmc::wants_unit(al, host, (size_t)n) ? 1 : 0);
 }
@@ -523,9 +559,9 @@ void report()
         int_seh(reinterpret_cast<const uint8_t *>(ring + 0x54), online);
     int_seh(exe() + 0x9eda13c, cap);
     x0::logf("cgc.corpsemc_stat remotes=%d tests=%lld tests_d=%lld kept=%lld kept_d=%lld alifemc=%d held=%lld "
-             "keep_held=%lld passes=%lld brought=%lld online=%d cap=%d",
+             "keep_held=%lld passes=%lld brought=%lld online=%d cap=%d cl_hold=%d cl_held=%lld",
              n, t, t - g_logTests, k, k - g_logKept, (int)g_aon, h, kh, (long long)g_passes, (long long)g_brought,
-             online, cap);
+             online, cap, (int)g_cl, (long long)g_clHeld);
     g_logAt = now;
     g_logTests = t;
     g_logKept = k;
@@ -599,4 +635,9 @@ extern "C" void s2m_cgcmc_set_block_uids(const uint32_t *uids, size_t n)
 bool cgcmc::online_radius(float &r, float &k)
 {
     return raw_seh(r, k) && cgcmc::live_ok(r, k);
+}
+
+bool cgcmc::holds_remote()
+{
+    return cgcmc::holds_remote(x0::is_host(), F_al.on(), g_fdet != nullptr);
 }
