@@ -755,7 +755,16 @@ void reg_init()
         if (g_link && g_link->running() && g_link->hosting())
             g_link->host_limit(o.members, o.multi);
     });
-    x0::key(x0::Mod::x0, VK_HOME, [] { steam_invite(); });
+    // Home is also the downed-player UI key; never open the Steam overlay over a bleeding-out player.
+    x0::key(x0::Mod::x0, VK_HOME, [] {
+        const auto &downed = x0::iface().local_downed;
+        if (downed && downed())
+        {
+            x0::log("steam.invite ok=0 why=downed");
+            return;
+        }
+        steam_invite();
+    });
     x0::cmd(x0::Mod::x0, "steam", &cmd);
     x0::status(x0::Mod::x0, [] { return steam_status(); });
     restart();

@@ -236,6 +236,11 @@ void ui_msg(std::string_view, std::string_view text, double)
 {
     stub::last_ui = std::string(text);
 }
+Iface &iface()
+{
+    static Iface i;
+    return i;
+}
 namespace hot::handoff
 {
 void register_capturer(std::function<void(HotSessionHandoff &)>)
@@ -460,8 +465,16 @@ int main()
           wait_for([&] { return notes.find(s2r::SteamNote::Kind::member_out) && peer_is("127.0.0.9"); }, 3),
           s2r::x0_status());
 
+    bool downed = true;
+    x0::iface().local_downed = [&] { return downed; };
+    stub::keys[VK_HOME]();
+    pump();
+    check("Home key while downed -> no invite dialog, logged why=downed",
+          w.invites.empty() && has_log("steam.invite ok=0 why=downed"));
+    downed = false;
     stub::keys[VK_HOME]();
     check("Home key opens the invite dialog", wait_for([&] { return w.invites.size() == 1; }, 2));
+    x0::iface().local_downed = nullptr;
     std::string st = stub::cmds["steam"]({"steam", "status"});
     check("steam status command", st.rfind("steam hosting", 0) == 0, st);
 
