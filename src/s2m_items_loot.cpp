@@ -106,6 +106,7 @@ void tkXIntake(State &st, Loot &L, double now)
                        (unsigned long long)st.tk.peerEpoch, (unsigned long long)epoch));
                 st.tk.set.clear();
                 st.tk.list.clear();
+                ++st.tk.gen;
             }
             st.tk.peerEpoch = epoch;
         }

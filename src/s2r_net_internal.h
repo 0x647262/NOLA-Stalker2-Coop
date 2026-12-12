@@ -1106,10 +1106,9 @@ struct Hub
         }
     }
 
-    double wan_pool_rate_for(const Conn &target, double now) const
+    // Active WAN peers that share the SX uplink: this one plus any other WAN peer that transferred recently.
+    int active_wan_peers(const Conn &target, double now) const
     {
-        if (target.metrics.is_lan())
-            return proto::sx_pace(target.metrics, cfg.sx_wan_kbps).rate_bps;
         int active_wan = 0;
         for (const auto &k : c)
         {
@@ -1118,10 +1117,15 @@ struct Hub
             if (!k.metrics.is_lan() && (&k == &target || k.sx_cursor.recently_active(now)))
                 ++active_wan;
         }
-        if (active_wan < 1)
-            active_wan = 1;
+        return std::max(1, active_wan);
+    }
+
+    double wan_pool_rate_for(const Conn &target, double now) const
+    {
+        if (target.metrics.is_lan())
+            return proto::sx_pace(target.metrics, cfg.sx_wan_kbps).rate_bps;
         const int wan_kbps = std::clamp(cfg.sx_wan_kbps, 8, 100000);
-        double r = (static_cast<double>(wan_kbps) * 1024.0) / static_cast<double>(active_wan);
+        double r = (static_cast<double>(wan_kbps) * 1024.0) / static_cast<double>(active_wan_peers(target, now));
         if (target.metrics.is_degraded())
             r *= 0.5;
         return std::max(4096.0, r);
@@ -1513,11 +1517,13 @@ struct Hub
                 if (active_lanes)
                 {
                     std::string x1_pkt;
+                    // A loading peer or a save transfer holds back lane retransmits, bootstrap tags excepted.
+                    const bool pause_retx = !k.asmb.peer_in_world() || k.sx_cursor.active();
                     if ((size_t)i < p1_tags.size() &&
-                        k.lane_tx[0].update_and_collect(p1_tags[(size_t)i], now, k.metrics.rtt_s(), x1_pkt))
+                        k.lane_tx[0].update_and_collect(p1_tags[(size_t)i], now, k.metrics.rtt_s(), x1_pkt, pause_retx))
                         k.lanes.push(bin::kLaneP1, std::move(x1_pkt));
                     if ((size_t)i < p2_tags.size() &&
-                        k.lane_tx[1].update_and_collect(p2_tags[(size_t)i], now, k.metrics.rtt_s(), x1_pkt))
+                        k.lane_tx[1].update_and_collect(p2_tags[(size_t)i], now, k.metrics.rtt_s(), x1_pkt, pause_retx))
                         k.lanes.push(bin::kLaneP2, std::move(x1_pkt));
                 }
                 if (bin_views[(size_t)i])
@@ -1790,13 +1796,15 @@ struct Hub
             Conn &k = c[(size_t)i];
             if (!k.used)
                 continue;
-            // A loading peer and a save transfer take the bandwidth: lane retransmits wait until both clear.
-            if (was_netbin && k.peer_lanes && k.asmb.peer_in_world() && !k.sx_cursor.active())
+            // A loading peer and a save transfer take the bandwidth: non-bootstrap lane retransmits wait until both
+            // clear.
+            if (was_netbin && k.peer_lanes)
             {
+                const bool pause_retx = !k.asmb.peer_in_world() || k.sx_cursor.active();
                 std::string rpkt;
-                if (k.lane_tx[0].poll_retransmit(now, k.metrics.rtt_s(), rpkt))
+                if (k.lane_tx[0].poll_retransmit(now, k.metrics.rtt_s(), rpkt, pause_retx))
                     k.lanes.push(bin::kLaneP1, std::move(rpkt));
-                if (k.lane_tx[1].poll_retransmit(now, k.metrics.rtt_s(), rpkt))
+                if (k.lane_tx[1].poll_retransmit(now, k.metrics.rtt_s(), rpkt, pause_retx))
                     k.lanes.push(bin::kLaneP2, std::move(rpkt));
             }
             TxConnStats kst{k.tx_n, k.tx_max, k.tx_big, k.dg_n, k.dg_max};
@@ -1814,13 +1822,15 @@ struct Hub
             }
             if (k.sx_cursor.active())
             {
+                const int peers = active_wan_peers(k, now);
                 if (now - k.sx_win_at >= 1.0)
                 {
                     k.sx_win_at = now;
                     k.metrics.sx_retry_win = k.sx_cursor.take_retx();
-                    k.sx_aimd.on_window(k.metrics, cfg.sx_wan_kbps, k.metrics.sx_retry_win, now);
+                    k.sx_aimd.on_window(k.metrics, cfg.sx_wan_kbps, k.metrics.sx_retry_win, now, peers);
                 }
-                const double rate_bps = k.sx_aimd.cap(wan_pool_rate_for(k, now));
+                const double rate_bps =
+                    k.sx_aimd.effective_rate(wan_pool_rate_for(k, now), k.metrics.is_lan(), cfg.sx_wan_kbps, peers);
                 const uint64_t s0 = sxs.sent;
                 k.sx_cursor.drain(
                     now, rate_bps, proto::sx_burst_b(rate_bps),

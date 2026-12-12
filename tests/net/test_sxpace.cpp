@@ -51,11 +51,54 @@ int main()
     check(wanPace.rate_bps == 256.0 * 1024.0, "WAN keeps the configured rate");
     check(wanPace.burst_b >= 48.0 * 1024.0 && wanPace.burst_b <= 128.0 * 1024.0, "WAN burst stays bounded");
 
-    // The RTT floor separates queueing from path latency on links with no hint.
+    // Without an address hint only a 12 ms RTT floor is LAN: a 30 ms floor is a routed path.
     LinkMetrics floored;
     floored.rtt_ms = 95.0;
-    floored.rtt_min_ms = 30.0;
-    check(floored.is_lan(), "a low RTT floor marks a batched LAN without an address hint");
+    floored.rtt_min_ms = 10.0;
+    check(floored.is_lan(), "a 10 ms RTT floor marks a LAN without an address hint");
+    LinkMetrics hintless30;
+    hintless30.rtt_ms = 40.0;
+    hintless30.rtt_min_ms = 30.0;
+    check(!hintless30.is_lan(), "a 30 ms RTT floor without an address hint is WAN");
+
+    // A public or proxied peer with a 30 ms floor is WAN; a 22 ms Wi-Fi peer on a private address is LAN.
+    LinkMetrics pub;
+    pub.rtt_ms = 30.0;
+    pub.rtt_min_ms = 30.0;
+    check(!pub.is_lan(), "a public-address peer with a 30 ms floor is WAN");
+    LinkMetrics proxied = pub;
+    proxied.proxy_active = true;
+    check(!proxied.is_lan(), "a proxied peer with a 30 ms floor is WAN");
+    LinkMetrics wifi;
+    wifi.lan_addr = true;
+    wifi.rtt_ms = 24.0;
+    wifi.rtt_min_ms = 22.0;
+    check(wifi.is_lan(), "a 22 ms Wi-Fi peer on a private address is LAN");
+
+    // WAN AIMD probes past the configured rate up to four times it; the ceiling is split across active WAN peers.
+    proto::SxAimd probe;
+    for (int i = 0; i < 200; ++i)
+        probe.on_window(wan, 256, 0, 1.0 + i);
+    check(probe.effective_rate(wanPace.rate_bps, false, 256) > 256.0 * 1024.0,
+          "WAN AIMD probes above the 1x configured rate");
+    check(probe.effective_rate(wanPace.rate_bps, false, 256) == 1024.0 * 1024.0,
+          "WAN AIMD probe stops at 4x the configured rate");
+    check(probe.effective_rate(wanPace.rate_bps, false, 256, 2) == 512.0 * 1024.0,
+          "two active WAN peers share the 4x ceiling");
+    proto::SxAimd split;
+    split.on_window(wan, 256, 0, 1.0, 2);
+    check(split.rate_bps == 160.0 * 1024.0, "a WAN peer seeds at its share of the pace when two peers are active");
+
+    // A LAN RTT that rises with disk or tick jitter and no loss does not cut the rate; a large rise does.
+    LinkMetrics jitter = lan;
+    jitter.rtt_ms = 60.0;
+    proto::SxAimd lanAimd;
+    lanAimd.on_window(jitter, 256, 0, 1.0);
+    check(lanAimd.rate_bps == 1750.0 * 1024.0, "LAN RTT jitter below 2.5x the floor plus 50 ms does not cut");
+    jitter.rtt_ms = 100.0;
+    lanAimd.on_window(jitter, 256, 0, 2.0);
+    check(lanAimd.rate_bps < 1750.0 * 1024.0 && lanAimd.rate_bps > 1200.0 * 1024.0,
+          "LAN RTT past 2.5x the floor plus 50 ms cuts the rate to 70%");
 
     // Real loss halves the rate and the burst.
     LinkMetrics degraded = lan;

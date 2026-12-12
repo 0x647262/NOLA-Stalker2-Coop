@@ -2266,7 +2266,8 @@ int run_throttle_selftest(const std::string &datadir)
         r.exec("tick");
         check(r.any_since("world.dobj_recv ok=0 why=not_found pending=1 ent=90,0,0"),
               "unresolved #Z key is parked as pending");
-        check(w.digest() == 0, "pending key stays out of the broken digest");
+        const uint64_t parked = w.digest();
+        check(parked != 0, "pending key counts in the world digest");
         r.exec("obj P3 BP_DestructibleObject_C DestructibleObject destr 900 0 0");
         r.exec("mesh P3 SM_foo_potato_01_c");
         r.exec("time 6.0");
@@ -2275,7 +2276,7 @@ int run_throttle_selftest(const std::string &datadir)
         r.exec("time 6.8");
         r.exec("tick");
         check(r.any_since("world.dobj_recv ok=1 ent=90,0,0"), "pending key migrates once its actor streams in");
-        check(w.digest() != 0, "migrated key joins the broken digest");
+        check(w.digest() == parked, "migrating a pending key keeps the world digest");
     }
 
     // 12. O transition seq: every door transition gets a fresh seq on the wire, so a re-opened door is not
@@ -2306,6 +2307,64 @@ int run_throttle_selftest(const std::string &datadir)
         r.exec("time 12");
         r.exec("tick");
         check(r.any_since("OUT #O:50,0,0;1;3"), "re-open emits a fresh O text (seq 3), distinct from the first open");
+    }
+
+    // 13. Multi-client O merge: a "key;st;seq" door entry reads its lock status from the field after the key.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role client", "flag doors 1", "flag doorfix 1", "views 2", "pawn 0 0 0", "obj D1 DoorView - door 500 0 0",
+            "yaw D1 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("vremote 1 O 10,0,0;u;3");
+        r.exec("time 2");
+        r.exec("tick");
+        check(r.any_since("world.doorlock_miss why=not_found pending=1 key=10,0,0") && !r.any_since("key=10,0,0;"),
+              "multi-client O entry key;u;seq reads the lock status and drops the seq");
+    }
+
+    // 14. A host relays a #Z key it cannot resolve yet, so 3rd+ clients still learn of the break.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role host",
+            "views 2",
+            "flag dobj 1",
+            "flag dobjgen 1",
+            "flag doors 0",
+            "flag ien 0",
+            "flag dobjfast 1",
+            "flag dobjfsec 0.15",
+            "flag dobjfmiss 1",
+            "flag dobjsec 1",
+            "flag dobjfx 0",
+            "flag meshsafe 1",
+            "level LvlA",
+            "gate k1 1",
+            "pawn 0 0 0",
+            "obj P1 BP_DestructibleObject_C DestructibleObject destr 300 0 0",
+            "mesh P1 SM_foo_potato_01_c",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("remote Z 90,0,0");
+        r.exec("time 1.5");
+        r.exec("tick");
+        check(r.any_since("world.dobj_recv ok=0 why=not_found pending=1 ent=90,0,0"),
+              "host parks an unresolved #Z key as pending");
+        check(w.out_z().find("90,0,0") != std::string::npos, "host relays the parked #Z key to 3rd+ clients");
     }
     {
         Runner r;

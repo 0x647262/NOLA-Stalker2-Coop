@@ -770,11 +770,16 @@ void Net::Impl::run()
                                 if (active_lanes_1v1)
                                 {
                                     std::string x1_pkt;
-                                    if (!p1_tags_1v1.empty() && lane_tx[0].update_and_collect(
-                                                                    p1_tags_1v1[0], now, link_metrics.rtt_s(), x1_pkt))
+                                    // A loading peer or a save transfer holds back lane retransmits, bootstrap tags
+                                    // excepted.
+                                    const bool pause_retx = !asmb.peer_in_world() || sx_cursor.active();
+                                    if (!p1_tags_1v1.empty() &&
+                                        lane_tx[0].update_and_collect(p1_tags_1v1[0], now, link_metrics.rtt_s(), x1_pkt,
+                                                                      pause_retx))
                                         lanes.push(bin::kLaneP1, std::move(x1_pkt));
-                                    if (!p2_tags_1v1.empty() && lane_tx[1].update_and_collect(
-                                                                    p2_tags_1v1[0], now, link_metrics.rtt_s(), x1_pkt))
+                                    if (!p2_tags_1v1.empty() &&
+                                        lane_tx[1].update_and_collect(p2_tags_1v1[0], now, link_metrics.rtt_s(), x1_pkt,
+                                                                      pause_retx))
                                         lanes.push(bin::kLaneP2, std::move(x1_pkt));
                                 }
                                 if (use_bin_1v1)
@@ -1046,7 +1051,10 @@ void Net::Impl::run()
                             lane_tx[0].reset();
                             lane_tx[1].reset();
                             sx_cursor.reset();
+                            sx_aimd = proto::SxAimd{};
                             asmb.reset_lanes();
+                            // A reconnect starts in-world; the next header sets the peer's real state.
+                            asmb.apply_iw(nullptr);
                             peer_sid.clear();
                             peer_bundle = false;
                             peer_lanes = false;
@@ -1326,13 +1334,15 @@ void Net::Impl::run()
                         }
                     }
                 }
-                // A loading peer and a save transfer take the bandwidth: lane retransmits wait until both clear.
-                if (was_netbin && peer_lanes && s.valid() && peer_ok && asmb.peer_in_world() && !sx_cursor.active())
+                // A loading peer and a save transfer take the bandwidth: non-bootstrap lane retransmits wait until both
+                // clear.
+                if (was_netbin && peer_lanes && s.valid() && peer_ok)
                 {
+                    const bool pause_retx = !asmb.peer_in_world() || sx_cursor.active();
                     std::string rpkt;
-                    if (lane_tx[0].poll_retransmit(now, link_metrics.rtt_s(), rpkt))
+                    if (lane_tx[0].poll_retransmit(now, link_metrics.rtt_s(), rpkt, pause_retx))
                         lanes.push(bin::kLaneP1, std::move(rpkt));
-                    if (lane_tx[1].poll_retransmit(now, link_metrics.rtt_s(), rpkt))
+                    if (lane_tx[1].poll_retransmit(now, link_metrics.rtt_s(), rpkt, pause_retx))
                         lanes.push(bin::kLaneP2, std::move(rpkt));
                 }
                 if (!lanes.empty() && s.valid() && peer_ok)
@@ -1358,7 +1368,8 @@ void Net::Impl::run()
                         sx_aimd.on_window(link_metrics, cfg.sx_wan_kbps, link_metrics.sx_retry_win, now);
                     }
                     const proto::SxPace pace = proto::sx_pace(link_metrics, cfg.sx_wan_kbps);
-                    const double rate_bps = sx_aimd.cap(pace.rate_bps);
+                    const double rate_bps =
+                        sx_aimd.effective_rate(pace.rate_bps, link_metrics.is_lan(), cfg.sx_wan_kbps);
                     const uint64_t s0 = sx.stats.sent;
                     sx_cursor.drain(now, rate_bps, proto::sx_burst_b(rate_bps), sx_send, sx.stats);
                     if (sx.stats.sent > s0)

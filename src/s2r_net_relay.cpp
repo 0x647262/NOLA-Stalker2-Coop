@@ -2334,6 +2334,14 @@ static bool is_hold_tag(std::string_view tag)
     return tag == "HC" || tag == "MH" || tag == "HM";
 }
 
+// Join, handshake, and save-transfer tags (lane 1 and 2 in data/mc_tags.tsv): their retransmits never wait on a
+// loading peer or an active save transfer.
+static bool is_bootstrap_tag(std::string_view tag)
+{
+    return tag == "HLD" || tag == "N" || tag == "JG" || tag == "HRJ" || tag == "HC" || tag == "HM" || tag == "VA" ||
+           tag == "VB" || tag == "SS" || tag == "SC" || tag == "NM" || tag == "MH";
+}
+
 void LaneDeltaTx::reset()
 {
     tx_seq = 0;
@@ -2355,7 +2363,7 @@ void LaneDeltaTx::on_ack(uint32_t ack_seq)
 }
 
 bool LaneDeltaTx::update_and_collect(const std::vector<std::pair<std::string, std::string>> &cur_tags, double now,
-                                     double rtt_s, std::string &out_pkt)
+                                     double rtt_s, std::string &out_pkt, bool pause_retx)
 {
     std::map<std::string, std::string> cur_map;
     for (const auto &kv : cur_tags)
@@ -2406,10 +2414,10 @@ bool LaneDeltaTx::update_and_collect(const std::vector<std::pair<std::string, st
         }
     }
 
-    return poll_retransmit(now, rtt_s, out_pkt);
+    return poll_retransmit(now, rtt_s, out_pkt, pause_retx);
 }
 
-bool LaneDeltaTx::poll_retransmit(double now, double rtt_s, std::string &out_pkt)
+bool LaneDeltaTx::poll_retransmit(double now, double rtt_s, std::string &out_pkt, bool pause_retx)
 {
     out_pkt.clear();
     if (slots.empty())
@@ -2427,9 +2435,13 @@ bool LaneDeltaTx::poll_retransmit(double now, double rtt_s, std::string &out_pkt
         }
         if (sl.changed_seq > peer_acked_seq)
         {
-            unacked_its.push_back(it);
-            if (!sl.sent_once || now - sl.last_tx_at >= rto)
-                any_due = true;
+            // A paused lane retransmits only bootstrap tags; a tag's first send still goes out.
+            if (!pause_retx || !sl.sent_once || is_bootstrap_tag(it->first))
+            {
+                unacked_its.push_back(it);
+                if (!sl.sent_once || now - sl.last_tx_at >= rto)
+                    any_due = true;
+            }
         }
         ++it;
     }

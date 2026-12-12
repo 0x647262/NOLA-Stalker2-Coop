@@ -212,6 +212,26 @@ int main()
         g_myPid = 0;
     }
 
+    // 2b. A view-0 session reset clears the W:0 sequence entries, so a world value re-sent at a seq it already used
+    // applies.
+    {
+        x0_stub::state().role = "client";
+        g_myPid = 1;
+        const auto xmConsV = g_tagViewCbs["XM"];
+        x0::Snap snap{};
+        std::string got;
+        xmConsV("W|20|TestMod|lvl|MQ", snap, 0);
+        xmConsV("W|20|TestMod|lvl|Mg", snap, 0);
+        check(s2x_modbus::get_world_state("TestMod", "lvl", got) && got == "1",
+              "client keeps the first world value for a repeated seq");
+        x0_stub::fire_view_session(0, x0::Peer{});
+        xmConsV("W|20|TestMod|lvl|Mg", snap, 0);
+        check(s2x_modbus::get_world_state("TestMod", "lvl", got) && got == "2",
+              "view-0 session reset clears the W:0 sequence dedupe");
+        x0_stub::state().role = "host";
+        g_myPid = 0;
+    }
+
     // 3. Caps: ID regex, 256B raw cap, 4096 B/s token bucket (TX & RX), 64 keys, 16384 B, Client world-write block
     {
         s2x_modbus::reset_session_for_test();

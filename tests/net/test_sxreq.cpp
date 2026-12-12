@@ -2042,6 +2042,23 @@ int main()
         c3.stop();
         hub3.stop();
     }
+
+    // T15p: a paused lane retransmits only bootstrap tags (join, handshake, save transfer); a first send still goes
+    // out.
+    {
+        proto::LaneDeltaTx tx;
+        tx.lane = 1;
+        std::string pkt;
+        const std::vector<std::pair<std::string, std::string>> tags{{"HLD", "a"}, {"MV", "x"}};
+        check(tx.update_and_collect(tags, 1.0, 0.05, pkt) && pkt.find("#MV:x") != std::string::npos,
+              "T15p: a first send goes out on an unpaused lane");
+        check(tx.poll_retransmit(2.0, 0.05, pkt, true) && pkt.find("#HLD:a") != std::string::npos &&
+                  pkt.find("#MV:x") == std::string::npos,
+              "T15p: a paused lane resends only the bootstrap tag");
+        check(tx.poll_retransmit(3.0, 0.05, pkt) && pkt.find("#MV:x") != std::string::npos,
+              "T15p: an unpaused lane resends the held tag");
+    }
+
     // T13h: LinkMetrics SDR ping override & Config::sx_wan_kbps=256 default
     {
         Config def;
@@ -2363,8 +2380,9 @@ int main()
         for (int i = 0; i < 50; ++i)
             aimd.on_window(wan, 256, 1, 300.0 + i);
         check(std::fabs(aimd.rate_bps - 16.0 * 1024.0) < 1e-6, "aimd: repeated resends stop at the 16 KiB/s floor");
-        check(aimd.cap(100000.0) == aimd.rate_bps && aimd.cap(1.0) == 1.0,
-              "aimd: cap takes the lower of pool and AIMD");
+        check(aimd.effective_rate(100000.0, true, 256) == aimd.rate_bps && aimd.effective_rate(1.0, true, 256) == 1.0,
+              "aimd: LAN takes the lower of pool and AIMD");
+        check(aimd.effective_rate(1.0, false, 256) == aimd.rate_bps, "aimd: WAN AIMD rate is not capped by the pool");
     }
 
     // Cache-hit acks are keyed by the client's hash, so one client's ack never answers another client's request.

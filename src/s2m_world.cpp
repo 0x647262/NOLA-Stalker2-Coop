@@ -2128,12 +2128,16 @@ void World::dobj_receive(double now)
             rby_key.emplace(std::move(ek), idx);
         }
     };
+    // The host relays every key it holds, resolved or parked, so 3rd+ clients still learn of the break.
+    auto own = [&](const std::string &ent) {
+        if (keep && std::find(B.mine.begin(), B.mine.end(), ent) == B.mine.end())
+            B.mine.push_back(ent);
+    };
     // Enter a key into the broken set. Runs before the apply so dg_apply sees it as broken.
     auto admit = [&](const std::string &ent) {
         B.broken.insert(ent);
         aux_of(this).dobj_activeUntil = std::max(aux_of(this).dobj_activeUntil, now + 3.0);
-        if (keep && std::find(B.mine.begin(), B.mine.end(), ent) == B.mine.end())
-            B.mine.push_back(ent);
+        own(ent);
     };
     // Resolve one Z key against the loaded world. A miss parks the key in `pending` (logged once, on
     // first sight); a hit migrates it into `broken` and applies it.
@@ -2199,6 +2203,7 @@ void World::dobj_receive(double now)
         }
         if (!hit)
         {
+            own(ent);
             if (!first)
                 return;
             if (B.pending.empty())
@@ -5073,7 +5078,7 @@ bool World::rem_merge(const char *tag, std::string &out, ViewMerge &vm, bool doo
         any = true;
         for (auto &ent : split_nonempty(s, '|'))
         {
-            size_t sc = door ? ent.rfind(';') : ent.find(';');
+            size_t sc = ent.find(';');
             if (sc == std::string::npos)
                 continue;
             std::string k = ent.substr(0, sc);
@@ -5640,6 +5645,10 @@ uint64_t World::digest() const
     const uint64_t brokenSeed = s2m::digest::fnv64_str("broken");
     for (const std::string &k : dobj_.broken)
         h = s2m::digest::set_add(h, s2m::digest::fnv64_str(k, brokenSeed));
+    // Unresolved keys count too, so a destructible broken outside this peer's loaded cell still matches the host.
+    for (const std::string &k : dobj_.pending)
+        if (!dobj_.broken.count(k))
+            h = s2m::digest::set_add(h, s2m::digest::fnv64_str(k, brokenSeed));
     return h;
 }
 

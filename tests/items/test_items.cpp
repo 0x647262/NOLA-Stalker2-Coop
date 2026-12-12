@@ -4512,6 +4512,63 @@ static int track9AFixes()
         check(w.countLog("items.cont_release") == 0,
               "10F-#1e: a silent view without a loading signal is not released by the loading path");
 
+        // 1v1: a peer still loading holds no container claim, in the busy tick or the lock tick. Once the peer is in
+        // the world its claim applies.
+        struct LoadingPeerWorld : public Track9AWorld
+        {
+            bool loading = false;
+            bool peerLoading(int v) override
+            {
+                return v == 0 && loading;
+            }
+        };
+        auto spawnPeerBox = [](LoadingPeerWorld &w) {
+            w.isHost = false;
+            w.mcWorld = false;
+            w.fl["locks"] = FlagV{true, 1, ""};
+            w.fl["cbusy"] = FlagV{true, 1, ""};
+            w.fl["lockfirst"] = FlagV{true, 1, ""};
+            w.acts[0].pos = {5000, 300, 100};
+            w.hasRay = true;
+            w.rayOrigin = {5000, 300, 160};
+            w.rayDir = {1, 0, 0};
+            int box = w.spawnArt(5180, 300, 100, "BP_StaticItemContainer_C", "BoxMesh");
+            w.acts[box].cc = true;
+            Obj obox = w.objOf(box);
+            w.inter[obox] = true;
+            w.parts["K"] = pure::lockId("BP_StaticItemContainer_C", 5180, 300, 100);
+            w.ia = box;
+            w.vis = true;
+            return obox;
+        };
+        LoadingPeerWorld loading;
+        loading.loading = true;
+        Obj lobox = spawnPeerBox(loading);
+        loading.step(1.0);
+        check(loading.inter[lobox] && !loading.hasLog("items.lock_deny"),
+              "10F-#1f: 1v1 peer that is still loading does not claim the container");
+        LoadingPeerWorld ready;
+        Obj robox = spawnPeerBox(ready);
+        ready.step(1.0);
+        check(!ready.inter[robox] && ready.hasLog("items.lock_deny"),
+              "10F-#1g: 1v1 peer in the world claims the container in the busy and lock ticks");
+
+        // A joiner that finishes loading opens the host's fast pull window.
+        S().loot.prevLoadingMask = 0;
+        PeerLoadWorld j;
+        j.mcOn = true;
+        j.nviews = 2;
+        j.fl["locks"] = FlagV{true, 1, ""};
+        j.step(1);
+        j.loadingView[1] = true;
+        j.step(2);
+        S().loot.xFastUntil = -1e9;
+        S().loot.xWinAt = 7.0;
+        j.loadingView[1] = false;
+        j.step(3);
+        check(S().loot.xFastUntil > -1e9 && S().loot.xWinAt == -1e9,
+              "10F-#1h: a joiner that finishes loading opens the host's fast pull window");
+
         PeerLoadWorld d;
         d.step(1);
         for (int i = 1; i <= 55; ++i)

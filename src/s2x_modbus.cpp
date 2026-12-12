@@ -724,6 +724,9 @@ class Bus
         std::lock_guard<std::mutex> lk(mu_);
         rx_peers_.erase(pid);
         clear_state_seq_prefix_locked("P:" + std::to_string(pid) + ":");
+        // The host's world KV is refreshed on its session reset, so its W:0 sequence entries go too.
+        if (view == 0)
+            clear_state_seq_prefix_locked("W:0:");
     }
 
     void clear_for_shutdown()

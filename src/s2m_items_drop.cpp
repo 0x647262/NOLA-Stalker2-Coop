@@ -2136,6 +2136,7 @@ void dropTick()
             if (g0)
                 D.rbGs = *g0;
         }
+        D.rseen.clear();
         D.wk = wk;
     }
     if (HOST())

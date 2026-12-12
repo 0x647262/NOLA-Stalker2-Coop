@@ -309,6 +309,7 @@ struct Loot
     double xAt = 0;
     double xWinAt = -1e9;
     double xFastUntil = -1e9;
+    uint8_t prevLoadingMask = 0; // bit v set while view v was loading at the last host tick
     double tkLogAt = -1e9;
     int tkLogBatch = 0;
     std::string xCached;

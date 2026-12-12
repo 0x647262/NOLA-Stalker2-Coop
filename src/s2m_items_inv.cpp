@@ -877,7 +877,6 @@ void tkReset(const std::string &why)
         E().writeText("ss_box.txt", "");
     st.loot.xi = 0;
     st.loot.xWinAt = -1e9;
-    st.loot.xFastUntil = -1e9;
     st.loot.tkLogAt = -1e9;
     st.loot.tkLogBatch = 0;
     st.loot.xCached.clear();
@@ -3088,7 +3087,7 @@ void busyApplyTick()
     else
     {
         std::string r;
-        if (PART("K", r) && !r.empty())
+        if (!E().peerLoading(0) && PART("K", r) && !r.empty())
             H.push_back(McHold{-1, r, 0});
     }
     int me = MC() ? E().myPid() : -2;
@@ -3159,7 +3158,7 @@ void busyApplyTick()
 }
 void mcKTick()
 {
-    if (!FON("locks") || !HOST())
+    if (!FON("locks") || !MC() || !HOST())
         return;
     Mc &M = S().mc;
     bool busy = busyOn();
@@ -3482,7 +3481,8 @@ void lockTick()
     }
     else
     {
-        PART("K", remote);
+        if (!E().peerLoading(0))
+            PART("K", remote);
         held = (!remote.empty() && id && keyClose(remote, *id, keyfix, tol)) || (FON("locktest") && id);
     }
     bool tkn = FON("taken") && id && st.tk.loaded && keyGet(st.tk.set, *id, keyfix, tol) &&
@@ -3841,7 +3841,7 @@ void catchupInI()
         return;
     if (Q.rbWait && !E().cuRbReady())
         return;
-    if (Q.csWait)
+    if (s2m_save::ev_held(Q))
         return;
     std::vector<std::string> texts;
     int missing = 0;
@@ -4544,6 +4544,25 @@ void onPeer()
     }
 }
 
+// A joiner that finishes loading opens the host's fast pull window, so its first world pulls land at once.
+void joinWatchTick()
+{
+    if (!HOST())
+        return;
+    Loot &L = S().loot;
+    uint8_t loading = 0;
+    const int nv = std::min(E().views(), 8);
+    for (int v = 0; v < nv; ++v)
+        if (E().peerLoading(v))
+            loading |= static_cast<uint8_t>(1u << v);
+    if (L.prevLoadingMask & ~loading)
+    {
+        L.xFastUntil = NOW() + 5.0;
+        L.xWinAt = -1e9;
+    }
+    L.prevLoadingMask = loading;
+}
+
 void tick100()
 {
     if (!g_env)
@@ -4579,6 +4598,7 @@ void tick100()
     guarded("busyClaimTick", st.b6err, [] { busyClaimTick(); });
     if (mc && HOST())
         guarded("mcKTick", st.b6err, [] { mcKTick(); });
+    guarded("joinWatch", st.b6err, [] { joinWatchTick(); });
     guarded("lockTick", st.lockErr, [] { lockTick(); });
     guarded("busyApplyTick", st.b6err, [] { busyApplyTick(); });
     guarded("lootTick", st.lootErr, [] { lootTick(); });

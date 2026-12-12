@@ -379,22 +379,20 @@ struct LinkMetrics
             return true;
         if (sdr_ping_ms >= 0.0)
             return sdr_ping_ms <= 8.0;
-        // The app-level RTT adds one tick on each peer, so a direct link reads
-        // tens of milliseconds even on a gigabit LAN while bulk data is queued.
-        // A peer on an unrouted address with no loss signal is therefore LAN
-        // speed; real loss still halves or cuts the rate through the bucket.
-        if (!proxy_active && lan_addr && (quality_min < 0.0f || quality_min >= 0.98f))
+        // A direct peer on an unrouted address is LAN speed up to a 25 ms RTT floor. A routed VPN also uses private
+        // addresses but keeps its propagation delay in the floor. Real loss widens the allowance to 40 ms; the loss
+        // itself still halves the rate through is_degraded().
+        if (!proxy_active && lan_addr)
         {
-            // A routed VPN also uses private addresses but keeps its path latency in the RTT floor.
+            const double limit = (quality_min < 0.0f || quality_min >= 0.98f) ? 25.0 : 40.0;
             if (rtt_min_ms >= 0.0)
-                return rtt_min_ms <= 20.0;
-            return rtt_ms < 0.0 || rtt_ms <= 40.0;
+                return rtt_min_ms <= limit;
+            return rtt_ms < 0.0 || rtt_ms <= limit;
         }
-        // Fall back to the RTT floor for links that carry no address hint (the
-        // one-to-one path): two app ticks of batching still sit under 40 ms,
-        // while a routed path keeps its propagation delay in the floor.
+        // Public, proxied, and address-less (one-to-one) links are LAN only on a floor of 12 ms or less: the echoed
+        // ping floor is path latency, and a routed path cannot reach that.
         if (rtt_min_ms >= 0.0)
-            return rtt_min_ms <= 40.0;
+            return rtt_min_ms <= 12.0;
         return rtt_ms >= 0.0 && rtt_ms <= 12.0;
     }
     bool is_degraded() const
@@ -464,24 +462,38 @@ struct SxAimd
     int clean_ticks = 0;
     double window_at = -1e9;
 
-    // The drain may use the pool share, capped by the AIMD rate once a window has set it.
-    double cap(double pool_bps) const
+    static double wan_ceil_bps(int wan_kbps)
     {
-        return rate_bps > 0.0 ? std::min(pool_bps, rate_bps) : pool_bps;
+        return std::max(64.0 * 1024.0, std::clamp(wan_kbps, 8, 100000) * 1024.0 * 4.0);
     }
-    void on_window(const LinkMetrics &lm, int wan_kbps, uint32_t retries, double now)
+    // The drain rate for one peer. On LAN the AIMD rate caps the pool share, so backoff still applies. On WAN the AIMD
+    // rate may probe past the configured rate up to four times it, split across the active WAN peers.
+    double effective_rate(double base_bps, bool is_lan, int wan_kbps, int active_wan_peers = 1) const
+    {
+        if (rate_bps <= 0.0)
+            return base_bps;
+        if (is_lan)
+            return std::min(base_bps, rate_bps);
+        const double floor_bps = 16.0 * 1024.0;
+        const double peer_ceil = wan_ceil_bps(wan_kbps) / static_cast<double>(std::max(1, active_wan_peers));
+        return std::clamp(rate_bps, floor_bps, std::max(floor_bps, peer_ceil));
+    }
+    void on_window(const LinkMetrics &lm, int wan_kbps, uint32_t retries, double now, int active_wan_peers = 1)
     {
         const double floor_bps = 16.0 * 1024.0;
-        const double ceil_bps =
-            lm.is_lan() ? 1750.0 * 1024.0 : std::max(64.0 * 1024.0, std::clamp(wan_kbps, 8, 100000) * 1024.0 * 4.0);
+        const bool lan = lm.is_lan();
+        const double ceil_bps = lan ? 1750.0 * 1024.0 : wan_ceil_bps(wan_kbps);
         if (rate_bps <= 0.0)
-            rate_bps = sx_pace(lm, wan_kbps).rate_bps;
+            rate_bps =
+                sx_pace(lm, wan_kbps).rate_bps / (lan ? 1.0 : static_cast<double>(std::max(1, active_wan_peers)));
         if (lm.rtt_min_ms > 0.0 && (rtt_base_ms < 0.0 || lm.rtt_min_ms < rtt_base_ms))
             rtt_base_ms = lm.rtt_min_ms;
         const bool rtt_up = lm.rtt_ms > 0.0 && rtt_base_ms > 0.0 && lm.rtt_ms > rtt_base_ms * 1.5 + 25.0;
+        // Disk and tick jitter moves a LAN RTT without congestion, so a LAN rate is cut only by a large rise.
+        const bool rtt_cut = lan ? (rtt_up && lm.rtt_ms > rtt_base_ms * 2.5 + 50.0) : rtt_up;
         const bool quality_low = lm.quality_min > 0.0f && lm.quality_min < 0.95f;
         window_at = now;
-        if (retries > 0 || rtt_up || quality_low)
+        if (retries > 0 || rtt_cut || quality_low)
         {
             clean_ticks = 0;
             rate_bps = std::max(floor_bps, rate_bps * 0.7);
@@ -513,9 +525,10 @@ struct LaneDeltaTx
 
     void reset();
     void on_ack(uint32_t ack_seq);
+    // pause_retx holds back retransmits of every lane tag except the bootstrap tags (join, handshake, save transfer).
     bool update_and_collect(const std::vector<std::pair<std::string, std::string>> &cur_tags, double now, double rtt_s,
-                            std::string &out_pkt);
-    bool poll_retransmit(double now, double rtt_s, std::string &out_pkt);
+                            std::string &out_pkt, bool pause_retx = false);
+    bool poll_retransmit(double now, double rtt_s, std::string &out_pkt, bool pause_retx = false);
 };
 
 class Assembler
