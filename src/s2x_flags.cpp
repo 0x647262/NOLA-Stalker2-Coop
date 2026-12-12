@@ -219,6 +219,7 @@ namespace x0::in
 static FlagNotify g_notify;
 static HcAdoptHook g_hc_hook;
 static bool g_tablesLoaded = false;
+static double g_tablesRetryAt = 0;
 void flags_set_notify(FlagNotify n)
 {
     std::lock_guard<std::recursive_mutex> lk(g_flags_mu);
@@ -1213,11 +1214,23 @@ struct RoleHook
 
 namespace x0::in
 {
+// A failed flags.tsv load is retried at most once per kTablesRetryS seconds rather than re-read and re-logged on every
+// tick. flags_reset() clears the retry time.
+constexpr double kTablesRetryS = 5.0;
+static bool ensure_tables(Flags &F, double t)
+{
+    if (g_tablesLoaded || t < g_tablesRetryAt)
+        return g_tablesLoaded;
+    g_tablesLoaded = load_default_tables(F, &flag_logs());
+    if (!g_tablesLoaded)
+        g_tablesRetryAt = t + kTablesRetryS;
+    return g_tablesLoaded;
+}
+
 std::string hc_keys()
 {
     auto &F = flags();
-    if (!g_tablesLoaded)
-        g_tablesLoaded = load_default_tables(F, &flag_logs());
+    ensure_tables(F, x0::now());
     return F.hc_keys();
 }
 
@@ -1270,6 +1283,7 @@ void flags_reset()
     f.dup_defaults.clear();
     g_unk_seen.clear();
     g_tablesLoaded = false;
+    g_tablesRetryAt = 0;
     g_loaded = false;
     g_applied = false;
     g_lastStat = -100;
@@ -1282,10 +1296,7 @@ void flags_poll(double t, bool force)
     auto &F = flags();
     bool loadedNow = false;
     if (!g_tablesLoaded)
-    {
-        g_tablesLoaded = load_default_tables(F, &flag_logs());
-        loadedNow = g_tablesLoaded;
-    }
+        loadedNow = ensure_tables(F, t);
     if (!g_loaded)
     {
         g_loaded = true;

@@ -2349,6 +2349,19 @@ int main(int argc, char **argv)
                "(redown / missing-getup paths never leak)");
         }
 
+        // Game-over reset on a pawn swap (death_watch): a destroyed old pawn still holds its handle, so a host swap
+        // clears GO; a first attach and a client swap keep it.
+        {
+            int goTag = 0;
+            x0::Ref goNone{}, goDead{};
+            goDead.raw = &goTag;
+            goDead.idx = 7;
+            ck(s2m::damage::should_clear_go_on_pawn_swap(goDead, true),
+               "GO: host pawn swap over a destroyed old pawn clears GO");
+            ck(!s2m::damage::should_clear_go_on_pawn_swap(goNone, true), "GO: first pawn attach keeps GO");
+            ck(!s2m::damage::should_clear_go_on_pawn_swap(goDead, false), "GO: client pawn swap keeps GO");
+        }
+
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);
         return sf ? 1 : 0;
     }

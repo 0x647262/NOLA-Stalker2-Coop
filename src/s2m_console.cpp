@@ -2415,16 +2415,24 @@ std::string debug_command(const std::vector<std::string> &parts)
         nola::seh::FaultRec recs[16];
         const size_t n = nola::seh::recent(recs, 16);
         char b[256];
-        std::snprintf(b, sizeof b, "NOLA debug seh: total=%llu shown=%zu",
-                      (unsigned long long)nola::seh::total_faults(), n);
+        std::snprintf(b, sizeof b,
+                      "NOLA debug seh: total=%llu shown=%zu dropped=%llu skipped=%llu exe_base=0x%llx "
+                      "nola_base=0x%llx",
+                      (unsigned long long)nola::seh::total_faults(), n, (unsigned long long)nola::seh::dropped_total(),
+                      (unsigned long long)nola::seh::skipped_total(), (unsigned long long)nola::seh::exe_base(),
+                      (unsigned long long)nola::seh::nola_base());
         std::string out = b;
         for (size_t i = 0; i < n; ++i)
         {
             const nola::seh::FaultRec &f = recs[i];
+            const uint8_t callerWhere = nola::seh::classify(f.caller);
             std::snprintf(b, sizeof b,
-                          "\n  seq=%llu site=%s code=0x%08lx where=%s rip=0x%llx caller=0x%llx addr=0x%llx",
+                          "\n  seq=%llu site=%s code=0x%08lx where=%s rip=0x%llx rip_rva=0x%llx caller=0x%llx "
+                          "caller_rva=0x%llx addr=0x%llx",
                           (unsigned long long)f.seq, f.site, (unsigned long)f.code, nola::seh::where_name(f.where),
-                          (unsigned long long)f.rip, (unsigned long long)f.caller, (unsigned long long)f.addr);
+                          (unsigned long long)f.rip, (unsigned long long)nola::seh::rva_of(f.rip, f.where),
+                          (unsigned long long)f.caller, (unsigned long long)nola::seh::rva_of(f.caller, callerWhere),
+                          (unsigned long long)f.addr);
             out += b;
         }
         return out;

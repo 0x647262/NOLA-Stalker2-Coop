@@ -3943,27 +3943,30 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             bool hiddenByUs = false, nativeHidden = false, corpsePosOk = false;
             if (!dead_swap_gate(e, a, hiddenByUs, nativeHidden, corpsePosOk))
             {
+                // Not adopted: the corpse stays with the native side and control falls through, so a clean dead copy
+                // can spawn below. `a` is not used past this block.
                 nola::diag::note("NAT|dadopt|" + std::to_string(e.h.uid), "dead_adopt_blocked", now, [&] {
                     return "npc.dead_adopt_block uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
                            " dead_rm=" + std::to_string(e.deadRm) + " hidden_by_us=" + (hiddenByUs ? "1" : "0") +
                            " native_hidden=" + (nativeHidden ? "1" : "0") + " corpse_ok=" + (corpsePosOk ? "1" : "0") +
                            " actor=" + lf_q(w2u(a->GetName()));
                 });
-                e.failUntil = now + 5;
+            }
+            else
+            {
+                hide_stale_corpses(e.h.uid, a, me, pup, tgt);
+                const int adHow = host_hid(e) ? CopyHow::kAdoptHidden : CopyHow::kAdoptSoft;
+                take(e, a, adHow, now, me, pup, tgt);
+                if (adHow == CopyHow::kAdoptSoft && prop_bool(a, STR("bHidden"), true))
+                    set_hidden(a, false, false);
+                e.st = DEAD;
+                e.killAt = now;
+                e.intAt = now;
+                e.hgtLog = 1;
+                logl("npc.adopt_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                     " actor=" + lf_q(w2u(a->GetName())));
                 return;
             }
-            hide_stale_corpses(e.h.uid, a, me, pup, tgt);
-            const int adHow = host_hid(e) ? CopyHow::kAdoptHidden : CopyHow::kAdoptSoft;
-            take(e, a, adHow, now, me, pup, tgt);
-            if (adHow == CopyHow::kAdoptSoft && prop_bool(a, STR("bHidden"), true))
-                set_hidden(a, false, false);
-            e.st = DEAD;
-            e.killAt = now;
-            e.intAt = now;
-            e.hgtLog = 1;
-            logl("npc.adopt_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
-                 " actor=" + lf_q(w2u(a->GetName())));
-            return;
         }
         else if (p != PK_NONE)
         {

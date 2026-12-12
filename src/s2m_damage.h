@@ -112,6 +112,13 @@ void nd_applied(double amount, double hp0, double hp1);
 // data/nat_classes.tsv kind=human set; every other mutant archetype
 // (BP_AI_E_Poltergeist_C, BP_AI_Snork_C, RatSwarm, ...) returns true.
 bool mutant_class(const std::string &full);
+
+// Game-over reset on a pawn swap: `prev` is the pawn held before the swap. A save reload destroys that pawn, so
+// Ref::valid() already reads false for it; the handle is tested instead.
+inline bool should_clear_go_on_pawn_swap(const x0::Ref &prev, bool isHost) noexcept
+{
+    return (prev.raw != nullptr || prev.idx >= 0) && isHost;
+}
 } // namespace s2m::damage
 
 extern "C" bool s2m_damage_life_frozen();

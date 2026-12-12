@@ -101,25 +101,46 @@ inline bool publish(RingState &st, uint64_t s, const FaultRec &rec) noexcept
 }
 } // namespace detail
 
+// Reads the PE headers at `base` and returns the end of its image. False for a null base or a block that is not a PE
+// image, so a bad module handle leaves its bounds at zero rather than faulting.
+inline bool pe_image_end(uintptr_t base, uintptr_t &end) noexcept
+{
+    if (base == 0)
+        return false;
+    const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < static_cast<LONG>(sizeof(IMAGE_DOS_HEADER)) ||
+        dos->e_lfanew >= 0x100000)
+        return false;
+    const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE)
+        return false;
+    end = base + nt->OptionalHeader.SizeOfImage;
+    return true;
+}
+
 // Call once at startup (NEVER inside __except): caches [exe_base, exe_end) and [nola_base, nola_end) via PE headers.
 inline void init_module_bounds() noexcept
 {
     detail::RingState &st = detail::ring();
     const auto exe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(exe);
-    const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(exe + dos->e_lfanew);
-    st.exeBase.store(exe, std::memory_order_relaxed);
-    st.exeEnd.store(exe + nt->OptionalHeader.SizeOfImage, std::memory_order_relaxed);
+    uintptr_t exeEnd = 0;
+    if (pe_image_end(exe, exeEnd))
+    {
+        st.exeBase.store(exe, std::memory_order_relaxed);
+        st.exeEnd.store(exeEnd, std::memory_order_relaxed);
+    }
 
     HMODULE self = nullptr;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            reinterpret_cast<LPCWSTR>(reinterpret_cast<uintptr_t>(&init_module_bounds)), &self))
     {
         const auto base = reinterpret_cast<uintptr_t>(self);
-        const auto *sdos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
-        const auto *snt = reinterpret_cast<const IMAGE_NT_HEADERS *>(base + sdos->e_lfanew);
-        st.nolaBase.store(base, std::memory_order_relaxed);
-        st.nolaEnd.store(base + snt->OptionalHeader.SizeOfImage, std::memory_order_relaxed);
+        uintptr_t end = 0;
+        if (pe_image_end(base, end))
+        {
+            st.nolaBase.store(base, std::memory_order_relaxed);
+            st.nolaEnd.store(end, std::memory_order_relaxed);
+        }
     }
 }
 

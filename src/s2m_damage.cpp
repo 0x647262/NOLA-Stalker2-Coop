@@ -3802,7 +3802,7 @@ void death_watch(const Ref &pw)
     {
         // A host pawn replaced after one was already seen is a save reload or respawn. A game-over raised for the old
         // pawn no longer applies, so stop restating it to clients that have not loaded yet.
-        if (RV.dwPawn && x0::is_host())
+        if (should_clear_go_on_pawn_swap(RV.dwPawn, x0::is_host()))
         {
             GO.txt.clear();
             GO.until = 0;

@@ -571,6 +571,44 @@ static void t_sched_rearm()
     S.active = nullptr;
 }
 
+static void t_seh_module_bounds()
+{
+    nola::seh::init_module_bounds();
+    const uint64_t exe = nola::seh::exe_base();
+    const uint64_t mod = nola::seh::nola_base();
+    check(exe != 0 && mod != 0, "seh: init_module_bounds caches the exe and NOLA module bases from PE headers");
+    check(nola::seh::classify(exe) == nola::seh::kExe, "seh: the exe base classifies as exe");
+    check(nola::seh::rva_of(exe + 0x1000, nola::seh::kExe) == 0x1000, "seh: rva_of is the offset inside the exe");
+    check(nola::seh::rva_of(mod, nola::seh::kNola) == 0, "seh: rva_of of the NOLA module base is zero");
+    check(nola::seh::rva_of(exe + 0x1000, nola::seh::kOther) == 0, "seh: rva_of is zero outside the known modules");
+    // PE guard: a well-formed header block yields its SizeOfImage; a bad MZ or PE signature, or a null base, is
+    // rejected.
+    struct FakePe
+    {
+        IMAGE_DOS_HEADER dos;
+        uint8_t gap[0x80 - sizeof(IMAGE_DOS_HEADER)];
+        IMAGE_NT_HEADERS nt;
+    };
+    FakePe pe{};
+    pe.dos.e_magic = IMAGE_DOS_SIGNATURE;
+    pe.dos.e_lfanew = 0x80;
+    pe.nt.Signature = IMAGE_NT_SIGNATURE;
+    pe.nt.OptionalHeader.SizeOfImage = 0x2000;
+    uintptr_t peEnd = 0;
+    const auto peBase = reinterpret_cast<uintptr_t>(&pe);
+    check(nola::seh::pe_image_end(peBase, peEnd) && peEnd == peBase + 0x2000,
+          "seh: a PE header block yields its SizeOfImage end");
+    FakePe badMz = pe;
+    badMz.dos.e_magic = 0;
+    check(!nola::seh::pe_image_end(reinterpret_cast<uintptr_t>(&badMz), peEnd),
+          "seh: a block without the MZ signature is rejected");
+    FakePe badPe = pe;
+    badPe.nt.Signature = 0;
+    check(!nola::seh::pe_image_end(reinterpret_cast<uintptr_t>(&badPe), peEnd),
+          "seh: a block without the PE signature is rejected");
+    check(!nola::seh::pe_image_end(0, peEnd), "seh: a null module base is rejected");
+}
+
 static void t_seh_fault_ring()
 {
     nola::seh::reset_for_test();
@@ -3932,6 +3970,7 @@ int main(int argc, char **argv)
     t_sched_rearm();
     t_seh_fault_ring();
     t_seh_ring_seq();
+    t_seh_module_bounds();
     t_ref();
     t_data();
     t_bridge(dir);
