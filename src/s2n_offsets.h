@@ -11,6 +11,7 @@ inline constexpr uint32_t kUidInvalidMin = 0xfffffff0u;
 
 // AObj -> ObjData -> Equipment/Inventory -> Backpack ItemContainer
 inline constexpr uintptr_t kObjData = 0x650;
+inline constexpr uintptr_t kObjEntId = 0x10;
 inline constexpr uintptr_t kObjEquip = 0x678;
 inline constexpr uintptr_t kObjMeshGen = 0x690;
 inline constexpr uintptr_t kObjHandItem = 0x7c8;
@@ -69,6 +70,18 @@ inline constexpr uint32_t kCmCur = 0x150;
 inline constexpr uint32_t kCmWriting = 0x238;
 inline constexpr uint32_t kCmWriteAgain = 0x239;
 
+// Native damage payload (FDamage / DRaw) field offsets (dmg.entry / dmg.build / dmg.dtor)
+inline constexpr size_t kDdFloatsSize = 20; // 5 floats at +0x00: dmg, armor, ap, bleed, bleed_ch
+inline constexpr uintptr_t kDdAtk = 0x20;
+inline constexpr uintptr_t kDdBoneIdx = 0x40;
+inline constexpr uintptr_t kDdBoneNum = 0x44;
+inline constexpr uintptr_t kDdVec = 0x48;
+inline constexpr size_t kDdVecSize = 48; // 6 doubles at +0x48
+inline constexpr uintptr_t kDdType = 0x78;
+inline constexpr uintptr_t kDdSrc = 0x79;
+inline constexpr uintptr_t kDdB7a = 0x7a;
+inline constexpr uintptr_t kDdB7b = 0x7b;
+
 // Native function & global RVAs
 inline constexpr uintptr_t kFnSlmEnqueueSave = 0x2f1fcd2;
 inline constexpr uint8_t kSlmEnqueueSavePro[24] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
@@ -82,6 +95,7 @@ inline constexpr uintptr_t kFnSidIntern = 0x25a231a;
 inline constexpr uintptr_t kFnSidRef = 0x259c49c;
 inline constexpr uintptr_t kFnSidRelease = 0x1ffefc6;
 inline constexpr uintptr_t kFnUnitTrig = 0x221fa8a;
+inline constexpr uintptr_t kGlobPlayerId = 0x9eda140;
 inline constexpr uintptr_t kGlobDialogMgr = 0xa2c85c8;
 inline constexpr uintptr_t kGlobRecPool = 0xa74b120;
 inline constexpr uintptr_t kGlobStrTab = 0xb10f588;

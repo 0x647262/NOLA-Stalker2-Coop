@@ -1769,10 +1769,8 @@ auto dmg_tick() -> void
     LONG ddBleed = InterlockedExchange(&g_ddBleed, 0), ddRead = InterlockedExchange(&g_ddRead, 0);
     LONG ddPupN = InterlockedExchange(&g_ddPupN, 0), ddSentN = InterlockedExchange(&g_ddSentN, 0);
     double ddSum = 0;
-    AcquireSRWLockExclusive(&g_ddLock);
-    ddSum = g_ddSumKept;
-    g_ddSumKept = 0;
-    ReleaseSRWLockExclusive(&g_ddLock);
+    uint64_t ddOv = 0, ddIdle = 0;
+    g_dd.take_stats(ddSum, ddOv, ddIdle);
     LONG cpSeen = InterlockedExchange(&g_cpSeen, 0), cpDrop = InterlockedExchange(&g_cpDrop, 0);
     LONG cpMaxN = InterlockedExchange(&g_cpMaxN, 0), cpFlinch = InterlockedExchange(&g_cpFlinch, 0);
     LONG cpHpSet = InterlockedExchange(&g_cpHpSet, 0), cpHpOk = InterlockedExchange(&g_cpHpOk, 0),
@@ -1783,13 +1781,14 @@ auto dmg_tick() -> void
          killByp = InterlockedExchange(&g_killBypassHit, 0);
     if (C.natlog)
     {
-        if (ddTgtN || ddSentN || ddPupN)
+        if (ddTgtN || ddSentN || ddPupN || ddOv || ddIdle)
         {
-            char b[400];
+            char b[440];
             snprintf(b, sizeof b,
                      "npc.dmg10 role=host on=%d state=%s tgt_hits=%ld kept=%ld dmg=%.1f sent=%ld no_atk=%ld "
-                     "host_shot=%ld bleed=%ld read_fail=%ld pup_hits=%ld",
-                     C.natdmg, g_ddState, ddTgtN, ddKept, ddSum, ddSentN, ddNoAtk, ddHost, ddBleed, ddRead, ddPupN);
+                     "host_shot=%ld bleed=%ld read_fail=%ld pup_hits=%ld ov=%llu idle=%llu",
+                     C.natdmg, g_ddState, ddTgtN, ddKept, ddSum, ddSentN, ddNoAtk, ddHost, ddBleed, ddRead, ddPupN,
+                     static_cast<unsigned long long>(ddOv), static_cast<unsigned long long>(ddIdle));
             logl(b);
         }
         if (g_dcRx)
@@ -9024,9 +9023,9 @@ std::string host_view(int view)
 {
     return view >= 0 && view < s2nmc::kViews ? H.outV[view] : std::string();
 }
-std::string host_nd()
+std::string host_nd(int view)
 {
-    return dmg_host_str(wall_ms());
+    return dmg_host_str(view, wall_ms());
 }
 void client_nd(std::string_view s)
 {

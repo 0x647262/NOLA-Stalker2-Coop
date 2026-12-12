@@ -24,9 +24,13 @@ static int g_ndSent = 0;
 static int g_ndApplied = 0;
 static int g_moveCalls = 0;
 
-extern "C" bool s2x_nd_send_ok()
+extern "C" bool s2x_nd_send_ok_view(int)
 {
     return true;
+}
+extern "C" bool s2x_nd_send_ok()
+{
+    return s2x_nd_send_ok_view(0);
 }
 extern "C" bool s2x_nd_apply_ok()
 {

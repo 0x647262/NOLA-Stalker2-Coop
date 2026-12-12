@@ -345,7 +345,7 @@ sND	smodule	s	nat
 sND	sfrom	s	host
 sND	sscope	s	personal
 sND	srelay	i	0
-sND	srule	s	view0_target_only
+sND	srule	s	per_client_target_view
 sND	slane	i	0
 sWS	smodule	s	wshot
 sWS	sfrom	s	host

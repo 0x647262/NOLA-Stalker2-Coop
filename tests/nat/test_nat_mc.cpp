@@ -10,7 +10,11 @@
 #include <unordered_set>
 #include <vector>
 #include "../../src/s2n_mc.h"
+#include "../../src/s2n_nd_logic.h"
+#include "../../src/s2n_offsets.h"
 #include "../../src/s2m_cgcmc_logic.h"
+#include <fstream>
+#include <sstream>
 
 #include "../../src/s2n_ag.h"
 namespace ag = s2n_ag;
@@ -1475,8 +1479,217 @@ static void t_dead_swap()
     CHECK(!s2nmc::allow_dead_swap(0, false, false, false), "dead_swap: a corpse outside the death spot is not swapped");
 }
 
+static std::string read_repo_text(const char *rel)
+{
+    for (const char *prefix : {"", "../../", "../../../"})
+    {
+        std::ifstream f(std::string(prefix) + rel, std::ios::binary);
+        if (f)
+        {
+            std::ostringstream ss;
+            ss << f.rdbuf();
+            return ss.str();
+        }
+    }
+    return {};
+}
+
+static s2n_nd::DRaw make_nd_raw(uint32_t atk, float dmg, uint32_t bi = 0, uint8_t ty = 1, uint8_t src = 2)
+{
+    s2n_nd::DRaw r{};
+    r.atk = atk;
+    r.f[0] = dmg;
+    r.f[1] = 1.0f;
+    r.bi = bi;
+    r.bn = 0;
+    r.ty = ty;
+    r.src = src;
+    return r;
+}
+
+static void t_nd_per_view()
+{
+    static_assert(alignof(s2n_nd::DdViewQ) >= 64, "DdViewQ must be cache-line isolated");
+    static_assert(std::is_trivially_copyable_v<s2n_nd::DHitPod>, "DHitPod must stay POD");
+
+    // 1. Filter semantics (no friend/foe filter; drop environmental/host/bleed only).
+    CHECK(s2n_nd::dd_keep_hit(make_nd_raw(0x8000000u, 10.f), 100u) == s2n_nd::DropReason::no_atk,
+          "nd: atk >= 0x8000000 dropped as no_atk");
+    CHECK(s2n_nd::dd_keep_hit(make_nd_raw(100u, 10.f), 100u) == s2n_nd::DropReason::host_shot,
+          "nd: host player atk dropped as host_shot");
+    CHECK(s2n_nd::dd_keep_hit(make_nd_raw(200u, 10.f, 0, 10, 2), 100u) == s2n_nd::DropReason::bleed,
+          "nd: ty==10 dropped as bleed");
+    CHECK(s2n_nd::dd_keep_hit(make_nd_raw(200u, 10.f, 0, 1, 19), 100u) == s2n_nd::DropReason::bleed,
+          "nd: src==19 dropped as bleed");
+    CHECK(s2n_nd::dd_keep_hit(make_nd_raw(200u, 10.f), 100u) == s2n_nd::DropReason::keep,
+          "nd: valid NPC attacker kept");
+    CHECK(s2n_nd::dd_keep_hit(make_nd_raw(200u, 10.f), 0xFFFFFFFFu) == s2n_nd::DropReason::keep,
+          "nd: valid NPC attacker kept even if host player id SEH fallback is 0xFFFFFFFF");
+
+    // 2. 4-view isolation + per-view send_ok gating (view 0 blocked must NOT clear views 1..3).
+    s2n_nd::State st{};
+    const uintptr_t tgts[s2n_nd::kViews] = {0x100010, 0x200020, 0x300030, 0x400040};
+    const uint32_t ids[s2n_nd::kViews] = {11u, 22u, 33u, 44u};
+    const uintptr_t pups[s2n_nd::kViews] = {0x500010, 0x500020, 0x500030, 0x500040};
+    st.publish_views(tgts, ids, pups, 1000u);
+
+    int boneResolves = 0;
+    for (int v = 0; v < s2n_nd::kViews; ++v)
+    {
+        uint32_t expId = 0;
+        int mv = st.match_target(tgts[v], 1010u, expId);
+        CHECK(mv == v && expId == ids[v], "nd: match_target routes view %d with matching id", v);
+        CHECK(st.match_puppet(pups[v]), "nd: match_puppet sees view %d puppet", v);
+        CHECK(st.push_hit(v, make_nd_raw(500u + static_cast<uint32_t>(v), 10.f + static_cast<float>(v) * 5.f, 7u),
+                          10000 + v, 1010u),
+              "nd: cold-start push_hit succeeds on view %d before first drain", v);
+    }
+    CHECK(boneResolves == 0, "nd: zero bone resolution during hook push");
+
+    bool okV[s2n_nd::kViews] = {false, true, true, true};
+    int newHits[s2n_nd::kViews] = {};
+    std::string wire[s2n_nd::kViews];
+    for (int v = 0; v < s2n_nd::kViews; ++v)
+    {
+        uint32_t sentN = 0;
+        wire[v] = s2n_nd::emit_host_nd(
+            st, v, 10100, 1020u, 1000, true, [&](int vv) { return okV[vv]; },
+            [&](uint32_t) {
+                ++boneResolves;
+                return std::string("jnt_head;bad");
+            },
+            [&](const s2n_nd::DHitPod &, const std::string &) { ++newHits[v]; }, &sentN);
+    }
+    CHECK(wire[0].empty() && newHits[0] == 0, "nd: view 0 sendOk=false suppresses and clears view 0");
+    for (int v = 1; v < s2n_nd::kViews; ++v)
+    {
+        CHECK(wire[v].rfind("#ND:1,", 0) == 0 && wire[v].find(",jnt_headbad") != std::string::npos && newHits[v] == 1,
+              "nd: view %d emits isolated #ND even while view 0 is suppressed (%s)", v, wire[v].c_str());
+    }
+    CHECK(boneResolves == 3, "nd: lazy bone resolution runs on GT only for emitted views (%d)", boneResolves);
+
+    // Re-draining within keepMs resends wire text without re-firing onNewHit.
+    int dupNew = 0;
+    std::string resend1 = s2n_nd::emit_host_nd(
+        st, 1, 10500, 1500u, 1000, true, [](int) { return true; }, [](uint32_t) { return std::string("head"); },
+        [&](const s2n_nd::DHitPod &, const std::string &) { ++dupNew; });
+    CHECK(!resend1.empty() && dupNew == 0, "nd: resend within natdwin preserves payload without double logging");
+
+    // Draining past keepMs prunes expired hits.
+    std::string expired1 = s2n_nd::emit_host_nd(
+        st, 1, 12000, 2000u, 1000, true, [](int) { return true; }, [](uint32_t) { return std::string("head"); },
+        [](const s2n_nd::DHitPod &, const std::string &) {});
+    CHECK(expired1.empty(), "nd: hits older than natdwin are pruned");
+
+    // 3. Cross-thread clock skew (nowMs < atMs and nowMs < sendAtMs) must never underflow/drop.
+    uint32_t skewId = 0;
+    CHECK(st.match_target(tgts[2], 999u, skewId) == 2 && skewId == ids[2],
+          "nd: match_target handles cross-thread nowMs < atMs without unsigned underflow");
+    CHECK(st.push_hit(2, make_nd_raw(555u, 12.f), 10200, 999u),
+          "nd: push_hit handles cross-thread tickMs < sendAtMs without unsigned underflow");
+    // Stale target snapshot (>= kFreshMs) is rejected.
+    CHECK(st.match_target(tgts[2], 1000u + s2n_nd::kFreshMs, skewId) == -1,
+          "nd: stale target snapshot >= kFreshMs rejected");
+
+    // 4. Idle timeout drop (> kIdleMs) and recovery on next drain.
+    CHECK(!st.push_hit(2, make_nd_raw(556u, 12.f), 20000, 1020u + s2n_nd::kIdleMs + 1u),
+          "nd: hit dropped when consumer idle > kIdleMs");
+    CHECK(st.views[2].idleDrops.load(std::memory_order_relaxed) == 1u, "nd: idleDrops increments on idle drop");
+    (void)s2n_nd::emit_host_nd(
+        st, 2, 20500, 7000u, 1000, true, [](int) { return true; }, [](uint32_t) { return std::string("None"); },
+        [](const s2n_nd::DHitPod &, const std::string &) {});
+    CHECK(st.push_hit(2, make_nd_raw(557u, 15.f), 20600, 7050u),
+          "nd: push_hit recovers once drain_view refreshes sendAtMs");
+
+    // 5. Fixed 32-slot ring wraparound (40 pushes -> FIFO seq 9..40, overflowDrops == 8).
+    st.reset_view(3);
+    st.publish_views(tgts, ids, pups, 8000u);
+    for (int i = 1; i <= 40; ++i)
+        CHECK(st.push_hit(3, make_nd_raw(600u, static_cast<float>(i)), 30000 + i, 8010u),
+              "nd: ring push %d succeeds on view 3", i);
+    CHECK(st.views[3].overflowDrops.load(std::memory_order_relaxed) == 8u,
+          "nd: 40 pushes into 32-slot ring records overflowDrops == 8");
+    s2n_nd::DHitPod drained[s2n_nd::kQCap]{};
+    uint8_t newly[s2n_nd::kQCap]{};
+    uint32_t dn = st.drain_view(3, 30100, 8020u, 1000, true, drained, newly);
+    bool fifoOk = (dn == s2n_nd::kQCap);
+    for (uint32_t i = 0; i < dn; ++i)
+        fifoOk =
+            fifoOk && (drained[i].seq == static_cast<int>(i + 9u)) && (drained[i].r.f[0] == static_cast<float>(i + 9u));
+    CHECK(fifoOk, "nd: wrapped 32-slot ring preserves FIFO order of newest hits (seq 9..40)");
+    double sumKept = 0.0;
+    uint64_t ov = 0, id = 0;
+    st.take_stats(sumKept, ov, id);
+    CHECK(ov == 8u && id == 1u && sumKept > 0.0, "nd: take_stats aggregates overflowDrops=%llu idleDrops=%llu",
+          (unsigned long long)ov, (unsigned long long)id);
+
+    // 6. Disconnect wipe: reset_view(1) clears queue/seq/sendAtMs and nulls tgt[1] without touching others.
+    (void)s2n_nd::emit_host_nd(
+        st, 1, 30900, 8025u, 1000, true, [](int) { return true; }, [](uint32_t) { return std::string("None"); },
+        [](const s2n_nd::DHitPod &, const std::string &) {});
+    CHECK(st.push_hit(1, make_nd_raw(701u, 20.f), 31000, 8030u), "nd: view 1 queued before reset");
+    CHECK(st.push_hit(2, make_nd_raw(702u, 20.f), 31000, 8030u), "nd: view 2 queued before view 1 reset");
+    st.reset_view(1);
+    uint32_t afterId = 0;
+    CHECK(st.match_target(tgts[1], 8040u, afterId) == -1, "nd: reset_view(1) nulls tgt[1] in published ring");
+    CHECK(st.match_target(tgts[2], 8040u, afterId) == 2, "nd: reset_view(1) leaves view 2 target intact");
+    CHECK(st.views[1].sendAtMs.load(std::memory_order_acquire) == 0u && st.views[1].count == 0u && st.views[1].seq == 0,
+          "nd: reset_view(1) zeroes queue, seq, and sendAtMs");
+    CHECK(!st.push_hit(1, make_nd_raw(703u, 10.f), 31010, 8040u),
+          "nd: push_hit rejects view 1 while reset (sendAtMs == 0)");
+
+    // 7. 1v1 mode publishes view 0 only and clears views 1..3; reset_all clears everything.
+    st.reset_all();
+    st.publish_1v1(tgts[0], ids[0], pups[0], 9000u);
+    CHECK(st.match_target(tgts[0], 9010u, afterId) == 0 && afterId == ids[0], "nd: 1v1 publishes view 0");
+    CHECK(st.match_target(tgts[2], 9010u, afterId) == -1, "nd: 1v1 clears non-zero views");
+    CHECK(st.push_hit(0, make_nd_raw(710u, 33.f), 32000, 9010u), "nd: 1v1 hit queues on view 0");
+    const std::string wire1v1 = s2n_nd::emit_host_nd(
+        st, 0, 32010, 9020u, 1000, true, [](int) { return true; }, [](uint32_t) { return std::string("None"); },
+        [](const s2n_nd::DHitPod &, const std::string &) {});
+    CHECK(wire1v1.rfind("#ND:1,", 0) == 0, "nd: 1v1 emit_host_nd(0) produces wire payload");
+    st.reset_all();
+    CHECK(st.match_target(tgts[0], 9020u, afterId) == -1 && st.views[0].sendAtMs.load(std::memory_order_acquire) == 0u,
+          "nd: reset_all clears all views and target ring");
+
+    // 8. Offset centralization and production wiring contracts (mc_tags.tsv, s2x_nat.cpp, s2n_nat_host.cpp, hooks).
+    CHECK(s2n::off::kObjData == 0x650 && s2n::off::kObjEntId == 0x10 && s2n::off::kGlobPlayerId == 0x9eda140 &&
+              s2n::off::kDdAtk == 0x20 && s2n::off::kDdBoneIdx == 0x40 && s2n::off::kDdBoneNum == 0x44 &&
+              s2n::off::kDdVec == 0x48 && s2n::off::kDdType == 0x78 && s2n::off::kDdSrc == 0x79 &&
+              s2n::off::kDdB7a == 0x7a && s2n::off::kDdB7b == 0x7b,
+          "nd: centralized offsets match game layout");
+
+    const std::string mcTags = read_repo_text("data/mc_tags.tsv");
+    CHECK(!mcTags.empty() && mcTags.find("sND\tsrule\ts\tper_client_target_view") != std::string::npos &&
+              mcTags.find("sND\tsrule\ts\tview0_target_only") == std::string::npos,
+          "nd: data/mc_tags.tsv sND srule updated to per_client_target_view");
+
+    const std::string s2xNat = read_repo_text("src/s2x_nat.cpp");
+    CHECK(!s2xNat.empty() &&
+              s2xNat.find("own_tag_view(Mod::x0, \"ND\", [](int v) { return host_nd_out(v); })") != std::string::npos &&
+              s2xNat.find("s2x_nd_send_ok_view(int v)") != std::string::npos,
+          "nd: src/s2x_nat.cpp routes own_tag_view(ND) to host_nd_out(v) and defines s2x_nd_send_ok_view");
+
+    const std::string natHost = read_repo_text("src/s2n_nat_host.cpp");
+    size_t updViewsCount = 0;
+    for (size_t pos = 0; (pos = natHost.find("dmg_update_views(", pos)) != std::string::npos; pos += 17)
+        ++updViewsCount;
+    CHECK(!natHost.empty() && natHost.find("s2x_nd_send_ok_view(vv)") != std::string::npos &&
+              natHost.find("s2x_nd_send_ok()") == std::string::npos && updViewsCount >= 2 &&
+              natHost.find("dmg_reset_view(v)") != std::string::npos &&
+              natHost.find("dmg_reset_all()") != std::string::npos,
+          "nd: src/s2n_nat_host.cpp wires per-view send_ok, both MC dmg_update_views, reset_view, and reset_all");
+
+    const std::string natHooks = read_repo_text("src/s2n_nat_hooks.cpp");
+    CHECK(!natHooks.empty() && natHooks.find("0x9eda140") == std::string::npos &&
+              natHooks.find("rd_val(b + s2n::off::kGlobPlayerId, v)") != std::string::npos &&
+              natHooks.find("volatile uintptr_t g_ddTgt") == std::string::npos,
+          "nd: src/s2n_nat_hooks.cpp uses centralized kGlobPlayerId under rd_val SEH and lock-free g_dd");
+}
+
 int main()
 {
+    t_nd_per_view();
     t_l1_rows();
     t_zomb_fake();
     t_deadpos();

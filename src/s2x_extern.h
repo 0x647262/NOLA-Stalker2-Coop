@@ -9,6 +9,7 @@ extern "C"
     uint64_t s2x_spawn_actor(const wchar_t *cls, double x, double y, double z, double pitch, double yaw, double roll);
     bool s2x_isn_hand_suppressed(uint64_t pawn, const char *handSid);
     bool s2x_nd_send_ok();
+    bool s2x_nd_send_ok_view(int v);
     bool s2x_nd_apply_ok();
     void s2x_nd_sent(double amount);
     void s2x_nd_applied(double amount, double hp0, double hp1);

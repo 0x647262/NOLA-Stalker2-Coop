@@ -12,6 +12,8 @@
 #include "s2n_gait.h"
 #include "s2n_mab.h"
 #include "s2n_mc.h"
+#include "s2n_nd_logic.h"
+#include "s2n_offsets.h"
 #include "s2r_bin.h"
 #include "s2n_look.h"
 #include "s2n_l1_logic.h"
@@ -818,7 +820,6 @@ extern PLH::x64Detour *g_nwDet;
 extern PLH::x64Detour *g_sp2Det;
 extern PLH::x64Detour *g_tbDet;
 extern PLH::x64Detour *g_wpDet;
-extern SRWLOCK g_ddLock;
 extern SRWLOCK g_dsLock;
 extern SRWLOCK g_ffLock;
 extern SRWLOCK g_mdLock;
@@ -861,7 +862,6 @@ extern double g_dcHp;
 extern double g_dcProtUntil;
 extern double g_dcPruneAt;
 extern double g_dcSum;
-extern double g_ddSumKept;
 extern double g_fSlowMax;
 extern double g_fSlowMs;
 extern double g_genMsMax;
@@ -1233,8 +1233,11 @@ auto cvt_key_off(uintptr_t k) -> void;
 auto cvt_mark(uintptr_t k, uint8_t scp) -> void;
 auto dd_bone_ok(std::string &b) -> void;
 auto dd_ent_seh(UObject *a, uint32_t *id) -> uintptr_t;
-auto dmg_host_str(int64_t wnow) -> std::string;
+auto dmg_host_str(int v, int64_t wnow) -> std::string;
 auto dmg_update(UObject *tgt, UObject *pup) -> void;
+auto dmg_update_views(UObject *const (&tgts)[s2nmc::kViews], UObject *const (&pups)[s2nmc::kViews]) -> void;
+auto dmg_reset_view(int v) -> void;
+auto dmg_reset_all() -> void;
 auto ds_local_note(uint32_t id) -> void;
 auto ds_local_note_batch(const std::vector<uint32_t> &ids) -> void;
 auto face_retire(UObject *a) -> int;
@@ -2268,23 +2271,7 @@ struct CliSt
 
 constexpr uint32_t kNoAtk = 0xFFFFFFFEu;
 
-struct DRaw
-{
-    uint32_t atk;
-    float f[5];
-    uint32_t bi, bn;
-    double v[6];
-    uint8_t ty, src, b7a, b7b;
-};
-
-struct DHit
-{
-    int seq = 0;
-    int64_t ms = 0;
-    DRaw r{};
-    std::string bone;
-    bool logged = false;
-};
+using DRaw = s2n_nd::DRaw;
 
 constexpr int kCpCap = 512;
 
@@ -2396,7 +2383,7 @@ extern InvApplyFn g_iaFn;
 extern LookReqFn g_lkFn;
 extern NwSnap g_nwRing[kDetRing];
 extern PrmFn g_luPrm;
-extern std::vector<DHit> g_ddQ;
+extern s2n_nd::State g_dd;
 extern std::vector<FRaw> g_ffQ;
 extern std::vector<MRaw> g_mdQ;
 extern std::vector<NCls> g_cls;

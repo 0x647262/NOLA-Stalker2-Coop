@@ -80,8 +80,8 @@ auto st_flags(UObject *a, uint64_t &f250, uint64_t &f258) -> int
     {
         auto *b = reinterpret_cast<uint8_t *>(a);
         int rel = (b[0x5d] & 0x20) ? 1 : 0;
-        uint8_t *p = *reinterpret_cast<uint8_t **>(b + 0x650);
-        if (reinterpret_cast<uintptr_t>(p) >= 0x10000)
+        uint8_t *p = *reinterpret_cast<uint8_t **>(b + s2n::off::kObjData);
+        if (reinterpret_cast<uintptr_t>(p) >= s2n::off::kMinValidPtr)
         {
             f250 = *reinterpret_cast<uint64_t *>(p + 0x250);
             f258 = *reinterpret_cast<uint64_t *>(p + 0x258);
@@ -979,8 +979,6 @@ volatile LONG g_bProj = 0, g_bImp = 0, g_bBlk = 0, g_bPt = 0;
 double g_bAgeSum = 0, g_bAgeMax = 0, g_bUs = 0, g_bUsMax = 0;
 int g_bFr = 0;
 auto host_bullets(HSel &s, int64_t wnow, std::string &bb) -> void;
-auto dmg_host_str(int64_t wnow) -> std::string;
-auto dmg_update(UObject *tgt, UObject *pup) -> void;
 int g_hMb[7] = {};
 auto weak_get_seh(const uint8_t *w) -> UObject *;
 auto inv_comp(UObject *a) -> uint8_t *
@@ -1073,10 +1071,10 @@ auto props_raw(UObject *a, UObject **out, int cap) -> int
     __try
     {
         auto *ab = reinterpret_cast<const uint8_t *>(a);
-        const uint8_t *unit = *reinterpret_cast<const uint8_t *const *>(ab + 0x650);
+        const uint8_t *unit = *reinterpret_cast<const uint8_t *const *>(ab + s2n::off::kObjData);
         if (!unit)
             return 0;
-        const uint8_t *mgr = *reinterpret_cast<const uint8_t *const *>(unit + 0x678);
+        const uint8_t *mgr = *reinterpret_cast<const uint8_t *const *>(unit + s2n::off::kObjEquip);
         if (!mgr)
             return 0;
         const uint8_t *data = *reinterpret_cast<const uint8_t *const *>(mgr + 0x160);
@@ -1923,7 +1921,7 @@ auto append_nu_to_bin(const std::string &nu_str, uint8_t view_mask, std::unorder
         if (!g.empty() && s2r::bin::hex_to_bytes(g, nr.qg.data(), 16))
             nr.has_qg = true;
         idx_by_uid[u] = snap.nu.size();
-        snap.nu.push_back(std::move(nr));
+        snap.nu.push_back(nr);
     });
 }
 
@@ -2138,7 +2136,7 @@ auto host_mode(bool mc) -> void
 auto host_clear_sel() -> void
 {
     ag_update(nullptr);
-    dmg_update(nullptr, nullptr);
+    dmg_reset_all();
     if (!H.sel.empty())
     {
         for (auto &[o, s] : H.sel)
@@ -2169,6 +2167,7 @@ auto host_view_reset(int v) -> void
 {
     if (v < 0 || v >= s2nmc::kViews)
         return;
+    dmg_reset_view(v);
     H.perPrev[v].clear();
     H.vs[v] = s2nmc::ViewSt{};
     for (auto &[o, s] : H.sel)
@@ -2532,8 +2531,8 @@ auto host_mc_api(uint64_t meA, const std::vector<s2nat::Player> &in) -> void
     host_world_reset(me, meU);
     std::vector<HPl> pl;
     std::vector<UObject *> tg;
-    UObject *pup0 = nullptr;
-    UObject *tgt0 = nullptr;
+    UObject *pups[s2nmc::kViews]{};
+    UObject *tgts[s2nmc::kViews]{};
     bool seen[s2nmc::kViews] = {};
     for (const s2nat::Player &p : in)
     {
@@ -2553,13 +2552,10 @@ auto host_mc_api(uint64_t meA, const std::vector<s2nat::Player> &in) -> void
         h.y = p.y;
         h.pup = H.plPup[p.view].get(p.pup);
         h.tgt = H.plTgt[p.view].get(p.tgt);
+        pups[p.view] = h.pup;
+        tgts[p.view] = h.tgt;
         if (h.tgt)
             tg.push_back(h.tgt);
-        if (p.view == 0)
-        {
-            pup0 = h.pup;
-            tgt0 = h.tgt;
-        }
         if (p.x != 0 || p.y != 0)
             pl.push_back(h);
     }
@@ -2575,12 +2571,12 @@ auto host_mc_api(uint64_t meA, const std::vector<s2nat::Player> &in) -> void
     if (!pl.empty())
     {
         ag_update(tg.data(), (int)tg.size());
-        dmg_update(tgt0, pup0);
+        dmg_update_views(tgts, pups);
         if (now - H.listAt >= nat_list_gap_s())
         {
             H.listAt = now;
             host_rebuild_mc(pl, now, me);
-            anim_watch(pup0, "puppet");
+            anim_watch(pups[0], "puppet");
         }
         host_snapshot_mc(now, me, pl);
         for (int v = 0; v < s2nmc::kViews; ++v)
@@ -2645,8 +2641,8 @@ auto host_mc_api_bin(uint64_t meA, const std::vector<s2nat::Player> &in, std::st
     host_world_reset(me, meU);
     std::vector<HPl> pl;
     std::vector<UObject *> tg;
-    UObject *pup0 = nullptr;
-    UObject *tgt0 = nullptr;
+    UObject *pups[s2nmc::kViews]{};
+    UObject *tgts[s2nmc::kViews]{};
     bool seen[s2nmc::kViews] = {};
     for (const s2nat::Player &p : in)
     {
@@ -2666,13 +2662,10 @@ auto host_mc_api_bin(uint64_t meA, const std::vector<s2nat::Player> &in, std::st
         h.y = p.y;
         h.pup = H.plPup[p.view].get(p.pup);
         h.tgt = H.plTgt[p.view].get(p.tgt);
+        pups[p.view] = h.pup;
+        tgts[p.view] = h.tgt;
         if (h.tgt)
             tg.push_back(h.tgt);
-        if (p.view == 0)
-        {
-            pup0 = h.pup;
-            tgt0 = h.tgt;
-        }
         if (p.x != 0 || p.y != 0)
             pl.push_back(h);
     }
@@ -2688,12 +2681,12 @@ auto host_mc_api_bin(uint64_t meA, const std::vector<s2nat::Player> &in, std::st
     if (!pl.empty())
     {
         ag_update(tg.data(), (int)tg.size());
-        dmg_update(tgt0, pup0);
+        dmg_update_views(tgts, pups);
         if (now - H.listAt >= nat_list_gap_s())
         {
             H.listAt = now;
             host_rebuild_mc(pl, now, me);
-            anim_watch(pup0, "puppet");
+            anim_watch(pups[0], "puppet");
         }
         nd = host_snapshot_mc_bin(now, me, pl, bin_out);
         ++H.mcSnaps;
@@ -2866,64 +2859,49 @@ auto host_bullets(HSel &s, int64_t wnow, std::string &bb) -> void
         ++g_bhSent;
     }
 }
-auto dmg_host_str(int64_t wnow) -> std::string
+auto dmg_host_str(int v, int64_t wnow) -> std::string
 {
-    if (!g_ddDet)
+    if (!g_ddDet || v < 0 || v >= s2nmc::kViews)
         return {};
-    bool ndOk = s2x_nd_send_ok();
-    std::string out;
     std::vector<std::string> logs;
-    AcquireSRWLockExclusive(&g_ddLock);
-    int64_t keep = (int64_t)(C.natdwin * 1000);
-    while (!g_ddQ.empty() && wnow - g_ddQ.front().ms > keep)
-        g_ddQ.erase(g_ddQ.begin());
-    if (!C.natdmg || !ndOk)
-        g_ddQ.clear();
-    for (DHit &h : g_ddQ)
-    {
-        const DRaw &r = h.r;
-        if (h.bone.empty())
-        {
-            h.bone = r.bi ? w2u(FName(r.bi, 0u).ToString()) : std::string("None");
-            dd_bone_ok(h.bone);
-        }
-        char t[520];
-        snprintf(t, sizeof t, "%d,%lld,%u,%.7g,%.7g,%.7g,%.7g,%.7g,%u,%u,%u,%u,%u,%.7g,%.7g,%.7g,%.7g,%.7g,%.7g,",
-                 h.seq, (long long)h.ms, r.atk, r.f[0], r.f[1], r.f[2], r.f[3], r.f[4], (unsigned)r.ty, (unsigned)r.src,
-                 (unsigned)r.b7a, (unsigned)r.b7b, r.bn, r.v[0], r.v[1], r.v[2], r.v[3], r.v[4], r.v[5]);
-        if (!out.empty())
-            out += ";";
-        out += t;
-        out += h.bone;
-        InterlockedIncrement(&g_ddSentN);
-        if (!h.logged)
-        {
-            h.logged = true;
+    uint32_t sentN = 0;
+    const int64_t keep = static_cast<int64_t>(C.natdwin * 1000.0);
+    std::string out = s2n_nd::emit_host_nd(
+        g_dd, v, wnow, GetTickCount64(), keep, C.natdmg != 0, [](int vv) { return s2x_nd_send_ok_view(vv); },
+        [](uint32_t bi) { return w2u(FName(bi, 0u).ToString()); },
+        [&](const s2n_nd::DHitPod &h, const std::string &bone) {
+            const DRaw &r = h.r;
             s2x_nd_sent(r.f[0]);
-            if (C.natlog && (++g_ddLogN <= 30 || g_ddLogN % 50 == 0))
+            if (C.natlog)
             {
-                char b[300];
-                snprintf(b, sizeof b,
-                         "npc.dmg_host seq=%d dmg=%.2f armor=%.2f ap=%.2f bleed=%.2f bleed_ch=%.2f bone=%s type=%u "
-                         "src=%u atk=0x%x n=%d",
-                         h.seq, r.f[0], r.f[1], r.f[2], r.f[3], r.f[4], lf_q(h.bone).c_str(), (unsigned)r.ty,
-                         (unsigned)r.src, r.atk, g_ddLogN);
-                logs.push_back(b);
+                const int logN = ++g_ddLogN;
+                if (logN <= 30 || logN % 50 == 0)
+                {
+                    char b[320];
+                    snprintf(b, sizeof b,
+                             "npc.dmg_host view=%d seq=%d dmg=%.2f armor=%.2f ap=%.2f bleed=%.2f bleed_ch=%.2f bone=%s "
+                             "type=%u src=%u atk=0x%x n=%d",
+                             v, h.seq, r.f[0], r.f[1], r.f[2], r.f[3], r.f[4], lf_q(bone).c_str(), (unsigned)r.ty,
+                             (unsigned)r.src, r.atk, logN);
+                    logs.emplace_back(b);
+                }
             }
-        }
-    }
-    ReleaseSRWLockExclusive(&g_ddLock);
+        },
+        &sentN);
+    if (sentN > 0)
+        InterlockedExchangeAdd(&g_ddSentN, static_cast<LONG>(sentN));
     if (!logs.empty())
     {
         if (nola::diag::enabled())
             nola::diag::note("SYNC|dmg|nd", "host_send", now_s(), [&] {
-                return std::string("npc.dmg_sync role=host queued=") + std::to_string(logs.size()) +
-                       " len_b=" + std::to_string(out.size()) + nola::time::st(wnow);
+                return std::string("npc.dmg_sync role=host view=") + std::to_string(v) +
+                       " queued=" + std::to_string(logs.size()) + " len_b=" + std::to_string(out.size()) +
+                       nola::time::st(wnow);
             });
     }
     for (auto &l : logs)
         logl(l);
-    return out.empty() ? out : "#ND:" + out;
+    return out;
 }
 } // namespace s2nat_impl
 

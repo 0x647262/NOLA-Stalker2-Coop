@@ -777,8 +777,8 @@ auto ai_s_of(UObject *a) -> uint8_t *
         return nullptr;
     __try
     {
-        uint8_t *p = *reinterpret_cast<uint8_t **>(reinterpret_cast<uint8_t *>(a) + 0x650);
-        if (reinterpret_cast<uintptr_t>(p) < 0x10000)
+        uint8_t *p = *reinterpret_cast<uint8_t **>(reinterpret_cast<uint8_t *>(a) + s2n::off::kObjData);
+        if (reinterpret_cast<uintptr_t>(p) < s2n::off::kMinValidPtr)
             return nullptr;
         p = *reinterpret_cast<uint8_t **>(p + 0x660);
         if (reinterpret_cast<uintptr_t>(p) < 0x10000)
@@ -1536,25 +1536,33 @@ auto ag_install() -> void
     g_agState = "on";
     logl("npc.aggrop_install ok=1 rva_a=0xaeea43 rva_b=0xaeec03 rva_c=0xaeece9");
 }
+auto pl_id() -> uint32_t
+{
+    uint32_t v = s2n_nd::kInvalidId;
+    uint8_t *b = reinterpret_cast<uint8_t *>(base_module());
+    if (!b || !rd_val(b + s2n::off::kGlobPlayerId, v))
+        return s2n_nd::kInvalidId;
+    return v;
+}
 auto ag_tid_of(UObject *tgt) -> uint32_t
 {
     __try
     {
-        auto *ag = *reinterpret_cast<uint8_t **>(reinterpret_cast<uint8_t *>(tgt) + 0x650);
-        if (reinterpret_cast<uintptr_t>(ag) < 0x10000)
-            return 0xFFFFFFFFu;
-        return *reinterpret_cast<uint32_t *>(ag + 0x10);
+        auto *ag = *reinterpret_cast<uint8_t **>(reinterpret_cast<uint8_t *>(tgt) + s2n::off::kObjData);
+        if (reinterpret_cast<uintptr_t>(ag) < s2n::off::kMinValidPtr)
+            return s2n_nd::kInvalidId;
+        return *reinterpret_cast<uint32_t *>(ag + s2n::off::kObjEntId);
     }
     __except (NOLA_SEH_FILTER(__func__))
     {
-        return 0xFFFFFFFFu;
+        return s2n_nd::kInvalidId;
     }
 }
 auto ag_update(UObject *const *tgts, int n) -> void
 {
     if (!g_agD)
         return;
-    uint32_t pl = *reinterpret_cast<uint32_t *>(reinterpret_cast<uint8_t *>(base_module()) + 0x9eda140);
+    uint32_t pl = pl_id();
     uint32_t ids[kAgTids];
     int k = 0;
     for (int i = 0; i < n && k < kAgTids; ++i)
@@ -1853,8 +1861,8 @@ auto bul_ok_seh(uint8_t *a, uint8_t *&comp, uint8_t *&ent, double &ts) -> int
         uint8_t *l320 = *reinterpret_cast<uint8_t **>(comp + 0x320);
         if (!l320 || !*reinterpret_cast<uint8_t **>(l320))
             return 1;
-        uint8_t *a650 = *reinterpret_cast<uint8_t **>(a + 0x650);
-        if (!a650 || !*reinterpret_cast<uint8_t **>(a650 + 0x678))
+        uint8_t *a650 = *reinterpret_cast<uint8_t **>(a + s2n::off::kObjData);
+        if (!a650 || !*reinterpret_cast<uint8_t **>(a650 + s2n::off::kObjEquip))
             return 1;
         ent = a650;
         uint8_t *tm = g_bTime ? *reinterpret_cast<uint8_t **>(g_bTime) : nullptr;
@@ -2118,15 +2126,10 @@ std::atomic<bool> g_ddShuttingDown{false};
 uint8_t *g_ddBuild = nullptr;
 uint8_t *g_ddDtor = nullptr;
 const char *g_ddState = "not_installed";
-volatile uintptr_t g_ddTgt = 0, g_ddPup = 0;
-volatile uint32_t g_ddTgtId = 0xFFFFFFFFu;
-volatile ULONGLONG g_ddUpdAt = 0;
-SRWLOCK g_ddLock = SRWLOCK_INIT;
-std::vector<DHit> g_ddQ;
-int g_ddSeq = 0, g_ddLogN = 0;
+s2n_nd::State g_dd{};
+int g_ddLogN = 0;
 volatile LONG g_ddTgtN = 0, g_ddKept = 0, g_ddNoAtk = 0, g_ddHost = 0, g_ddBleed = 0, g_ddRead = 0, g_ddPupN = 0,
               g_ddSentN = 0;
-double g_ddSumKept = 0;
 std::unordered_map<int, double> g_dcSeen;
 int g_dcMax = 0, g_dcRx = 0, g_dcNew = 0, g_dcLost = 0, g_dcOk = 0, g_dcDead = 0, g_dcProt = 0, g_dcCap = 0,
     g_dcExc = 0, g_dcNoEnt = 0, g_dcOff = 0, g_dcBad = 0, g_dcLos = 0, g_dcLogN = 0, g_dcLosLogN = 0;
@@ -2138,15 +2141,15 @@ auto dd_read_seh(const uint8_t *d, DRaw *r) -> bool
 {
     __try
     {
-        std::memcpy(r->f, d, 20);
-        r->atk = *reinterpret_cast<const uint32_t *>(d + 0x20);
-        r->bi = *reinterpret_cast<const uint32_t *>(d + 0x40);
-        r->bn = *reinterpret_cast<const uint32_t *>(d + 0x44);
-        std::memcpy(r->v, d + 0x48, 48);
-        r->ty = d[0x78];
-        r->src = d[0x79];
-        r->b7a = d[0x7a];
-        r->b7b = d[0x7b];
+        std::memcpy(r->f, d, s2n::off::kDdFloatsSize);
+        r->atk = *reinterpret_cast<const uint32_t *>(d + s2n::off::kDdAtk);
+        r->bi = *reinterpret_cast<const uint32_t *>(d + s2n::off::kDdBoneIdx);
+        r->bn = *reinterpret_cast<const uint32_t *>(d + s2n::off::kDdBoneNum);
+        std::memcpy(r->v, d + s2n::off::kDdVec, s2n::off::kDdVecSize);
+        r->ty = d[s2n::off::kDdType];
+        r->src = d[s2n::off::kDdSrc];
+        r->b7a = d[s2n::off::kDdB7a];
+        r->b7b = d[s2n::off::kDdB7b];
         return true;
     }
     __except (NOLA_SEH_FILTER(__func__))
@@ -2160,11 +2163,11 @@ auto dd_ent_seh(UObject *a, uint32_t *id) -> uintptr_t
     {
         if (!a)
             return 0;
-        uintptr_t e = *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(a) + 0x650);
-        if (e < 0x10000)
+        uintptr_t e = *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(a) + s2n::off::kObjData);
+        if (e < s2n::off::kMinValidPtr)
             return 0;
         if (id)
-            *id = *reinterpret_cast<uint32_t *>(e + 0x10);
+            *id = *reinterpret_cast<uint32_t *>(e + s2n::off::kObjEntId);
         return e;
     }
     __except (NOLA_SEH_FILTER(__func__))
@@ -2176,7 +2179,7 @@ auto dd_id_seh(uintptr_t e) -> uint32_t
 {
     __try
     {
-        return *reinterpret_cast<uint32_t *>(e + 0x10);
+        return *reinterpret_cast<uint32_t *>(e + s2n::off::kObjEntId);
     }
     __except (NOLA_SEH_FILTER(__func__))
     {
@@ -2447,7 +2450,7 @@ auto lu_fl_seh(uint8_t *m, uintptr_t rec, uint8_t *a, int g, float sp, int hc) -
 {
     __try
     {
-        if (*reinterpret_cast<uintptr_t *>(a + 0x650) != rec)
+        if (*reinterpret_cast<uintptr_t *>(a + s2n::off::kObjData) != rec)
             return false;
         int cr = m[0xa9] == 1 ? 1 : 0;
         uint8_t *x = nullptr;
@@ -2577,7 +2580,7 @@ auto lu_apply_seh(uint8_t *m, uintptr_t rec, uint8_t *a, int g, float sp, int hc
 {
     __try
     {
-        if (*reinterpret_cast<uintptr_t *>(a + 0x650) != rec)
+        if (*reinterpret_cast<uintptr_t *>(a + s2n::off::kObjData) != rec)
             return false;
         int cr = m[0xa9] == 1 ? 1 : 0;
         uint64_t tag = g_luTag[hc ? 1 : 0][cr][g];
@@ -3150,20 +3153,35 @@ auto hp_mirror(const Ent &e, UObject *a) -> void
     else
         ++g_cpHpFail;
 }
-auto dmg_update(UObject *tgt, UObject *pup) -> void
+auto dmg_update_views(UObject *const (&tgts)[s2nmc::kViews], UObject *const (&pups)[s2nmc::kViews]) -> void
 {
     if (!g_ddDet)
         return;
-    uint32_t id = 0xFFFFFFFFu;
-    uintptr_t t = (C.natdmg && tgt) ? dd_ent_seh(tgt, &id) : 0;
-    g_ddTgt = 0;
-    MemoryBarrier();
-    g_ddTgtId = id;
-    g_ddTgt = t;
-    g_ddUpdAt = GetTickCount64();
-    g_ddPup = pup ? dd_ent_seh(pup, nullptr) : 0;
+    uintptr_t t[s2nmc::kViews]{};
+    uint32_t id[s2nmc::kViews]{s2n_nd::kInvalidId, s2n_nd::kInvalidId, s2n_nd::kInvalidId, s2n_nd::kInvalidId};
+    uintptr_t p[s2nmc::kViews]{};
+    for (int v = 0; v < s2nmc::kViews; ++v)
+    {
+        t[v] = (C.natdmg && tgts[v]) ? dd_ent_seh(tgts[v], &id[v]) : 0;
+        p[v] = pups[v] ? dd_ent_seh(pups[v], nullptr) : 0;
+    }
+    g_dd.publish_views(t, id, p, GetTickCount64());
 }
-auto dd_capture(const uint8_t *d) -> void
+auto dmg_update(UObject *tgt, UObject *pup) -> void
+{
+    UObject *tgts[s2nmc::kViews]{tgt, nullptr, nullptr, nullptr};
+    UObject *pups[s2nmc::kViews]{pup, nullptr, nullptr, nullptr};
+    dmg_update_views(tgts, pups);
+}
+auto dmg_reset_view(int v) -> void
+{
+    g_dd.reset_view(v);
+}
+auto dmg_reset_all() -> void
+{
+    g_dd.reset_all();
+}
+auto dd_capture(int v, const uint8_t *d) -> void
 {
     InterlockedIncrement(&g_ddTgtN);
     DRaw r{};
@@ -3172,34 +3190,22 @@ auto dd_capture(const uint8_t *d) -> void
         InterlockedIncrement(&g_ddRead);
         return;
     }
-    uint32_t pl = *reinterpret_cast<const uint32_t *>(reinterpret_cast<uint8_t *>(base_module()) + 0x9eda140);
-    if (r.atk >= 0x8000000u)
+    switch (s2n_nd::dd_keep_hit(r, pl_id()))
     {
+    case s2n_nd::DropReason::no_atk:
         InterlockedIncrement(&g_ddNoAtk);
         return;
-    }
-    if (r.atk == pl)
-    {
+    case s2n_nd::DropReason::host_shot:
         InterlockedIncrement(&g_ddHost);
         return;
-    }
-    if (r.ty == 10 || r.src == 19)
-    {
+    case s2n_nd::DropReason::bleed:
         InterlockedIncrement(&g_ddBleed);
         return;
+    case s2n_nd::DropReason::keep:
+        break;
     }
-    DHit h;
-    h.ms = wall_ms();
-    h.r = r;
-    AcquireSRWLockExclusive(&g_ddLock);
-    if (++g_ddSeq > 999999)
-        g_ddSeq = 1;
-    h.seq = g_ddSeq;
-    if (g_ddQ.size() >= 32)
-        g_ddQ.erase(g_ddQ.begin());
-    g_ddQ.push_back(std::move(h));
-    g_ddSumKept += r.f[0];
-    ReleaseSRWLockExclusive(&g_ddLock);
+    if (!g_dd.push_hit(v, r, wall_ms(), GetTickCount64()))
+        return;
     InterlockedIncrement(&g_ddKept);
     if (x0::on_game_thread())
         x0::io_urgent_p0("nd_hit");
@@ -3213,10 +3219,6 @@ SRWLOCK g_ffLock = SRWLOCK_INIT;
 std::vector<FRaw> g_ffQ;
 volatile LONG g_ffSeen = 0, g_ffKept = 0, g_ffOther = 0, g_ffOtherTgt = 0, g_ffOtherPup = 0, g_ffBleed = 0,
               g_ffRead = 0, g_ffFull = 0, g_ffApOk = 0, g_ffApExc = 0;
-auto pl_id() -> uint32_t
-{
-    return *reinterpret_cast<const uint32_t *>(reinterpret_cast<uint8_t *>(base_module()) + 0x9eda140);
-}
 auto ff_find(uintptr_t e, FfRow &out, int32_t &live) -> bool
 {
     const FfSnap &s = g_ffRing[g_ffCur.load(std::memory_order_acquire)];
@@ -3639,7 +3641,7 @@ auto lh_note_seh(uintptr_t e, const uint8_t *d) -> void
     __try
     {
         if (d)
-            lh_note(e, *reinterpret_cast<const float *>(d), d[0x78], d[0x79]);
+            lh_note(e, *reinterpret_cast<const float *>(d), d[s2n::off::kDdType], d[s2n::off::kDdSrc]);
     }
     __except (NOLA_SEH_FILTER(__func__))
     {
@@ -3785,12 +3787,17 @@ void dd_detour(void *ent, void *dd, char p3)
         if (ff_find(e, frow, flive) && ff_capture(frow, flive, reinterpret_cast<const uint8_t *>(dd)))
             return;
     }
-    if (e && e == g_ddTgt && C.natdmg && GetTickCount64() - g_ddUpdAt < 2000 && dd_id_seh(e) == g_ddTgtId)
+    if (e && C.natdmg)
     {
-        dd_capture(reinterpret_cast<const uint8_t *>(dd));
-        return;
+        uint32_t expId = s2n_nd::kInvalidId;
+        const int mv = g_dd.match_target(e, GetTickCount64(), expId);
+        if (mv >= 0 && dd_id_seh(e) == expId)
+        {
+            dd_capture(mv, reinterpret_cast<const uint8_t *>(dd));
+            return;
+        }
     }
-    if (e && e == g_ddPup)
+    if (e && g_dd.match_puppet(e))
         InterlockedIncrement(&g_ddPupN);
     if (e)
     {
@@ -3842,32 +3849,28 @@ void dd_detour(void *ent, void *dd, char p3)
 }
 auto dd_bone_ok(std::string &b) -> void
 {
-    std::string o;
-    for (char c : b)
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')
-            o += c;
-    b = o.empty() ? std::string("None") : o;
+    s2n_nd::sanitize_bone(b);
 }
 auto dd_apply_seh(uint8_t *actor, const DRaw *a, uint32_t atk) -> int
 {
     uintptr_t pf0 = s2n_pf::save();
     __try
     {
-        uint8_t *ent = *reinterpret_cast<uint8_t **>(actor + 0x650);
+        uint8_t *ent = *reinterpret_cast<uint8_t **>(actor + s2n::off::kObjData);
         if (!ent)
             return 0;
         alignas(16) uint8_t bp[0x30] = {};
-        std::memcpy(bp, a->f, 20);
+        std::memcpy(bp, a->f, s2n::off::kDdFloatsSize);
         *reinterpret_cast<uint32_t *>(bp + 0x14) = atk;
         bp[0x20] = a->ty;
         bp[0x21] = a->src;
         alignas(16) uint8_t nd[0xa0] = {};
         reinterpret_cast<DdBuildFn>(g_ddBuild)(nd, bp);
-        *reinterpret_cast<uint32_t *>(nd + 0x40) = a->bi;
-        *reinterpret_cast<uint32_t *>(nd + 0x44) = a->bn;
-        std::memcpy(nd + 0x48, a->v, 48);
-        nd[0x7a] = a->b7a;
-        nd[0x7b] = a->b7b;
+        *reinterpret_cast<uint32_t *>(nd + s2n::off::kDdBoneIdx) = a->bi;
+        *reinterpret_cast<uint32_t *>(nd + s2n::off::kDdBoneNum) = a->bn;
+        std::memcpy(nd + s2n::off::kDdVec, a->v, s2n::off::kDdVecSize);
+        nd[s2n::off::kDdB7a] = a->b7a;
+        nd[s2n::off::kDdB7b] = a->b7b;
         lh_note(reinterpret_cast<uintptr_t>(ent), a->f[0], a->ty, a->src);
         reinterpret_cast<DmgFn>(g_ddTramp)(ent, nd, 0);
         reinterpret_cast<DdDtorFn>(g_ddDtor)(nd);
@@ -4225,10 +4228,10 @@ auto inv_unsafe(void *a) -> bool
         return false;
     __try
     {
-        uintptr_t p = *reinterpret_cast<volatile uintptr_t *>(reinterpret_cast<uint8_t *>(a) + 0x650);
+        uintptr_t p = *reinterpret_cast<volatile uintptr_t *>(reinterpret_cast<uint8_t *>(a) + s2n::off::kObjData);
         if (!p)
             return true;
-        (void)*reinterpret_cast<volatile uintptr_t *>(p + 0x678);
+        (void)*reinterpret_cast<volatile uintptr_t *>(p + s2n::off::kObjEquip);
         return false;
     }
     __except (NOLA_SEH_FILTER(__func__))

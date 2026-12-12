@@ -52,7 +52,7 @@ bool poll_fresh();
 std::string host_bin(int mode, uint64_t me, double rx, double ry, double rz, uint64_t pup, uint64_t tgt,
                      std::string &bin_out);
 std::string host_views_bin(uint64_t me, const std::vector<Player> &pl, std::string &bin_out);
-std::string host_nd();
+std::string host_nd(int view);
 void client_nd(std::string_view s);
 bool take_dirty_on_pawn();
 } // namespace s2nat
@@ -179,13 +179,13 @@ void client_bodies()
     s2nat::bodies(my_pid(), o);
 }
 
-std::string host_nd_out()
+std::string host_nd_out(int v)
 {
     if (f_natnpc().i() != 1 || !is_host())
         return std::string();
     try
     {
-        return s2nat::host_nd();
+        return s2nat::host_nd(v);
     }
     catch (...)
     {
@@ -506,7 +506,7 @@ void init()
     load_classes();
     own_tag(Mod::x0, "NN", [] { return host_out(); });
     own_tag_view(Mod::x0, "NNV", [](int v) { return host_view_out(v); });
-    own_tag_view(Mod::x0, "ND", [](int v) { return v == 0 ? host_nd_out() : std::string(); });
+    own_tag_view(Mod::x0, "ND", [](int v) { return host_nd_out(v); });
     on_tag(Mod::x0, "ND", [](std::string_view v, const Snap &) {
         if (!is_host() && f_natnpc().i() == 1 && !s2nat::poll_fresh() && !v.empty())
             s2nat::client_nd(v);
@@ -740,9 +740,13 @@ BodiesV &bodies_v()
 }
 } // namespace x0
 
+extern "C" bool s2x_nd_send_ok_view(int v)
+{
+    return !x0::port(x0::Mod::damage) || s2m::damage::nd_send_allowed(v);
+}
 extern "C" bool s2x_nd_send_ok()
 {
-    return !x0::port(x0::Mod::damage) || s2m::damage::nd_send_allowed();
+    return s2x_nd_send_ok_view(0);
 }
 extern "C" bool s2x_nd_apply_ok()
 {
