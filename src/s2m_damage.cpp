@@ -2475,7 +2475,7 @@ void god_keep()
                 x0::logf("damage.god_keep act=lost who=%s uid=%lld reasserted=%d n=%d", who, (long long)uid, ok ? 1 : 0,
                          GKS.gk.lost);
         }
-        if (was < 0 && was != GodKeep::kNotRead)
+        if (was < 0)
             GKS.unread++;
         if (GKS.gk.pollOff && !wasPollOff)
             x0::logf("damage.god_keep act=poll_off who=%s uid=%lld why=unreadable reads=%d", who, (long long)uid,
@@ -5540,10 +5540,14 @@ void nd_flinch_tick()
             why = "no_atk";
         else if (!g_links.md_find)
             why = "no_link";
-        else if (!(atk = g_links.md_find((int64_t)h.atk)).valid())
-            why = "atk_gone";
-        else if (!loc_of(atk, from))
-            why = "no_loc";
+        else
+        {
+            atk = g_links.md_find((int64_t)h.atk);
+            if (!atk.valid())
+                why = "atk_gone";
+            else if (!loc_of(atk, from))
+                why = "no_loc";
+        }
         if (!why)
             m01::flinch_from(v, from, h.dmg, h.bone);
         const int n = ++s_n;

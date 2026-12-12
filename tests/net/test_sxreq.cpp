@@ -2988,10 +2988,16 @@ int main()
                 return false;
             };
 
-            Sleep(25);
-            send_dg(make_hdr("live-s1", 1, 11.0));
+            // The receiver binds on its own thread: resend the first header until it is taken, so a slow start
+            // does not drop it and leave the delayed header below as the first one.
             std::string got;
-            check(wait_in(got, 300) && got.find("\"live-s1\"") != std::string::npos,
+            bool init_ok = false;
+            for (int k = 0; k < 120 && !init_ok; ++k)
+            {
+                send_dg(make_hdr("live-s1", 1, 11.0));
+                init_ok = wait_in(got, 25);
+            }
+            check(init_ok && got.find("\"live-s1\"") != std::string::npos,
                   "1v1 bye retirement: initial T_HDR received");
             // Send T_BYE with empty sid; must retire peer_sid ("live-s1") and clear has_hdr_.
             send_dg(make_bye(""));
@@ -3185,15 +3191,16 @@ int main()
             dst.sin_family = AF_INET;
             dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             dst.sin_port = htons((uint16_t)rxp);
-            Sleep(30);
-
+            // The receiver binds on its own thread: resend the first header until it is taken.
             const std::string init_hdr = make_hdr("cap-s", 1, 1.0);
-            sendto(txs, init_hdr.data(), (int)init_hdr.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
             std::string got;
             uint64_t rx_seq = 0;
             bool init_ok = false;
-            for (int k = 0; k < 60 && !init_ok; ++k)
+            for (int k = 0; k < 600 && !init_ok; ++k)
             {
+                if (k % 5 == 0)
+                    sendto(txs, init_hdr.data(), (int)init_hdr.size(), 0, reinterpret_cast<sockaddr *>(&dst),
+                           sizeof(dst));
                 if (rxnet.take_in(got, rx_seq))
                     init_ok = true;
                 else

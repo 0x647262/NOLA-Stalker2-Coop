@@ -64,7 +64,7 @@ struct GodKeep
         }
         else
         {
-            if (was < 0 && was != kNotRead)
+            if (was < 0)
             {
                 if (unread++ == 0)
                     unreadSince = now;

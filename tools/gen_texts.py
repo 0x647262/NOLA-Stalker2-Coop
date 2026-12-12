@@ -73,6 +73,8 @@ def load():
 
 
 def lit(s):
+    # Non-ASCII bytes become three-digit octal escapes. A digit right after one is escaped as well: MSVC warns
+    # (C4125) on a digit ending an octal escape, and splitting the literal instead reads as a missing comma.
     o = ['"']
     prev_oct = False
     for b in s.encode("utf-8"):
@@ -82,9 +84,7 @@ def lit(s):
         elif b == 0x5C:
             o.append("\\\\")
             prev_oct = False
-        elif 0x20 <= b < 0x7F:
-            if prev_oct and 0x30 <= b <= 0x39:
-                o.append('" "')
+        elif 0x20 <= b < 0x7F and not (prev_oct and 0x30 <= b <= 0x39):
             o.append(chr(b))
             prev_oct = False
         else:

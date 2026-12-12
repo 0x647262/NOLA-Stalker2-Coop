@@ -357,8 +357,9 @@ inline bool apply_v1_loadout(std::string_view payload, EnvPlayer &p)
         return f;
     };
     auto toI64 = [](std::string_view s, int64_t &out) {
-        const char *end = s.data() + s.size();
-        const auto [ptr, ec] = std::from_chars(s.data(), end, out);
+        const char *const begin = s.data();
+        const char *const end = begin + s.size();
+        const auto [ptr, ec] = std::from_chars(begin, end, out);
         return ec == std::errc() && ptr == end;
     };
     size_t at = 0;
