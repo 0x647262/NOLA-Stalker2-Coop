@@ -2043,8 +2043,8 @@ int main()
         hub3.stop();
     }
 
-    // T15p: a paused lane retransmits only bootstrap tags (join, handshake, save transfer); a first send still goes
-    // out.
+    // T15p: a paused lane holds back the due check of non-bootstrap tags; a first send still goes out. The bootstrap
+    // resend carries every unacked slot, so the held tag rides along.
     {
         proto::LaneDeltaTx tx;
         tx.lane = 1;
@@ -2053,10 +2053,43 @@ int main()
         check(tx.update_and_collect(tags, 1.0, 0.05, pkt) && pkt.find("#MV:x") != std::string::npos,
               "T15p: a first send goes out on an unpaused lane");
         check(tx.poll_retransmit(2.0, 0.05, pkt, true) && pkt.find("#HLD:a") != std::string::npos &&
-                  pkt.find("#MV:x") == std::string::npos,
-              "T15p: a paused lane resends only the bootstrap tag");
+                  pkt.find("#MV:x") != std::string::npos,
+              "T15p: a paused lane resends the bootstrap tag and carries the held tag with it");
         check(tx.poll_retransmit(3.0, 0.05, pkt) && pkt.find("#MV:x") != std::string::npos,
               "T15p: an unpaused lane resends the held tag");
+    }
+
+    // B1: a paused bootstrap resend carries every unacked slot, so a cumulative ack of its seq cannot skip one.
+    {
+        proto::LaneDeltaTx tx;
+        tx.lane = 1;
+        std::string pkt1, pkt2, pkt3;
+        const double t0 = 1.0;
+        const std::vector<std::pair<std::string, std::string>> tags{{"HLD", "a"}, {"RS", "payload"}};
+        check(tx.update_and_collect(tags, t0, 0.05, pkt1, true) && pkt1.find("#RS:payload") != std::string::npos,
+              "B1: a first send of a non-bootstrap tag goes out on a paused lane");
+        // Seq 1 is lost and never acked.
+        check(tx.poll_retransmit(t0 + 0.25, 0.05, pkt2, true) && pkt2.find("#HLD:a") != std::string::npos &&
+                  pkt2.find("#RS:payload") != std::string::npos,
+              "B1: a paused bootstrap resend carries the held #RS tag");
+        check(tx.poll_retransmit(t0 + 0.50, 0.05, pkt3, true) && pkt3.find("#RS:payload") != std::string::npos,
+              "B1: a second paused bootstrap resend still carries #RS");
+        tx.on_ack(3);
+        check(!tx.poll_retransmit(t0 + 1.0, 0.05, pkt3, false),
+              "B1: an ack of the carrying seq leaves nothing unacked");
+    }
+
+    // B1: a paused lane holds back a non-bootstrap tag whose first send was lost; an unpaused lane resends it.
+    {
+        proto::LaneDeltaTx tx;
+        tx.lane = 1;
+        std::string pkt;
+        const std::vector<std::pair<std::string, std::string>> tags{{"RS", "payload"}};
+        check(tx.update_and_collect(tags, 1.0, 0.05, pkt, true) && pkt.find("#RS:payload") != std::string::npos,
+              "B1: the first send of a non-bootstrap tag on a paused lane goes out");
+        check(!tx.poll_retransmit(2.0, 0.05, pkt, true), "B1: a paused lane does not resend a non-bootstrap tag");
+        check(tx.poll_retransmit(2.0, 0.05, pkt, false) && pkt.find("#RS:payload") != std::string::npos,
+              "B1: an unpaused lane resends the held non-bootstrap tag");
     }
 
     // T13h: LinkMetrics SDR ping override & Config::sx_wan_kbps=256 default

@@ -2435,13 +2435,12 @@ bool LaneDeltaTx::poll_retransmit(double now, double rtt_s, std::string &out_pkt
         }
         if (sl.changed_seq > peer_acked_seq)
         {
-            // A paused lane retransmits only bootstrap tags; a tag's first send still goes out.
-            if (!pause_retx || !sl.sent_once || is_bootstrap_tag(it->first))
-            {
-                unacked_its.push_back(it);
-                if (!sl.sent_once || now - sl.last_tx_at >= rto)
-                    any_due = true;
-            }
+            // Every unacked slot rides along and is renumbered, so a cumulative ack never skips one.
+            // A paused lane gates only whether this poll is due: bootstrap tags and first sends.
+            unacked_its.push_back(it);
+            const bool eligible = !pause_retx || !sl.sent_once || is_bootstrap_tag(it->first);
+            if (eligible && (!sl.sent_once || now - sl.last_tx_at >= rto))
+                any_due = true;
         }
         ++it;
     }

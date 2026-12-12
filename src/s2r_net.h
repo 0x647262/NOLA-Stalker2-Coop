@@ -379,15 +379,13 @@ struct LinkMetrics
             return true;
         if (sdr_ping_ms >= 0.0)
             return sdr_ping_ms <= 8.0;
-        // A direct peer on an unrouted address is LAN speed up to a 25 ms RTT floor. A routed VPN also uses private
-        // addresses but keeps its propagation delay in the floor. Real loss widens the allowance to 40 ms; the loss
-        // itself still halves the rate through is_degraded().
+        // A direct peer on an unrouted address is LAN speed up to a 20 ms RTT floor. A routed VPN also uses private
+        // addresses but keeps its propagation delay in the floor; loss still halves the rate through is_degraded().
         if (!proxy_active && lan_addr)
         {
-            const double limit = (quality_min < 0.0f || quality_min >= 0.98f) ? 25.0 : 40.0;
             if (rtt_min_ms >= 0.0)
-                return rtt_min_ms <= limit;
-            return rtt_ms < 0.0 || rtt_ms <= limit;
+                return rtt_min_ms <= 20.0;
+            return rtt_ms < 0.0 || rtt_ms <= 20.0;
         }
         // Public, proxied, and address-less (one-to-one) links are LAN only on a floor of 12 ms or less: the echoed
         // ping floor is path latency, and a routed path cannot reach that.
@@ -453,8 +451,8 @@ inline double loss_pct(uint64_t lost, uint64_t got)
     return n > 0 ? 100.0 * static_cast<double>(lost) / static_cast<double>(n) : 0.0;
 }
 
-// Save-transfer rate for one peer. A window with a resent chunk, a rising RTT or a weak quality signal cuts the
-// rate toward the floor; a clean window adds a fixed step back up to the link ceiling.
+// Save-transfer rate for one peer. A window with a resent chunk, a rising RTT, a weak quality signal or sustained
+// UDP loss cuts the rate toward the floor; a clean window adds a fixed step back up to the link ceiling.
 struct SxAimd
 {
     double rate_bps = 0.0;
@@ -492,8 +490,9 @@ struct SxAimd
         // Disk and tick jitter moves a LAN RTT without congestion, so a LAN rate is cut only by a large rise.
         const bool rtt_cut = lan ? (rtt_up && lm.rtt_ms > rtt_base_ms * 2.5 + 50.0) : rtt_up;
         const bool quality_low = lm.quality_min > 0.0f && lm.quality_min < 0.95f;
+        const bool loss_high = lm.udp_loss_pct >= 2.0;
         window_at = now;
-        if (retries > 0 || rtt_cut || quality_low)
+        if (retries > 0 || rtt_cut || quality_low || loss_high)
         {
             clean_ticks = 0;
             rate_bps = std::max(floor_bps, rate_bps * 0.7);
@@ -525,7 +524,7 @@ struct LaneDeltaTx
 
     void reset();
     void on_ack(uint32_t ack_seq);
-    // pause_retx holds back retransmits of every lane tag except the bootstrap tags (join, handshake, save transfer).
+    // pause_retx holds back the due check for non-bootstrap tags; a packet still carries every unacked slot.
     bool update_and_collect(const std::vector<std::pair<std::string, std::string>> &cur_tags, double now, double rtt_s,
                             std::string &out_pkt, bool pause_retx = false);
     bool poll_retransmit(double now, double rtt_s, std::string &out_pkt, bool pause_retx = false);

@@ -61,7 +61,8 @@ int main()
     hintless30.rtt_min_ms = 30.0;
     check(!hintless30.is_lan(), "a 30 ms RTT floor without an address hint is WAN");
 
-    // A public or proxied peer with a 30 ms floor is WAN; a 22 ms Wi-Fi peer on a private address is LAN.
+    // A public or proxied peer with a 30 ms floor is WAN; an 18 ms Wi-Fi peer on a private address is LAN and a
+    // 25 ms peer on the same address is a routed VPN.
     LinkMetrics pub;
     pub.rtt_ms = 30.0;
     pub.rtt_min_ms = 30.0;
@@ -71,9 +72,19 @@ int main()
     check(!proxied.is_lan(), "a proxied peer with a 30 ms floor is WAN");
     LinkMetrics wifi;
     wifi.lan_addr = true;
-    wifi.rtt_ms = 24.0;
-    wifi.rtt_min_ms = 22.0;
-    check(wifi.is_lan(), "a 22 ms Wi-Fi peer on a private address is LAN");
+    wifi.rtt_ms = 20.0;
+    wifi.rtt_min_ms = 18.0;
+    check(wifi.is_lan(), "an 18 ms Wi-Fi peer on a private address is LAN");
+    LinkMetrics vpn25 = wifi;
+    vpn25.rtt_ms = 25.0;
+    vpn25.rtt_min_ms = 25.0;
+    check(!vpn25.is_lan(), "a 25 ms peer on a private address is WAN");
+    // Loss does not widen the direct private limit: a 30 ms floor stays WAN under a weak quality signal.
+    LinkMetrics lossyPriv = wifi;
+    lossyPriv.rtt_ms = 30.0;
+    lossyPriv.rtt_min_ms = 30.0;
+    lossyPriv.quality_min = 0.5f;
+    check(!lossyPriv.is_lan(), "a 30 ms private-address floor is WAN even under quality loss");
 
     // WAN AIMD probes past the configured rate up to four times it; the ceiling is split across active WAN peers.
     proto::SxAimd probe;
@@ -88,6 +99,14 @@ int main()
     proto::SxAimd split;
     split.on_window(wan, 256, 0, 1.0, 2);
     check(split.rate_bps == 160.0 * 1024.0, "a WAN peer seeds at its share of the pace when two peers are active");
+    // Sustained WAN UDP loss cuts a seeded AIMD rate even with no resend, RTT rise or quality signal.
+    proto::SxAimd lossy;
+    lossy.on_window(wan, 256, 0, 1.0);
+    const double seeded = lossy.rate_bps;
+    LinkMetrics wanLoss = wan;
+    wanLoss.udp_loss_pct = 3.0;
+    lossy.on_window(wanLoss, 256, 0, 2.0);
+    check(lossy.rate_bps < seeded, "WAN UDP loss of 3% cuts a seeded AIMD rate");
 
     // A LAN RTT that rises with disk or tick jitter and no loss does not cut the rate; a large rise does.
     LinkMetrics jitter = lan;

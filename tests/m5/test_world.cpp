@@ -2330,6 +2330,31 @@ int run_throttle_selftest(const std::string &datadir)
               "multi-client O entry key;u;seq reads the lock status and drops the seq");
     }
 
+    // 13b. Two views report one door's open state: the newest report wins and the stale open entry is not applied.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        const char *setup[] = {
+            "role client", "flag doors 1", "flag doorfix 1", "views 2", "pawn 0 0 0", "obj D1 DoorView - door 500 0 0",
+            "yaw D1 0",
+        };
+        for (const char *s : setup)
+            r.exec(s);
+        r.exec("time 1");
+        r.exec("tick");
+        r.exec("vremote 1 O 50,0,0;1;5");
+        r.exec("time 2");
+        r.exec("tick");
+        check(r.any_since("CALL D1.ForceOpenDoor()"), "multi-client O entry key;1;seq opens the door from view 1");
+        r.exec("time 3");
+        r.exec("remote O 50,0,0;0;7");
+        r.exec("tick");
+        check(r.any_since("CALL D1.ForceCloseDoor()") && !r.any_since("CALL D1.ForceOpenDoor()"),
+              "multi-client O key;0;seq from the newer view closes the door and the stale open entry is dropped");
+    }
+
     // 14. A host relays a #Z key it cannot resolve yet, so 3rd+ clients still learn of the break.
     {
         Runner r;
