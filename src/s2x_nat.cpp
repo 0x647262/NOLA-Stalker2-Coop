@@ -22,6 +22,14 @@ extern "C" bool s2n_nat_is_own(uint64_t a)
 {
     return s2nat::own(a);
 }
+extern "C" bool s2n_nat_is_own_non_vendor_spawn(uint64_t a)
+{
+    return s2nat::own_non_vendor_spawn(a);
+}
+extern "C" bool s2n_nat_is_vend_addr(uint64_t a)
+{
+    return s2nat::is_vend_addr(a);
+}
 extern "C" bool s2n_nat_is_listed_addr(uint64_t a)
 {
     return s2nat::listed_addr(a);

@@ -2223,6 +2223,11 @@ extern "C" bool s2m_lock_in_vendor()
     return s2m_lock::in_vendor();
 }
 
+extern "C" bool s2m_lock_vend_trade_open()
+{
+    return s2m_lock::vend_trade_open();
+}
+
 extern "C" uint64_t s2m_lock_dialog_view()
 {
     const x0::Ref r = s2m_lock::dialog_on_screen(0.5);

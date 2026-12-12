@@ -700,6 +700,10 @@ WRef g_smcCls, g_facCls;
 int g_faceInit = 0, g_faceRetire = 0, g_faceSkip = 0, g_animLost = 0;
 void *g_faceLastCls = nullptr;
 int g_faceFm = -1, g_faceCm = -1;
+
+std::unordered_map<void *, SeatFields> g_seatFields;
+bool g_seatMissLogged = false;
+
 auto clear_refl_caches() -> void
 {
     ++g_reflGen;
@@ -710,9 +714,115 @@ auto clear_refl_caches() -> void
     g_off168.clear();
     g_clsOf.clear();
     g_stockOwnedCache.clear();
+    g_seatFields.clear();
+    g_seatMissLogged = false;
     g_faceLastCls = nullptr;
     g_faceFm = g_faceCm = -1;
     g_midCls = nullptr;
+}
+
+auto seat_fields_of(UObject *ai) -> const SeatFields *
+{
+    if (!ai)
+        return nullptr;
+    void *cls = ai->GetClassPrivate();
+    if (!cls)
+        return nullptr;
+    auto it = g_seatFields.find(cls);
+    if (it != g_seatFields.end() && it->second.gen == g_reflGen)
+        return it->second.ok ? &it->second : nullptr;
+
+    SeatFields sf;
+    sf.gen = g_reflGen;
+    FProperty *p = class_prop(ai, STR("StateData")).prop;
+    FStructProperty *sp = p ? CastField<FStructProperty>(p) : nullptr;
+    UScriptStruct *ss = sp ? static_cast<UScriptStruct *>(sp->GetStruct()) : nullptr;
+    if (ss)
+    {
+        const int base = p->GetOffset_Internal();
+        const int lim = base + p->GetSize();
+        auto resolve_bool = [&](const wchar_t *name, SeatBoolField &dst) {
+            FProperty *fp = ss->FindProperty(FName(name));
+            if (!fp)
+                return;
+            const int foff = base + fp->GetOffset_Internal();
+            if (is_bool(fp))
+            {
+                bool_masks_nat(static_cast<FBoolProperty *>(fp), foff, lim, dst.byteOff, dst.readMask, dst.writeBit);
+                dst.valid = dst.readMask != 0 && dst.writeBit != 0;
+            }
+            else if (fp->GetSize() == 1 && foff >= 0 && foff < lim)
+            {
+                dst.byteOff = static_cast<uint16_t>(foff);
+                dst.readMask = 0xFFu;
+                dst.writeBit = 1u;
+                dst.valid = true;
+            }
+        };
+        resolve_bool(STR("bIsInContextualAction"), sf.ctx);
+        resolve_bool(STR("bShouldDisableLegIK"), sf.noLegIk);
+        resolve_bool(STR("bSitting"), sf.sitting);
+        sf.ok = sf.sitting.valid || sf.ctx.valid;
+    }
+    if (!sf.ok && !g_seatMissLogged)
+    {
+        g_seatMissLogged = true;
+        logl("npc.seat_refl ok=0 why=missing_statedata_fields");
+    }
+    auto [ins, _] = g_seatFields.insert_or_assign(cls, sf);
+    return ins->second.ok ? &ins->second : nullptr;
+}
+
+__declspec(noinline) auto seat_read_seh(UObject *ai, const SeatFields *sf) -> int
+{
+    if (!ai || !sf || !sf->ok)
+        return -1;
+    __try
+    {
+        const auto *b = reinterpret_cast<const volatile uint8_t *>(ai);
+        const bool sit = sf->sitting.valid && ((b[sf->sitting.byteOff] & sf->sitting.readMask) != 0);
+        return sit ? 1 : 0;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return -1;
+    }
+}
+
+__declspec(noinline) auto seat_write_seh(UObject *ai, const SeatFields *sf, bool on) -> bool
+{
+    if (!ai || !sf || !sf->ok)
+        return false;
+    __try
+    {
+        auto *b = reinterpret_cast<volatile uint8_t *>(ai);
+        auto apply_one = [&](const SeatBoolField &f) {
+            if (!f.valid)
+                return;
+            const uint8_t cur = b[f.byteOff];
+            b[f.byteOff] = s2n_cli::seat_rmw_byte(cur, f.readMask, f.writeBit, on);
+        };
+        apply_one(sf->ctx);
+        apply_one(sf->noLegIk);
+        apply_one(sf->sitting);
+        return true;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+
+auto proto_sid_of(UObject *o) -> std::string
+{
+    if (!o || !g_genTab || x0::fi("natpidchk", 1) != 1)
+        return {};
+    char buf[160];
+    const int n = s2n::equip_raw::pawn_proto_sid_ascii_seh(
+        reinterpret_cast<uintptr_t>(o), reinterpret_cast<uintptr_t>(g_genTab), buf, sizeof buf, true);
+    if (n <= 0)
+        return {};
+    return std::string(buf, static_cast<size_t>(n));
 }
 auto face_offs(UObject *ai, int &fm, int &cm) -> bool
 {

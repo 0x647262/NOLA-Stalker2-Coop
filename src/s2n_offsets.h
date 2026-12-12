@@ -17,6 +17,7 @@ inline constexpr uint8_t kActorSpawnBitMask = 0x01;
 inline constexpr uintptr_t kObjData = 0x650;
 inline constexpr uintptr_t kObjEntId = 0x10;
 inline constexpr uintptr_t kObjEquip = 0x678;
+inline constexpr uintptr_t kObjProtoSid = 0x688;
 inline constexpr uintptr_t kObjMeshGen = 0x690;
 inline constexpr uintptr_t kObjHandItem = 0x7c8;
 inline constexpr uintptr_t kObjHolsterFlags = 0x260;

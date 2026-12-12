@@ -51,6 +51,7 @@ constexpr uint32_t kFlZombie = 1u << 14;
 constexpr uint32_t kFlZombFake = 1u << 15;
 constexpr uint32_t kFlTalkable = 1u << 20;
 constexpr uint32_t kFlHidden = 1u << 23;
+constexpr uint32_t kFlSeat = 1u << 29; // bits 29..31 free (1<<14 is kFlZombie; 24..28 used by s2nmab)
 
 // T_STR flags
 constexpr uint8_t kStrFlagDefs = 0x00;
@@ -80,6 +81,7 @@ constexpr uint16_t kF_FullReset = 1u << 11; // full keyframe reset for this UID
 constexpr uint16_t kF_ExtFlag = 1u << 12;   // NpcState::ext == true
 constexpr uint16_t kF_Sleep = 1u << 13;     // #6: stationary sleeping NPC
 constexpr uint16_t kF_Settled = 1u << 14;   // #8: settled corpse keepalive
+constexpr uint16_t kF_Nsid = 1u << 15;      // interned native prototype SID (uint16_t)
 
 // Extra section IDs inside T_NPCB
 constexpr uint8_t kSecEnd = 0;
@@ -757,6 +759,7 @@ struct NpcState
     int32_t bs = 0, ws = 0;
     int32_t fx = 0, fy = 0, fz = 0;
     std::string sid;
+    std::string nsid;
     bool has_qg = false;
     std::array<uint8_t, 16> qg{};
     uint8_t tier = 0;
@@ -1058,6 +1061,27 @@ inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &o
             }
             continue;
         }
+        if (c0 == 'n')
+        {
+            size_t cm = e.find(',');
+            if (cm != std::string_view::npos && cm >= 2)
+            {
+                int32_t u = 0;
+                if (parse_i32_sv(e.substr(1, cm - 1), u) && u != 0)
+                {
+                    std::string_view nsv = e.substr(cm + 1);
+                    for (auto &nr : out.npcs)
+                    {
+                        if (nr.uid == u)
+                        {
+                            nr.nsid.assign(nsv);
+                            break;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         if (c0 == 'w')
         {
             size_t cm = e.find(',');
@@ -1352,7 +1376,7 @@ inline std::string serialize_snapshot(const NpcSnapshot &snap)
         w.u32(n.fl);
         w.u16(n.hp);
         w.u32(n.lk);
-        const uint8_t nf = static_cast<uint8_t>((n.ext ? 1u : 0u) | (n.has_qg ? 2u : 0u));
+        const uint8_t nf = static_cast<uint8_t>((n.ext ? 1u : 0u) | (n.has_qg ? 2u : 0u) | (!n.nsid.empty() ? 4u : 0u));
         w.u8(nf);
         w.u8(n.view_mask);
         if (n.ext)
@@ -1371,6 +1395,12 @@ inline std::string serialize_snapshot(const NpcSnapshot &snap)
         }
         if (n.has_qg)
             w.bytes(n.qg.data(), 16);
+        if (!n.nsid.empty())
+        {
+            const uint16_t nsl = static_cast<uint16_t>((std::min)(n.nsid.size(), size_t{65535}));
+            w.u16(nsl);
+            w.bytes(n.nsid.data(), nsl);
+        }
     }
 
     const uint16_t n_mon = static_cast<uint16_t>((std::min)(snap.montages.size(), size_t{65535}));
@@ -1499,6 +1529,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
         n.nm.assign(nmsv);
         n.ext = (nf & 1u) != 0;
         n.has_qg = (nf & 2u) != 0;
+        const bool has_nsid = (nf & 4u) != 0;
         if (n.ext)
         {
             uint16_t sl = 0;
@@ -1510,6 +1541,14 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
         }
         if (n.has_qg && !r.bytes(n.qg.data(), 16))
             return false;
+        if (has_nsid)
+        {
+            uint16_t nsl = 0;
+            std::string_view nsv;
+            if (!r.u16(nsl) || !r.str_view(nsl, nsv))
+                return false;
+            n.nsid.assign(nsv);
+        }
     }
 
     uint16_t n_mon = 0;
@@ -1617,7 +1656,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
 
 inline void encode_npc_record_preinterned(const NpcState &cur, const NpcState *base, bool force_key, uint8_t tier,
                                           uint16_t sid_id, bool nm_is_num, uint32_t nm_num, uint16_t nm_str_id,
-                                          std::string &out)
+                                          std::string &out, uint16_t nsid_id = 0)
 {
     bool key = force_key || !base || !fits_delta_i16(cur.x, base->x) || !fits_delta_i16(cur.y, base->y) ||
                !fits_delta_i16(cur.zg, base->zg);
@@ -1641,6 +1680,8 @@ inline void encode_npc_record_preinterned(const NpcState &cur, const NpcState *b
             mask |= kF_Focus;
         if (cur.has_qg)
             mask |= kF_Qg;
+        if (nsid_id != 0)
+            mask |= kF_Nsid;
     }
     else
     {
@@ -1661,6 +1702,8 @@ inline void encode_npc_record_preinterned(const NpcState &cur, const NpcState *b
             mask |= kF_Focus;
         if (cur.has_qg != base->has_qg || (cur.has_qg && cur.qg != base->qg))
             mask |= kF_Qg;
+        if (cur.nsid != base->nsid)
+            mask |= kF_Nsid;
     }
 
     BufW w(out);
@@ -1735,6 +1778,10 @@ inline void encode_npc_record_preinterned(const NpcState &cur, const NpcState *b
         if (cur.has_qg)
             w.bytes(cur.qg.data(), 16);
     }
+    if (mask & kF_Nsid)
+    {
+        w.u16(nsid_id);
+    }
 }
 
 inline void encode_npc_record(const NpcState &cur, const NpcState *base, bool force_key, uint8_t tier,
@@ -1744,6 +1791,10 @@ inline void encode_npc_record(const NpcState &cur, const NpcState *base, bool fo
     if (sid_id != 0)
         peer_str.note_used(sid_id, urgent_str);
 
+    uint16_t nsid_id = interner.intern(cur.nsid);
+    if (nsid_id != 0 && (force_key || !base || cur.nsid != base->nsid))
+        peer_str.note_used(nsid_id, urgent_str);
+
     uint32_t nm_num = 0;
     uint16_t nm_str_id = 0;
     bool nm_is_num = is_u32_digits(cur.nm, nm_num);
@@ -1752,7 +1803,7 @@ inline void encode_npc_record(const NpcState &cur, const NpcState *base, bool fo
         nm_str_id = interner.intern(cur.nm);
         peer_str.note_used(nm_str_id, urgent_str);
     }
-    encode_npc_record_preinterned(cur, base, force_key, tier, sid_id, nm_is_num, nm_num, nm_str_id, out);
+    encode_npc_record_preinterned(cur, base, force_key, tier, sid_id, nm_is_num, nm_num, nm_str_id, out, nsid_id);
 }
 
 inline void encode_settled_keepalive(int32_t uid, uint8_t tier, bool ext, std::string &out)
@@ -1768,10 +1819,12 @@ struct DecodedNpcMeta
     int32_t uid = 0;
     bool full_reset = false;
     bool has_ident = false;
+    bool has_nsid = false;
     bool presence_only = false;
     bool ok = false;
     uint16_t pending_sid_id = 0;
     uint16_t pending_nm_id = 0;
+    uint16_t pending_nsid_id = 0;
 };
 
 inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int32_t, NpcState> &baselines,
@@ -1788,7 +1841,7 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
     meta.full_reset = (mask & kF_FullReset) != 0;
     meta.has_ident = (mask & kF_Ident) != 0;
     constexpr uint16_t kPayloadFieldsMask =
-        kF_KeyPos | kF_DeltaPos | kF_Vel | kF_Yaw | kF_FlHp | kF_Ident | kF_Ext | kF_Focus | kF_Qg;
+        kF_KeyPos | kF_DeltaPos | kF_Vel | kF_Yaw | kF_FlHp | kF_Ident | kF_Ext | kF_Focus | kF_Qg | kF_Nsid;
     if (!meta.full_reset && (mask & kF_Settled) != 0 && (mask & kPayloadFieldsMask) == 0)
         meta.presence_only = true;
 
@@ -1814,6 +1867,7 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
             // Keep previously resolved strings as fallback if T_STR is in flight
             st.sid = bit->second.sid;
             st.nm = bit->second.nm;
+            st.nsid = bit->second.nsid;
         }
     }
     else if (have_base)
@@ -1958,6 +2012,30 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
         st.qg.fill(0);
     }
 
+    if (mask & kF_Nsid)
+    {
+        uint16_t nsid_id = 0;
+        if (!r.u16(nsid_id))
+            return false;
+        meta.has_nsid = true;
+        if (nsid_id == 0)
+        {
+            st.nsid.clear();
+        }
+        else
+        {
+            const std::string *sv = skip_apply ? str_tab.peek(nsid_id) : str_tab.lookup(nsid_id);
+            if (sv)
+                st.nsid = *sv;
+            else if (!skip_apply)
+                meta.pending_nsid_id = nsid_id;
+        }
+    }
+    else if (meta.full_reset)
+    {
+        st.nsid.clear();
+    }
+
     if (skip_apply || (!meta.full_reset && !have_base))
     {
         // Stale cross-lane record, invalid uid == 0, or orphan delta without baseline:
@@ -1985,6 +2063,7 @@ struct SharedNpcRec
 {
     NpcState st;
     uint16_t sid_id = 0;
+    uint16_t nsid_id = 0;
     uint16_t nm_str_id = 0;
     uint32_t nm_num = 0;
     bool nm_is_num = false;
@@ -2045,7 +2124,7 @@ inline void prepare_shared_snap(const NpcSnapshot &snap, StrInterner &interner, 
     out.lost_blob.clear();
 
     // Pre-check string interner headroom BEFORE encoding any records so one tick never mixes epochs.
-    const size_t headroom = snap.npcs.size() * 4 + snap.montages.size() + snap.weapons.size() + snap.looks.size() + 64;
+    const size_t headroom = snap.npcs.size() * 5 + snap.montages.size() + snap.weapons.size() + snap.looks.size() + 64;
     if (interner.size() + headroom >= StrInterner::kMaxId)
         interner.reset();
     out.str_epoch = interner.epoch();
@@ -2094,12 +2173,13 @@ inline void prepare_shared_snap(const NpcSnapshot &snap, StrInterner &interner, 
         rec.st.sleeping = false;
         rec.st.settled = false;
         rec.sid_id = interner.intern(n.sid);
+        rec.nsid_id = interner.intern(n.nsid);
         rec.nm_is_num = is_u32_digits(n.nm, rec.nm_num);
         if (!rec.nm_is_num && !n.nm.empty())
             rec.nm_str_id = interner.intern(n.nm);
         rec.key_rec.reserve(72);
         encode_npc_record_preinterned(rec.st, nullptr, true, 0, rec.sid_id, rec.nm_is_num, rec.nm_num, rec.nm_str_id,
-                                      rec.key_rec);
+                                      rec.key_rec, rec.nsid_id);
         // Restore host settled flag on srec.st so encode_shared() can detect settled corpses per recipient,
         // while keeping rec.key_rec free of stale kF_Sleep/kF_Settled bits.
         rec.st.settled = n.settled;
@@ -2266,8 +2346,8 @@ class RecipientEncoder
             return true;
         if (cur.fx != prev.fx || cur.fy != prev.fy || cur.fz != prev.fz)
             return true;
-        if (cur.pid != prev.pid || cur.nm != prev.nm || cur.sid != prev.sid || cur.has_qg != prev.has_qg ||
-            (cur.has_qg && cur.qg != prev.qg))
+        if (cur.pid != prev.pid || cur.nm != prev.nm || cur.sid != prev.sid || cur.nsid != prev.nsid ||
+            cur.has_qg != prev.has_qg || (cur.has_qg && cur.qg != prev.qg))
             return true;
         if (has_bullet || has_fresh_montage || has_weapon || has_look || cov_changed)
             return true;
@@ -2304,7 +2384,7 @@ class RecipientEncoder
                 return true; // hit counter
             if (cur.eq != prev.eq || cur.ls != prev.ls)
                 return true;
-            constexpr uint32_t kStateFl = kFlCrouch | kFlAim | kFlThreat | kFlRun | kFlHidden;
+            constexpr uint32_t kStateFl = kFlCrouch | kFlAim | kFlThreat | kFlRun | kFlHidden | kFlSeat;
             if (((cur.fl ^ prev.fl) & kStateFl) != 0)
                 return true;
             if (((cur.cb ^ prev.cb) & 0x3Fu) != 0)
@@ -2718,6 +2798,8 @@ class RecipientEncoder
                 }
                 if (srec.sid_id != 0)
                     str_peer.note_used(srec.sid_id, lane == kLaneP0);
+                if (srec.nsid_id != 0)
+                    str_peer.note_used(srec.nsid_id, lane == kLaneP0);
                 if (!srec.nm_is_num && srec.nm_str_id != 0)
                     str_peer.note_used(srec.nm_str_id, lane == kLaneP0);
                 ++stats.npcs_key;
@@ -2736,9 +2818,11 @@ class RecipientEncoder
                     if (!srec.nm_is_num && srec.nm_str_id != 0)
                         str_peer.note_used(srec.nm_str_id, lane == kLaneP0);
                 }
+                if (cur_mut.nsid != base_ptr->nsid && srec.nsid_id != 0)
+                    str_peer.note_used(srec.nsid_id, lane == kLaneP0);
                 rec.reserve(48);
                 encode_npc_record_preinterned(cur_mut, base_ptr, false, tier, srec.sid_id, srec.nm_is_num, srec.nm_num,
-                                              srec.nm_str_id, rec);
+                                              srec.nm_str_id, rec, srec.nsid_id);
                 ++stats.npcs_delta;
             }
 
@@ -3105,6 +3189,18 @@ inline void append_montage_csv(const MontageRec &m, std::string &nn)
     nn.append(m.path);
 }
 
+inline void append_nsid_csv(int32_t uid, const std::string &nsid, std::string &nn)
+{
+    if (nsid.empty())
+        return;
+    nn += ";n";
+    nn += std::to_string(uid);
+    nn.push_back(',');
+    for (char c : nsid)
+        if (c != ',' && c != ';')
+            nn.push_back(c);
+}
+
 inline void append_weapon_csv(const WeaponRec &wr, std::string &nn)
 {
     nn += ";w";
@@ -3214,6 +3310,9 @@ inline bool render_legacy_nn_nl(const NpcSnapshot &snap, int view_idx, std::stri
     for (const auto &br : snap.bullets)
         if (uids.count(br.uid) != 0)
             append_bullet_csv(br, nn);
+    for (const auto &n : snap.npcs)
+        if (uids.count(n.uid) != 0 && !n.nsid.empty())
+            append_nsid_csv(n.uid, n.nsid, nn);
 
     if (!any_body && !any_nu && snap.lost_uids.empty() && !(snap.has_radius && snap.host_r > 0.0))
         return false;
@@ -3479,6 +3578,9 @@ struct BinDeltaBatch
             append_cover_csv(cr, nn);
         for (const auto &br : bullets)
             append_bullet_csv(br, nn);
+        for (const auto &[du, s] : dirty_rows)
+            if (!s.nsid.empty())
+                append_nsid_csv(du, s.nsid, nn);
 
         nn_tag = std::move(nn);
 
@@ -3515,6 +3617,7 @@ class NpcBinDecoder
         clear_pending();
         pending_sid_ids_.clear();
         pending_nm_ids_.clear();
+        pending_nsid_ids_.clear();
         pending_look_ids_.clear();
         pending_wpn_ids_.clear();
         pending_mon_ids_.clear();
@@ -3533,6 +3636,7 @@ class NpcBinDecoder
         despawn_host_ms_.clear();
         pending_sid_ids_.clear();
         pending_nm_ids_.clear();
+        pending_nsid_ids_.clear();
         pending_look_ids_.clear();
         pending_wpn_ids_.clear();
         pending_mon_ids_.clear();
@@ -3610,6 +3714,22 @@ class NpcBinDecoder
                     dirty_ = true;
                 }
                 it = pending_nm_ids_.erase(it);
+            }
+            else
+                ++it;
+        }
+        for (auto it = pending_nsid_ids_.begin(); it != pending_nsid_ids_.end();)
+        {
+            if (const std::string *sv = str_tab.peek(it->second))
+            {
+                auto bit = baselines_.find(it->first);
+                if (bit != baselines_.end())
+                {
+                    bit->second.nsid = *sv;
+                    dirty_uids_.insert(it->first);
+                    dirty_ = true;
+                }
+                it = pending_nsid_ids_.erase(it);
             }
             else
                 ++it;
@@ -3725,6 +3845,17 @@ class NpcBinDecoder
                     else
                         pending_nm_ids_.erase(meta.uid);
                 }
+                if (meta.has_nsid)
+                {
+                    if (meta.pending_nsid_id != 0)
+                        pending_nsid_ids_[meta.uid] = meta.pending_nsid_id;
+                    else
+                        pending_nsid_ids_.erase(meta.uid);
+                }
+                else if (meta.full_reset)
+                {
+                    pending_nsid_ids_.erase(meta.uid);
+                }
             }
         }
 
@@ -3744,6 +3875,7 @@ class NpcBinDecoder
                 pending_presence_.erase(du);
                 pending_sid_ids_.erase(du);
                 pending_nm_ids_.erase(du);
+                pending_nsid_ids_.erase(du);
                 pending_look_ids_.erase(du);
                 pending_wpn_ids_.erase(du);
                 pending_despawns_.insert(du);
@@ -4065,6 +4197,7 @@ class NpcBinDecoder
     std::vector<int32_t> pending_lost_;
     std::unordered_map<int32_t, uint16_t> pending_sid_ids_;
     std::unordered_map<int32_t, uint16_t> pending_nm_ids_;
+    std::unordered_map<int32_t, uint16_t> pending_nsid_ids_;
     std::unordered_map<int32_t, uint16_t> pending_look_ids_;
     std::unordered_map<int32_t, uint16_t> pending_wpn_ids_;
     std::vector<MontageRec> pending_mon_ids_;

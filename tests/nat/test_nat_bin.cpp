@@ -894,7 +894,7 @@ static void test_audit_regressions()
             uint8_t tp = 0;
             if (is_bin_pkt(d, tp))
             {
-                BufR rr(d.substr(6));
+                BufR rr(std::string_view(d).substr(6));
                 uint16_t pkt_ep = 0;
                 rr.u16(pkt_ep);
                 if (pkt_ep != interner.epoch())
@@ -1465,6 +1465,146 @@ static void test_negative_syn_uid_roundtrip()
           "neg_uid: parse_nn_nl parses negative syn uid in row, lost, and nu tokens");
 }
 
+static void test_seat_bit_wakes_tier1()
+{
+    // 1. kFlSeat (bit 29) must bypass tier-1 off-phase cadence skip via needs_wake() without colliding with kFlZombie
+    // (1 << 14).
+    check(kFlSeat == (1u << 29) && kFlSeat != kFlZombie && (kFlSeat & 0x1F000000u) == 0u,
+          "seat_bit: kFlSeat is bit 29, disjoint from zombie bit and movement-action bits");
+
+    StrInterner interner;
+    RecipientEncoder enc;
+    SharedSnapCache shared;
+    NpcSnapshot snap;
+    snap.has_radius = true;
+    snap.host_r = 12000.0;
+    snap.hp_scale = 10000;
+    // Place NPC at 6000 cm (tier 1: 4000..9000 cm, cadence div = 2).
+    // With uid=6101 (odd), tick 1 sends keyframe (tick_==1); tick 2 has tick_ % 2 == 0 != 6101 % 2 == 1 (off-phase).
+    NpcState npc = make_npc(6101, 6000, 0, 100, 90.0, 0, 0, kFlAlive, 10000, "TraderSeat");
+    npc.nsid = "Icarus_Trader-01.Mod";
+    snap.npcs.push_back(npc);
+
+    // Verify serialize_snapshot / deserialize_snapshot preserves nsid + kFlSeat
+    snap.npcs[0].fl |= kFlSeat;
+    std::string ipcBlob = serialize_snapshot(snap);
+    NpcSnapshot ipcOut;
+    check(deserialize_snapshot(ipcBlob, ipcOut) && ipcOut.npcs.size() == 1 &&
+              ipcOut.npcs[0].nsid == "Icarus_Trader-01.Mod" && (ipcOut.npcs[0].fl & kFlSeat) != 0,
+          "seat_nsid: snapshot IPC preserves nsid and kFlSeat");
+    snap.npcs[0].fl &= ~kFlSeat;
+
+    std::vector<std::string> p0, p1, p2;
+    snap.host_ms = 1000;
+    prepare_shared_snap(snap, interner, shared, nullptr);
+    enc.encode_shared(shared, -1, interner, 0, 0, 100, 1.0, p0, p1, p2);
+
+    // Tick 2 (off-phase for uid=6101): toggling kFlSeat must wake immediately via needs_wake().
+    snap.npcs[0].fl |= kFlSeat;
+    snap.host_ms = 1050;
+    prepare_shared_snap(snap, interner, shared, nullptr);
+    p0.clear();
+    p1.clear();
+    p2.clear();
+    enc.encode_shared(shared, -1, interner, 0, 0, 100, 1.05, p0, p1, p2);
+    check(!p0.empty() || !p1.empty() || !p2.empty(),
+          "seat_bit: toggling kFlSeat wakes off-phase tier-1 NPC immediately");
+
+    // 2. kF_Nsid: 0 B on unchanged delta, out-of-order T_STR pending_nsid_ids_ survives clear_pending,
+    //    resolves on T_STR arrival, clears on epoch change, and advances BufR cleanly on skip_apply.
+    {
+        StrInterner si;
+        StrPeerState peer;
+        NpcState a = make_npc(6201, 100, 200, 50, 0.0, 0, 0, kFlAlive | kFlSeat, 10000, "Sidor");
+        a.nsid = "Trader_Sidor-01.v2";
+        std::string keyRec, deltaUnchanged, deltaChanged;
+        encode_npc_record(a, nullptr, true, 0, si, peer, true, keyRec);
+        NpcState b = a;
+        b.x += 5; // unchanged nsid -> kF_Nsid MUST be omitted (0 B)
+        encode_npc_record(b, &a, false, 0, si, peer, false, deltaUnchanged);
+        uint16_t deltaMask = static_cast<uint16_t>(static_cast<uint8_t>(deltaUnchanged[4])) |
+                             (static_cast<uint16_t>(static_cast<uint8_t>(deltaUnchanged[5])) << 8);
+        check((deltaMask & kF_Nsid) == 0, "kF_Nsid: unchanged delta omits kF_Nsid bit (0 B overhead)");
+
+        NpcState c = b;
+        c.nsid = "Trader_New-02";
+        encode_npc_record(c, &b, false, 0, si, peer, false, deltaChanged);
+        uint16_t chgMask = static_cast<uint16_t>(static_cast<uint8_t>(deltaChanged[4])) |
+                           (static_cast<uint16_t>(static_cast<uint8_t>(deltaChanged[5])) << 8);
+        check((chgMask & kF_Nsid) != 0, "kF_Nsid: changed nsid emits kF_Nsid bit");
+
+        // Out-of-order T_STR test via RecipientEncoder -> NpcBinDecoder
+        StrInterner oooInt;
+        RecipientEncoder oooEnc;
+        SharedSnapCache oooShared;
+        StrTable oooTab;
+        NpcBinDecoder oooDec;
+        NpcSnapshot s1;
+        s1.host_ms = 2000;
+        s1.has_radius = true;
+        s1.host_r = 12000.0;
+        s1.npcs.push_back(a);
+        prepare_shared_snap(s1, oooInt, oooShared, nullptr);
+        std::vector<std::string> q0, q1, q2, heldStr;
+        oooEnc.encode_shared(oooShared, -1, oooInt, 100, 200, 50, 2.0, q0, q1, q2);
+        // Feed ONLY T_NPCB first, holding T_STR back
+        for (const auto *lane : {&q0, &q1, &q2})
+            for (const auto &d : *lane)
+            {
+                uint8_t tp = 0;
+                if (!is_bin_pkt(d, tp))
+                    continue;
+                if (tp == kTypeStr)
+                    heldStr.push_back(d);
+                else
+                    check(oooDec.feed(d, oooTab, 2.0), "kF_Nsid: T_NPCB accepted before T_STR");
+            }
+        // Drain batch (calls clear_pending()) BEFORE T_STR arrives: pending_nsid_ids_ must survive!
+        BinDeltaBatch preBatch;
+        check(oooDec.extract_batch(preBatch), "kF_Nsid: initial batch extracted before T_STR");
+        check(oooDec.find(6201) != nullptr && oooDec.find(6201)->nsid.empty(),
+              "kF_Nsid: nsid empty until late T_STR arrives");
+
+        // Now deliver held T_STR packets and call resolve_pending()
+        for (const auto &sdg : heldStr)
+            check(oooTab.feed_defs(sdg), "kF_Nsid: late T_STR defs accepted");
+        oooDec.resolve_pending(oooTab);
+        check(oooDec.find(6201) != nullptr && oooDec.find(6201)->nsid == "Trader_Sidor-01.v2",
+              "kF_Nsid: resolve_pending backfills nsid after clear_pending");
+        std::string nnOut, nlOut;
+        check(oooDec.take_rendered_tags(nnOut, nlOut) && nnOut.find(";n6201,Trader_Sidor-01.v2") != std::string::npos,
+              "kF_Nsid: rendered #NN carries ;n<uid>,<nsid> token preserving - and .");
+
+        // parse_nn_nl round-trip for ;n token
+        NpcSnapshot parsed;
+        parse_nn_nl(nnOut.substr(4), "", parsed);
+        check(parsed.npcs.size() == 1 && parsed.npcs[0].nsid == "Trader_Sidor-01.v2",
+              "kF_Nsid: parse_nn_nl recovers nsid from ;n token");
+
+        // skip_apply == true (stale timestamp) must advance BufR over kF_Nsid so next record decodes cleanly
+        NpcState a2 = make_npc(6202, 300, 400, 50, 0.0, 0, 0, kFlAlive, 10000, "SecondNpc");
+        a2.nsid = "Trader_Second";
+        std::string twoRecs;
+        encode_npc_record(a, nullptr, true, 0, oooInt, peer, false, twoRecs);
+        encode_npc_record(a2, nullptr, true, 0, oooInt, peer, false, twoRecs);
+        std::unordered_map<int32_t, NpcState> bases;
+        NpcState existing = a;
+        existing.last_host_ms = 9000;
+        bases[6201] = existing;
+        BufR br(twoRecs);
+        NpcState out1, out2;
+        DecodedNpcMeta m1, m2;
+        check(decode_npc_record(br, oooTab, bases, out1, m1, 1000) && !m1.ok,
+              "kF_Nsid: stale record sets skip_apply and advances BufR");
+        check(decode_npc_record(br, oooTab, bases, out2, m2, 1000) && m2.ok && out2.uid == 6202 && br.rem() == 0,
+              "kF_Nsid: following record decodes cleanly after skip_apply over kF_Nsid");
+
+        // on_str_epoch_change clears pending_nsid_ids_ cleanly
+        oooDec.on_str_epoch_change();
+        check(oooDec.find(6201) == nullptr, "kF_Nsid: on_str_epoch_change clears baselines and pending state");
+    }
+}
+
 int main()
 {
     test_quantization_and_delta_overflow();
@@ -1477,6 +1617,7 @@ int main()
     test_encode_shared_sleep_and_settled_corpse();
     test_zomb_fake_pelvis_revive_roundtrip();
     test_negative_syn_uid_roundtrip();
+    test_seat_bit_wakes_tier1();
     std::printf("test_nat_bin: %s (%d failures)\n", g_fail == 0 ? "ALL PASS" : "FAIL", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

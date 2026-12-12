@@ -14,6 +14,8 @@ extern "C"
     void s2x_nd_sent(double amount);
     void s2x_nd_applied(double amount, double hp0, double hp1);
     bool s2n_nat_is_own(uint64_t a);
+    bool s2n_nat_is_own_non_vendor_spawn(uint64_t a);
+    bool s2n_nat_is_vend_addr(uint64_t a);
     bool s2n_nat_is_listed_addr(uint64_t a);
     bool s2n_nat_is_listed_uid(int32_t uid);
     bool s2n_nat_inert(uint64_t a, long long uid, int on);
@@ -29,6 +31,7 @@ extern "C"
     bool s2m_lock_dialog_shown();
     uint64_t s2m_lock_dialog_view();
     bool s2m_lock_in_vendor();
+    bool s2m_lock_vend_trade_open();
     bool s2m_story_npc(uint64_t addr, char *guid_out, int cap);
     bool s2m_trace_line(double ax, double ay, double az, double bx, double by, double bz, bool *hit, double *impactZ);
     uint64_t s2m_travel_spawn_source(double x, double y, double z);

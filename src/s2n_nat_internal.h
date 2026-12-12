@@ -607,6 +607,7 @@ struct HRec
     uint8_t cov[0xa0] = {};
     int covP = 0, covV = 0;
     std::string sid;
+    std::string nsid;
     std::string qg;
     bool mut() const
     {
@@ -653,6 +654,10 @@ struct Ent
     uint32_t relGen = 0;
     int killTry = 0;
     bool vend = false, catchUp = false, lostDead = false, hHid = false, qgAd = false;
+    bool vSit = false, vSeat = false;
+    s2n_cli::VendHandState vHand{};
+    double fixedFirstAt = -1.0;
+    int vendTries = 0;
     float hpMax = 0.f;
     int fdLog = 0;
     double qgSeen = -1;
@@ -1231,6 +1236,25 @@ auto c_vec(UObject *o, const wchar_t *fnName, double &x, double &y, double &z) -
 auto cc_uid(WRef &r, const wchar_t *cls, const wchar_t *fnName, const wchar_t *arg, int32_t uid) -> bool;
 auto class_prop(UObject *o, const wchar_t *n) -> PropHit;
 auto clear_refl_caches() -> void;
+struct SeatBoolField
+{
+    bool valid = false;
+    uint16_t byteOff = 0;
+    uint8_t readMask = 0;
+    uint8_t writeBit = 0;
+};
+struct SeatFields
+{
+    uint32_t gen = 0;
+    bool ok = false;
+    SeatBoolField ctx;
+    SeatBoolField noLegIk;
+    SeatBoolField sitting;
+};
+auto seat_fields_of(UObject *ai) -> const SeatFields *;
+auto seat_read_seh(UObject *ai, const SeatFields *sf) -> int;
+auto seat_write_seh(UObject *ai, const SeatFields *sf, bool on) -> bool;
+auto proto_sid_of(UObject *o) -> std::string;
 auto cloak_apply_seh(uint8_t *ic, float v) -> int;
 auto cloak_rd_seh(const uint8_t *ic, float &cur, float &tgt) -> bool;
 auto cls_all(std::vector<UObject *> &out, std::vector<UObject *> *rawPawns = nullptr) -> void;
@@ -1906,6 +1930,8 @@ constexpr uint32_t kHostZombie = 1u << 14;
 
 constexpr uint32_t kHostZombFake = 1u << 15;
 
+constexpr uint32_t kHostSeat = 1u << 29;
+
 constexpr uint32_t kHostTalkable = s2nat::kHostTalkable;
 
 struct AnimSt
@@ -2006,6 +2032,7 @@ struct HSel
     int ci = -1;
     bool mut = false;
     std::string sid;
+    std::string nsid;
     std::string qg;
     float og0 = -1;
     int ov0 = -1;
@@ -2122,6 +2149,7 @@ struct Pend
     double x = 0, y = 0, z = 0, at = 0;
     int ci = -1;
     bool isCopy = false;
+    bool isVendNpc = false;
     std::unordered_set<UObject *> before;
 };
 
@@ -2133,6 +2161,7 @@ struct IdxE
     int ci = -1;
     double seen = 0;
     std::string qg;
+    std::string nsid;
     double qgAt = -100;
     int qgN = 0;
 };
@@ -2149,6 +2178,7 @@ struct CliSt
     std::unordered_map<int32_t, std::vector<UObject *>> byUidAll;
     std::unordered_map<int32_t, uint32_t> byUidGen;
     nola::StrMap<UObject *> byQg;
+    nola::StrMap<std::vector<UObject *>> byNsid;
     nola::StrMap<std::pair<int32_t, uint32_t>> rowQg;
     nola::StrMap<double> hq;
     int fdRows = 0;

@@ -49,6 +49,8 @@ extern "C"
     }
 }
 #pragma comment(linker, "/alternatename:s2n_nat_is_own=s2m_pop_false_addr")
+#pragma comment(linker, "/alternatename:s2n_nat_is_own_non_vendor_spawn=s2m_pop_false_addr")
+#pragma comment(linker, "/alternatename:s2n_nat_is_vend_addr=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_listed_addr=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_listed_uid=s2m_pop_false_uid")
 #pragma comment(linker, "/alternatename:s2n_nat_story_addr=s2m_pop_false_addr")
@@ -76,7 +78,7 @@ std::wstring widen(const char *s)
 class XEnv : public Env
 {
   public:
-    std::map<std::tuple<int32_t, void *, uint64_t>, Id> ids;
+    std::map<std::tuple<int32_t, int32_t, void *, uint64_t>, Id> ids;
     std::unordered_map<Id, x0::Ref> reg;
     Id next = 1;
 
@@ -101,7 +103,7 @@ class XEnv : public Env
 
     Id idOf(const x0::Ref &r)
     {
-        auto k = std::make_tuple(r.idx, r.raw, r.name);
+        auto k = std::make_tuple(r.idx, r.serial, r.raw, r.name);
         auto it = ids.find(k);
         Id id;
         if (it == ids.end())
@@ -241,6 +243,24 @@ class XEnv : public Env
     {
         x0::Ref r = ref(p);
         return r.valid() && s2n_nat_is_own(r.address());
+    }
+    bool natOwnNonVendorSpawn(Id p) override
+    {
+        x0::Ref r = ref(p);
+        return r.valid() && s2n_nat_is_own_non_vendor_spawn(r.address());
+    }
+    bool isDynamicVendor(Id p) override
+    {
+        x0::Ref r = ref(p);
+        if (!r.valid())
+            return false;
+        if (s2n_nat_is_vend_addr(r.address()))
+            return true;
+        x0::Ref comp;
+        if ((x0::prop<x0::Ref>(r, "TradeComponent", comp) && comp.valid()) ||
+            (x0::prop<x0::Ref>(r, "VendorComponent", comp) && comp.valid()))
+            return true;
+        return false;
     }
     bool natListed(Id p) override
     {
@@ -555,6 +575,19 @@ class XEnv : public Env
             if (u > 0)
                 tmp.push_back(static_cast<uint32_t>(u) & 0x7ffffffu);
         s2m_cgcmc_set_block_uids(tmp.empty() ? nullptr : tmp.data(), tmp.size());
+    }
+    int hostLink() override
+    {
+        return s2m_ls_host_up() ? 1 : 0;
+    }
+    Id interactedActor() override
+    {
+        Id lp = 0;
+        V3 at;
+        if (!localPawn(lp, at))
+            return 0;
+        x0::Ref a = x0::call_o(ref(lp), L"GetInteractedActor");
+        return a.valid() ? idOf(a) : 0;
     }
 };
 

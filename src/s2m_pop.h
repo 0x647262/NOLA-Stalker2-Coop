@@ -68,6 +68,14 @@ class Env
 
     virtual bool ownBodyBase(Id p) = 0;
     virtual bool natOwn(Id p) = 0;
+    virtual bool natOwnNonVendorSpawn(Id)
+    {
+        return false;
+    }
+    virtual bool isDynamicVendor(Id)
+    {
+        return false;
+    }
     virtual bool natListed(Id p) = 0;
     virtual bool natListedUid(long long uid) = 0;
     // Quest-owned or recently released story actor. The nat layer tracks the

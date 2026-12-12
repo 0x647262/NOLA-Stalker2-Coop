@@ -405,6 +405,7 @@ auto host_keep(UObject *o, int ci, bool alive, double d2, double now, std::unord
         s.ci = ci;
         s.mut = cls_mut(ci);
         s.sid = w2u(cls_sid(ci));
+        s.nsid = proto_sid_of(o);
         ws_host_reenter(s.uid);
     }
     if (!alive && !s.dead)
@@ -1497,6 +1498,8 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
                 cb |= 2;
             if (ai)
             {
+                if (const SeatFields *sf = seat_fields_of(ai); sf && seat_read_seh(ai, sf) > 0)
+                    fl |= kHostSeat;
                 auto *ab = reinterpret_cast<const uint8_t *>(ai);
                 int sd = fpStateData.off(ai, STR("StateData")), la = fpLookAtData.off(ai, STR("LookAtData"));
                 if (la >= 0 && rd_u8_seh(ab + la + 0x13C) > 0)
@@ -1796,6 +1799,7 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
             st.fy = fy;
             st.fz = fz;
             st.sid = s.sid;
+            st.nsid = s.nsid;
             st.view_mask = bin_out->view_mask;
             if (C.natqg && !s.qg.empty() && s2r::bin::hex_to_bytes(s.qg, st.qg.data(), 16))
             {

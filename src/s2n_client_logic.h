@@ -257,4 +257,118 @@ struct CoverNearGate
         return active;
     }
 };
+
+// Debounced 2-state vendor authority handoff (follow vs. talking) plus bounded
+// soft-hold while a local trade/vendor UI is open.
+struct VendHandState
+{
+    static constexpr double kReleaseDebounceS = 0.5;
+    static constexpr double kMaxDistCm = 600.0;
+    static constexpr double kTradeHoldCapS = 60.0;
+
+    bool talking = false;
+    double untalkSince = -1.0;
+    double holdSince = -1.0;
+
+    void reset() noexcept
+    {
+        talking = false;
+        untalkSince = -1.0;
+        holdSince = -1.0;
+    }
+
+    bool step(bool rawTalking, bool actorAlive, bool meAlive, double dist2dCm, double now) noexcept
+    {
+        const bool within = actorAlive && meAlive && dist2dCm <= kMaxDistCm;
+        if (rawTalking && within)
+        {
+            talking = true;
+            untalkSince = -1.0;
+            return true;
+        }
+        if (!talking)
+        {
+            untalkSince = -1.0;
+            return false;
+        }
+        if (!within)
+        {
+            talking = false;
+            untalkSince = -1.0;
+            holdSince = -1.0;
+            return false;
+        }
+        if (untalkSince < 0.0)
+            untalkSince = now;
+        else if (now - untalkSince >= kReleaseDebounceS)
+        {
+            talking = false;
+            untalkSince = -1.0;
+            holdSince = -1.0;
+        }
+        return talking;
+    }
+
+    bool should_hold_lost(bool isVend, bool tradeOrVendOpen, bool actorAlive, bool meAlive, double dist2dCm,
+                          double now) noexcept
+    {
+        if (!isVend || !talking || !tradeOrVendOpen || !actorAlive || !meAlive || dist2dCm > kMaxDistCm)
+        {
+            holdSince = -1.0;
+            return false;
+        }
+        if (holdSince < 0.0)
+            holdSince = now;
+        return (now - holdSince) <= kTradeHoldCapS;
+    }
+};
+
+// Bit-masked read-modify-write for a single reflected FBoolProperty field inside a struct byte.
+inline uint8_t seat_rmw_byte(uint8_t cur, uint8_t readMask, uint8_t writeBit, bool on) noexcept
+{
+    return static_cast<uint8_t>((cur & static_cast<uint8_t>(~readMask)) | (on ? writeBit : 0u));
+}
+
+// Relax cls_cut HP cap for immortal vendor/trader pawns spawned via natvendnpc.
+inline bool vend_hp_accept(float maxHp, float clsCut, bool isVendNpc) noexcept
+{
+    return maxHp > 0.f && (isVendNpc || maxHp < clsCut);
+}
+
+enum class VendSpawnAction : uint8_t
+{
+    kWait = 0,
+    kSpawnProto = 1,
+    kSpawnFallbackCopy = 2,
+    kGiveUp = 3
+};
+
+// Decide whether a fixed/vendor NPC row may proceed to spawn_sid, wait for native streaming,
+// or fall back to Nola_NpcCopy after bounded proto-SID failures.
+inline VendSpawnAction vend_spawn_policy(bool natvendnpc, bool natfixcreate, bool isVend, bool isFixed, double waitAgeS,
+                                         double natfixwaitS, bool sidHere, bool hasNsid, int vendTries, bool protoBad,
+                                         bool copyFallbackOk) noexcept
+{
+    if (!isVend && !isFixed)
+        return VendSpawnAction::kSpawnProto;
+    if (isVend && natvendnpc && hasNsid)
+    {
+        if (!natfixcreate)
+            return VendSpawnAction::kWait;
+        const double needWait = sidHere ? std::max(natfixwaitS, 30.0) : natfixwaitS;
+        if (waitAgeS < needWait)
+            return VendSpawnAction::kWait;
+        if (!protoBad && vendTries < 2)
+            return VendSpawnAction::kSpawnProto;
+        return copyFallbackOk ? VendSpawnAction::kSpawnFallbackCopy : VendSpawnAction::kGiveUp;
+    }
+    if (!natfixcreate)
+        return VendSpawnAction::kWait;
+    const double needWait = sidHere ? std::max(natfixwaitS, 30.0) : natfixwaitS;
+    if (waitAgeS < needWait)
+        return VendSpawnAction::kWait;
+    if (!protoBad)
+        return VendSpawnAction::kSpawnProto;
+    return copyFallbackOk ? VendSpawnAction::kSpawnFallbackCopy : VendSpawnAction::kGiveUp;
+}
 } // namespace s2n_cli

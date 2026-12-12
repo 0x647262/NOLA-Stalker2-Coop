@@ -309,4 +309,29 @@ __declspec(noinline) inline int pawn_hand_sid_ascii_seh(uintptr_t strTabBase, It
         return -1;
     }
 }
+
+__declspec(noinline) inline int pawn_proto_sid_ascii_seh(uintptr_t pawn, uintptr_t strTabBase, char *out, int cap,
+                                                         bool filterSidChars = true)
+{
+    if (out && cap > 0)
+        out[0] = 0;
+    if (pawn < s2n::off::kMinValidPtr || strTabBase < s2n::off::kMinValidPtr || !out || cap <= 1)
+        return -1;
+    __try
+    {
+        uintptr_t core = pawn_core_unchecked(pawn);
+        if (!core)
+            return -1;
+        const int32_t idx = *reinterpret_cast<const volatile int32_t *>(core + s2n::off::kObjProtoSid);
+        if (idx == 0)
+            return 0;
+        return sid_read_ascii_unchecked(strTabBase, idx, out, cap, filterSidChars);
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        if (out && cap > 0)
+            out[0] = 0;
+        return -1;
+    }
+}
 } // namespace s2n::equip_raw

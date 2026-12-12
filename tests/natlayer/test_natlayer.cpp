@@ -44,6 +44,14 @@ extern "C" void s2x_nd_applied(double, double, double)
 {
     ++g_ndApplied;
 }
+extern "C" bool s2m_lock_in_vendor()
+{
+    return false;
+}
+extern "C" bool s2m_lock_vend_trade_open()
+{
+    return false;
+}
 int s2n_moveto_native(uint32_t, double, double, double, int, float, int, int, int)
 {
     ++g_moveCalls;

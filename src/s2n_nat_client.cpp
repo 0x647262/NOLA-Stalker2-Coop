@@ -11,6 +11,14 @@
 #include "s2m_digest_logic.h"
 #include "s2n_nat.h"
 #include "s2n_wpn_logic.h"
+#include "s2x_extern.h"
+
+extern "C" bool s2n_nat_false_lock()
+{
+    return false;
+}
+#pragma comment(linker, "/alternatename:s2m_lock_in_vendor=s2n_nat_false_lock")
+#pragma comment(linker, "/alternatename:s2m_lock_vend_trade_open=s2n_nat_false_lock")
 
 namespace s2nat_impl
 {
@@ -1242,7 +1250,8 @@ auto parse_nn(std::string_view s, double now) -> void
         if (!e.empty() && e[0] == 'v')
         {
             int vu = 0, off = 0;
-            if (sscanf_s(e.c_str() + 1, "%d,%n", &vu, &off) >= 1 && off > 0 && e.size() >= (size_t)(1 + off + 0x140))
+            if (sscanf_s(e.c_str() + 1, "%d,%n", &vu, &off) >= 1 && off > 0 &&
+                e.size() >= static_cast<size_t>(off) + 1u + 0x140u)
             {
                 auto it = K.E.find(vu);
                 if (it != K.E.end())
@@ -1276,6 +1285,21 @@ auto parse_nn(std::string_view s, double now) -> void
                         h.covV = pv;
                         h.covRecv = recv;
                     }
+                }
+            }
+            continue;
+        }
+        if (!e.empty() && e[0] == 'n')
+        {
+            size_t cm = e.find(',');
+            if (cm != std::string::npos && cm >= 2)
+            {
+                int32_t nu = (int32_t)std::strtol(e.substr(1, cm - 1).c_str(), nullptr, 10);
+                if (nu != 0)
+                {
+                    auto it = K.E.find(nu);
+                    if (it != K.E.end())
+                        it->second.h.nsid = e.substr(cm + 1);
                 }
             }
             continue;
@@ -1499,7 +1523,10 @@ auto in_block(UObject *o) -> int
 }
 auto in_note(UObject *o, int why) -> void
 {
-    if (!C.natlog || (++g_inLogN > 20 && g_inLogN % 100 != 0))
+    if (!C.natlog)
+        return;
+    ++g_inLogN;
+    if (g_inLogN > 20 && g_inLogN % 100 != 0)
         return;
     std::string nm = "?", cl = "?";
     try
@@ -1688,12 +1715,16 @@ auto dmg_client(std::string_view s, double now) -> void
             if (nd_los_blocked(me, a.atk, losHdm, losDiag))
             {
                 ++g_dcLos;
-                if (C.natlog && (++g_dcLosLogN <= 30 || g_dcLosLogN % 50 == 0))
+                if (C.natlog)
                 {
-                    char b[240];
-                    snprintf(b, sizeof b, "npc.dmg_los_blk seq=%d atk=0x%x dmg=%.1f host_dist_m=%.0f n=%d", sq, a.atk,
-                             a.f[0], losHdm, g_dcLosLogN);
-                    logl(b);
+                    ++g_dcLosLogN;
+                    if (g_dcLosLogN <= 30 || g_dcLosLogN % 50 == 0)
+                    {
+                        char b[240];
+                        snprintf(b, sizeof b, "npc.dmg_los_blk seq=%d atk=0x%x dmg=%.1f host_dist_m=%.0f n=%d", sq,
+                                 a.atk, a.f[0], losHdm, g_dcLosLogN);
+                        logl(b);
+                    }
                 }
                 continue;
             }
@@ -1733,18 +1764,23 @@ auto dmg_client(std::string_view s, double now) -> void
                          : (double)(wNow - (int64_t)v[1]);
         g_dcAgeSum += age;
         g_dcAgeMax = std::max(g_dcAgeMax, age);
-        if (C.natlog && (++g_dcLogN <= 30 || g_dcLogN % 50 == 0))
+        if (C.natlog)
         {
-            char b[360];
-            char ld[96] = {};
-            if (losDiag > 0)
-                snprintf(ld, sizeof ld, " los_pass=%d atk=0x%x hdist_m=%.0f", losDiag, a.atk, losHdm);
-            snprintf(b, sizeof b,
-                     "npc.dmg_cli seq=%d dmg=%.2f cap=%d armor=%.2f ap=%.2f bone=%s type=%u src=%u hp0=%.2f hp1=%.2f "
-                     "age_ms=%.0f%s n=%d",
-                     sq, got, got < want ? 1 : 0, a.f[1], a.f[2], lf_q(bone).c_str(), (unsigned)a.ty, (unsigned)a.src,
-                     hp0, hp1, age, ld, g_dcLogN);
-            logl(b);
+            ++g_dcLogN;
+            if (g_dcLogN <= 30 || g_dcLogN % 50 == 0)
+            {
+                char b[360];
+                char ld[96] = {};
+                if (losDiag > 0)
+                    snprintf(ld, sizeof ld, " los_pass=%d atk=0x%x hdist_m=%.0f", losDiag, a.atk, losHdm);
+                snprintf(
+                    b, sizeof b,
+                    "npc.dmg_cli seq=%d dmg=%.2f cap=%d armor=%.2f ap=%.2f bone=%s type=%u src=%u hp0=%.2f hp1=%.2f "
+                    "age_ms=%.0f%s n=%d",
+                    sq, got, got < want ? 1 : 0, a.f[1], a.f[2], lf_q(bone).c_str(), (unsigned)a.ty, (unsigned)a.src,
+                    hp0, hp1, age, ld, g_dcLogN);
+                logl(b);
+            }
         }
     }
 }
@@ -1995,6 +2031,7 @@ auto rebuild_index(double now) -> void
     K.byUidAll.clear();
     K.byUidGen.clear();
     K.byQg.clear();
+    K.byNsid.clear();
     for (UObject *o : all)
     {
         if (!o)
@@ -2014,6 +2051,7 @@ auto rebuild_index(double now) -> void
             e.qgN = 0;
             e.qgAt = -100;
             e.qg.clear();
+            e.nsid = proto_sid_of(o);
         }
         if (C.natqg && e.qg.empty() && e.qgN < 8 && now - e.qgAt >= 2.0)
         {
@@ -2057,6 +2095,8 @@ auto rebuild_index(double now) -> void
         }
         if (C.natqg && !e.qg.empty())
             K.byQg[e.qg] = o;
+        if (!e.nsid.empty())
+            K.byNsid[e.nsid].push_back(o);
     }
     K.rel.prune(now, 30.0);
     for (auto it = K.idx.begin(); it != K.idx.end();)
@@ -2771,6 +2811,50 @@ auto vis_log(const Ent &e, const char *what) -> void
              lf_q(what).c_str(), g_visN);
     logl(b);
 }
+auto vend_seat(Ent &e, UObject *a, bool on) -> void
+{
+    if (!on && !e.vSeat)
+        return;
+    if (!a)
+    {
+        e.vSeat = false;
+        return;
+    }
+    if (UObject *ai = anim_of(prop_obj(a, STR("Mesh"))))
+    {
+        if (const SeatFields *sf = seat_fields_of(ai))
+            seat_write_seh(ai, sf, on);
+    }
+    e.vSeat = on;
+}
+
+auto vend_sit(Ent &e, UObject *a, bool on) -> void
+{
+    if (on == e.vSit)
+        return;
+    if (!a)
+    {
+        e.vSit = false;
+        return;
+    }
+    if (on)
+    {
+        if (UObject *t = prop_obj(a, STR("AITickComponent")))
+            c_set_bool(t, STR("SetComponentTickEnabled"), STR("bEnabled"), false);
+        c_set_bool(a, STR("TogglePathFollowingComponent"), STR("bEnable"), false);
+    }
+    else
+        ai_on(a);
+    e.vSit = on;
+}
+
+auto vend_restore_all(Ent &e, UObject *a) -> void
+{
+    vend_seat(e, a, false);
+    vend_sit(e, a, false);
+    e.vHand.reset();
+}
+
 auto release(Ent &e, const char *why, double now) -> void
 {
     story_hold_remember(e);
@@ -2779,6 +2863,7 @@ auto release(Ent &e, const char *why, double now) -> void
     kin_release(e);
     mark_cp_nw_dirty();
     UObject *a = e.body.get();
+    vend_restore_all(e, a);
     if (e.rmPin)
     {
         e.rmPin = false;
@@ -2884,7 +2969,7 @@ auto release(Ent &e, const char *why, double now) -> void
                 g.at = now;
                 g.step = 0;
                 g.spawned = true;
-                K.graves.push_back(std::move(g));
+                K.graves.push_back(g);
             }
         }
         else
@@ -2992,7 +3077,7 @@ auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
         g.actorGen = e.actorGen;
         g.at = now;
         g.step = 1;
-        K.graves.push_back(std::move(g));
+        K.graves.push_back(g);
     }
     e.takeAt = 0;
     e.hgtLog = 0;
@@ -3018,7 +3103,7 @@ auto dead_out(Ent &e, UObject *a, double now) -> void
     g.at = now;
     g.step = 0;
     K.own.insert(reinterpret_cast<uintptr_t>(a));
-    K.graves.push_back(std::move(g));
+    K.graves.push_back(g);
 }
 
 auto graves_tick(double now) -> void
@@ -3169,7 +3254,10 @@ auto ds_tick() -> void
         ++g_dsCat[c];
         if (s2n_ds::is_local(c))
             ds_local_note(s.atk);
-        if (!C.natlog || (++g_dsLogN > 40 && g_dsLogN % 50 != 0))
+        if (!C.natlog)
+            continue;
+        ++g_dsLogN;
+        if (g_dsLogN > 40 && g_dsLogN % 50 != 0)
             continue;
         std::string nm = "-", cl = "-";
         int alive = -1;
@@ -3317,6 +3405,7 @@ auto park_enter(Ent &e, double now) -> void
 {
     kin_release(e);
     UObject *a = e.body.get();
+    vend_restore_all(e, a);
     if (a && e.frcThr)
     {
         if (uint8_t *S = ai_s_of(a))
@@ -3358,6 +3447,7 @@ auto park_enter(Ent &e, double now) -> void
 auto park_out(Ent &e, const char *why, double now) -> void
 {
     UObject *a = e.body.get();
+    vend_restore_all(e, a);
     if (a)
     {
         if (e.how == 4)
@@ -3487,12 +3577,14 @@ auto release_all(const char *why, double now) -> void
     }
     for (auto &[k, e] : K.E)
     {
+        vend_restore_all(e, e.body.get());
         cov_unmark(e);
         thr_unmark(e);
     }
     thr_clear_all();
     bown_clear();
     K.E.clear();
+    K.byNsid.clear();
     tk_probe_disarm("client");
     g_eqGate.clear();
     story_hold_clear();
@@ -3549,6 +3641,7 @@ auto hot_out() -> void
         h.raw = reinterpret_cast<uint64_t>(e.body.raw);
         v.push_back(h);
         K.own.erase(reinterpret_cast<uintptr_t>(e.body.raw));
+        vend_restore_all(e, a);
         cov_unmark(e);
         g_eqGate.erase(e.h.uid);
         it = K.E.erase(it);
@@ -4019,31 +4112,49 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             return;
         }
     }
-    if (C.natadopt && C.natadopt_kept && e.h.pid > 0 && !(e.h.uid && K.noAdoptUid.count(e.h.uid)))
+    if (C.natadopt && C.natadopt_kept && !(e.h.uid && K.noAdoptUid.count(e.h.uid)))
     {
         UObject *best = nullptr;
         double bd = C.natkeptr * C.natkeptr;
-        for (UObject *o : K.idxList)
-        {
+        auto scan_kept = [&](UObject *o, bool matchByNsid) {
             if (!o || !idx_actor_live(o) || local_garbage(o) || is_ours(o) || o == me || o == pup || o == tgt ||
                 is_pl(o) || K.twin.count(reinterpret_cast<uintptr_t>(o)) ||
                 K.noAdoptAddr.count(reinterpret_cast<uintptr_t>(o)))
-                continue;
+                return;
             auto ix = K.idx.find(o);
-            if (ix == K.idx.end() || ix->second.pid != e.h.pid || ix->second.uid == e.h.uid ||
-                (ix->second.uid && K.E.count(ix->second.uid)))
-                continue;
+            if (ix == K.idx.end() || ix->second.uid == e.h.uid || (ix->second.uid && K.E.count(ix->second.uid)))
+                return;
+            if (matchByNsid)
+            {
+                if (ix->second.nsid != e.h.nsid)
+                    return;
+            }
+            else if (ix->second.pid != e.h.pid)
+                return;
             if (C.natqg && !ix->second.qg.empty() && K.rowQg.count(ix->second.qg))
-                continue;
+                return;
             double x, y, z;
             if (!loc_of(o, x, y, z) || pooled(x, y))
-                continue;
+                return;
             double dz = (z - half_height(o)) - e.h.zg;
             double d = (x - e.h.x) * (x - e.h.x) + (y - e.h.y) * (y - e.h.y) + dz * dz;
             if (d > bd || prop_bool(o, STR("bHidden"), true) || !alive_of(o))
-                continue;
+                return;
             best = o;
             bd = d;
+        };
+        const bool useNsid = x0::fi("natpidchk", 1) == 1 && !e.h.nsid.empty();
+        if (useNsid)
+        {
+            auto nit = K.byNsid.find(e.h.nsid);
+            if (nit != K.byNsid.end())
+                for (UObject *o : nit->second)
+                    scan_kept(o, true);
+        }
+        if (!best && e.h.pid > 0)
+        {
+            for (UObject *o : K.idxList)
+                scan_kept(o, false);
         }
         if (best)
         {
@@ -4054,11 +4165,35 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             return;
         }
     }
-    if (C.natfixed && (e.h.fl & (256 | 512)))
+    const bool isVendRow = (e.h.fl & 512) != 0;
+    const bool isFixedRow = (e.h.fl & 256) != 0;
+    bool vendSpawnProto = false;
+    bool vendFallbackCopy = false;
+    if (C.natfixed && (isFixedRow || isVendRow))
     {
-        ++K.fixedWait;
-        e.failUntil = now + 2;
-        return;
+        if (e.fixedFirstAt < 0.0)
+            e.fixedFirstAt = now;
+        const bool sidHere = !e.h.nsid.empty() && K.byNsid.count(e.h.nsid) > 0;
+        const std::wstring vProto = e.h.nsid.empty() ? std::wstring() : u2w(e.h.nsid);
+        const bool copyOk = !C.natcopysid.empty() && !g_badSid.count(C.natcopysid);
+        const auto act = s2n_cli::vend_spawn_policy(x0::fi("natvendnpc", 1) == 1, x0::fi("natfixcreate", 1) == 1,
+                                                    isVendRow, isFixedRow, now - e.fixedFirstAt,
+                                                    x0::fd("natfixwait", 30.0), sidHere, !e.h.nsid.empty(), e.vendTries,
+                                                    !vProto.empty() && g_badSid.count(vProto) > 0, copyOk);
+        if (act == s2n_cli::VendSpawnAction::kWait)
+        {
+            ++K.fixedWait;
+            e.failUntil = now + 2;
+            return;
+        }
+        if (act == s2n_cli::VendSpawnAction::kGiveUp)
+        {
+            e.failUntil = now + 30;
+            ++K.spawnFail;
+            return;
+        }
+        vendSpawnProto = isVendRow && act == s2n_cli::VendSpawnAction::kSpawnProto && !vProto.empty();
+        vendFallbackCopy = (act == s2n_cli::VendSpawnAction::kSpawnFallbackCopy);
     }
     if (!(e.h.fl & 1) && e.h.uid)
     {
@@ -4106,13 +4241,30 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
         !C.nattalksid.empty())
         copySid = C.nattalksid;
     std::wstring ssid = (C.natcopy && !e.h.mut() && sid == C.natsid && !copySid.empty()) ? copySid : sid;
-    if (ssid != sid && g_badSid.count(ssid))
+    if (vendSpawnProto)
+    {
+        ssid = u2w(e.h.nsid);
+        ++e.vendTries;
+    }
+    else if (vendFallbackCopy && !copySid.empty())
+    {
+        ssid = copySid;
+    }
+    if (ssid != sid && !vendSpawnProto && g_badSid.count(ssid))
         ssid = sid;
     if (g_badSid.count(ssid))
     {
-        e.failUntil = now + 30;
-        ++K.spawnFail;
-        return;
+        if (vendSpawnProto && !copySid.empty() && !g_badSid.count(copySid))
+        {
+            ssid = copySid;
+            vendSpawnProto = false;
+        }
+        else
+        {
+            e.failUntil = now + 30;
+            ++K.spawnFail;
+            return;
+        }
     }
     K.pending = true;
     K.pend = Pend{};
@@ -4124,7 +4276,8 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
     K.pend.z = e.h.zg;
     K.pend.at = now;
     K.pend.ci = cls_by_sid(sid);
-    K.pend.isCopy = (ssid == C.natcopysid || ssid == C.nattalksid) && !C.natcopysid.empty();
+    K.pend.isVendNpc = vendSpawnProto;
+    K.pend.isCopy = !vendSpawnProto && (ssid == C.natcopysid || ssid == C.nattalksid) && !C.natcopysid.empty();
     K.pend.before = K.idxList;
     bool ok = spawn_sid(ssid, e.h.x, e.h.y, e.h.zg + ((e.h.fl & 1) ? 140.0 : (std::max(e.hh, 30.0) + 50.0)), e.h.yaw);
     if (ok && ssid != sid)
@@ -4248,7 +4401,7 @@ auto pend_tick(double now, UObject *me, UObject *pup, UObject *tgt, const std::v
             return;
         }
         float mh = c_float(o, STR("GetMaxHP"), 0.f);
-        if (mh <= 0 || mh >= cls_cut(oc))
+        if (!s2n_cli::vend_hp_accept(mh, cls_cut(oc), K.pend.isVendNpc))
         {
             rej(2, o, d, "hp");
             return;
@@ -5940,7 +6093,25 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
         }
     }
     if (e.vend)
+    {
+        double d2d = 1e9;
+        double mx = 0, my = 0, mz = 0;
+        if (me && loc_of(me, mx, my, mz))
+            d2d = std::hypot(mx - x, my - y);
+        const bool rawTalk = (me && K.talkTo == a) || s2m_lock_vend_trade_open() || s2m_lock_in_vendor();
+        const bool vTalk = e.vHand.step(rawTalk, alive_of(a), me && alive_of(me), d2d, now);
+        if (vTalk)
+        {
+            vend_seat(e, a, false);
+            vend_sit(e, a, false);
+            ++K.vendPause;
+            return;
+        }
+        const bool wantSeat = (e.h.fl & kHostSeat) != 0;
+        vend_sit(e, a, wantSeat);
+        vend_seat(e, a, wantSeat);
         return;
+    }
     bool talking = false;
     talking = me && K.talkTo == a;
     if (talking)
@@ -6779,6 +6950,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             double x, y, z;
             if (!a || !alive_of(a) || (loc_of(a, x, y, z) && pooled(x, y)))
             {
+                vend_restore_all(e, a);
                 if (e.body.raw)
                 {
                     K.own.erase(reinterpret_cast<uintptr_t>(e.body.raw));
@@ -6829,6 +7001,20 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
         }
         else if (cli_lost(e.h, now))
         {
+            if (e.vend && e.st == LIVE)
+            {
+                UObject *va = e.body.get();
+                double d2d = 1e9;
+                double mx = 0, my = 0, mz = 0, vx = 0, vy = 0, vz = 0;
+                if (me && va && loc_of(me, mx, my, mz) && loc_of(va, vx, vy, vz))
+                    d2d = std::hypot(mx - vx, my - vy);
+                const bool tradeOpen = s2m_lock_vend_trade_open() || s2m_lock_in_vendor();
+                if (e.vHand.should_hold_lost(true, tradeOpen, va && alive_of(va), me && alive_of(me), d2d, now))
+                {
+                    ++it;
+                    continue;
+                }
+            }
             const bool expDespawn = K.nnPartial && e.h.uid != 0 && K.despawned.count(e.h.uid) > 0;
             const bool parkable = park_ok(e);
             const bool churn = !parkable && !expDespawn && churn_park_ok(e, now);
@@ -8399,7 +8585,8 @@ auto kin_frame() -> void
                 ax = px;
                 ay = py;
                 az = pz;
-                if ((pdist = std::hypot(px - e.kx, py - e.ky)) > C.natrmpin)
+                pdist = std::hypot(px - e.kx, py - e.ky);
+                if (pdist > C.natrmpin)
                 {
                     ++g_rmHit;
                     ++e.pinHit;
@@ -8925,6 +9112,35 @@ auto own_api(uint64_t a) -> bool
 {
     return a != 0 && K.own.count(static_cast<uintptr_t>(a)) > 0;
 }
+auto own_non_vendor_spawn_api(uint64_t a) -> bool
+{
+    if (!a || K.own.count(static_cast<uintptr_t>(a)) == 0)
+        return false;
+    auto *p = reinterpret_cast<UObject *>(static_cast<uintptr_t>(a));
+    for (const auto &[k, e] : K.E)
+    {
+        if (e.body.raw == p)
+            return e.how == CopyHow::kSpawned && !e.vend;
+    }
+    return false;
+}
+auto is_vend_addr_api(uint64_t a) -> bool
+{
+    if (!a)
+        return false;
+    auto *p = reinterpret_cast<UObject *>(static_cast<uintptr_t>(a));
+    if (K.vend.count(p) > 0 || H.vend.count(p) > 0)
+        return true;
+    auto hi = H.sel.find(p);
+    if (hi != H.sel.end() && hi->second.vend)
+        return true;
+    for (const auto &[k, e] : K.E)
+    {
+        if (e.body.raw == p && (e.vend || (e.h.fl & 512) != 0))
+            return true;
+    }
+    return false;
+}
 auto dead_api(const std::string &s) -> bool
 {
     Ent *e = shown_by_nm(suffix_of(s), true);
@@ -9189,6 +9405,14 @@ bool take_dirty_on_pawn()
 bool own(uint64_t a)
 {
     return own_api(a);
+}
+bool own_non_vendor_spawn(uint64_t a)
+{
+    return own_non_vendor_spawn_api(a);
+}
+bool is_vend_addr(uint64_t a)
+{
+    return is_vend_addr_api(a);
 }
 bool bullet_on()
 {

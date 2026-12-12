@@ -18,7 +18,7 @@ struct P
     std::string cls = "BP_AI_Human_C", name;
     long long uid = 0, proto = 0;
     std::string story, mesh;
-    bool nat = false, listed = false, own = false, natstory = false;
+    bool nat = false, listed = false, own = false, natstory = false, natNonVendSpawn = false, dynVend = false;
 };
 
 struct Fake : Env
@@ -144,6 +144,14 @@ struct Fake : Env
     bool natOwn(Id p) override
     {
         return ps[p].nat;
+    }
+    bool natOwnNonVendorSpawn(Id p) override
+    {
+        return ps[p].natNonVendSpawn;
+    }
+    bool isDynamicVendor(Id p) override
+    {
+        return ps[p].dynVend;
     }
     bool natListed(Id p) override
     {
@@ -1388,6 +1396,83 @@ int main(int argc, char **argv)
         f.t = 43.0;
         tickAlifeFast();
         check(!f.ps[14].hidden, "alifedead: pawnChanged symmetrically un-hides dnHid and re-arms loadGrace");
+    }
+
+    // Vendor anchor matching: greedy 1-to-1 assignment, ownBodyBase skip, and stale-cache invalidation.
+    {
+        const std::string twoRows = "k1\tk2\tk3\tt\tv\n"
+                                    "sn\t\t\ti\t2\n"
+                                    "srows\ti1\ti1\ti\t10000\n"
+                                    "srows\ti1\ti2\ti\t10000\n"
+                                    "srows\ti1\ti3\ti\t100\n"
+                                    "srows\ti1\ti4\ts\ttrader\n"
+                                    "srows\ti1\ti5\ts\tTraderAlpha\n"
+                                    "srows\ti2\ti1\ti\t10200\n"
+                                    "srows\ti2\ti2\ti\t10000\n"
+                                    "srows\ti2\ti3\ti\t100\n"
+                                    "srows\ti2\ti4\ts\ttechnician\n"
+                                    "srows\ti2\ti5\ts\tTechBeta\n";
+        Fake f;
+        f.flags["vendone"] = 1;
+        f.flags["vendr"] = 1500;
+        f.files["s2u_vendor.tsv"] = twoRows;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player";
+        f.ps[1].at = {0, 0, 0};
+
+        // Own-body pawn sitting right on anchor 1 must be skipped, not steal anchor 1 from TraderA.
+        P ownBodyPawn;
+        ownBodyPawn.at = {10000, 10000, 100};
+        ownBodyPawn.name = "PeerBody";
+        ownBodyPawn.own = true;
+        f.ps[2] = ownBodyPawn;
+
+        // Spawned non-vendor host copy sitting right on anchor 1 must also be skipped.
+        P nonVendCopy;
+        nonVendCopy.at = {10000, 10000, 100};
+        nonVendCopy.name = "SpawnedBanditCopy";
+        nonVendCopy.nat = true;
+        nonVendCopy.natNonVendSpawn = true;
+        f.ps[6] = nonVendCopy;
+
+        // Pawn 3 is closest to BOTH anchor 1 (d=100) and anchor 2 (d=100), while Pawn 4 is at (10450, 10000, 100)
+        // (d=250 to anchor 2). Greedy 1-to-1 matching assigns Pawn 3 to anchor 1 and Pawn 4 to anchor 2 so neither
+        // trader is dropped.
+        P traderA;
+        traderA.at = {10100, 10000, 100};
+        traderA.name = "TraderA";
+        traderA.nat = true; // adopted native vendor must remain eligible
+        f.ps[3] = traderA;
+
+        P traderB;
+        traderB.at = {10450, 10000, 100};
+        traderB.name = "TraderB";
+        f.ps[4] = traderB;
+
+        // Dynamic/modded trader far from any static TSV anchor
+        P modTrader;
+        modTrader.at = {80000, 80000, 100};
+        modTrader.name = "ModdedTrader";
+        modTrader.dynVend = true;
+        f.ps[7] = modTrader;
+
+        init(&f);
+        f.t = 10.0;
+        check(!isVendor(2), "vendSet skips ownBodyBase pawn without recursion");
+        check(!isVendor(6), "vendSet skips spawned non-vendor host copy");
+        check(isVendor(3), "vendSet preserves adopted native vendor on anchor 1");
+        check(isVendor(4), "vendSet greedy 1-to-1 matching assigns second anchor to second trader");
+        check(isVendor(7), "isVendor recognizes dynamic vendor outside static anchor table");
+
+        // Destroy cached TraderA within the 2 s cache window and spawn a replacement on anchor 1:
+        // cache hit must detect !valid(p) and rebuild immediately.
+        f.ps[3].destroyed = true;
+        P replacement;
+        replacement.at = {10005, 10000, 100};
+        replacement.name = "TraderA_Replacement";
+        f.ps[5] = replacement;
+        f.t = 10.5;
+        check(isVendor(5), "vendSet invalidates cached set when a cached vendor pawn becomes invalid");
     }
 
     std::printf("%s (%d failures)\n", fails ? "FAILED" : "ALL PASS", fails);

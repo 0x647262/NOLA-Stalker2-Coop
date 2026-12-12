@@ -1787,10 +1787,79 @@ static void t_client_hardening()
     }
 }
 
+static void t_vendor_authority()
+{
+    // 1. VendHandState: immediate follow->talk, 0.5 s debounce on release, immediate drop on death/>600 cm, 60 s trade
+    // hold cap.
+    {
+        s2n_cli::VendHandState vh;
+        CHECK(!vh.step(false, true, true, 120.0, 1.0), "vend_hand: starts in follow mode");
+        CHECK(!vh.step(true, true, true, 650.0, 1.1), "vend_hand: ignores talk beyond 600 cm");
+        CHECK(!vh.step(true, true, false, 100.0, 1.2), "vend_hand: ignores talk when local player is dead");
+        CHECK(vh.step(true, true, true, 150.0, 2.0), "vend_hand: enters talk mode immediately within 600 cm");
+        CHECK(vh.step(false, true, true, 150.0, 2.2), "vend_hand: 0.5 s debounce holds talk at +0.2 s");
+        CHECK(vh.step(false, true, true, 150.0, 2.65), "vend_hand: still held before 0.5 s elapses from first untalk");
+        CHECK(!vh.step(false, true, true, 150.0, 2.75), "vend_hand: exits talk mode after >= 0.5 s untalk");
+
+        // Re-enter talk, verify death or walking > 600 cm drops talk immediately (no sticky latch)
+        CHECK(vh.step(true, true, true, 100.0, 5.0), "vend_hand: re-enters talk");
+        CHECK(!vh.step(true, true, false, 100.0, 5.05), "vend_hand: player death immediately drops talk");
+        CHECK(vh.step(true, true, true, 100.0, 6.0), "vend_hand: re-enters talk for distance check");
+        CHECK(!vh.step(true, true, true, 601.0, 6.05), "vend_hand: distance > 600 cm immediately drops talk");
+
+        // Trade soft-hold on cli_lost: holds up to 60 s, then releases cleanly
+        CHECK(vh.step(true, true, true, 100.0, 10.0), "vend_hand: active talk before cli_lost");
+        CHECK(vh.should_hold_lost(true, true, true, true, 100.0, 10.0), "vend_hand: soft-hold active at t=0 s");
+        CHECK(vh.should_hold_lost(true, true, true, true, 100.0, 69.5), "vend_hand: soft-hold active at t=59.5 s");
+        CHECK(!vh.should_hold_lost(true, true, true, true, 100.0, 70.5),
+              "vend_hand: soft-hold expires past 60 s safety cap");
+        vh.reset();
+        CHECK(!vh.talking && vh.holdSince < 0.0, "vend_hand: reset clears talk and soft-hold timers");
+    }
+
+    // 2. Reflected FBoolProperty bit-masked RMW preserves neighboring bits in the same byte.
+    {
+        const uint8_t orig = 0xA5u; // bits 7,5,2,0 set
+        const uint8_t setBit3 = s2n_cli::seat_rmw_byte(orig, 0x08u, 0x08u, true);
+        CHECK(setBit3 == 0xADu, "seat_rmw: setting bit 3 preserves all neighboring bits (got 0x%02x)", setBit3);
+        const uint8_t clrBit3 = s2n_cli::seat_rmw_byte(setBit3, 0x08u, 0x08u, false);
+        CHECK(clrBit3 == 0xA5u, "seat_rmw: clearing bit 3 restores exact neighbor bits (got 0x%02x)", clrBit3);
+    }
+
+    // 3. Immortal vendor HP acceptance in pend_tick when K.pend.isVendNpc is true.
+    {
+        CHECK(!s2n_cli::vend_hp_accept(5000.f, 4000.f, false), "vend_hp: non-vendor rejects hp >= cls_cut");
+        CHECK(s2n_cli::vend_hp_accept(5000.f, 4000.f, true), "vend_hp: immortal vendor accepted when isVendNpc=true");
+        CHECK(!s2n_cli::vend_hp_accept(0.f, 4000.f, true), "vend_hp: zero/invalid HP still rejected");
+    }
+
+    // 4. Vendor/fixed spawn policy: natfixcreate/natfixwait + sidHere 30 s grace + vendTries<=2 fallback bypassing
+    // badSid.
+    {
+        using A = s2n_cli::VendSpawnAction;
+        CHECK(s2n_cli::vend_spawn_policy(true, false, true, true, 40.0, 10.0, false, true, 0, false, true) == A::kWait,
+              "vend_spawn: natfixcreate=0 waits");
+        CHECK(s2n_cli::vend_spawn_policy(true, true, true, true, 20.0, 10.0, true, true, 0, false, true) == A::kWait,
+              "vend_spawn: sidHere enforces 30 s grace even when natfixwait=10 s");
+        CHECK(s2n_cli::vend_spawn_policy(true, true, true, true, 31.0, 10.0, true, true, 0, false, true) ==
+                  A::kSpawnProto,
+              "vend_spawn: proceeds to proto spawn after grace");
+        CHECK(s2n_cli::vend_spawn_policy(true, true, true, true, 31.0, 10.0, false, true, 2, false, true) ==
+                  A::kSpawnFallbackCopy,
+              "vend_spawn: after 2 proto tries falls back to Nola_NpcCopy");
+        CHECK(s2n_cli::vend_spawn_policy(true, true, true, true, 31.0, 10.0, false, true, 0, true, true) ==
+                  A::kSpawnFallbackCopy,
+              "vend_spawn: bad proto SID falls back to Nola_NpcCopy instead of stalling");
+        CHECK(s2n_cli::vend_spawn_policy(true, true, true, true, 31.0, 10.0, false, true, 2, true, false) == A::kGiveUp,
+              "vend_spawn: gives up cleanly when fallback copy unavailable");
+    }
+}
+
 int main()
 {
     t_nd_per_view();
     t_client_hardening();
+    t_vendor_authority();
     t_l1_rows();
     t_zomb_fake();
     t_deadpos();

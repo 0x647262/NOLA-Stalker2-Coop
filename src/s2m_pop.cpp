@@ -379,7 +379,20 @@ const std::unordered_map<Id, VEnt> &vendSet()
 {
     double now = g_env->now();
     if (g_vsValid && now >= g_vst && now - g_vst < 2)
-        return g_vs;
+    {
+        bool allValid = true;
+        for (const auto &kv : g_vs)
+        {
+            if (!g_env->valid(kv.first))
+            {
+                allValid = false;
+                break;
+            }
+        }
+        if (allValid)
+            return g_vs;
+        g_vsValid = false;
+    }
     g_vst = now;
     ensureRows();
     double r = std::min(g_cfg.vendr, 1500.0);
@@ -397,12 +410,22 @@ const std::unordered_map<Id, VEnt> &vendSet()
         if (tg.ok)
             skip.insert(tg.pawn);
     }
-    std::unordered_map<size_t, std::pair<Id, double>> best;
+    struct Edge
+    {
+        double d2;
+        size_t row;
+        Id pawn;
+    };
+    std::vector<Edge> edges;
     std::vector<Id> ps;
     g_env->pawns(PawnClass::Humans, ps);
     for (Id p : ps)
     {
         if (!g_env->valid(p) || skip.count(p) || !g_env->alive(p))
+            continue;
+        // Skip only non-vendor spawned host copies and base own-body pawns (never call ownBody(p) here,
+        // which recurses via vendSkip -> vendOf -> vendSet, and never skip adopted native vendors).
+        if (g_env->ownBodyBase(p) || g_env->natOwnNonVendorSpawn(p))
             continue;
         if (g_env->inThreat(p) || g_env->focusIsLocal(p))
             continue;
@@ -415,19 +438,39 @@ const std::unordered_map<Id, VEnt> &vendSet()
             double h2 = dx * dx + dy * dy;
             if (h2 >= r2 || std::fabs(dz) > 220.0)
                 return;
-            double d = h2 + 4.0 * dz * dz;
-            auto it = best.find(i);
-            if (it == best.end() || d < it->second.second)
-                best[i] = {p, d};
+            double d2 = h2 + 4.0 * dz * dz;
+            edges.push_back({d2, i, p});
         });
     }
+    std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) {
+        if (a.d2 != b.d2)
+            return a.d2 < b.d2;
+        if (a.row != b.row)
+            return a.row < b.row;
+        return a.pawn < b.pawn;
+    });
     g_vs.clear();
-    for (auto &kv : best)
+    std::unordered_set<size_t> usedRow;
+    constexpr double kAltRoleR2 = 300.0 * 300.0;
+    for (const Edge &e : edges)
     {
-        double d = std::sqrt(kv.second.second);
-        auto it = g_vs.find(kv.second.first);
-        if (it == g_vs.end() || d < it->second.d)
-            g_vs[kv.second.first] = {kv.first, d};
+        if (usedRow.count(e.row) || g_vs.count(e.pawn))
+            continue;
+        usedRow.insert(e.row);
+        g_vs[e.pawn] = {e.row, std::sqrt(e.d2)};
+        // Suppress alternate same-role anchor slots at the same booth (e.g. faction-swapped bartenders/techs)
+        // so an unrelated bystander cannot claim the duplicate anchor while preserving adjacent different-role vendors.
+        const VRow &win = g_rows[e.row];
+        scanRows({win.x, win.y, win.z}, 300.0, [&](size_t j) {
+            if (j == e.row || usedRow.count(j))
+                return;
+            const VRow &alt = g_rows[j];
+            if (alt.kind != win.kind)
+                return;
+            double dx = alt.x - win.x, dy = alt.y - win.y, dz = alt.z - win.z;
+            if (dx * dx + dy * dy <= kAltRoleR2 && std::fabs(dz) <= 220.0)
+                usedRow.insert(j);
+        });
     }
     g_vsValid = true;
     return g_vs;
@@ -1656,7 +1699,13 @@ bool isVendor(Id p, double *distCm)
     size_t row;
     double d;
     if (!vendOf(p, q, row, d))
-        return false;
+    {
+        if (!g_env->isDynamicVendor(p))
+            return false;
+        if (distCm)
+            *distCm = 0.0;
+        return true;
+    }
     if (distCm)
         *distCm = d;
     return true;
@@ -1679,6 +1728,11 @@ bool vendSkip(Id p)
         std::snprintf(b, sizeof b, "why=vendor kind=%s obj=%s dist_cm=%.0f", lfQuote(g_rows[row].kind).c_str(),
                       lfQuote(g_rows[row].obj).c_str(), d);
         kv = b;
+    }
+    else if (g_env->isDynamicVendor(p))
+    {
+        skip = true;
+        kv = "why=dynamic_vendor";
     }
     else if (g_cfg.vendmir == 2 && (nearHub(q.x, q.y) || nearTrade(q.x, q.y)))
     {

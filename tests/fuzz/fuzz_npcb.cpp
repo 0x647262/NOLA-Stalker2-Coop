@@ -181,12 +181,15 @@ NpcSnapshot build_snapshot(Cursor &c, int frame)
         s.vx = static_cast<int16_t>(c.u16());
         s.vy = static_cast<int16_t>(c.u16());
         s.vz = static_cast<int16_t>(c.u16());
-        s.fl = c.u8() & (kFlAlive | kFlAim);
+        const uint8_t fb = c.u8();
+        s.fl = (fb & (kFlAlive | kFlAim)) | ((fb & 0x80u) ? kFlSeat : 0u);
         s.hp = c.u16();
         s.eq = static_cast<int8_t>(c.u8() % 5) - 1;
         s.ls = static_cast<uint8_t>(c.u8() % 4);
         s.cb = c.u32();
         s.sid = kSid[c.u8() % 4];
+        if (fb & 0x40u)
+            s.nsid = kSid[c.u8() % 4];
         s.has_qg = (c.u8() & 1) != 0;
         for (auto &b : s.qg)
             b = c.u8();

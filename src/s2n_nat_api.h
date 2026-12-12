@@ -219,6 +219,8 @@ int mc_on();
 bool client(int mode, const std::string &nn, const std::string &nl, uint64_t me, uint64_t pup, uint64_t tgt, int busy,
             int via);
 bool own(uint64_t a);
+bool own_non_vendor_spawn(uint64_t a);
+bool is_vend_addr(uint64_t a);
 bool bullet_on();
 bool host_bullet_covered(uint64_t actorAddr);
 bool dead(const std::string &hid);
