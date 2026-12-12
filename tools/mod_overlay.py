@@ -17,7 +17,10 @@ GameData tree (with DLC folded in and no duplicate sibling DLCGameData).
 
 import argparse
 import collections
+import concurrent.futures
+import contextlib
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -101,6 +104,8 @@ def sha256_file(path):
 
 def strip_inline_comment(line):
     """Strip // comments while preserving single/double-quoted strings and UE asset paths."""
+    if "//" not in line:
+        return line.rstrip()
     in_sq = False
     in_dq = False
     i = 0
@@ -292,6 +297,111 @@ def parse_cfg_text(text, *, source="<memory>", warn=True):
             file=sys.stderr,
         )
     return roots
+
+
+# Text the block splitter cannot follow line for line like parse_cfg_text: comments, [*] keys whose numbering
+# runs across the file, removenode, and line breaks other than \n (splitlines() breaks on those too).
+_SPLIT_UNSAFE_RE = re.compile(
+    r"//|\[\*\]|[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]|(?i:removenode)"
+)
+_STRUCT_LINE_RE = re.compile(r"^[^\n]*struct\.(?:begin|end)[^\n]*$", re.M)
+
+
+def split_top_blocks(text, *, source="<memory>", warn=True):
+    """[(name, start, end)] spans of the top-level blocks of `text` (\\n line breaks), or None.
+
+    Gives the same top-level blocks as parse_cfg_text (glued and stray struct.end lines included) while only
+    looking at lines that open or close a struct, so a huge table is split without building every node.
+    None when the text holds anything only the full parser handles (see _SPLIT_UNSAFE_RE).
+    """
+    if _SPLIT_UNSAFE_RE.search(text):
+        return None
+    blocks = []
+    depth = 0
+    start = 0
+    name = None
+    stray_ends = 0
+    stray_at = 0
+    for m in _STRUCT_LINE_RE.finditer(text):
+        line = m.group(0)
+        at = m.start()
+        glued = _GLUED_END_RE.match(line) if "struct.end" in line else None
+        if glued:
+            if warn:
+                print(
+                    f"WARN mod_overlay: {source}:{text.count(chr(10), 0, at) + 1}: glued struct.end "
+                    f"({line.strip()[:80]!r}) -- splitting for vanilla parity",
+                    file=sys.stderr,
+                )
+            parts = (
+                (at, glued.group(1) + "struct.end"),
+                (at + glued.start(2), glued.group(2)),
+            )
+        else:
+            parts = ((at, line),)
+        for part_at, part in parts:
+            s = part.strip()
+            if s == "struct.end":
+                if depth:
+                    depth -= 1
+                    if not depth:
+                        blocks.append((name, start, part_at + len(part)))
+                else:
+                    stray_ends += 1
+                    stray_at = stray_at or part_at
+                continue
+            begin = STRUCT_BEGIN_RE.match(s)
+            if begin:
+                if not depth:
+                    start = part_at
+                    name = begin.group(1)
+                depth += 1
+    if warn and stray_ends:
+        print(
+            f"WARN mod_overlay: {source}: {stray_ends} stray struct.end line(s) at depth 0 "
+            f"(first at line {text.count(chr(10), 0, stray_at) + 1}) -- ignored for vanilla parity",
+            file=sys.stderr,
+        )
+    if warn and depth:
+        print(
+            f"WARN mod_overlay: {source}: unclosed block {name!r} (depth={depth}) at EOF",
+            file=sys.stderr,
+        )
+    return blocks
+
+
+class RawBlock:
+    """A top-level block kept as its source text until something reads or patches it."""
+
+    __slots__ = ("source", "text")
+
+    def __init__(self, text, source):
+        self.text = text
+        self.source = source
+
+    def parse(self):
+        return parse_cfg_text(self.text, source=self.source, warn=False)[0][1]
+
+
+class LazyStore(collections.OrderedDict):
+    """sid -> CfgStruct, where base blocks nobody touched stay RawBlock text.
+
+    Indexing or get() parses a RawBlock in place (keeping its position), so merge code always sees a
+    CfgStruct; values()/items() hand out RawBlocks as they are, and write_subtable copies those verbatim.
+    """
+
+    def __getitem__(self, key):
+        v = super().__getitem__(key)
+        if type(v) is RawBlock:
+            v = v.parse()
+            super().__setitem__(key, v)
+        return v
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
 
 
 def render_struct(node, indent=0):
@@ -632,64 +742,141 @@ def discover_inpak_mod_meta(
     return out
 
 
-def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
-    """Unpack all non-NOLA .pak files in mods_dir in UE5 precedence order."""
-    paks = iter_non_nola_paks(mods_dir)
+def _read_unpacked_cfgs(u_dir):
+    """[(rel_path, text)] of the GameLite cfgs under an unpacked pak folder, in walk order."""
+    out = []
+    for rdir, _, fs in os.walk(u_dir):
+        for fn in sorted(fs):
+            if not is_cfg_filename(fn):
+                continue
+            full = os.path.join(rdir, fn)
+            rel = os.path.relpath(full, u_dir).replace("\\", "/")
+            if "gamelite/" not in rel.lower():
+                continue
+            with open(full, encoding="utf-8-sig", errors="replace") as fh:
+                out.append((rel, fh.read()))
+    return out
 
-    pak_manifest = []
-    mod_cfgs = []  # (pak_name, subtable, rel_path, text)
-    for idx, pak in enumerate(paks):
-        sz = os.path.getsize(pak)
-        pname = os.path.basename(pak)
-        pak_manifest.append((pname, sz, sha256_file(pak)))
-        if not pak_has_entries(pak):
-            continue
-        u_dir = os.path.join(
-            work_dir, f"mod_{idx:03d}_{re.sub(r'[^A-Za-z0-9_.-]', '_', pname)}"
+
+# Bump when what a pak cache file holds changes; bin2cfg.py's own bytes are part of the key too.
+_PAK_CACHE_SCHEMA = 1
+
+
+def pak_cache_tag():
+    """Suffix of pak cache file names: the cache schema and the decoder that produced the texts."""
+    h = hashlib.sha256(f"schema={_PAK_CACHE_SCHEMA}\n".encode())
+    with open(os.path.join(TOOLS, "bin2cfg.py"), "rb") as fh:
+        h.update(fh.read())
+    return h.hexdigest()[:12]
+
+
+def _unpack_pak(idx, pak, repak, work_dir, cache_dir=None, cache_tag=""):
+    """Hash, unpack (decoding any .cfg.bin) and read one pak: (manifest row, cfgs, error, bin2cfg error).
+
+    With `cache_dir`, the cfgs of a pak whose bytes were already unpacked are read back from one cache file
+    named by the pak's SHA-256, and a clean unpack is stored there.
+    """
+    pname = os.path.basename(pak)
+    row = (pname, os.path.getsize(pak), sha256_file(pak))
+    if not pak_has_entries(pak):
+        return row, [], "", ""
+    cache_path = (
+        os.path.join(cache_dir, f"{row[2]}_{cache_tag}.json") if cache_dir else ""
+    )
+    if cache_path and os.path.isfile(cache_path):
+        try:
+            with open(cache_path, encoding="utf-8") as fh:
+                return row, [tuple(e) for e in json.load(fh)], "", ""
+        except (OSError, ValueError):
+            pass
+    u_dir = os.path.join(
+        work_dir, f"mod_{idx:03d}_{re.sub(r'[^A-Za-z0-9_.-]', '_', pname)}"
+    )
+    os.makedirs(u_dir, exist_ok=True)
+    r = subprocess.run(
+        [repak, "unpack", "-q", "-f", "-o", u_dir, pak],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if r.returncode != 0:
+        return (
+            row,
+            [],
+            f"repak unpack failed on {pname}: {(r.stderr or r.stdout).strip()[:200]}",
+            "",
         )
-        os.makedirs(u_dir, exist_ok=True)
-        r = subprocess.run(
-            [repak, "unpack", "-q", "-f", "-o", u_dir, pak],
+    has_bin = any(
+        f.lower().endswith(".cfg.bin") for _, _, fs in os.walk(u_dir) for f in fs
+    )
+    if has_bin:
+        br = subprocess.run(
+            [sys.executable, "-I", os.path.join(TOOLS, "bin2cfg.py"), u_dir],
             capture_output=True,
             text=True,
             check=False,
         )
-        if r.returncode != 0:
-            sys.exit(
-                f"ERROR: repak unpack failed on {pname}: {(r.stderr or r.stdout).strip()[:200]}"
+        if br.returncode != 0:
+            return (
+                row,
+                _read_unpacked_cfgs(u_dir),
+                "",
+                f"bin2cfg failed on {pname}: {(br.stderr or br.stdout).strip()[-200:]}",
             )
+    cfgs = _read_unpacked_cfgs(u_dir)
+    if cache_path:
+        tmp = cache_path + f".{os.getpid()}_{idx}.tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(cfgs, fh, ensure_ascii=False)
+        os.replace(tmp, cache_path)
+    return row, cfgs, "", ""
 
-        has_bin = any(
-            f.lower().endswith(".cfg.bin") for _, _, fs in os.walk(u_dir) for f in fs
+
+def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False, cache_dir=None):
+    """Unpack all non-NOLA .pak files in mods_dir and read their cfgs, listed in UE5 precedence order.
+
+    `cache_dir` keeps one file per unpacked pak (see _unpack_pak); files of paks no longer present go.
+    """
+    paks = iter_non_nola_paks(mods_dir)
+    cache_tag = ""
+    if cache_dir:
+        os.makedirs(cache_dir, exist_ok=True)
+        cache_tag = pak_cache_tag()
+    # Each pak unpacks into its own folder, so unpacking and reading run in parallel; the results are
+    # consumed in mount order.
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=max(1, min(8, os.cpu_count() or 1))
+    ) as ex:
+        unpacked = list(
+            ex.map(
+                lambda ip: _unpack_pak(
+                    ip[0], ip[1], repak, work_dir, cache_dir, cache_tag
+                ),
+                enumerate(paks),
+            )
         )
-        if has_bin:
-            br = subprocess.run(
-                [sys.executable, "-I", os.path.join(TOOLS, "bin2cfg.py"), u_dir],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if br.returncode != 0:
-                msg = f"bin2cfg failed on {pname}: {(br.stderr or br.stdout).strip()[-200:]}"
-                if skip_bad_bin:
-                    print("WARN:", msg, file=sys.stderr)
-                else:
-                    sys.exit("ERROR: " + msg)
 
-        for rdir, _, fs in os.walk(u_dir):
-            for fn in sorted(fs):
-                if not is_cfg_filename(fn):
-                    continue
-                full = os.path.join(rdir, fn)
-                rel = os.path.relpath(full, u_dir).replace("\\", "/")
-                if "gamelite/" not in rel.lower():
-                    continue
-                sub = classify_subtable(rel)
-                if not sub:
-                    continue
-                with open(full, encoding="utf-8-sig", errors="replace") as fh:
-                    txt = fh.read()
+    pak_manifest = []
+    mod_cfgs = []  # (pak_name, subtable, rel_path, text)
+    for (pname, sz, sha), cfgs, err, bin_err in unpacked:
+        pak_manifest.append((pname, sz, sha))
+        if err:
+            sys.exit("ERROR: " + err)
+        if bin_err:
+            if skip_bad_bin:
+                print("WARN:", bin_err, file=sys.stderr)
+            else:
+                sys.exit("ERROR: " + bin_err)
+        for rel, txt in cfgs:
+            sub = classify_subtable(rel)
+            if sub:
                 mod_cfgs.append((pname, sub, rel, txt))
+    if cache_dir:
+        keep = {f"{sha}_{cache_tag}.json" for _, _, sha in pak_manifest}
+        for fn in os.listdir(cache_dir):
+            if fn not in keep:
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(cache_dir, fn))
     return pak_manifest, mod_cfgs
 
 
@@ -741,13 +928,19 @@ def base_files_for_subtable(gamedata, subtable):
 
 
 def load_subtables(gamedata, subtables):
-    """Load ONLY the requested subtables (lazy loading) into {subtable: OrderedDict(sid -> CfgStruct)}."""
+    """Load ONLY the requested subtables into {subtable: LazyStore(sid -> CfgStruct | RawBlock)}."""
     db = {}
     for st in subtables:
-        store = collections.OrderedDict()
+        store = LazyStore()
         for fp in base_files_for_subtable(gamedata, st):
             with open(fp, encoding="utf-8-sig", errors="replace") as fh:
                 txt = fh.read()
+            text = txt.replace("\r\n", "\n")
+            spans = split_top_blocks(text, source=fp)
+            if spans is not None:
+                for name, a, b in spans:
+                    store[name] = RawBlock(text[a:b], fp)
+                continue
             for name, node in parse_cfg_text(txt, source=fp):
                 if node == "__REMOVE__":
                     store.pop(name, None)
@@ -843,13 +1036,21 @@ def write_subtable(out_gamedata, subtable, store):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     lines = []
     for node in store.values():
-        lines.extend(render_struct(node, 0))
+        if type(node) is RawBlock:
+            lines.append(node.text)
+        else:
+            lines.extend(render_struct(node, 0))
     with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
 
 
 def merge_mods_into_gamedata(
-    base_gamedata, mods_dir, out_gamedata=None, dry_run=False, skip_bad_bin=False
+    base_gamedata,
+    mods_dir,
+    out_gamedata=None,
+    dry_run=False,
+    skip_bad_bin=False,
+    cache_dir=None,
 ):
     sys.path.insert(0, TOOLS)
     import repak_bootstrap
@@ -859,7 +1060,7 @@ def merge_mods_into_gamedata(
     work = tempfile.mkdtemp(prefix="nola_modov_")
     try:
         pak_manifest, mod_cfgs = collect_mod_cfgs(
-            mods_dir, repak, work, skip_bad_bin=skip_bad_bin
+            mods_dir, repak, work, skip_bad_bin=skip_bad_bin, cache_dir=cache_dir
         )
 
         # Lazy loading: only load subtables actually touched by mods (plus QuestNodePrototypes if writing merged output)
@@ -892,11 +1093,6 @@ def merge_mods_into_gamedata(
 
         db = load_subtables(base_gamedata, load_list)
         vanilla_quest_sids = set(db.get("QuestNodePrototypes", {}).keys())
-        vanilla_quest_roots = {
-            n.items.get("QuestSID")
-            for n in db.get("QuestNodePrototypes", {}).values()
-            if isinstance(n.items.get("QuestSID"), str) and n.items.get("QuestSID")
-        }
 
         stats = collections.Counter()
         new_by_sub = collections.defaultdict(list)
@@ -966,8 +1162,16 @@ def merge_mods_into_gamedata(
         quest_vanilla_mutated = any(
             sid in vanilla_quest_sids for sid in (q_patched | q_replaced | q_removed)
         )
-        if not quest_vanilla_mutated and vanilla_quest_roots:
-            for sid, _, _ in new_by_sub.get("QuestNodePrototypes", ()):
+        new_quests = new_by_sub.get("QuestNodePrototypes", ())
+        if not quest_vanilla_mutated and new_quests:
+            # No vanilla quest node was patched, replaced or removed, so the store still holds every vanilla
+            # node as loaded: their quest roots can be read now, and only when a mod adds quest nodes.
+            vanilla_quest_roots = set()
+            for sid in vanilla_quest_sids:
+                qsid = q_store[sid].items.get("QuestSID")
+                if isinstance(qsid, str) and qsid:
+                    vanilla_quest_roots.add(qsid)
+            for sid, _, _ in new_quests:
                 node = q_store.get(sid)
                 qsid = node.items.get("QuestSID") if node is not None else None
                 if isinstance(qsid, str) and qsid in vanilla_quest_roots:

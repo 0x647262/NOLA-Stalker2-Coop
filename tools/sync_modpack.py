@@ -35,6 +35,12 @@ import refresh_gamedata
 
 DEFAULT_GAME_ROOT = refresh_gamedata.DEFAULT_GAME
 DELTA_PAK_NAME = "zzzzzz_Nola_zMod_P.pak"
+# Kept in pack_data/ next to the <pak_sig> folders, so a new pak set whose quest inputs did not change (any
+# non-quest mod edit) still knows the quest delta is empty without regenerating it.
+DELTA_EMPTY_NAME = "delta_empty.txt"
+DEFAULT_VANILLA_GD = os.path.join(
+    REPO, ".tools", "gamedata", "cfg", "Stalker2", "Content", "GameLite", "GameData"
+)
 MOD_META_ENTRY = gen_pak.MOD_META_REL.replace(os.sep, "/")
 _SIG_DIR_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
 
@@ -299,6 +305,63 @@ def read_pack_manifest(path: str) -> dict[str, str]:
         return {}
 
 
+def vanilla_quest_stamp(vanilla_gd: str) -> str:
+    """16-hex digest of the vanilla quest-node and relation files gen_pak diffs against (paths, sizes, mtimes)."""
+    h = hashlib.sha256()
+    if os.path.isdir(vanilla_gd):
+        roots = [vanilla_gd]
+        dlc = gen_pak.dlc_root_of(vanilla_gd)
+        if dlc:
+            roots += [
+                os.path.join(dlc, e)
+                for e in sorted(os.listdir(dlc))
+                if os.path.isdir(os.path.join(dlc, e))
+            ]
+        for root in roots:
+            for name in ("QuestNodePrototypes", "RelationPrototypes"):
+                for p in gen_pak.cfg_paths(
+                    os.path.join(root, name + ".cfg"), os.path.join(root, name)
+                ):
+                    st = os.stat(p)
+                    rel = os.path.relpath(p, vanilla_gd).replace("\\", "/")
+                    h.update(f"{rel}|{st.st_size}|{st.st_mtime_ns}\n".encode())
+    return h.hexdigest()[:16]
+
+
+def read_delta_empty(pack_data_dir: str) -> dict[str, str]:
+    """The last empty-delta record: quest_input_sha16 and vanilla stamp it was computed for (empty if none)."""
+    return read_pack_manifest(os.path.join(pack_data_dir, DELTA_EMPTY_NAME))
+
+
+def write_delta_empty(pack_data_dir: str, quest_sha16: str, vanilla: str) -> None:
+    os.makedirs(pack_data_dir, exist_ok=True)
+    with open(
+        os.path.join(pack_data_dir, DELTA_EMPTY_NAME),
+        "w",
+        encoding="utf-8",
+        newline="\n",
+    ) as fh:
+        fh.write(
+            f"pak_schema={gen_pak.PAK_SCHEMA}\nquest_input_sha16={quest_sha16}\nvanilla={vanilla}\n"
+        )
+
+
+def delta_empty_known(
+    manifest: dict[str, str], record: dict[str, str], quest_sha16: str, vanilla: str
+) -> bool:
+    """The quest delta for these inputs was already found empty: in this pak set's manifest, or in the shared record."""
+    if (
+        manifest.get("quest_input_sha16") == quest_sha16
+        and manifest.get("delta_empty") == "1"
+    ):
+        return True
+    return (
+        record.get("pak_schema") == str(gen_pak.PAK_SCHEMA)
+        and record.get("quest_input_sha16") == quest_sha16
+        and record.get("vanilla") == vanilla
+    )
+
+
 def delta_pak_is_current(meta: dict[str, str], quest_sha16: str) -> bool:
     return (
         meta.get("pak_schema") == str(gen_pak.PAK_SCHEMA)
@@ -483,6 +546,8 @@ def sync_modpack(
             "--overlay-out",
             overlay_out,
             "--diff-only",
+            "--pak-sig",
+            pak_sig,
         ]
         if gamedata:
             refresh_cmd += ["--game-data", os.path.abspath(gamedata)]
@@ -553,6 +618,9 @@ def sync_modpack(
     else:
         meta = read_delta_meta(delta_pak, read_text_fn)
         manifest = read_pack_manifest(os.path.join(overlay_out, "pack_manifest.txt"))
+        vanilla_stamp = vanilla_quest_stamp(
+            os.path.abspath(gamedata) if gamedata else DEFAULT_VANILLA_GD
+        )
         reason_str = "; ".join(reasons)
         if not force_pak and delta_pak_is_current(meta, quest_sha16):
             print(
@@ -561,8 +629,9 @@ def sync_modpack(
         elif (
             not force_pak
             and not delta_exists
-            and manifest.get("quest_input_sha16") == quest_sha16
-            and manifest.get("delta_empty") == "1"
+            and delta_empty_known(
+                manifest, read_delta_empty(pack_data_dir), quest_sha16, vanilla_stamp
+            )
         ):
             print(
                 f"sync_modpack: quest delta still empty (quest_input_sha16={quest_sha16}) — gen_pak skipped."
@@ -608,6 +677,7 @@ def sync_modpack(
             mod_pak_removed = had_delta_before and not has_delta_after
             delta_empty = not has_delta_after
             if delta_empty:
+                write_delta_empty(pack_data_dir, quest_sha16, vanilla_stamp)
                 print(
                     f"sync_modpack: gen_pak wrote no {DELTA_PAK_NAME} (no effective quest/faction delta)."
                 )

@@ -251,6 +251,8 @@ def parse_attrs(attr_str: str | None) -> dict[str, Any]:
 
 
 def strip_comment(val: str) -> str:
+    if "//" not in val:
+        return val.strip()
     in_sq = False
     in_dq = False
     n = len(val)

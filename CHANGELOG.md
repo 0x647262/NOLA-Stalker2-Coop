@@ -23,6 +23,7 @@
 
 ### Developer & Build
 - **Fast dev loop (`nola_pch.h` + `--fast` + `lld-link`):** Added precompiled headers (`src/nola_pch.h`), split `.paks_stamp`/`.data_stamp` CMake reconfigure inputs (`NOLA_LTO=OFF` auto-enabled for `lld-link` `--fast` builds while keeping LTO on `--release`/`nola_dist`), 2-wave `tools/refresh_gamedata.py`, and safe `on_shutdown` unhook sequencing enforced by `tests/hot/coverage.py`.
+- **Faster `sync_modpack.py`:** a full modpack sync takes under a minute instead of about three. Base tables untouched by any mod are copied as they are instead of being parsed and rewritten, lines without a `//` comment skip the comment scan, mod paks unpack in parallel and are cached by content under `.tools\gamedata\modcache\`, the pak signature is hashed once per sync, and the slowest table generators start first. A quest delta found empty is remembered in `pack_data\delta_empty.txt`, so a later mod change that leaves quest inputs alone no longer rebuilds it.
 - **Portable build CLI & expanded offline tests:** Replaced legacy build scripts with `python tools/build.py` (`--fast`, `--cached`, `--cache-ue4ss`, `--mods-dir`, `--mod-quests`, `--re-ue4ss`, `--release`, `--reconfigure`, `--target`, `--check-env`, `--dry-run`), consolidated flags into `data/flags.tsv`, dropped `MTU_SAFE` to `1150`, registered `alifenull.bones` in `data/hooks.tsv` (95 rows), and added `test_nat_bin`, `test_vault_timeline`, `test_sxreq`, `tests/m5` hub-autodoor / `dobj_hook_pre`, and `tools/check_ci_data.py`.
 
 ## v1.5.2 (2026-11-21)

@@ -75,6 +75,8 @@ DELTA_RELATION_NAME = "zzzzzz_zMod_Rel.cfg"
 
 def strip_comment(ln):
     """Drop a trailing // comment, ignoring // inside single- or double-quoted strings."""
+    if "//" not in ln:
+        return ln
     quote = None
     for i, c in enumerate(ln):
         if quote:

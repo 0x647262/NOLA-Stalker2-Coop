@@ -52,6 +52,75 @@ class TestModOverlayAST(unittest.TestCase):
         )
         self.assertEqual(mo.strip_inline_comment("   // full comment"), "")
 
+    SPLIT_TEXT = (
+        "Alpha : struct.begin {refkey=[0]}\n"
+        "   Note = text struct.begin and struct.end inside a value\n"
+        "   Inner : struct.begin\n"
+        "      [0] : struct.begin\n"
+        "         A = 1\n"
+        "      struct.end\n"
+        "   struct.end\n"
+        "struct.endBeta : struct.begin\n"
+        "   B = 2\n"
+        "struct.end\n"
+        "struct.end\n"
+        "Loose = 1\n"
+        "  Alpha : struct.begin\n"
+        "   C = 3\n"
+        "struct.end\n"
+        "Tail : struct.begin\n"
+        "   D = 4\n"
+    )
+
+    def test_block_splitter_finds_the_full_parsers_blocks(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            roots = mo.parse_cfg_text(self.SPLIT_TEXT, warn=False)
+            spans = mo.split_top_blocks(self.SPLIT_TEXT, warn=False)
+        self.assertEqual([n for n, _ in roots], ["Alpha", "Beta", "Alpha"])
+        self.assertEqual([n for n, _, _ in spans], [n for n, _ in roots])
+        for (_, node), (_, a, b) in zip(roots, spans, strict=True):
+            (piece,) = mo.parse_cfg_text(self.SPLIT_TEXT[a:b], warn=False)
+            self.assertEqual(mo.render_struct(piece[1]), mo.render_struct(node))
+
+    def test_block_splitter_leaves_comments_wildcards_and_removals_to_the_parser(self):
+        for extra in (
+            "   X = 1 // note\n",
+            "   [*] = 5\n",
+            "   Y : removenode\n",
+            "   Z = 1\r",
+        ):
+            text = "A : struct.begin\n" + extra + "struct.end\n"
+            self.assertIsNone(mo.split_top_blocks(text, warn=False), extra)
+
+    def test_lazy_store_writes_untouched_blocks_verbatim_and_patched_ones_rendered(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            gd = os.path.join(td, "GameData")
+            os.makedirs(gd)
+            with open(os.path.join(gd, "TradePrototypes.cfg"), "w") as fh:
+                fh.write(
+                    "Keep : struct.begin\n"
+                    "   Odd   =   spacing kept\n"
+                    "struct.end\n"
+                    "Patch : struct.begin\n"
+                    "   Price = 10\n"
+                    "struct.end\n"
+                )
+            db = mo.load_subtables(gd, ["TradePrototypes"])
+            store = db["TradePrototypes"]
+            self.assertIsInstance(store.get("Patch"), mo.CfgStruct)
+            store["Patch"].items["Price"] = "20"
+            out = os.path.join(td, "out")
+            mo.write_subtable(out, "TradePrototypes", store)
+            with open(os.path.join(out, "TradePrototypes.cfg")) as fh:
+                written = fh.read()
+        self.assertIn(
+            "Keep : struct.begin\n   Odd   =   spacing kept\nstruct.end", written
+        )
+        self.assertIn("Patch : struct.begin\n   Price = 20\nstruct.end", written)
+        self.assertNotIn("Price = 10", written)
+
     def test_nested_bpatch_and_plain_child_merge(self):
         base_txt = """
 GunM16_ST : struct.begin
@@ -1940,6 +2009,51 @@ class TestModDeltaPakSync(unittest.TestCase):
             self.assertTrue(res["delta_empty"])
             self.assertFalse(os.path.exists(delta))
 
+    def test_empty_delta_carries_over_to_a_new_pak_set_with_the_same_quest_inputs(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            game_dir, mods_dir, mod_dir = self._setup(td)
+            vanilla = os.path.join(td, "GameData")
+            os.makedirs(vanilla)
+            quest = os.path.join(vanilla, "QuestNodePrototypes.cfg")
+            with open(quest, "w") as fh:
+                fh.write("Q : struct.begin\nstruct.end\n")
+            calls = []
+            kwargs = {
+                "game_dir": game_dir,
+                "mods_dir": mods_dir,
+                "mod_dir": mod_dir,
+                "gamedata": vanilla,
+                "runner": self._runner(
+                    calls, subtables="RelationPrototypes", delta_bytes=None
+                ),
+                "list_pak_fn": lambda p: [],
+                "read_pak_file_fn": lambda p, e: "",
+            }
+            first = sm.sync_modpack(**kwargs)
+            self.assertEqual(len(calls), 2)
+
+            # Another non-quest mod: new pak set, same quest inputs.
+            with open(os.path.join(mods_dir, "b_other_P.pak"), "wb") as fh:
+                fh.write(b"y" * 2048)
+            calls.clear()
+            second = sm.sync_modpack(**kwargs)
+            self.assertNotEqual(second["pak_sig"], first["pak_sig"])
+            self.assertEqual(second["quest_input_sha16"], first["quest_input_sha16"])
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(second["delta_empty"])
+
+            # The vanilla quest data it was found empty against changed: evaluate again.
+            with open(os.path.join(mods_dir, "c_more_P.pak"), "wb") as fh:
+                fh.write(b"z" * 2048)
+            st = os.stat(quest)
+            os.utime(quest, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+            calls.clear()
+            sm.sync_modpack(**kwargs)
+            self.assertEqual(len(calls), 2)
+            self.assertIn("--delta-out", calls[1])
+
     def test_quest_input_sha16_hashes_raw_cfg_bin_bytes(self):
         entry = (
             "Stalker2/Content/GameLite/GameData/QuestNodePrototypes/E01_MQ01.cfg.bin"
@@ -3427,6 +3541,55 @@ class TestTinyPaks(unittest.TestCase):
                 skip_tiny=True,
             )
             self.assertEqual(seen, [small])
+
+
+class TestModPakCache(unittest.TestCase):
+    CFG = "Stalker2/Content/GameLite/GameData/ItemPrototypes/X.cfg"
+
+    def _fake_unpack(self, calls):
+        def run(cmd, **_kw):
+            if cmd[1] == "unpack":
+                calls.append(os.path.basename(cmd[-1]))
+                out = os.path.join(cmd[cmd.index("-o") + 1], *self.CFG.split("/"))
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                with open(cmd[-1], "rb") as src, open(out, "w") as fh:
+                    fh.write(
+                        f"Item : struct.begin\n   Size = {len(src.read())}\nstruct.end\n"
+                    )
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        return run
+
+    def test_unchanged_paks_come_from_the_cache_and_changed_ones_are_unpacked(self):
+        with tempfile.TemporaryDirectory() as td:
+            mods = os.path.join(td, "mods")
+            cache = os.path.join(td, "cache")
+            os.makedirs(mods)
+            make_pak_fixture(os.path.join(mods, "a_P.pak"), total=423)
+            make_pak_fixture(os.path.join(mods, "b_P.pak"), total=500)
+            calls = []
+
+            def collect():
+                calls.clear()
+                with tempfile.TemporaryDirectory() as work:
+                    return mo.collect_mod_cfgs(mods, "repak", work, cache_dir=cache)
+
+            with mock.patch.object(mo.subprocess, "run", self._fake_unpack(calls)):
+                _, first = collect()
+                self.assertEqual(sorted(calls), ["a_P.pak", "b_P.pak"])
+                _, again = collect()
+                self.assertEqual(calls, [])
+                self.assertEqual(again, first)
+
+                make_pak_fixture(os.path.join(mods, "b_P.pak"), total=600)
+                _, changed = collect()
+                self.assertEqual(calls, ["b_P.pak"])
+                self.assertIn("Size = 600", changed[1][3])
+                self.assertEqual(len(os.listdir(cache)), 2)
+
+                os.remove(os.path.join(mods, "a_P.pak"))
+                collect()
+                self.assertEqual(len(os.listdir(cache)), 1)
 
 
 class TestGeneratorJobs(unittest.TestCase):

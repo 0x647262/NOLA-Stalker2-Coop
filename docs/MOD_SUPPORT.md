@@ -79,14 +79,15 @@ python tools/sync_modpack.py --game-dir "D:\Games\STALKER 2" --clean-stale
 1. **Computes `<pak_sig>`** over all non-NOLA `.pak` files under `~mods`. If no third-party `.pak` files are present (`vanilla`), it exits cleanly without writing an overlay; step 3 still removes a stale delta companion.
 2. **Generates a diff-only Layer 2 overlay** by invoking:
    ```powershell
-   python tools/refresh_gamedata.py --reuse-work --game-dir <game_root> --mods-dir <~mods> --overlay-out <NolaNative>\pack_data\<pak_sig> --diff-only
+   python tools/refresh_gamedata.py --reuse-work --game-dir <game_root> --mods-dir <~mods> --overlay-out <NolaNative>\pack_data\<pak_sig> --diff-only --pak-sig <pak_sig>
    ```
-   This unpacks and merges your `~mods` `.cfg` / `.cfg.bin` / `{bpatch}` overrides via `tools/mod_overlay.py` (including `AbilityPrototypes` and `{removenode}` tracking), runs NOLA's table generators (including `gen_nat_classes.py --no-mont` for plugin roots `/<Plugin>/...` and index-preserving `gen_world_data.py` keeping vanilla `s2u_artspawn.tsv` rows `1..85` while appending new spawners at `86+`), and writes **only the tables that differ from vanilla** (plus `pack_manifest.txt`) into `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\`.
+   This unpacks and merges your `~mods` `.cfg` / `.cfg.bin` / `{bpatch}` overrides via `tools/mod_overlay.py` (including `AbilityPrototypes` and `{removenode}` tracking), runs NOLA's table generators (including `gen_nat_classes.py --no-mont` for plugin roots `/<Plugin>/...` and index-preserving `gen_world_data.py` keeping vanilla `s2u_artspawn.tsv` rows `1..85` while appending new spawners at `86+`), and writes **only the tables that differ from vanilla** (plus `pack_manifest.txt`) into `ue4ss\Mods\NolaNative\pack_data\<pak_sig>\`. The `.cfg` files of each mod pak are cached by the pak's content hash under `.tools\gamedata\modcache\`, so a re-sync only unpacks paks that changed.
 3. **Delta companion pak (`zzzzzz_Nola_zMod_P.pak`):**
    - `zzzzzz_Nola_P.pak` is the stock vanilla NOLA pak (single compressed `~4.2 MB` file). `sync_modpack.py` never overwrites or rebuilds it.
    - Quest and faction deltas are detected from vanilla `QuestNodePrototypes` / `QuestSID` mutations, `mod_data\<ModName>\mod_quests.txt`, and `mod_meta.tsv` `quest <QuestSID> mirror` opt-ins. When any exist, the tiny delta companion `~mods\zzzzzz_Nola_zMod_P.pak` is emitted or updated via `tools/gen_pak.py`. It mounts after `zzzzzz_Nola_P.pak` (both are `_P.pak` files, and it sorts after it by name).
    - When no deltas exist, a previously emitted companion is deleted automatically, so the install returns to vanilla quests.
    - If `quest_input_sha16` matches the previous run, the repack is skipped.
+   - An empty delta is also remembered in `pack_data\delta_empty.txt` (with the vanilla quest files it was checked against), so a mod change that does not touch quest inputs skips `gen_pak.py` even under a new `<pak_sig>`.
    - The companion is excluded from `<pak_sig>` (it matches `zzzzzz*_nola*.pak`), but it is hashed by `#HM`/`#MH` peer parity (see section 6.1).
 
 ### Useful `sync_modpack.py` Flags

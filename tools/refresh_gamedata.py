@@ -15,6 +15,7 @@ import argparse
 import concurrent.futures
 import glob
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -283,15 +284,38 @@ def generator_jobs(jobs=None):
     return max(1, jobs)
 
 
+# The slowest generators on a full modded GameData, slowest first. A wave starts them before the quick ones,
+# so the slowest is not left to start last behind a full worker pool.
+SLOW_GENERATORS = (
+    "gen_qspeaker.py",
+    "gen_qitems.py",
+    "gen_vendor.py",
+    "gen_triggers.py",
+    "gen_cont.py",
+    "gen_lootsp.py",
+    "gen_cine.py",
+    "gen_world_data.py",
+    "gen_b164.py",
+    "gen_qevent.py",
+)
+
+
 def run_generator_wave(wave_cmds, jobs=None):
     failed = []
     if not wave_cmds:
         return failed
     workers = min(generator_jobs(jobs), len(wave_cmds))
+    rank = {n: i for i, n in enumerate(SLOW_GENERATORS)}
+    start_order = sorted(
+        range(len(wave_cmds)),
+        key=lambda i: (rank.get(wave_cmds[i][0], len(rank)), i),
+    )
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        futures = [
-            (name, ex.submit(_run_generator_captured, cmd)) for name, cmd in wave_cmds
-        ]
+        started = {
+            i: ex.submit(_run_generator_captured, wave_cmds[i][1]) for i in start_order
+        }
+        # Output and failures are reported in the wave's own order.
+        futures = [(name, started[i]) for i, (name, _) in enumerate(wave_cmds)]
         for name, fut in futures:
             print(f"Running {name}...")
             r = fut.result()
@@ -650,7 +674,14 @@ def main():
         default=None,
         help="Generators to run at once (default: NOLA_GEN_JOBS, else min(8, CPUs))",
     )
+    ap.add_argument(
+        "--pak-sig",
+        default="",
+        help="pak_sig of --mods-dir already computed by the caller (skips hashing the paks again)",
+    )
     a = ap.parse_args()
+    if a.pak_sig and not re.fullmatch(r"[0-9A-F]{16}|vanilla", a.pak_sig):
+        sys.exit("ERROR: --pak-sig must be 16 upper-case hex digits or 'vanilla'")
 
     work_dir = os.path.abspath(a.work_dir)
     gd = a.gamedata
@@ -683,9 +714,15 @@ def main():
         )
     )
 
-    pak_sig, pak_count = compute_pak_sig(a.mods_dir) if a.mods_dir else ("vanilla", 0)
-    if a.mods_dir or overlay_out:
-        print(f"pak_sig={pak_sig} (paks={pak_count})")
+    if a.pak_sig and a.mods_dir:
+        pak_sig = a.pak_sig
+        print(f"pak_sig={pak_sig} (from caller)")
+    else:
+        pak_sig, pak_count = (
+            compute_pak_sig(a.mods_dir) if a.mods_dir else ("vanilla", 0)
+        )
+        if a.mods_dir or overlay_out:
+            print(f"pak_sig={pak_sig} (paks={pak_count})")
 
     merged_meta_dir = ""
     touched_subtables = []
@@ -703,6 +740,7 @@ def main():
             out_gamedata=merged_gd,
             dry_run=False,
             skip_bad_bin=a.skip_bad_bin,
+            cache_dir=os.path.join(work_dir, "modcache"),
         )
         mod_overlay.print_report(rep)
         touched_subtables = list(rep.get("subtables_touched") or [])
