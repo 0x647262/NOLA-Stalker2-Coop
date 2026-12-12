@@ -400,7 +400,7 @@ CL_TESTS: list[tuple[str, str, list[str], list[str] | None]] = [
             ),
             "ws2_32.lib",
         ],
-        None,
+        [],
     ),
     ("pcompass/build_test", "test_pcompass", ["/wd4100", "test_pcompass.cpp"], []),
     (

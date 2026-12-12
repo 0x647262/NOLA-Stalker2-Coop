@@ -1689,7 +1689,7 @@ int main()
         // queue, but it skips the prefix it has already received.
         proto::SxSendCursor cur;
         proto::SxStats sxst;
-        std::vector<uint8_t> seen(total, 0), sent(total, 0);
+        std::vector<uint8_t> seen(total, 0), sent_bm(total, 0);
         uint32_t unique_rx = 0, dup_rx = 0, sxi_rate_seen = 0;
         double sim_t = 100.0;
         uint32_t win_lo = 0;
@@ -1711,7 +1711,7 @@ int main()
                 std::memcpy(&idx, dg.data() + 12, 4);
                 if (idx < total)
                 {
-                    sent[idx] = 1;
+                    sent_bm[idx] = 1;
                     if (!seen[idx])
                     {
                         seen[idx] = 1;
@@ -1725,7 +1725,7 @@ int main()
         };
         while (sim_t - 100.0 < 4.5 && unique_rx < total)
         {
-            while (win_lo < total && sent[win_lo])
+            while (win_lo < total && sent_bm[win_lo])
                 ++win_lo;
             if (win_lo < total && sim_t - last_want_t >= 0.0099)
             {
@@ -2426,9 +2426,22 @@ int main()
         }
         std::vector<std::string> p0, p1, p2;
         enc.encode(snap, interner, 0, 0, 0, 1.0, p0, p1, p2);
-        for (const auto &d : p0)
-            if (!dec.feed(d, cli, 1.0))
-                cli.feed_defs(d);
+        // Defs go in first so every NPC record resolves its sid; each lane is scanned for both kinds.
+        for (const auto *lane : {&p0, &p1, &p2})
+            for (const auto &dg : *lane)
+            {
+                uint8_t typ = 0;
+                if (bin::is_bin_pkt(dg, typ) && typ == bin::kTypeStr)
+                    cli.feed_defs(dg);
+            }
+        for (const auto *lane : {&p0, &p1, &p2})
+            for (const auto &dg : *lane)
+            {
+                uint8_t typ = 0;
+                if (bin::is_bin_pkt(dg, typ) && typ == bin::kTypeNpcB)
+                    dec.feed(dg, cli, 1.0);
+            }
+        check(dec.npc_count() == 3, "mark_all_dirty: keyframe fills the NPC cache");
         bin::BinDeltaBatch drained;
         dec.extract_batch(drained);
         bin::BinDeltaBatch none;
