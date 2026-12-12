@@ -572,8 +572,26 @@ def test_function_spans():
     pe = pe_util.Pe(build_pe())
     spans = s2_re._function_spans(pe, bytes(range(256)) * 16, 0x1000)
     check(
-        spans == [(0, 0x50), (0x50, 0x100), (0x200, 0x300)],
-        "writes scans the .pdata functions inside .text",
+        spans
+        == [(0, 0x50), (0x50, 0x100), (0x101, 0x200), (0x200, 0x300), (0x301, 0x1000)],
+        "writes scans the .pdata functions and the leaf islands in the gaps between them",
+    )
+
+
+def test_writes_leaf_islands():
+    # x64 leaves have no .pdata row: a leaf stored between two .pdata functions must be scanned.
+    text = bytearray(b"\xcc" * 0x1000)
+    text[0x000] = 0xC3  # ret: .pdata 0x1000-0x1050
+    text[0x050] = 0xC3  # ret: .pdata 0x1050-0x1100
+    text[0x110:0x114] = bytes.fromhex("89 48 44 c3")  # mov [rax+0x44], ecx; ret
+    text[0x200] = 0xC3  # ret: .pdata 0x1200-0x1300
+    buf = bytes(text)
+    pe = pe_util.Pe(build_pe())
+    spans = s2_re._function_spans(pe, buf, 0x1000)
+    sites, bad = s2_re._scan_writes(buf, 0x1000, (0x44,), spans, 1)
+    check(
+        sites == [(0x1110, "89", 0x44)] and bad == 0,
+        "writes finds a leaf store in the padding between .pdata functions",
     )
 
 
@@ -644,6 +662,7 @@ def main():
     test_apply_port_updates()
     test_writes_decode()
     test_function_spans()
+    test_writes_leaf_islands()
     test_port_hooks_write()
     print(f"test_pe_re: {fails} fail")
     return 1 if fails else 0

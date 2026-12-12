@@ -162,7 +162,13 @@ def resolve_llvm(exe, dll, rvas):
     """Resolve RVAs with llvm-symbolizer against the PE image ``dll``; one (function, file:line) pair per RVA."""
     query = "".join(f"0x{r:x}\n" for r in rvas)
     proc = subprocess.run(
-        [exe, f"--obj={dll}", "--relative-address", "--output-style=GNU", "--demangle"],
+        [
+            exe,
+            f"--obj={dll}",
+            "--relative-address",
+            "--output-style=LLVM",
+            "--demangle",
+        ],
         input=query,
         capture_output=True,
         text=True,
@@ -173,7 +179,7 @@ def resolve_llvm(exe, dll, rvas):
         raise RuntimeError(
             f"llvm-symbolizer exited {proc.returncode}: {proc.stderr.strip()}"
         )
-    # GNU style: per address, one or more (function, file:line:col) line pairs, then a blank line.
+    # LLVM style: per address, one or more (function, file:line:col) line pairs, then a blank line.
     groups = [[]]
     for line in proc.stdout.splitlines():
         if line.strip():
@@ -187,6 +193,11 @@ def resolve_llvm(exe, dll, rvas):
         loc = g[1] if len(g) > 1 else "??:0"
         results.append((func, loc))
     return results
+
+
+def _module_span(rvas):
+    """DllSize for SymLoadModuleExW: past the highest RVA, held to the 32-bit DWORD the API takes."""
+    return min(max(rvas) + 0x1000, 0x7FFFFFFF)
 
 
 def resolve_dbghelp(pdb, rvas):
@@ -261,7 +272,7 @@ def resolve_dbghelp(pdb, rvas):
 
     proc = k32.GetCurrentProcess()
     base = 0x10000000
-    size = max(rvas) + 0x1000
+    size = _module_span(rvas)
     if not dbg.SymInitializeW(proc, None, False):
         raise ctypes.WinError()
     try:
@@ -422,6 +433,49 @@ def resolve_rvas(choice, pdb, dll, rvas):
     return kind, results
 
 
+def _rva_field(rec, field, base):
+    """``(rva, description)`` of the rip or caller of one seh.fault record; None when not logged."""
+    rva = rec[field + "_rva"]
+    if rva is not None:
+        return rva, f"{field}_rva=0x{rva:x}"
+    value = rec[field]
+    if value is not None:
+        return to_rva(value, base), f"{field}=0x{value:x}"
+    return None
+
+
+def seh_targets(text, base):
+    """``(targets, notes)`` for the seh.fault lines of a log; targets are ``(label, rva)`` to resolve.
+
+    rip is an address in the module that ``where`` names, so only ``where=nola`` faults are
+    NolaNative: the rip_rva of an exe or other fault is not a NolaNative RVA and goes to notes.
+    caller comes from the NOLA filter's return address, which lies in NolaNative, so it is
+    symbolized unless its RVA is 0 (no module matched).
+    """
+    targets = []
+    notes = []
+    for rec in extract_seh_fault_addrs(text):
+        seq = rec["seq"]
+        where = rec["where"]
+        got = _rva_field(rec, "rip", base)
+        if got is not None:
+            rva, desc = got
+            if where == "nola":
+                targets.append((f"seq={seq} {desc} where={where}", rva))
+            else:
+                notes.append(
+                    f"seq={seq} {desc} where={where} (skipped: outside NolaNative)"
+                )
+        got = _rva_field(rec, "caller", base)
+        if got is not None:
+            rva, desc = got
+            if rva:
+                targets.append((f"seq={seq} {desc} (caller)", rva))
+            else:
+                notes.append(f"seq={seq} {desc} (skipped: no NolaNative caller)")
+    return targets, notes
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Symbolize NolaNative RVAs and seh.fault addresses."
@@ -439,7 +493,7 @@ def main(argv=None):
     ap.add_argument("--guid", help="<32 hex GUID>-<age> instead of --dll")
     ap.add_argument(
         "--log",
-        help="nola.log; resolves rip and caller of each seh.fault line "
+        help="nola.log; resolves each seh.fault caller and the rip of where=nola faults "
         "(rip_rva/caller_rva as given, else absolute values rebased by seh.bases nola= or --base)",
     )
     ap.add_argument(
@@ -468,6 +522,7 @@ def main(argv=None):
             fail(f"cannot parse address {tok!r}")
         targets.append((tok, rva))
     base = args.base
+    notes = []
     if args.log:
         if not os.path.isfile(args.log):
             fail(f"log not found: {args.log}")
@@ -475,25 +530,22 @@ def main(argv=None):
             text = f.read()
         if base is None:
             base = extract_seh_bases(text).get("nola")
-        for rec in extract_seh_fault_addrs(text):
-            for field in ("rip", "caller"):
-                if rec[field + "_rva"] is not None:
-                    rva = rec[field + "_rva"]
-                    desc = f"{field}_rva=0x{rva:x}"
-                elif rec[field] is not None:
-                    rva = to_rva(rec[field], base)
-                    desc = f"{field}=0x{rec[field]:x}"
-                else:
-                    continue
-                targets.append((f"seq={rec['seq']} {desc} where={rec['where']}", rva))
+        found, notes = seh_targets(text, base)
+        targets.extend(found)
     if not targets:
-        fail("no addresses: pass addresses or --log")
+        if not notes:
+            fail("no addresses: pass addresses or --log")
+        for note in notes:
+            print(note)
+        return 0
 
     pdb = resolve_pdb(args)
     dll = resolve_dll(args, pdb)
     _, results = resolve_rvas(args.backend, pdb, dll, [rva for _, rva in targets])
     for (label, rva), (func, loc) in zip(targets, results, strict=True):
         print(f"{label}  rva=0x{rva:x}  {func}  {loc}")
+    for note in notes:
+        print(note)
     return 0
 
 

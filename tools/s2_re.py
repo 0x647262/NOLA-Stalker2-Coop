@@ -14,7 +14,7 @@ because capstone is imported lazily inside ``_capstone()``.
 Addresses accept RVAs (``0x389e3b8``) or VAs (``0x14389e3b8``): anything at or
 above the image base is converted. Ghidra 12.2 + JDK 25 stay the tool for native
 pseudocode (``DecompDump.java``) and UE SDK struct propagation (``ApplySdk.java``).
-``writes`` decodes each .pdata function linearly and needs no Ghidra.
+``writes`` decodes each .pdata function and the leaf functions between them linearly with the stdlib decoder; only ``--callee`` needs capstone.
 """
 
 from __future__ import annotations
@@ -1150,12 +1150,59 @@ def _scan_writes(buf, va, disps, spans, jobs):
     return sorted((rva, label, disp) for rva, (label, disp) in found.items()), bad
 
 
+_PAD_RUN_RE = re.compile(rb"\xcc{4,}")
+_PAD_EDGE = b"\xcc\x90\x00"
+
+
+def _leaf_islands(buf, lo, hi):
+    """Buf-offset spans of the non-padding code in ``buf[lo:hi]``, a gap between two .pdata functions.
+
+    A run of four or more INT3 bytes ends an island. INT3, NOP and zero bytes at an island's edges
+    are alignment padding and are trimmed, so each span starts at a leaf function's first byte.
+    """
+    cuts = [(m.start(), m.end()) for m in _PAD_RUN_RE.finditer(buf, lo, hi)]
+    cuts.append((hi, hi))
+    spans = []
+    start = lo
+    for cut_lo, cut_hi in cuts:
+        a, b = start, cut_lo
+        while a < b and buf[a] in _PAD_EDGE:
+            a += 1
+        while b > a and buf[b - 1] in _PAD_EDGE:
+            b -= 1
+        if a < b:
+            spans.append((a, b))
+        start = cut_hi
+    return spans
+
+
 def _function_spans(pe, buf, va):
-    """Buf-offset spans of the .pdata functions inside .text; all of .text when there is no .pdata."""
+    """Buf-offset spans of the code ``writes`` decodes inside .text.
+
+    The .pdata functions, plus the leaf functions between them: an x64 leaf has no .pdata row, so
+    each gap between .pdata functions contributes its non-padding islands (see _leaf_islands).
+    With no .pdata at all, all of .text is one span.
+    """
     if not pe.pdata():
         return [(0, len(buf))]
-    end = va + len(buf)
-    return [(b - va, e - va) for b, e, _unwind in pe.pdata() if va <= b and e <= end]
+    n = len(buf)
+    merged = []
+    for b, e, _unwind in pe.pdata():
+        lo, hi = max(0, b - va), min(n, e - va)
+        if lo >= hi:
+            continue
+        if merged and lo < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    spans = []
+    gap = 0
+    for lo, hi in merged:
+        spans.extend(_leaf_islands(buf, gap, lo))
+        spans.append((lo, hi))
+        gap = hi
+    spans.extend(_leaf_islands(buf, gap, n))
+    return spans
 
 
 def _caller_spans(pe, buf, va, callee, capstone):
@@ -1202,7 +1249,7 @@ def cmd_writes(a):
     syms = hook_symbols(a.hooks)
     for rva, label, disp in found:
         bounds = pe.func_bounds(rva)
-        where = f"in 0x{bounds[0]:x} {syms.get(bounds[0], '')}" if bounds else ""
+        where = f"in 0x{bounds[0]:x} {syms.get(bounds[0], '')}" if bounds else "in leaf"
         print(f"  0x{rva:x}  store {label}  [disp 0x{disp:x}]  {where}".rstrip())
 
 
@@ -1914,7 +1961,7 @@ def build_parser():
         epilog=(
             "Ghidra 12.2 + JDK 25 remain the tool for native C pseudocode "
             "(DecompDump.java) and UE SDK structs (ApplySdk.java). "
-            "writes decodes each .pdata function linearly and needs no Ghidra."
+            "writes decodes .pdata functions and their leaf islands with the stdlib decoder (no capstone)."
         ),
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1959,10 +2006,15 @@ def build_parser():
     p.set_defaults(func=cmd_xref)
 
     p = sub.add_parser(
-        "writes", help="instructions storing through [reg+disp] (linear .pdata decode)"
+        "writes",
+        help="instructions storing through [reg+disp] (linear decode of .pdata functions and leaf islands)",
     )
     p.add_argument("disp", help="hex displacement, or comma-separated list")
-    p.add_argument("--callee", default=None, help="only functions calling this RVA")
+    p.add_argument(
+        "--callee",
+        default=None,
+        help="only functions calling this RVA (needs capstone)",
+    )
     p.add_argument(
         "--jobs",
         type=int,
@@ -2005,7 +2057,7 @@ def build_parser():
     p.add_argument(
         "--old-exe",
         default=None,
-        help="optional: also checks each pattern is unique in the old build and widens non-unique ones",
+        help="optional: omit for a single-build dry run; with it, each pattern is also checked unique in the old build and non-unique ones are widened",
     )
     p.add_argument("--new-exe", required=True)
     p.add_argument("--buildchk", default=DEFAULT_BUILDCHK)

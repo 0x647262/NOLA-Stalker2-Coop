@@ -2507,22 +2507,24 @@ class TestBundleSupport(unittest.TestCase):
         self.assertIn("peer=127.0.0.1", blob)
         self.assertIn("[12:00:02] [NOLA]", blob)
 
-    def test_bundle_collects_frd_bread_and_sha256_manifest(self):
+    def test_bundle_copies_binary_members_byte_exact(self):
+        frd = (
+            b"NOLAFR1\x00\x80\xff\xfe\x00"
+            + bytes(range(256))
+            + b" C:\\Users\\alice\\mods"
+        )
+        bread = b"role=host\x00\x80\xff\xfe\x00crumb\x00\x00"
         with tempfile.TemporaryDirectory() as tmp:
             ue4ss = os.path.join(tmp, "ue4ss")
             os.makedirs(os.path.join(ue4ss, "logs"))
             saved = os.path.join(tmp, "saved")
             os.makedirs(saved)
             with open(
-                os.path.join(ue4ss, "logs", "fr_host_7_20261210_crash.frd"),
-                "w",
-                encoding="utf-8",
+                os.path.join(ue4ss, "logs", "fr_host_7_20261210_crash.frd"), "wb"
             ) as f:
-                f.write("[NOLA] frame C:\\Users\\alice\\mods 198.51.100.9\n")
+                f.write(frd)
             with open(os.path.join(saved, "nola_bread.bin"), "wb") as f:
-                f.write(b"role=host\x00last C:\\Users\\alice\\crumb\x00\x00")
-            with open(os.path.join(saved, "nola_bread.ring"), "wb") as f:
-                f.write(b"ring 198.51.100.9\n")
+                f.write(bread)
             out = os.path.join(tmp, "bundle.zip")
             res = bs.collect_bundle(
                 out, ue4ss_dir=ue4ss, saved_dir=saved, extra_names=["alice"]
@@ -2530,20 +2532,17 @@ class TestBundleSupport(unittest.TestCase):
             with zipfile.ZipFile(out) as z:
                 members = {n: z.read(n) for n in z.namelist() if n != "sha256.txt"}
                 manifest = z.read("sha256.txt").decode("utf-8")
-        self.assertEqual(res["files"], 3)
+        self.assertEqual(res["files"], 2)
         self.assertEqual(
             set(members),
             {
                 "ue4ss-logs/fr_host_7_20261210_crash.frd",
                 "saved/nola_bread.bin",
-                "saved/nola_bread.ring",
                 "bundle_summary.txt",
             },
         )
-        blob = b"\n".join(members.values())
-        self.assertNotIn(b"alice", blob)
-        self.assertNotIn(b"198.51.100.9", blob)
-        self.assertIn(b"role=host", blob)
+        self.assertEqual(members["ue4ss-logs/fr_host_7_20261210_crash.frd"], frd)
+        self.assertEqual(members["saved/nola_bread.bin"], bread)
         rows = {}
         for line in manifest.splitlines():
             digest, size, arc = line.split("  ", 2)
@@ -2586,6 +2585,139 @@ class TestBundleSupport(unittest.TestCase):
         self.assertNotIn("alice", index)
         self.assertIn("SaveGames/<USER>/slot1.sav", index)
         self.assertIn(hashlib.sha256(body).hexdigest(), index)
+
+    def test_netpeer_eospeers_steampeers_lists_redact_every_entry_but_loopback(self):
+        out = bs.redact_text(
+            "netpeer=203.0.113.5:7777,198.51.100.9:7777 rtt=12 "
+            "netpeer=[::1]:7777 eospeers=EOS_A;EOS_B steampeers=76561198012345678"
+        )
+        self.assertEqual(
+            out,
+            "netpeer=<REDACTED>,<REDACTED> rtt=12 netpeer=[::1]:7777 "
+            "eospeers=<REDACTED>;<REDACTED> steampeers=<REDACTED>",
+        )
+
+    def test_forward_unc_needs_a_path_boundary_and_onedrive_org_is_redacted(self):
+        out = bs.redact_text(
+            "see http://example.org/a open //corpfs/share/file "
+            r"C:\Users\Alice Smith\OneDrive - Contoso Corp\Docs"
+        )
+        self.assertIn("http://example.org/a", out)
+        self.assertNotIn("corpfs", out)
+        self.assertNotIn("Contoso", out)
+        self.assertIn(r"<USER_DIR>\OneDrive - <ORG>\Docs", out)
+
+    def test_puid_room_code_and_epic_account_are_redacted(self):
+        out = bs.redact_text(
+            "peer=0002abcdef0123456789abcdef012345 code=ABCD1234 "
+            "code=0x0000c0000005 EpicAccountId=1234abcd "
+            '{"EpicAccountId": "5678efgh"}'
+        )
+        for leak in ("0002abcdef", "ABCD1234", "1234abcd", "5678efgh"):
+            self.assertNotIn(leak, out)
+        self.assertIn("peer=<REDACTED>", out)
+        self.assertIn("code=<REDACTED>", out)
+        self.assertIn("code=0x0000c0000005", out)
+        self.assertIn("EpicAccountId=<REDACTED>", out)
+        self.assertIn('"EpicAccountId": "<REDACTED>"', out)
+
+    def test_machine_name_is_redacted_as_a_whole_word_only(self):
+        out = bs.redact_text(
+            "at NOLA-TESTBOX ok NOLA-TESTBOXY", extra_hosts=["NOLA-TESTBOX"]
+        )
+        self.assertEqual(out, "at <HOST> ok NOLA-TESTBOXY")
+
+    def test_production_layout_collects_sessions_bridge_and_pack_manifests(self):
+        session = "20261211_120000_host"
+        frd_name = "fr_host_1234_20261211_120000_digest.frd"
+        frd = b"NOLAFR1\x00\x80\xff\xfe\x00" + bytes(range(256)) * 2
+        ring = bytes((i * 37) & 0xFF for i in range(1024))
+        bread = bytes((i * 131 + 7) & 0xFF for i in range(4096))
+        log = (
+            "[12:00:01] [NOLA] netpeer=127.0.0.1:7777,203.0.113.5:7777 host=NOLA-TESTBOX\n"
+            "[12:00:01] [NOLA] netpeer=[::1]:7777\n"
+            "[12:00:02] [NOLA] eospeers=0002abc0000000000000000000000001;EOSPEER2 "
+            "steampeers=76561198012345678,76561198087654321\n"
+            "[12:00:02] [NOLA] peer=0002abcdef0123456789abcdef012345 code=ABCD1234 "
+            "EpicAccountId=1234abcd\n"
+            '[12:00:02] [NOLA] {"EpicAccountId": "5678efgh"}\n'
+            "[12:00:03] [NOLA] open //corpfs/share/file "
+            "C:\\Users\\Alice Smith\\OneDrive - Contoso Corp\\Docs\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            bridge = os.path.join(tmp, "bridge")
+            sess_dir = os.path.join(bridge, "nola_debug", "sessions", session)
+            pack_dir = os.path.join(bridge, "pack_data", "deadbeef")
+            os.makedirs(sess_dir)
+            os.makedirs(pack_dir)
+            for path, data in (
+                (os.path.join(sess_dir, frd_name), frd),
+                (os.path.join(sess_dir, "fr_1234.ring"), ring),
+                (os.path.join(bridge, "nola_bread.bin"), bread),
+            ):
+                with open(path, "wb") as f:
+                    f.write(data)
+            with open(
+                os.path.join(pack_dir, "pack_manifest.txt"), "w", encoding="utf-8"
+            ) as f:
+                f.write("sig=deadbeef pak=nola_pak\n")
+            with open(os.path.join(bridge, "nola.log"), "w", encoding="utf-8") as f:
+                f.write(log)
+            out = os.path.join(tmp, "bundle.zip")
+            res = bs.collect_bundle(
+                out,
+                ue4ss_dir=os.path.join(tmp, "no-ue4ss"),
+                saved_dir=os.path.join(tmp, "no-saved"),
+                bridge_dir=bridge,
+                extra_names=["alice"],
+                extra_hosts=["NOLA-TESTBOX"],
+            )
+            with zipfile.ZipFile(out) as z:
+                members = {n: z.read(n) for n in z.namelist() if n != "sha256.txt"}
+                manifest = z.read("sha256.txt").decode("utf-8")
+        self.assertEqual(res["files"], 5)
+        binaries = {
+            f"nola_debug/sessions/{session}/{frd_name}": frd,
+            f"nola_debug/sessions/{session}/fr_1234.ring": ring,
+            "bridge/nola_bread.bin": bread,
+        }
+        for arc, data in binaries.items():
+            with self.subTest(arc=arc):
+                self.assertIn(arc, members)
+                self.assertEqual(len(members[arc]), len(data))
+                self.assertEqual(
+                    hashlib.sha256(members[arc]).digest(), hashlib.sha256(data).digest()
+                )
+        self.assertIn("bridge/pack_data/deadbeef/pack_manifest.txt", members)
+        text = members["bridge/nola.log"].decode("utf-8")
+        for leak in (
+            "203.0.113.5",
+            "76561198012345678",
+            "76561198087654321",
+            "0002abc",
+            "EOSPEER2",
+            "ABCD1234",
+            "1234abcd",
+            "5678efgh",
+            "corpfs",
+            "Alice Smith",
+            "Contoso",
+            "NOLA-TESTBOX",
+        ):
+            self.assertNotIn(leak, text)
+        self.assertNotIn("alice", text.lower())
+        self.assertIn("netpeer=127.0.0.1:7777,<REDACTED> host=<HOST>", text)
+        self.assertIn("netpeer=[::1]:7777", text)
+        self.assertIn("127.0.0.1:7777", text)
+        self.assertIn("<UNC_PATH>", text)
+        self.assertIn(r"<USER_DIR>\OneDrive - <ORG>\Docs", text)
+        rows = {}
+        for line in manifest.splitlines():
+            digest, size, arc = line.split("  ", 2)
+            rows[arc] = (digest, int(size))
+        self.assertEqual(set(rows), set(members))
+        for arc, data in members.items():
+            self.assertEqual(rows[arc], (hashlib.sha256(data).hexdigest(), len(data)))
 
 
 class TestSymbolizeParse(unittest.TestCase):
@@ -2697,13 +2829,79 @@ class TestSymbolizeBackend(unittest.TestCase):
 
     def test_llvm_argv_passes_relative_address_and_the_dll(self):
         done = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout="??:0\n", stderr=""
+            args=[], returncode=0, stdout="??\n??:0\n\n", stderr=""
         )
         with mock.patch.object(sz.subprocess, "run", return_value=done) as run:
             sz.resolve_llvm("llvm-symbolizer.exe", "NolaNative.dll", [0x25C6F0])
         argv = run.call_args[0][0]
         self.assertIn("--relative-address", argv)
+        self.assertIn("--output-style=LLVM", argv)
+        self.assertNotIn("--output-style=GNU", argv)
         self.assertIn("--obj=NolaNative.dll", argv)
+
+    def test_llvm_resolves_several_addresses_from_blank_line_groups(self):
+        # LLVM style ends every address with a blank line; GNU style does not, so grouping relies on it.
+        done = subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout="fn_a\na.cpp:1:2\n\n??\n??:0\n\nfn_c\nc.cpp:5:6\n\n",
+            stderr="",
+        )
+        with mock.patch.object(sz.subprocess, "run", return_value=done) as run:
+            results = sz.resolve_llvm(
+                "llvm-symbolizer.exe", "NolaNative.dll", [0x1000, 0x2000, 0x3000]
+            )
+        self.assertEqual(run.call_args[1]["input"], "0x1000\n0x2000\n0x3000\n")
+        self.assertEqual(
+            results, [("fn_a", "a.cpp:1:2"), ("??", "??:0"), ("fn_c", "c.cpp:5:6")]
+        )
+
+
+class TestSymbolizeSehRouting(unittest.TestCase):
+    def test_exe_fault_rip_is_skipped_and_caller_is_resolved(self):
+        log = (
+            '[12:00:01] [WARN] seh.fault seq=5 site="x" code=0xc0000005 where=exe '
+            "rip=0x140001234 rip_rva=0x1234 caller=0x180005678 caller_rva=0x5678 "
+            "addr=0x0 total=5\n"
+        )
+        seen = {}
+
+        def fake_resolve(choice, pdb, dll, rvas):
+            seen["rvas"] = list(rvas)
+            return "llvm", [("fn", "f.cpp:1")] * len(rvas)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pdb = os.path.join(tmp, "NolaNative.pdb")
+            log_path = os.path.join(tmp, "nola.log")
+            with open(pdb, "wb"):
+                pass
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write(log)
+            out = io.StringIO()
+            with (
+                mock.patch.object(sz, "resolve_rvas", side_effect=fake_resolve),
+                contextlib.redirect_stdout(out),
+            ):
+                self.assertEqual(sz.main(["--pdb", pdb, "--log", log_path]), 0)
+        self.assertEqual(seen["rvas"], [0x5678])
+        printed = out.getvalue()
+        self.assertIn(
+            "seq=5 rip_rva=0x1234 where=exe (skipped: outside NolaNative)", printed
+        )
+        self.assertIn("seq=5 caller_rva=0x5678 (caller)  rva=0x5678", printed)
+
+    def test_nola_rip_and_nonzero_caller_are_targets(self):
+        targets, notes = sz.seh_targets(
+            "seh.fault seq=6 where=nola rip_rva=0x1a2b caller_rva=0x2c3d addr=0x0\n"
+            "seh.fault seq=7 where=other rip_rva=0x0 caller_rva=0x0 addr=0x0\n",
+            None,
+        )
+        self.assertEqual([rva for _, rva in targets], [0x1A2B, 0x2C3D])
+        self.assertEqual(len(notes), 2)
+
+    def test_dbghelp_module_size_is_capped_to_a_dword(self):
+        self.assertEqual(sz._module_span([0x1000]), 0x2000)
+        self.assertEqual(sz._module_span([1 << 40]), 0x7FFFFFFF)
 
 
 class TestStageDistPdbArchive(unittest.TestCase):
