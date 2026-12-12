@@ -185,15 +185,24 @@ struct Event
     uint8_t streak = 0;
 };
 
-// Per-peer comparison state. A family fires only after `kTrigger` consecutive mismatched windows
-// and at most once per `kCooldown` seconds while the mismatch persists.
+// Per-peer comparison state. A family fires only after its trigger streak of consecutive mismatched windows and at most
+// once per `kCooldown` seconds while the mismatch persists. The taken ledger streams in #X batches for tens of seconds
+// on large saves, so its streak counts only windows where neither side's value moved.
 struct Tracker
 {
     static constexpr uint8_t kTrigger = 2;
+    static constexpr uint8_t kTakenTrigger = 18; // 18 windows of 10 s: a stable mismatch for 180 s
     static constexpr double kCooldown = 60.0;
 
     uint8_t streak[kFamCount] = {};
     double lastReportAt[kFamCount] = {-1e9, -1e9, -1e9, -1e9, -1e9};
+    uint64_t lastL[kFamCount] = {};
+    uint64_t lastR[kFamCount] = {};
+
+    static uint8_t trigger(size_t fam)
+    {
+        return fam == static_cast<size_t>(kTaken) ? kTakenTrigger : kTrigger;
+    }
 
     std::vector<Event> observe(const Digest &local, const Digest &remote, double now)
     {
@@ -208,14 +217,17 @@ struct Tracker
         {
             const uint64_t l = local.fam(i);
             const uint64_t r = remote.fam(i);
-            if (l == r)
+            const bool moved = l != lastL[i] || r != lastR[i];
+            lastL[i] = l;
+            lastR[i] = r;
+            if (l == r || (i == static_cast<size_t>(kTaken) && moved))
             {
                 streak[i] = 0;
                 continue;
             }
             if (streak[i] < 255)
                 ++streak[i];
-            if (streak[i] >= kTrigger && now - lastReportAt[i] >= kCooldown)
+            if (streak[i] >= trigger(i) && now - lastReportAt[i] >= kCooldown)
             {
                 lastReportAt[i] = now;
                 out.push_back(Event{static_cast<Fam>(i), l, r, streak[i]});
@@ -226,10 +238,36 @@ struct Tracker
 
     void reset()
     {
-        for (auto &s : streak)
-            s = 0;
-        for (auto &t : lastReportAt)
-            t = -1e9;
+        for (size_t i = 0; i < kFamCount; ++i)
+        {
+            streak[i] = 0;
+            lastReportAt[i] = -1e9;
+            lastL[i] = 0;
+            lastR[i] = 0;
+        }
     }
 };
+
+// Flight-recorder dumps are rate limited per (view, family): a persistent mismatch dumps once per kCooldown seconds.
+struct FrGate
+{
+    static constexpr double kCooldown = 300.0;
+
+    double at[kFamCount] = {-1e9, -1e9, -1e9, -1e9, -1e9};
+
+    bool allow(Fam fam, double now)
+    {
+        if (now - at[fam] < kCooldown)
+            return false;
+        at[fam] = now;
+        return true;
+    }
+};
+
+// A remote view is compared only while its peer is up, live, in the world and not loading: the cached #SD of a loading
+// or pawnless peer is stale by construction.
+inline bool view_comparable(bool up, bool live, bool inWorld, bool loading)
+{
+    return up && live && inWorld && !loading;
+}
 } // namespace s2m::digest

@@ -1959,17 +1959,22 @@ static int runUnitTests()
         const double litPct = (100.0 * static_cast<double>(dst.literalBytes)) / static_cast<double>(targetBuf.size());
         chk(litPct < 3.0 && dst.hitChunks > 1000, "11E-cdc: 37B insert emits < 3% literal bytes");
         std::vector<uint8_t> rebuilt;
-        chk(nola::cdc::decode_delta(dframe, baseIdx.raw, baseIdx.hguid, &idCodec, rebuilt, &err) &&
+        chk(nola::cdc::decode_delta(dframe, baseIdx.raw, baseIdx.contentId, &idCodec, rebuilt, &err) &&
                 rebuilt == targetBuf,
             "11E-cdc: bit-exact 22MB reconstruction from delta");
-        std::string lowerBase = baseIdx.hguid;
-        for (char &ch : lowerBase)
-            if (ch >= 'A' && ch <= 'Z')
+        std::string flippedBase = baseIdx.contentId;
+        for (char &ch : flippedBase)
+        {
+            if (ch >= 'a' && ch <= 'f')
+                ch = static_cast<char>(ch - 'a' + 'A');
+            else if (ch >= 'A' && ch <= 'F')
                 ch = static_cast<char>(ch - 'A' + 'a');
+        }
+        chk(flippedBase != baseIdx.contentId, "11E-cdc-case: the case-flipped contentId differs from the stored one");
         std::vector<uint8_t> rebuiltCase;
-        chk(nola::cdc::decode_delta(dframe, baseIdx.raw, lowerBase, &idCodec, rebuiltCase, &err) &&
+        chk(nola::cdc::decode_delta(dframe, baseIdx.raw, flippedBase, &idCodec, rebuiltCase, &err) &&
                 rebuiltCase == targetBuf,
-            "11E-cdc-case: lowercase base_hguid decodes uppercase delta base");
+            "11E-cdc-case: a case-flipped base contentId decodes the delta base");
 
         // 3. 5-gate 0xBF forward-compat decision
         lsh::Gate lg{};
@@ -2174,11 +2179,11 @@ static int runUnitTests()
         chk(!s2m_save::ev_covered(a, "S", 5, 3501), "ahead: the #S count is consumed once");
         chk(a.ap["S"] == 1, "ahead: the covered occurrence is counted exactly once");
 
-        // Rejoin: host log holds 3405 events; the joiner's loaded save covers 1..3400.
+        // Rejoin: host log holds 3420 events; the joiner's loaded save covers 1..3400.
         s2m_evstream::Host hostLog;
         hostLog.reset(5, 3400);
         std::vector<std::string> items;
-        for (int i = 1; i <= 3405; ++i)
+        for (int i = 1; i <= 3420; ++i)
             items.push_back("E" + std::to_string(i));
         hostLog.sync_from_log(items, 5);
         s2m_evstream::Client joiner;
@@ -2203,6 +2208,44 @@ static int runUnitTests()
         chk(joiner.ack() == "#EA:5,3412", "rejoin: the joiner acks its drained cursor in the host epoch");
         hostLog.on_ack(0, "5,3412");
         chk(hostLog.emit(0).find("3413:") != std::string::npos, "rejoin: the next batch resumes at 3413");
+
+        // Unknown loaded-save base: tagged events dedupe on (epoch, seq), so a repeated string at a new seq applies.
+        s2m_save::QState u;
+        u.evBase = UINT64_MAX;
+        chk(!s2m_save::ev_covered(u, "DUP", 5, 10), "unknown base: the first DUP at seq 10 applies");
+        s2m_save::ev_mark(u, "DUP", 5, 10);
+        chk(!s2m_save::ev_covered(u, "DUP", 5, 11), "unknown base: the same string at seq 11 is not dropped");
+        s2m_save::ev_mark(u, "DUP", 5, 11);
+        chk(s2m_save::ev_covered(u, "DUP", 5, 10), "unknown base: a redelivered (epoch, seq) stays covered");
+        chk(u.ap["DUP"] == 2, "unknown base: both DUP deliveries are counted");
+
+        // Host rollback: a new epoch restarts its log at a lower save kh, so the client takes those seqs again.
+        auto mkBatch = [](uint64_t ep, uint64_t kh, uint64_t from, uint64_t to) {
+            std::string s = "#EV:" + std::to_string(ep) + "," + std::to_string(kh) + ";";
+            for (uint64_t q = from; q <= to; ++q)
+            {
+                if (q > from)
+                    s += '|';
+                s += std::to_string(q) + ":E" + std::to_string(q);
+            }
+            return s;
+        };
+        s2m_evstream::Client roll;
+        roll.reset(3400);
+        uint64_t rskh = 0;
+        chk(roll.ingest(mkBatch(5, 3400, 3401, 3449), rskh), "rollback: the epoch 5 batch is accepted");
+        roll.drain([](uint64_t, const std::string &, bool) { return true; }, 64);
+        chk(roll.nextSeq == 3450, "rollback: epoch 5 drains through 3449");
+        chk(roll.ingest(mkBatch(6, 3200, 3201, 3202), rskh),
+            "rollback: a lower-seq batch of the new epoch is accepted");
+        std::vector<uint64_t> back;
+        roll.drain(
+            [&](uint64_t sq, const std::string &, bool) {
+                back.push_back(sq);
+                return true;
+            },
+            64);
+        chk(back.size() == 2 && back.front() == 3201, "rollback: the new epoch resumes at its saveKh + 1, not 3450");
     }
 
     fs::remove_all(base, ec);

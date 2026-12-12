@@ -1119,7 +1119,7 @@ void trigTick()
     const uint64_t epoch = E->localEpoch();
     if (epoch && T.worldEpoch && epoch != T.worldEpoch)
     {
-        std::fill(T.insideIdx.begin(), T.insideIdx.end(), 0);
+        std::fill(T.insideIdx.begin(), T.insideIdx.end(), uint8_t{0});
         T.condPres.clear();
         T.out.clear();
         T.sent.clear();
@@ -5550,11 +5550,8 @@ void role_changed()
     {
         if (!host())
         {
-            // The loaded save already holds events 1..kh, so the #EV cursor starts after them and the identity dedupe
-            // treats them as covered. An unknown kh (-1) keeps the string-count dedupe for every event.
-            const int kh = E->client_loaded_kh();
-            SQ().evBase = kh < 0 ? UINT64_MAX : static_cast<uint64_t>(kh);
-            S.evCli.reset(kh < 0 ? 0 : static_cast<uint64_t>(kh));
+            // The #EV cursor and its identity base seed in evCliSeed() once the loaded save's kh is known.
+            SQ().evBase = UINT64_MAX;
         }
         log(std::string("quest.role to=") + (host() ? "host" : "client") + " reset=1");
     }
@@ -5570,6 +5567,31 @@ void tick100()
     tick100_qp();
     tick100_qi();
     tick100_qb();
+}
+
+// Seeds the client #EV cursor from the loaded save's kh. role_changed() runs before the vault records that kh, so this
+// is polled every tick: a known kh (re)seeds the cursor, and the 0 fallback applies only once the pawn has settled and
+// no vault restore runs, for a vault that never records a kh. Until seeded nothing is acked, so the host keeps this
+// joiner's seed pending instead of replaying its log from the top.
+bool evCliSeed()
+{
+    const int kh = E->client_loaded_kh();
+    if (kh >= 0)
+    {
+        if (static_cast<int64_t>(kh) != S.evCli.seededKh)
+        {
+            S.evCli.seed(static_cast<uint64_t>(kh));
+            SQ().evBase = static_cast<uint64_t>(kh);
+        }
+        return true;
+    }
+    if (S.evCli.seededKh >= 0)
+        return true;
+    if (!rbReadyI() || E->vault_restore_busy())
+        return false;
+    S.evCli.seed(0);
+    SQ().evBase = 0;
+    return true;
 }
 
 void evStreamTick()
@@ -5605,6 +5627,8 @@ void evStreamTick()
         return;
     }
     if (!rbReadyI())
+        return;
+    if (!evCliSeed())
         return;
     // An autosave flush is pending (csWait) or queued (csQueue): hold #EV so quest events never apply mid-save.
     auto &Q = SQ();
@@ -5644,6 +5668,9 @@ std::string evOutV(int v)
 std::string eaOut()
 {
     if (host() || fl("qevstream", 0) != 1 || fl("qsync", 0) != 1)
+        return "";
+    // Nothing is acked before the cursor is seeded: an unseeded #EA:0,0 would replay the log from the top.
+    if (!evCliSeed())
         return "";
     return S.evCli.ack();
 }
@@ -6095,8 +6122,21 @@ uint64_t digest_applied()
     if (!E)
         return 0;
     uint64_t h = 0;
-    for (const auto &kv : SQ().ap)
-        h = s2m::digest::set_add(h, s2m::digest::fnv64_i64(kv.second, s2m::digest::fnv64_str(kv.first)));
+    if (host())
+    {
+        // The host applies into its quest log, not SQ().ap: hash the same (event, count) multiset the client holds.
+        qlogLoad();
+        std::map<std::string_view, int> counts;
+        for (const auto &x : S.qs.log)
+            ++counts[x.e];
+        for (const auto &kv : counts)
+            h = s2m::digest::set_add(h, s2m::digest::fnv64_i64(kv.second, s2m::digest::fnv64_str(kv.first)));
+        return h;
+    }
+    // Positive counts only: the same multiset the host derives from its log.
+    for (const auto &kv : E->applied())
+        if (kv.second > 0)
+            h = s2m::digest::set_add(h, s2m::digest::fnv64_i64(kv.second, s2m::digest::fnv64_str(kv.first)));
     return h;
 }
 bool is_hub_autodoor_node_sid(std::string_view sid)

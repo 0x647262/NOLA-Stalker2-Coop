@@ -2643,12 +2643,12 @@ static void tDigestTracker()
 {
     s2m::digest::Digest a, b, quiet;
     a.ready = b.ready = true;
-    a.tk = 1;
-    b.tk = 2;
+    a.q = 1;
+    b.q = 2;
     s2m::digest::Tracker t;
     CHECK(t.observe(a, b, 100.0).empty());
     const auto fired = t.observe(a, b, 110.0);
-    CHECK(fired.size() == 1 && fired[0].fam == s2m::digest::kTaken && fired[0].streak == 2);
+    CHECK(fired.size() == 1 && fired[0].fam == s2m::digest::kQuest && fired[0].streak == 2);
     CHECK(t.observe(a, a, 120.0).empty());
     CHECK(t.observe(a, b, 130.0).empty());
     CHECK(t.observe(a, quiet, 140.0).empty());
@@ -2659,6 +2659,54 @@ static void tDigestTracker()
     t.reset();
     CHECK(t.observe(a, b, 190.0).empty());
     CHECK(t.observe(a, b, 191.0).size() == 1);
+}
+
+// The taken ledger fires only after kTakenTrigger stable windows: a value still moving on either side restarts the
+// count.
+static void tDigestTakenStreak()
+{
+    s2m::digest::Digest a, b;
+    a.ready = b.ready = true;
+    s2m::digest::Tracker t;
+    double now = 1000.0;
+    for (uint64_t w = 0; w < 40; ++w)
+    {
+        a.tk = 100 + w;
+        b.tk = 200 + w;
+        CHECK(t.observe(a, b, now += 10.0).empty());
+    }
+    a.tk = 1;
+    b.tk = 2;
+    CHECK(t.observe(a, b, now += 10.0).empty());
+    for (int w = 1; w <= 10; ++w)
+        CHECK(t.observe(a, b, now += 10.0).empty());
+    b.tk = 3;
+    CHECK(t.observe(a, b, now += 10.0).empty());
+    for (int w = 1; w < s2m::digest::Tracker::kTakenTrigger; ++w)
+        CHECK(t.observe(a, b, now += 10.0).empty());
+    const auto fired = t.observe(a, b, now += 10.0);
+    CHECK(fired.size() == 1 && fired[0].fam == s2m::digest::kTaken &&
+          fired[0].streak == s2m::digest::Tracker::kTakenTrigger);
+}
+
+// Flight-recorder dumps are rate limited per (view, family).
+static void tDigestFrGate()
+{
+    s2m::digest::FrGate g;
+    CHECK(g.allow(s2m::digest::kTaken, 100.0));
+    CHECK(!g.allow(s2m::digest::kTaken, 110.0));
+    CHECK(g.allow(s2m::digest::kQuest, 110.0));
+    CHECK(!g.allow(s2m::digest::kTaken, 399.0));
+    CHECK(g.allow(s2m::digest::kTaken, 400.0));
+}
+
+static void tDigestViewComparable()
+{
+    CHECK(s2m::digest::view_comparable(true, true, true, false));
+    CHECK(!s2m::digest::view_comparable(true, true, true, true));
+    CHECK(!s2m::digest::view_comparable(true, true, false, false));
+    CHECK(!s2m::digest::view_comparable(false, true, true, false));
+    CHECK(!s2m::digest::view_comparable(true, false, true, false));
 }
 
 static void tDigestSettle()
@@ -2731,6 +2779,9 @@ int main()
     tDigestCodec();
     tDigestSetOrder();
     tDigestTracker();
+    tDigestTakenStreak();
+    tDigestFrGate();
+    tDigestViewComparable();
     tDigestSettle();
     tPeer();
     tPeerLoadingAndIds();

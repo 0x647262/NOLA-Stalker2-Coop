@@ -1348,6 +1348,7 @@ struct DigestSync
     static constexpr double kPeriod = 10.0;
     s2m::digest::Settle settle;
     s2m::digest::Tracker trk[s2r::proto::MAXV];
+    s2m::digest::FrGate fr[s2r::proto::MAXV];
     std::string wire = "0";
     double refreshAt = -1e9;
     bool wasHost = false;
@@ -1394,6 +1395,13 @@ void digest_tick(DigestSync &dg, double now)
     const int views = std::min(x0::views(), s2r::proto::MAXV);
     for (int v = 0; v < views; ++v)
     {
+        // A loading, pawnless or not-yet-up peer caches a stale #SD: skip it and restart its streaks.
+        if (!s2m::digest::view_comparable(x0::peer(v).state == x0::Peer::up, x0::peer(v).live, x0::peer_in_world(v),
+                                          x0::peer_loading(v)))
+        {
+            dg.trk[v].reset();
+            continue;
+        }
         std::string raw;
         s2m::digest::Digest remote;
         if (x0::rpart("SD", raw, v))
@@ -1407,7 +1415,7 @@ void digest_tick(DigestSync &dg, double now)
                      "sync.digest_mismatch view=%d fam=%s loc=%016llx rem=%016llx streak=%u", v, fam,
                      static_cast<unsigned long long>(ev.local), static_cast<unsigned long long>(ev.remote),
                      static_cast<unsigned>(ev.streak));
-            if (symmetric)
+            if (symmetric && dg.fr[v].allow(ev.fam, now))
                 x0::fr_trigger(std::string("digest_mismatch_") + fam);
         }
     }

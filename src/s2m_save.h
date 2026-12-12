@@ -147,31 +147,39 @@ inline void ev_sync_epoch(QState &Q, uint64_t ep)
     Q.evAppliedEp = ep;
 }
 
-// Records one applied event: the string count feeds qgap "have"; an indexed event above evBase also takes its seq.
+// True when an indexed seq lies above the loaded save. Untagged events (seq 0) are never above it, and an unknown base
+// (UINT64_MAX) counts every indexed seq as above it.
+inline bool above_base(const QState &Q, uint64_t seq)
+{
+    return seq > 0 && (Q.evBase == UINT64_MAX || seq > Q.evBase);
+}
+
+// Records one applied event: the string count feeds qgap "have"; an indexed event above the base also takes its seq.
 inline void ev_mark(QState &Q, const std::string &ev, uint64_t ep, uint64_t seq)
 {
     Q.ap[ev] += 1;
-    if (seq > Q.evBase)
+    if (above_base(Q, seq))
     {
         ev_sync_epoch(Q, ep);
         Q.evApplied.insert(seq);
     }
 }
 
-// True when this delivery must be skipped as already covered. Indexed events at or below evBase are inside the loaded
-// save, so the save's string counts decide. Above it each (ep, seq) applies once while the same string at another seq
-// applies again. A #S ahead-count, when present, covers one occurrence and is consumed here.
+// True when this delivery must be skipped as already covered. Untagged events and indexed events at or below a known
+// evBase are inside the loaded save, so the save's string counts decide. Above the base each (ep, seq) applies once
+// while the same string at another seq applies again; an unknown base never falls back to string counts for tagged
+// events. A #S ahead-count, when present, covers one occurrence and is consumed here.
 // Callers must sync Q.ap to the current pawn (applied()) first.
 inline bool ev_covered(QState &Q, const std::string &ev, uint64_t ep, uint64_t seq)
 {
-    if (seq > 0 && seq <= Q.evBase)
-        return Q.ap[ev] > 0;
-    if (seq > 0)
+    if (!above_base(Q, seq))
     {
-        ev_sync_epoch(Q, ep);
-        if (Q.evApplied.count(seq))
-            return true;
+        auto it = Q.ap.find(ev);
+        return it != Q.ap.end() && it->second > 0;
     }
+    ev_sync_epoch(Q, ep);
+    if (Q.evApplied.count(seq))
+        return true;
     if (Q.csAhead && Q.csAhead->count(ev) && (*Q.csAhead)[ev] > 0)
     {
         (*Q.csAhead)[ev] -= 1;

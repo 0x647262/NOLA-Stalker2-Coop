@@ -664,7 +664,8 @@ void qbPeer(Qb &B, const std::string &s, double t)
         r.fin = p[3] == "1";
         const double wireTp = t - std::atof(p[4].c_str());
         auto o = B.peer.find(r.key);
-        r.tp = o != B.peer.end() ? o->second.tp : wireTp;
+        // A timestamp from before the last reload belongs to the old pawn: re-anchor it to the host's age.
+        r.tp = o != B.peer.end() && o->second.tp >= B.loadAt ? o->second.tp : wireTp;
         nw[r.key] = r;
     }
     for (auto &ent : gm(sec[2], '|'))
@@ -680,7 +681,8 @@ void qbPeer(Qb &B, const std::string &s, double t)
         r.seq = std::atoll(p[0].c_str());
         r.node = h->second;
         auto o = B.peerA.find(r.key);
-        r.tp = o != B.peerA.end() ? o->second.tp : t - std::atof(p[2].c_str());
+        // A timestamp from before the last reload belongs to the old pawn: re-anchor it to the host's age.
+        r.tp = o != B.peerA.end() && o->second.tp >= B.loadAt ? o->second.tp : t - std::atof(p[2].c_str());
         na[r.key] = r;
     }
     std::set<std::string> u;

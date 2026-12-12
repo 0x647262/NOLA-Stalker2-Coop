@@ -150,6 +150,7 @@ struct Client
     uint64_t nextSeq = 1;
     std::map<uint64_t, std::string> buf;
     size_t maxBuf = 256;
+    int64_t seededKh = -1; // loaded-save kh the cursor was last seeded from; -1 = not seeded yet
 
     void reset(uint64_t startAfter = 0)
     {
@@ -157,6 +158,13 @@ struct Client
         saveKh = startAfter;
         nextSeq = startAfter + 1;
         buf.clear();
+    }
+
+    // Seeds the cursor from the loaded save's kh and records it, so a seeded cursor is told apart from a fresh one.
+    void seed(uint64_t kh)
+    {
+        reset(kh);
+        seededKh = static_cast<int64_t>(kh);
     }
 
     bool ingest(std::string_view raw, uint64_t &outSaveKh)
@@ -177,6 +185,10 @@ struct Client
             return false;
         if (epoch != ep)
         {
+            // A real epoch change (host rollback) restarts the log at the new save kh. The first epoch after a seed
+            // keeps the seeded cursor: it already covers the loaded save.
+            if (epoch != 0)
+                nextSeq = skh + 1;
             epoch = ep;
             buf.clear();
         }
