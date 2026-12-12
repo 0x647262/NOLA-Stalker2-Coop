@@ -8,12 +8,14 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <deque>
 #include <functional>
@@ -23,6 +25,7 @@
 #include <thread>
 #include <vector>
 
+#include "nola_fs.h"
 #include "nola_loglevel.h"
 #include "nola_utf.h"
 
@@ -35,9 +38,10 @@ struct BootLogFlags
     int64_t keep = 20;
     int64_t ue4ss_all = 0;
     int64_t async = 1;
+    int64_t scrub = 1;
 };
 
-/// Parse `logkeep`, `logue4ssall`, and `logasync` from raw flags.txt text.
+/// Parse `logkeep`, `logue4ssall`, `logasync`, and `logscrub` from raw flags.txt text.
 inline BootLogFlags parse_boot_log_flags(std::string_view text)
 {
     BootLogFlags out;
@@ -81,6 +85,907 @@ inline BootLogFlags parse_boot_log_flags(std::string_view text)
             out.ue4ss_all = n;
         else if (k == "logasync")
             out.async = n;
+        else if (k == "logscrub")
+            out.scrub = n;
+    }
+    return out;
+}
+
+/// Immutable worker-side secret lookup table: pre-lowercased entries >= 4 chars sorted longest-first per lead byte.
+struct SecretTable
+{
+    struct Bucket
+    {
+        uint16_t start = 0;
+        uint16_t count = 0;
+    };
+
+    std::vector<std::string> entries;
+    std::array<Bucket, 256> idx{};
+
+    static unsigned char ascii_lower(unsigned char c)
+    {
+        return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + 32) : c;
+    }
+
+    static std::string normalize_secret(std::string_view raw)
+    {
+        while (!raw.empty() &&
+               (raw.front() == ' ' || raw.front() == '\t' || raw.front() == '\r' || raw.front() == '\n'))
+            raw.remove_prefix(1);
+        while (!raw.empty() && (raw.back() == ' ' || raw.back() == '\t' || raw.back() == '\r' || raw.back() == '\n'))
+            raw.remove_suffix(1);
+        if (raw.size() < 4)
+            return {};
+        std::string out;
+        out.reserve(raw.size());
+        for (unsigned char c : raw)
+            out.push_back(static_cast<char>(ascii_lower(c)));
+        return out;
+    }
+
+    void rebuild(const std::vector<std::string> &raw)
+    {
+        entries.clear();
+        idx.fill(Bucket{});
+        entries.reserve(raw.size());
+        for (const auto &s : raw)
+        {
+            std::string n = normalize_secret(s);
+            if (!n.empty())
+                entries.push_back(std::move(n));
+        }
+        std::sort(entries.begin(), entries.end(), [](const std::string &a, const std::string &b) {
+            const unsigned char fa = static_cast<unsigned char>(a[0]);
+            const unsigned char fb = static_cast<unsigned char>(b[0]);
+            if (fa != fb)
+                return fa < fb;
+            if (a.size() != b.size())
+                return a.size() > b.size();
+            return a < b;
+        });
+        entries.erase(std::unique(entries.begin(), entries.end()), entries.end());
+        size_t i = 0;
+        while (i < entries.size())
+        {
+            const unsigned char b = static_cast<unsigned char>(entries[i][0]);
+            const size_t start = i;
+            while (i < entries.size() && static_cast<unsigned char>(entries[i][0]) == b)
+                ++i;
+            idx[b] = {static_cast<uint16_t>(start), static_cast<uint16_t>(i - start)};
+        }
+    }
+};
+
+namespace scrub_detail
+{
+inline unsigned char lo(char c)
+{
+    const unsigned char u = static_cast<unsigned char>(c);
+    return (u >= 'A' && u <= 'Z') ? static_cast<unsigned char>(u + 32) : u;
+}
+
+inline bool is_word(char c)
+{
+    const unsigned char u = static_cast<unsigned char>(c);
+    return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '_';
+}
+
+inline bool is_digit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+inline bool is_hex(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+inline bool is_key_ch(char c)
+{
+    const unsigned char u = static_cast<unsigned char>(c);
+    return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '_' || u == '.' ||
+           u == '-';
+}
+
+inline bool is_email_local(char c)
+{
+    const unsigned char u = static_cast<unsigned char>(c);
+    return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '.' || u == '_' ||
+           u == '%' || u == '+' || u == '-';
+}
+
+inline bool icase_prefix(std::string_view s, size_t pos, std::string_view lit)
+{
+    if (pos + lit.size() > s.size())
+        return false;
+    for (size_t k = 0; k < lit.size(); ++k)
+    {
+        if (lo(s[pos + k]) != lo(lit[k]))
+            return false;
+    }
+    return true;
+}
+
+inline bool is_short_numeric(std::string_view s)
+{
+    if (s.empty() || s.size() > 7)
+        return false;
+    int dots = 0;
+    bool hasDigit = false;
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+        const char c = s[i];
+        if (is_digit(c))
+            hasDigit = true;
+        else if (c == '.' && ++dots <= 1)
+            continue;
+        else if ((c == '-' || c == '+') && i == 0)
+            continue;
+        else
+            return false;
+    }
+    return hasDigit;
+}
+
+inline bool match_ipv4(std::string_view s, size_t pos, size_t &endOut, int (&oct)[4])
+{
+    size_t p = pos;
+    for (int k = 0; k < 4; ++k)
+    {
+        if (k > 0)
+        {
+            if (p >= s.size() || s[p] != '.')
+                return false;
+            ++p;
+        }
+        if (p >= s.size() || !is_digit(s[p]))
+            return false;
+        const size_t d0 = p;
+        int val = 0;
+        while (p < s.size() && is_digit(s[p]) && (p - d0) < 4)
+            val = val * 10 + (s[p++] - '0');
+        const size_t dlen = p - d0;
+        if (dlen == 0 || dlen > 3 || (dlen > 1 && s[d0] == '0') || val > 255)
+            return false;
+        oct[k] = val;
+    }
+    if (p < s.size() && (is_word(s[p]) || s[p] == '.'))
+        return false;
+    endOut = p;
+    return true;
+}
+
+inline bool match_ipv6(std::string_view s, size_t pos, size_t &endOut, bool &preserved)
+{
+    const bool bracketed = (s[pos] == '[');
+    size_t p = bracketed ? pos + 1 : pos;
+    const size_t start = p;
+    int colons = 0;
+    bool dbl = false;
+    int hexCnt = 0;
+    int grpHex = 0;
+    while (p < s.size())
+    {
+        const char c = s[p];
+        if (is_hex(c))
+        {
+            ++hexCnt;
+            if (++grpHex > 4)
+                return false;
+            ++p;
+        }
+        else if (c == ':')
+        {
+            ++colons;
+            grpHex = 0;
+            if (p + 1 < s.size() && s[p + 1] == ':')
+            {
+                if (dbl || (p + 2 < s.size() && s[p + 2] == ':'))
+                    return false;
+                dbl = true;
+                ++colons;
+                p += 2;
+            }
+            else
+            {
+                ++p;
+            }
+        }
+        else if (c == '.')
+        {
+            if (colons < 2)
+                return false;
+            grpHex = 0;
+            ++p;
+        }
+        else if (c == '%')
+        {
+            if (!dbl && colons < 3)
+                return false;
+            ++p;
+            const size_t z0 = p;
+            while (p < s.size() && (is_word(s[p]) || s[p] == '.' || s[p] == '-'))
+                ++p;
+            if (p == z0)
+                return false;
+            break;
+        }
+        else
+        {
+            break;
+        }
+    }
+    if (!dbl && colons < 3)
+        return false;
+    if (p <= start || (hexCnt == 0 && !dbl))
+        return false;
+    const std::string_view core = s.substr(start, p - start);
+    if (bracketed)
+    {
+        if (p >= s.size() || s[p] != ']')
+            return false;
+        ++p;
+    }
+    else if (p < s.size() && (is_word(s[p]) || s[p] == ':'))
+    {
+        return false;
+    }
+    preserved = (core == "::1" || core == "::");
+    endOut = p;
+    return true;
+}
+
+inline bool match_email(std::string_view s, size_t pos, size_t &endOut)
+{
+    size_t p = pos;
+    bool hasAlnum = false;
+    while (p < s.size() && (p - pos) < 64 && is_email_local(s[p]))
+    {
+        if (is_word(s[p]) && s[p] != '_')
+            hasAlnum = true;
+        ++p;
+    }
+    if (!hasAlnum || p == pos || p >= s.size() || s[p] != '@')
+        return false;
+    ++p;
+    const size_t domStart = p;
+    size_t lastDot = std::string_view::npos;
+    size_t lblLen = 0;
+    while (p < s.size() && (p - domStart) < 128)
+    {
+        const char c = s[p];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')
+        {
+            ++lblLen;
+            ++p;
+        }
+        else if (c == '.')
+        {
+            if (lblLen == 0)
+                return false;
+            lastDot = p;
+            lblLen = 0;
+            ++p;
+        }
+        else
+        {
+            break;
+        }
+    }
+    if (lastDot == std::string_view::npos || lblLen < 2)
+        return false;
+    for (size_t k = lastDot + 1; k < p; ++k)
+    {
+        const unsigned char u = static_cast<unsigned char>(s[k]);
+        if (!((u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z')))
+            return false;
+    }
+    if (p < s.size() && (is_word(s[p]) || s[p] == '.'))
+        return false;
+    endOut = p;
+    return true;
+}
+
+inline bool match_jwt(std::string_view s, size_t pos, size_t &endOut)
+{
+    if (pos + 12 > s.size() || s.substr(pos, 3) != "eyJ")
+        return false;
+    auto is_b64u = [](char c) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '_' || u == '-';
+    };
+    size_t p = pos;
+    for (int seg = 0; seg < 3; ++seg)
+    {
+        if (seg > 0)
+        {
+            if (p >= s.size() || s[p] != '.')
+                return false;
+            ++p;
+        }
+        const size_t s0 = p;
+        while (p < s.size() && is_b64u(s[p]))
+            ++p;
+        if (p - s0 < 4)
+            return false;
+    }
+    if (p < s.size() && (is_b64u(s[p]) || s[p] == '.'))
+        return false;
+    endOut = p;
+    return true;
+}
+
+inline void scrub_span(std::string_view s, std::string_view key, bool quoted, const SecretTable &st, std::string &out)
+{
+    if (s.empty())
+        return;
+    if (is_short_numeric(s))
+    {
+        out.append(s);
+        return;
+    }
+    const bool keyIsVer =
+        (key == "ver" || key == "version" || key == "build" || key == "sdk" || key == "appver" || key == "wire");
+
+    size_t i = 0;
+    while (i < s.size())
+    {
+        const char c = s[i];
+
+        // 1. \Users\<user>, \\Users\\<user>, /Users/<user>
+        if (c == '\\' || c == '/')
+        {
+            const bool escBslash = (c == '\\' && i + 1 < s.size() && s[i + 1] == '\\');
+            const size_t sep1Len = escBslash ? 2 : 1;
+            const size_t uPos = i + sep1Len;
+            if (icase_prefix(s, uPos, "users"))
+            {
+                const size_t afterUsers = uPos + 5;
+                size_t sep2Len = 0;
+                if (afterUsers < s.size() && (s[afterUsers] == '\\' || s[afterUsers] == '/'))
+                    sep2Len = (s[afterUsers] == '\\' && afterUsers + 1 < s.size() && s[afterUsers + 1] == '\\') ? 2 : 1;
+                if (sep2Len > 0)
+                {
+                    const size_t nameStart = afterUsers + sep2Len;
+                    if (nameStart < s.size() && s[nameStart] != '\\' && s[nameStart] != '/' && s[nameStart] != '"' &&
+                        s[nameStart] != '\r' && s[nameStart] != '\n')
+                    {
+                        size_t nameEnd = nameStart;
+                        // Look ahead for a path separator to support spaced usernames like "Alice Smith".
+                        size_t nextSep = std::string_view::npos;
+                        const size_t lim = (std::min)(s.size(), nameStart + 64);
+                        for (size_t k = nameStart; k < lim; ++k)
+                        {
+                            const char ch = s[k];
+                            if (ch == '\\' || ch == '/')
+                            {
+                                nextSep = k;
+                                break;
+                            }
+                            if (ch == '"' || ch == '\r' || ch == '\n' || ch == '\t' || ch == '=' || ch == ';')
+                                break;
+                        }
+                        if (nextSep != std::string_view::npos)
+                        {
+                            nameEnd = nextSep;
+                        }
+                        else if (quoted)
+                        {
+                            while (nameEnd < s.size() && s[nameEnd] != '\\' && s[nameEnd] != '/' && s[nameEnd] != '"' &&
+                                   s[nameEnd] != '\r' && s[nameEnd] != '\n')
+                                ++nameEnd;
+                        }
+                        else
+                        {
+                            while (nameEnd < s.size() && s[nameEnd] != '\\' && s[nameEnd] != '/' && s[nameEnd] != ' ' &&
+                                   s[nameEnd] != '\t' && s[nameEnd] != '"' && s[nameEnd] != '\r' &&
+                                   s[nameEnd] != '\n' && s[nameEnd] != ',' && s[nameEnd] != ';' && s[nameEnd] != ')')
+                                ++nameEnd;
+                        }
+                        if (nameEnd > nameStart)
+                        {
+                            out.append(s.substr(i, sep1Len + 5 + sep2Len));
+                            out.append("<user>");
+                            i = nameEnd;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. OneDrive - <org>
+        if ((c == 'O' || c == 'o') && (i == 0 || !is_word(s[i - 1])) && icase_prefix(s, i, "onedrive - "))
+        {
+            size_t end = i + 11;
+            while (end < s.size() && s[end] != '\\' && s[end] != '/' && s[end] != '"' && s[end] != '\r' &&
+                   s[end] != '\n' && s[end] != '\t' && s[end] != ';')
+                ++end;
+            out.append("OneDrive - <org>");
+            i = end;
+            continue;
+        }
+
+        // 3. UNC paths: \\HOST\share, \\\\HOST\\share, //HOST/share (not after ':')
+        if ((c == '\\' || c == '/') && (i == 0 || s[i - 1] == ' ' || s[i - 1] == '\t' || s[i - 1] == '(' ||
+                                        s[i - 1] == '[' || s[i - 1] == '\'' || s[i - 1] == '"'))
+        {
+            size_t pfxLen = 0;
+            if (c == '\\' && i + 3 < s.size() && s[i + 1] == '\\' && s[i + 2] == '\\' && s[i + 3] == '\\')
+                pfxLen = 4;
+            else if (c == '\\' && i + 1 < s.size() && s[i + 1] == '\\')
+                pfxLen = 2;
+            else if (c == '/' && i + 1 < s.size() && s[i + 1] == '/')
+                pfxLen = 2;
+            if (pfxLen > 0)
+            {
+                const size_t hStart = i + pfxLen;
+                if (hStart < s.size() && is_word(s[hStart]) && s[hStart] != '_')
+                {
+                    size_t hEnd = hStart;
+                    while (hEnd < s.size() && (hEnd - hStart) < 63 &&
+                           (is_word(s[hEnd]) || s[hEnd] == '-' || s[hEnd] == '.'))
+                        ++hEnd;
+                    size_t sepLen = 0;
+                    if (hEnd < s.size() && s[hEnd] == c)
+                        sepLen = (c == '\\' && pfxLen == 4 && hEnd + 1 < s.size() && s[hEnd + 1] == '\\') ? 2 : 1;
+                    if (sepLen > 0 && hEnd + sepLen < s.size())
+                    {
+                        const char sh = s[hEnd + sepLen];
+                        if (is_word(sh) || sh == '$' || sh == '-' || sh == '.')
+                        {
+                            out.append(s.substr(i, pfxLen));
+                            out.append("<host>");
+                            out.append(s.substr(hEnd, sepLen));
+                            i = hEnd + sepLen;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Bearer <token> or standalone JWT
+        if ((c == 'B' || c == 'b') && (i == 0 || !is_word(s[i - 1])) && icase_prefix(s, i, "bearer "))
+        {
+            size_t p = i + 7;
+            while (p < s.size() && (s[p] == ' ' || s[p] == '\t'))
+                ++p;
+            const size_t t0 = p;
+            while (p < s.size())
+            {
+                const unsigned char u = static_cast<unsigned char>(s[p]);
+                if ((u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9') || u == '.' ||
+                    u == '_' || u == '~' || u == '+' || u == '/' || u == '=' || u == '-')
+                    ++p;
+                else
+                    break;
+            }
+            if (p - t0 >= 8)
+            {
+                out.append("Bearer <token>");
+                i = p;
+                continue;
+            }
+        }
+        if (c == 'e' && (i == 0 || !is_word(s[i - 1])))
+        {
+            size_t jEnd = 0;
+            if (match_jwt(s, i, jEnd))
+            {
+                out.append("<token>");
+                i = jEnd;
+                continue;
+            }
+        }
+
+        // 5. SteamID3: [U:1:<digits>]
+        if (c == '[' && i + 6 < s.size() && s.substr(i, 5) == "[U:1:")
+        {
+            size_t p = i + 5;
+            while (p < s.size() && is_digit(s[p]))
+                ++p;
+            if (p > i + 5 && p < s.size() && s[p] == ']')
+            {
+                out.append("<steamid>");
+                i = p + 1;
+                continue;
+            }
+        }
+
+        // 6. Email
+        if (is_email_local(c) && (i == 0 || !is_email_local(s[i - 1])))
+        {
+            size_t eEnd = 0;
+            if (match_email(s, i, eEnd))
+            {
+                out.append("<email>");
+                i = eEnd;
+                continue;
+            }
+        }
+
+        // 7. IPv6 (bracketed or bare; preserve ::1 and ::)
+        if ((c == '[' || is_hex(c) || c == ':') && (i == 0 || (!is_word(s[i - 1]) && s[i - 1] != ':')))
+        {
+            size_t v6End = 0;
+            bool preserved = false;
+            if (match_ipv6(s, i, v6End, preserved))
+            {
+                if (preserved)
+                    out.append(s.substr(i, v6End - i));
+                else
+                    out.append(c == '[' ? "[<ipv6>]" : "<ipv6>");
+                i = v6End;
+                continue;
+            }
+        }
+
+        // 8. EOS hex PUID (exact 32 hex), SteamID64, LobbyID, IPv4
+        // Skip diagnostic non-PII 32-hex IDs (`cid`, `guid`, `md5`, etc.) and require EOS `0002` prefix unless
+        // under an explicit peer/identity key.
+        const bool keyIsDiagHex = (key == "guid" || key == "hguid" || key == "save" || key == "cid" ||
+                                   key == "host_cid" || key == "base_cid" || key == "want_cid" || key == "md5" ||
+                                   key == "build_md5" || key == "hash" || key == "digest");
+        const bool keyIsPeerHex =
+            (key == "puid" || key == "peer" || key == "host" || key == "self" || key == "owner" || key == "member");
+        if (!keyIsDiagHex && is_hex(c) && (i == 0 || !is_word(s[i - 1])))
+        {
+            if (i + 32 <= s.size() && (keyIsPeerHex || s.substr(i, 4) == "0002"))
+            {
+                bool allHex = true;
+                for (size_t k = 0; k < 32; ++k)
+                {
+                    if (!is_hex(s[i + k]))
+                    {
+                        allHex = false;
+                        break;
+                    }
+                }
+                if (allHex && (i + 32 == s.size() || !is_word(s[i + 32])))
+                {
+                    out.append("<puid>");
+                    i += 32;
+                    continue;
+                }
+            }
+        }
+        if (is_digit(c) && (i == 0 || !is_word(s[i - 1])))
+        {
+            size_t dEnd = i;
+            while (dEnd < s.size() && is_digit(s[dEnd]))
+                ++dEnd;
+            const size_t dlen = dEnd - i;
+            if (dEnd == s.size() || !is_word(s[dEnd]))
+            {
+                if (dlen == 17 && s.substr(i, 7) == "7656119")
+                {
+                    out.append("<steamid>");
+                    i = dEnd;
+                    continue;
+                }
+                if (dlen == 18 && s.substr(i, 8) == "10977524")
+                {
+                    out.append("<lobby>");
+                    i = dEnd;
+                    continue;
+                }
+            }
+            if (!keyIsVer && (i == 0 || s[i - 1] != '.'))
+            {
+                size_t ipEnd = 0;
+                int oct[4]{};
+                if (match_ipv4(s, i, ipEnd, oct))
+                {
+                    const bool keep = (oct[0] == 127) || (oct[0] == 0 && oct[1] == 0 && oct[2] == 0 && oct[3] == 0) ||
+                                      (oct[0] == 255 && oct[1] == 255 && oct[2] == 255 && oct[3] == 255);
+                    if (keep)
+                    {
+                        out.append(s.substr(i, ipEnd - i));
+                    }
+                    else
+                    {
+                        const bool isLan = (oct[0] == 10) || (oct[0] == 172 && oct[1] >= 16 && oct[1] <= 31) ||
+                                           (oct[0] == 192 && oct[1] == 168) ||
+                                           (oct[0] == 100 && oct[1] >= 64 && oct[1] <= 127) ||
+                                           (oct[0] == 169 && oct[1] == 254);
+                        out.append(isLan ? "<lan_ip>" : "<pub_ip>");
+                    }
+                    i = ipEnd;
+                    continue;
+                }
+            }
+        }
+
+        // 9. Runtime secret table (case-insensitive word-boundary match, >= 4 chars, longest-first)
+        if (!st.entries.empty() && (i == 0 || !is_word(s[i - 1])))
+        {
+            const auto b = st.idx[lo(c)];
+            if (b.count > 0)
+            {
+                bool matched = false;
+                for (uint16_t k = 0; k < b.count; ++k)
+                {
+                    const std::string &sec = st.entries[b.start + k];
+                    if (i + sec.size() <= s.size() && (i + sec.size() == s.size() || !is_word(s[i + sec.size()])) &&
+                        icase_prefix(s, i, sec))
+                    {
+                        out.append("<name>");
+                        i += sec.size();
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched)
+                    continue;
+            }
+        }
+
+        out.push_back(c);
+        ++i;
+    }
+}
+
+inline bool is_tier1_name_key(std::string_view k)
+{
+    return k == "user" || k == "name" || k == "nick" || k == "disc_name" || k == "host_name";
+}
+
+inline bool is_private_flag_key(std::string_view k)
+{
+    return k == "coopsavedir" || k == "eospeers" || k == "netpeer" || k == "steampeers" || k == "steamtag";
+}
+
+inline bool try_parse_kv_key(std::string_view line, size_t pos, size_t &eqOut)
+{
+    size_t p = pos;
+    while (p < line.size() && is_key_ch(line[p]))
+        ++p;
+    if (p > pos && p < line.size() && line[p] == '=')
+    {
+        eqOut = p;
+        return true;
+    }
+    return false;
+}
+} // namespace scrub_detail
+
+/// Single-pass two-tier logfmt PII scrubber. Preserves `[ts] [NOLA:role] [LVL] event.name` and every `key=` verbatim.
+inline std::string scrub_line(std::string_view line, const SecretTable &st)
+{
+    using namespace scrub_detail;
+    std::string out;
+    out.reserve(line.size() + 16);
+
+    size_t pos = 0;
+    // Copy leading bracketed tags: optional [YYYY-MM-DD HH:MM:SS.mmm], [NOLA:role], [LVL]
+    while (pos < line.size() && line[pos] == '[')
+    {
+        size_t close = line.find(']', pos + 1);
+        if (close == std::string_view::npos)
+            break;
+        // Stop if this is a SteamID3 token [U:1:...] rather than a prefix tag
+        if (line.substr(pos, 5) == "[U:1:")
+            break;
+        size_t next = close + 1;
+        while (next < line.size() && line[next] == ' ')
+            ++next;
+        out.append(line.substr(pos, next - pos));
+        pos = next;
+    }
+
+    // Copy clean leading event name (e.g., `steam.ready`, `boot.log_file`) verbatim if it has no '=' / path / email
+    if (pos < line.size())
+    {
+        size_t sp = pos;
+        while (sp < line.size() && line[sp] != ' ' && line[sp] != '\t')
+            ++sp;
+        std::string_view tok = line.substr(pos, sp - pos);
+        bool cleanEv = !tok.empty() && ((tok[0] >= 'a' && tok[0] <= 'z') || (tok[0] >= 'A' && tok[0] <= 'Z'));
+        for (char c : tok)
+        {
+            if (!is_key_ch(c))
+            {
+                cleanEv = false;
+                break;
+            }
+        }
+        if (cleanEv)
+        {
+            out.append(tok);
+            pos = sp;
+        }
+    }
+
+    // Scan remaining logfmt `key=value` pairs and prose spans
+    while (pos < line.size())
+    {
+        while (pos < line.size() && (line[pos] == ' ' || line[pos] == '\t'))
+            out.push_back(line[pos++]);
+        if (pos >= line.size())
+            break;
+
+        size_t eq = 0;
+        if (try_parse_kv_key(line, pos, eq))
+        {
+            const std::string_view key = line.substr(pos, eq - pos);
+            out.append(key);
+            out.push_back('=');
+            pos = eq + 1;
+
+            bool quoted = false;
+            size_t valStart = pos;
+            size_t valEnd = pos;
+            if (pos < line.size() && line[pos] == '"')
+            {
+                quoted = true;
+                valStart = pos + 1;
+                size_t p = valStart;
+                while (p < line.size())
+                {
+                    if (line[p] == '\\' && p + 1 < line.size())
+                    {
+                        p += 2;
+                        continue;
+                    }
+                    if (line[p] == '"')
+                        break;
+                    ++p;
+                }
+                valEnd = p;
+                pos = (p < line.size() && line[p] == '"') ? p + 1 : p;
+            }
+            else
+            {
+                while (valEnd < line.size() && line[valEnd] != ' ' && line[valEnd] != '\t')
+                    ++valEnd;
+                // Keep unquoted user-profile paths with spaces (e.g. `p=C:/Users/Alice Smith/Docs`) in one span.
+                for (;;)
+                {
+                    if (valEnd >= line.size() || (line[valEnd] != ' ' && line[valEnd] != '\t'))
+                        break;
+                    const std::string_view cur = line.substr(valStart, valEnd - valStart);
+                    bool hasUsers = false;
+                    for (size_t k = 0; k + 7 <= cur.size(); ++k)
+                    {
+                        if ((cur[k] == '\\' || cur[k] == '/') && icase_prefix(cur, k + 1, "users") &&
+                            (cur[k + 6] == '\\' || cur[k + 6] == '/'))
+                        {
+                            // Skip escaped 2nd backslash (`\\Users\\`) before checking for trailing slash.
+                            const size_t afterSep2 =
+                                (cur[k + 6] == '\\' && k + 7 < cur.size() && cur[k + 7] == '\\') ? (k + 8) : (k + 7);
+                            if (cur.find_first_of("\\/", afterSep2) == std::string_view::npos)
+                                hasUsers = true;
+                        }
+                    }
+                    if (!hasUsers)
+                        break;
+                    size_t nxt = valEnd;
+                    while (nxt < line.size() && (line[nxt] == ' ' || line[nxt] == '\t'))
+                        ++nxt;
+                    size_t nextEq = 0;
+                    if (nxt >= line.size() || try_parse_kv_key(line, nxt, nextEq))
+                        break;
+                    // Look ahead within 64 chars for a path separator before any '=' or tab
+                    size_t slashPos = std::string_view::npos;
+                    const size_t lim = (std::min)(line.size(), nxt + 64);
+                    for (size_t k = nxt; k < lim; ++k)
+                    {
+                        if (line[k] == '\\' || line[k] == '/')
+                        {
+                            slashPos = k;
+                            break;
+                        }
+                        if (line[k] == '=' || line[k] == '\t' || line[k] == '"')
+                            break;
+                    }
+                    if (slashPos == std::string_view::npos)
+                        break;
+                    valEnd = slashPos + 1;
+                    while (valEnd < line.size() && line[valEnd] != ' ' && line[valEnd] != '\t')
+                        ++valEnd;
+                }
+                pos = valEnd;
+            }
+            const std::string_view val = line.substr(valStart, valEnd - valStart);
+
+            if (is_tier1_name_key(key))
+            {
+                if (quoted)
+                    out.push_back('"');
+                if (!val.empty())
+                    out.append("<name>");
+                if (quoted)
+                    out.push_back('"');
+            }
+            else if (key == "token")
+            {
+                if (quoted)
+                    out.push_back('"');
+                if (!val.empty())
+                    out.append("<token>");
+                if (quoted)
+                    out.push_back('"');
+            }
+            else if (key == "lobby" && val.size() >= 8 &&
+                     std::all_of(val.begin(), val.end(), [](char ch) { return is_digit(ch); }))
+            {
+                if (quoted)
+                    out.push_back('"');
+                out.append("<lobby>");
+                if (quoted)
+                    out.push_back('"');
+            }
+            else if (key == "puid" && val.size() >= 16 &&
+                     std::all_of(val.begin(), val.end(), [](char ch) { return is_hex(ch); }))
+            {
+                if (quoted)
+                    out.push_back('"');
+                out.append("<puid>");
+                if (quoted)
+                    out.push_back('"');
+            }
+            else if (is_private_flag_key(key) && !val.empty() && val != "<redacted>")
+            {
+                if (quoted)
+                    out.push_back('"');
+                out.append("<redacted>");
+                if (quoted)
+                    out.push_back('"');
+            }
+            else
+            {
+                if (quoted)
+                    out.push_back('"');
+                scrub_span(val, key, quoted, st, out);
+                if (quoted)
+                    out.push_back('"');
+            }
+        }
+        else
+        {
+            // Collect contiguous prose until next space-delimited `key=` or end of line so spaced names/paths stay
+            // intact
+            const size_t proseStart = pos;
+            size_t p = pos;
+            while (p < line.size())
+            {
+                if (line[p] == '"')
+                {
+                    ++p;
+                    while (p < line.size())
+                    {
+                        if (line[p] == '\\' && p + 1 < line.size())
+                        {
+                            p += 2;
+                            continue;
+                        }
+                        if (line[p] == '"')
+                        {
+                            ++p;
+                            break;
+                        }
+                        ++p;
+                    }
+                    continue;
+                }
+                if (line[p] == ' ' || line[p] == '\t')
+                {
+                    size_t nxt = p;
+                    while (nxt < line.size() && (line[nxt] == ' ' || line[nxt] == '\t'))
+                        ++nxt;
+                    size_t nextEq = 0;
+                    if (nxt < line.size() && try_parse_kv_key(line, nxt, nextEq))
+                        break;
+                    p = nxt;
+                    continue;
+                }
+                ++p;
+            }
+            scrub_span(line.substr(proseStart, p - proseStart), {}, false, st, out);
+            pos = p;
+        }
     }
     return out;
 }
@@ -242,6 +1147,42 @@ inline void prune_old_logs(const std::wstring &dir, int64_t keep, const std::wst
         DeleteFileW(others[i].path.c_str());
 }
 
+/// Remove old `nola_report_*.txt` files in `dir`, retaining at most `keep` total reports (never deleting `activePath`).
+inline void prune_old_reports(const std::wstring &dir, int64_t keep, const std::wstring &activePath)
+{
+    if (keep <= 0 || dir.empty())
+        return;
+    std::wstring d = ensure_trailing_sep(dir);
+    WIN32_FIND_DATAW fd{};
+    HANDLE h = FindFirstFileW((d + L"nola_report_*.txt").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    std::vector<LogEntryInfo> others;
+    std::wstring activeName = file_name_w(activePath);
+    do
+    {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+        std::wstring nm(fd.cFileName);
+        if (equal_icase_w(nm, activeName))
+            continue;
+        uint64_t mt =
+            (static_cast<uint64_t>(fd.ftLastWriteTime.dwHighDateTime) << 32) | fd.ftLastWriteTime.dwLowDateTime;
+        others.push_back({d + nm, nm, mt});
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    const size_t maxOthers = static_cast<size_t>(keep > 1 ? keep - 1 : 0);
+    if (others.size() <= maxOthers)
+        return;
+    std::sort(others.begin(), others.end(), [](const LogEntryInfo &a, const LogEntryInfo &b) {
+        if (a.mtime != b.mtime)
+            return a.mtime > b.mtime;
+        return a.name > b.name;
+    });
+    for (size_t i = maxOthers; i < others.size(); ++i)
+        DeleteFileW(others[i].path.c_str());
+}
+
 inline HANDLE open_append_handle(const std::wstring &path, DWORD *errOut = nullptr)
 {
     HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA | SYNCHRONIZE,
@@ -298,6 +1239,60 @@ class AsyncLogSink
     {
         std::lock_guard<std::mutex> slk(sendMu_);
         cbs_ = std::move(cbs);
+    }
+
+    void set_scrub_enabled(bool on)
+    {
+        scrubOn_.store(on, std::memory_order_relaxed);
+    }
+
+    bool scrub_enabled() const
+    {
+        return scrubOn_.load(std::memory_order_relaxed);
+    }
+
+    /// Register a runtime PII secret (OS username/hostname, Steam/EOS persona). Lock-light; never blocks on sendMu_.
+    void add_secret(std::string_view raw)
+    {
+        std::string norm = SecretTable::normalize_secret(raw);
+        if (norm.empty())
+            return;
+        std::lock_guard<std::mutex> lk(secretMu_);
+        for (const auto &cur : secretsRaw_)
+        {
+            if (cur == norm)
+                return;
+        }
+        secretsRaw_.push_back(std::move(norm));
+        secretGen_.fetch_add(1, std::memory_order_release);
+    }
+
+    /// Schedule a scrubbed support report on the single worker thread after `after_s` seconds.
+    /// Lock order invariant: takes ONLY `qMu_` (never `sendMu_`); re-triggering coalesces & resets the timer.
+    bool request_report(const std::string &header, double after_s = 20.0)
+    {
+        if (after_s < 0.0)
+            after_s = 0.0;
+        if (after_s > 120.0)
+            after_s = 120.0;
+        const auto delay =
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(after_s));
+        {
+            std::lock_guard<std::mutex> qlk(qMu_);
+            if (!running_ || stop_)
+                return false;
+            reportHeader_ = header;
+            reportDue_ = std::chrono::steady_clock::now() + delay;
+            reportPending_ = true;
+        }
+        cv_.notify_one();
+        return true;
+    }
+
+    std::wstring last_report_wpath() const
+    {
+        std::lock_guard<std::mutex> slk(sendMu_);
+        return lastReportPath_;
     }
 
     /// Initialize file target (honoring `NOLA_LOG_DIR` & `NOLA_LOG_ACTIVE_PATH` hot-reload env vars) and start worker
@@ -404,6 +1399,20 @@ class AsyncLogSink
             joinTh.join();
         std::lock_guard<std::mutex> slk(sendMu_);
         flush_locked(reason);
+        std::string pendingHdr;
+        bool hasPendingReport = false;
+        {
+            std::lock_guard<std::mutex> qlk(qMu_);
+            if (reportPending_)
+            {
+                pendingHdr = std::move(reportHeader_);
+                reportHeader_.clear();
+                reportPending_ = false;
+                hasPendingReport = true;
+            }
+        }
+        if (hasPendingReport)
+            write_report_locked(pendingHdr);
         if (hFile_ != INVALID_HANDLE_VALUE)
         {
             CloseHandle(hFile_);
@@ -563,11 +1572,167 @@ class AsyncLogSink
         return true;
     }
 
+    void sync_secrets_locked()
+    {
+        const uint64_t gen = secretGen_.load(std::memory_order_acquire);
+        if (gen == localSecretGen_)
+            return;
+        std::vector<std::string> snap;
+        {
+            std::lock_guard<std::mutex> lk(secretMu_);
+            snap = secretsRaw_;
+        }
+        localSecrets_.rebuild(snap);
+        localSecretGen_ = gen;
+    }
+
+    void write_report_locked(const std::string &header)
+    {
+        if (activePath_.empty())
+            return;
+        if (hFile_ != INVALID_HANDLE_VALUE)
+            FlushFileBuffers(hFile_);
+
+        // Open a separate GENERIC_READ handle because hFile_ is FILE_APPEND_DATA-only.
+        HANDLE hr =
+            CreateFileW(activePath_.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        std::string logBody;
+        if (hr != INVALID_HANDLE_VALUE)
+        {
+            LARGE_INTEGER fsz{};
+            constexpr uint64_t kHeadMax = 64 * 1024;
+            constexpr uint64_t kTailMax = 4 * 1024 * 1024;
+            auto read_exact = [](HANDLE h, size_t maxBytes) -> std::string {
+                std::string buf(maxBytes, '\0');
+                size_t got = 0;
+                while (got < maxBytes)
+                {
+                    DWORD r = 0;
+                    if (!ReadFile(h, buf.data() + got, static_cast<DWORD>(maxBytes - got), &r, nullptr) || r == 0)
+                        break;
+                    got += r;
+                }
+                buf.resize(got);
+                return buf;
+            };
+            if (GetFileSizeEx(hr, &fsz) && fsz.QuadPart > 0)
+            {
+                const uint64_t total = static_cast<uint64_t>(fsz.QuadPart);
+                if (total <= kHeadMax + kTailMax)
+                {
+                    logBody = read_exact(hr, static_cast<size_t>(total));
+                }
+                else
+                {
+                    std::string head = read_exact(hr, static_cast<size_t>(kHeadMax));
+                    const size_t lastNl = head.rfind('\n');
+                    if (lastNl != std::string::npos)
+                        head.resize(lastNl + 1);
+                    LARGE_INTEGER off{};
+                    off.QuadPart = static_cast<LONGLONG>(total - kTailMax);
+                    std::string tail;
+                    if (SetFilePointerEx(hr, off, nullptr, FILE_BEGIN))
+                    {
+                        tail = read_exact(hr, static_cast<size_t>(kTailMax));
+                        const size_t firstNl = tail.find('\n');
+                        if (firstNl != std::string::npos)
+                            tail.erase(0, firstNl + 1);
+                    }
+                    logBody = std::move(head);
+                    logBody.append("\n--- [truncated middle] ---\n");
+                    logBody.append(tail);
+                }
+            }
+            CloseHandle(hr);
+        }
+
+        const bool scrub = scrubOn_.load(std::memory_order_relaxed);
+        if (scrub)
+            sync_secrets_locked();
+
+        auto append_scrubbed_block = [&](std::string_view block, std::string &dst) {
+            size_t pos = 0;
+            while (pos < block.size())
+            {
+                size_t nl = block.find('\n', pos);
+                const bool hasNl = (nl != std::string_view::npos);
+                if (!hasNl)
+                    nl = block.size();
+                std::string_view ln = block.substr(pos, nl - pos);
+                const bool hasCr = (!ln.empty() && ln.back() == '\r');
+                if (hasCr)
+                    ln.remove_suffix(1);
+                if (scrub)
+                    dst.append(scrub_line(ln, localSecrets_));
+                else
+                    dst.append(ln);
+                if (hasNl)
+                    dst.push_back('\n');
+                pos = hasNl ? (nl + 1) : block.size();
+            }
+        };
+
+        std::string report;
+        report.reserve(header.size() + logBody.size() + 128);
+        if (!header.empty())
+        {
+            append_scrubbed_block(header, report);
+            if (report.empty() || report.back() != '\n')
+                report.push_back('\n');
+        }
+        append_scrubbed_block(logBody, report);
+
+        const std::wstring dir = detail::parent_dir_w(activePath_);
+        const uint64_t epoch = static_cast<uint64_t>(std::time(nullptr));
+        std::wstring dst = dir + L"nola_report_" + std::to_wstring(epoch) + L".txt";
+        if (GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            for (int seq = 1; seq <= 99; ++seq)
+            {
+                std::wstring cand =
+                    dir + L"nola_report_" + std::to_wstring(epoch) + L"_" + std::to_wstring(seq) + L".txt";
+                if (GetFileAttributesW(cand.c_str()) == INVALID_FILE_ATTRIBUTES)
+                {
+                    dst = std::move(cand);
+                    break;
+                }
+            }
+        }
+        if (nola::fs::write_atomic(dst, report))
+        {
+            lastReportPath_ = dst;
+            detail::prune_old_reports(dir, 20, dst);
+            const std::string rawDst = nola::utf::w2u(dst);
+            std::string escDst;
+            escDst.reserve(rawDst.size() + 8);
+            for (char ch : rawDst)
+            {
+                if (ch == '\\' || ch == '"')
+                    escDst.push_back('\\');
+                escDst.push_back(ch);
+            }
+            const std::string msg = "log.report_saved path=\"" + escDst + "\" bytes=" + std::to_string(report.size());
+            emit_direct_meta_locked(nola::LogLevel::Info, msg.c_str(), true);
+        }
+    }
+
     void write_batch_locked(const Item *items, size_t n)
     {
         if (!items || n == 0)
             return;
         const auto t0 = std::chrono::steady_clock::now();
+        const bool scrub = scrubOn_.load(std::memory_order_relaxed);
+        if (scrub)
+            sync_secrets_locked();
+
+        std::vector<std::string> scrubbed;
+        if (scrub)
+        {
+            scrubbed.reserve(n);
+            for (size_t i = 0; i < n; ++i)
+                scrubbed.push_back(scrub_line(items[i].line, localSecrets_));
+        }
 
         if (!activePath_.empty())
         {
@@ -576,7 +1741,7 @@ class AsyncLogSink
             for (size_t i = 0; i < n; ++i)
             {
                 detail::format_ts(items[i].ts, buf);
-                buf.append(items[i].line);
+                buf.append(scrub ? scrubbed[i] : items[i].line);
                 buf.push_back('\n');
             }
             HANDLE h = hFile_;
@@ -601,7 +1766,7 @@ class AsyncLogSink
             for (size_t i = 0; i < n; ++i)
             {
                 if (items[i].force_ue4ss || allToUe4ss || items[i].lvl >= nola::LogLevel::Warn)
-                    cbs_.ue4ss_out(items[i].lvl, items[i].line);
+                    cbs_.ue4ss_out(items[i].lvl, scrub ? scrubbed[i] : items[i].line);
             }
         }
 
@@ -611,13 +1776,13 @@ class AsyncLogSink
             cbs_.on_sent(static_cast<uint64_t>(n), us);
     }
 
-    void emit_direct_meta_locked(nola::LogLevel lvl, const char *body)
+    void emit_direct_meta_locked(nola::LogLevel lvl, const char *body, bool forceUe4ss = false)
     {
-        const char *pfx = (lvl == nola::LogLevel::Warn) ? "[WARN] " : "[DBG] ";
+        const char *pfx = (lvl == nola::LogLevel::Warn) ? "[WARN] " : (lvl == nola::LogLevel::Info ? "" : "[DBG] ");
         std::string r = cbs_.role_fn ? cbs_.role_fn() : "none";
         SYSTEMTIME st{};
         GetLocalTime(&st);
-        Item one{lvl, st, "[NOLA:" + r + "] " + pfx + body, false};
+        Item one{lvl, st, "[NOLA:" + r + "] " + pfx + body, forceUe4ss};
         write_batch_locked(&one, 1);
     }
 
@@ -673,7 +1838,22 @@ class AsyncLogSink
         {
             {
                 std::unique_lock<std::mutex> qlk(qMu_);
-                cv_.wait(qlk, [&] { return !q_.empty() || stop_; });
+                for (;;)
+                {
+                    if (!q_.empty() || stop_)
+                        break;
+                    if (reportPending_)
+                    {
+                        const auto due = reportDue_;
+                        if (std::chrono::steady_clock::now() >= due)
+                            break;
+                        cv_.wait_until(qlk, due);
+                    }
+                    else
+                    {
+                        cv_.wait(qlk);
+                    }
+                }
                 if (q_.empty() && stop_)
                     break;
             }
@@ -681,6 +1861,8 @@ class AsyncLogSink
             batch.clear();
             uint64_t droppedNow = 0;
             uint32_t hwmSnap = 0;
+            bool runReport = false;
+            std::string reportHdr;
             {
                 std::lock_guard<std::mutex> qlk(qMu_);
                 const size_t n = std::min<size_t>(q_.size(), 256);
@@ -697,6 +1879,13 @@ class AsyncLogSink
                     pendingDrop_ = 0;
                     hwmSnap = hwm_;
                 }
+                if (q_.empty() && reportPending_ && std::chrono::steady_clock::now() >= reportDue_)
+                {
+                    reportHdr = std::move(reportHeader_);
+                    reportHeader_.clear();
+                    reportPending_ = false;
+                    runReport = true;
+                }
             }
             write_batch_locked(batch.data(), batch.size());
             if (droppedNow > 0)
@@ -706,6 +1895,8 @@ class AsyncLogSink
                               (unsigned long long)droppedNow, (unsigned)hwmSnap, kSoftCap);
                 emit_direct_meta_locked(nola::LogLevel::Warn, db);
             }
+            if (runReport)
+                write_report_locked(reportHdr);
         }
     }
 
@@ -715,13 +1906,24 @@ class AsyncLogSink
     std::deque<Item> q_;
     bool stop_ = false;
     bool running_ = false;
+    bool reportPending_ = false;
+    std::chrono::steady_clock::time_point reportDue_{};
+    std::string reportHeader_;
     uint64_t pendingDrop_ = 0;
     uint32_t hwm_ = 0;
     std::thread th_;
 
+    std::atomic<bool> scrubOn_{true};
+    std::mutex secretMu_;
+    std::vector<std::string> secretsRaw_;
+    std::atomic<uint64_t> secretGen_{0};
+    uint64_t localSecretGen_ = 0;
+    SecretTable localSecrets_;
+
     HANDLE hFile_ = INVALID_HANDLE_VALUE;
     std::wstring activePath_;
     std::wstring linkPath_;
+    std::wstring lastReportPath_;
     std::string sessionId_;
     bool reattached_ = false;
     bool usedFallback_ = false;

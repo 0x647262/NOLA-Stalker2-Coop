@@ -107,11 +107,15 @@ constexpr int LOBBY_DIST_WORLDWIDE = 3;
 constexpr int NET_CFG_SEND_BUFFER_SIZE = 9;
 constexpr int NET_CFG_SEND_RATE_MIN = 10;
 constexpr int NET_CFG_SEND_RATE_MAX = 11;
+constexpr int NET_CFG_P2P_ICE_ENABLE = 104;
 constexpr int NET_CFG_SCOPE_GLOBAL = 1;
 constexpr int NET_CFG_TYPE_INT32 = 1;
 constexpr int32_t SDR_SEND_RATE_MIN_BPS = 1 * 1024 * 1024;
 constexpr int32_t SDR_SEND_RATE_MAX_BPS = 4 * 1024 * 1024;
 constexpr int32_t SDR_SEND_BUFFER_SIZE_B = 2 * 1024 * 1024;
+constexpr int32_t ICE_ENABLE_DEFAULT = 2; // ICE_Enable_Private: direct LAN + Valve SDR relay on WAN
+constexpr size_t SDR_INFO_POP_RELAY_OFF = 0xB0;
+constexpr size_t SDR_INFO_STATE_OFF = 0xB4;
 static_assert(SDR_SEND_RATE_MIN_BPS <= SDR_SEND_RATE_MAX_BPS);
 constexpr const char *LOBBY_KEY = "nola";
 constexpr const char *LOBBY_VAL = "2";
@@ -252,6 +256,17 @@ enum class State : uint8_t
 };
 const char *state_name(State s);
 
+struct IcePolicy
+{
+    bool apply = false;
+    int32_t value = ICE_ENABLE_DEFAULT;
+    bool public_ip = false;
+    bool rejected = false;
+    const char *why = "private_lan_sdr";
+};
+IcePolicy eval_ice_policy(int wanted);
+std::string format_sdr_route(int rc, const uint8_t *info, size_t info_len);
+
 struct Config
 {
     std::string role;
@@ -268,6 +283,7 @@ struct Config
     double unhook_wait_s = 2;
     int join_ms = 1000;
     double linger_s = 2;
+    int ice_enable = ICE_ENABLE_DEFAULT;
 };
 
 struct HostOpts
@@ -322,6 +338,7 @@ struct Stats
     int sdr_ping = -1;
     float sdr_qloc = -1.f;
     float sdr_qrem = -1.f;
+    char sdr_route[24] = "unknown";
 };
 
 using LogFn = std::function<void(const std::string &)>;

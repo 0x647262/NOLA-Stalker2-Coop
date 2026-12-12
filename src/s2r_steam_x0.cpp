@@ -198,6 +198,8 @@ void handle(const steam::Event &e)
     switch (e.kind)
     {
     case K::ready: {
+        if (!e.name.empty())
+            x0::log_add_secret(e.name);
         std::lock_guard<std::mutex> g(g_smu);
         g_personaName = e.name;
     }
@@ -219,6 +221,8 @@ void handle(const steam::Event &e)
         return;
     case K::member_in:
     case K::member_out: {
+        if (e.kind == K::member_in && !e.name.empty())
+            x0::log_add_secret(e.name);
         n.kind = e.kind == K::member_in ? SteamNote::Kind::member_in : SteamNote::Kind::member_out;
         note(n);
         if (x0_session_mode() == 1 && x0_config().maxclients <= 1)
@@ -343,6 +347,7 @@ void restart()
     sc.net_port = c.listen;
     double sw = x0::fd("netsteamwait", 60);
     sc.wait_s = sw > 0 ? sw : 60;
+    sc.ice_enable = static_cast<int>(x0::fi("steamice", steam::ICE_ENABLE_DEFAULT));
     const wchar_t *cl = GetCommandLineW();
     sc.cmdline = cl ? cl : L"";
     bool host = x0_session_mode() == 1;
@@ -727,7 +732,7 @@ void reg_init()
         return;
     g_hooked = true;
     // Only flags that change how the link starts need a stop/start.
-    for (const char *k : {"cpp_net", "netlisten"})
+    for (const char *k : {"cpp_net", "netlisten", "steamice"})
         x0::on_flag(x0::Mod::x0, k, [](const std::string &, const x0::Val &, const x0::Val &) { restart(); });
     // netsteamwait only bounds a future start; retry now only when the link is not running.
     x0::on_flag(x0::Mod::x0, "netsteamwait", [](const std::string &, const x0::Val &, const x0::Val &) {

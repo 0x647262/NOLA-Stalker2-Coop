@@ -85,6 +85,8 @@ std::string log_session_id();
 
 void log(std::string_view text);
 void log(LogLevel lvl, std::string_view text);
+void log_add_secret(std::string_view secret);
+bool log_request_report(const std::string &header, double after_s = 20.0);
 void logf(_Printf_format_string_ const char *fmt, ...);
 void logf(LogLevel lvl, _Printf_format_string_ const char *fmt, ...);
 void log_every(std::string_view key, double secs, std::string_view text);
@@ -130,6 +132,7 @@ double fd(std::string_view key, double def = 0);
 std::string fs(std::string_view key, std::string_view def = {});
 bool fon(std::string_view key);
 void fset(std::string_view key, const Val &v, std::string_view why);
+std::string redact_flag_val(std::string_view key, std::string_view raw);
 bool freset(std::string_view key, std::string_view why = "console");
 using FlagCb = std::function<void(const std::string &key, const Val &before, const Val &after)>;
 void on_flag(Mod m, std::string_view key, FlagCb cb);

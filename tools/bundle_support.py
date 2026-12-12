@@ -42,7 +42,7 @@ EXACT_FILES = (
 )
 BRIDGE_FILES = ("nola_bread.bin",)
 BRIDGE_ROOTS = ("bridge", "saved")
-LOG_PATTERNS = ("nola*.log", "*.frd")
+LOG_PATTERNS = ("nola*.log", "nola_report*.txt", "*.frd")
 DUMP_PATTERN = "*.dmp"
 SAVE_PATTERN = "*.sav"
 SAVE_LIMIT = 10

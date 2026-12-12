@@ -1208,8 +1208,10 @@ std::string config_command(std::string_view full)
             out += "\n  save error: " + err;
         if (adopted)
             out += "\n  note: hostcfg currently overrides this option";
-        nola::diag::note("C6|cfg|set|" + key, "requested=" + v.str(), x0::now(), [&] {
-            return "console.cfg_set key=" + key + " req=" + lf_q(v.str()) + " eff=" + lf_q(after.str()) +
+        const std::string reqLog = x0::redact_flag_val(key, v.str());
+        const std::string effLog = x0::redact_flag_val(key, after.str());
+        nola::diag::note("C6|cfg|set|" + key, "requested=" + reqLog, x0::now(), [&] {
+            return "console.cfg_set key=" + key + " req=" + lf_q(reqLog) + " eff=" + lf_q(effLog) +
                    " adopted=" + (adopted ? "1" : "0");
         });
         return out;
@@ -2406,7 +2408,7 @@ std::string debug_command(const std::vector<std::string> &parts)
 {
     if (parts.size() < 3)
         return nola_help("debug");
-    const std::string rawAct = parts[2];
+    const std::string &rawAct = parts[2];
     const std::string act = lower(rawAct);
     if (act == "help")
         return nola_help("debug");

@@ -30,11 +30,13 @@ struct FlagEnt
     bool lua_known = false;
     bool has_def = false;
     bool hc = false;
+    bool priv = false;
     std::atomic<uint8_t> ak{0};
     std::atomic<int64_t> ai{0};
     std::atomic<double> ad{0.0};
     FlagEnt() = default;
-    FlagEnt(const FlagEnt &o) : def(o.def), v(o.v), scope(o.scope), lua_known(o.lua_known), has_def(o.has_def), hc(o.hc)
+    FlagEnt(const FlagEnt &o)
+        : def(o.def), v(o.v), scope(o.scope), lua_known(o.lua_known), has_def(o.has_def), hc(o.hc), priv(o.priv)
     {
         sync_atomics();
     }
@@ -48,6 +50,7 @@ struct FlagEnt
             lua_known = o.lua_known;
             has_def = o.has_def;
             hc = o.hc;
+            priv = o.priv;
             sync_atomics();
         }
         return *this;

@@ -2508,6 +2508,23 @@ class TestBundleSupport(unittest.TestCase):
         self.assertIn("peer=127.0.0.1", blob)
         self.assertIn("[12:00:02] [NOLA]", blob)
 
+    def test_collect_bundle_includes_and_redacts_nola_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ue4ss = os.path.join(tmp, "ue4ss")
+            os.makedirs(os.path.join(ue4ss, "logs"))
+            report_path = os.path.join(ue4ss, "logs", "nola_report_1700000000.txt")
+            with open(report_path, "w", encoding="utf-8") as f:
+                f.write("# NOLA Support Report\npeer=203.0.113.55 user=alice\n")
+            out = os.path.join(tmp, "bundle.zip")
+            bs.collect_bundle(out, ue4ss_dir=ue4ss, extra_names=["alice"])
+            with zipfile.ZipFile(out) as z:
+                names = set(z.namelist())
+                self.assertIn("ue4ss-logs/nola_report_1700000000.txt", names)
+                body = z.read("ue4ss-logs/nola_report_1700000000.txt").decode("utf-8")
+        self.assertNotIn("203.0.113.55", body)
+        self.assertNotIn("alice", body)
+        self.assertIn("# NOLA Support Report", body)
+
     def test_bundle_copies_binary_members_byte_exact(self):
         frd = (
             b"NOLAFR1\x00\x80\xff\xfe\x00"

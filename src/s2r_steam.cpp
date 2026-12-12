@@ -576,6 +576,48 @@ const char *enter_text(int code)
     return "unknown Steam response";
 }
 
+IcePolicy eval_ice_policy(int wanted)
+{
+    if (wanted == -2)
+        return {false, -2, false, false, "skip_steam_default"};
+    if (wanted == 0)
+        return {true, 0, false, false, "sdr_only"};
+    if (wanted == 2)
+        return {true, 2, false, false, "private_lan_sdr"};
+    if (wanted == 4 || wanted == 6)
+        return {true, wanted, true, false, "public_ip_exposed"};
+    return {true, ICE_ENABLE_DEFAULT, false, true, "invalid_or_turn_fallback"};
+}
+
+std::string format_sdr_route(int rc, const uint8_t *info, size_t info_len)
+{
+    if (!info || info_len < SDR_INFO_STATE_OFF + sizeof(int32_t))
+        return "unknown";
+    int32_t ist = 0;
+    std::memcpy(&ist, info + SDR_INFO_STATE_OFF, sizeof ist);
+    if (ist != rc)
+        return "unknown";
+    uint32_t pop = 0;
+    std::memcpy(&pop, info + SDR_INFO_POP_RELAY_OFF, sizeof pop);
+    if (pop == 0)
+        return rc == 3 ? "direct" : "unknown";
+    char c[4] = {
+        static_cast<char>((pop >> 24) & 0xFFu),
+        static_cast<char>((pop >> 16) & 0xFFu),
+        static_cast<char>((pop >> 8) & 0xFFu),
+        static_cast<char>(pop & 0xFFu),
+    };
+    auto is_pop_ch = [](char ch) {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z') || (u >= '0' && u <= '9');
+    };
+    if (!is_pop_ch(c[0]) || !is_pop_ch(c[1]) || !is_pop_ch(c[2]) || (c[3] != '\0' && !is_pop_ch(c[3])))
+        return "sdr:unknown";
+    std::string out = "sdr:";
+    out.append(c, c[3] == '\0' ? 3u : 4u);
+    return out;
+}
+
 namespace
 {
 bool open_loop_sock(SOCKET &out, int &port, std::string &err)
@@ -713,6 +755,8 @@ struct Link::Impl
     mutable std::mutex fmu;
     std::vector<FriendSnap> friend_snaps;
     std::atomic<int> relay_port{0}, lmax{0};
+    std::atomic<int> ice_eff{ICE_ENABLE_DEFAULT};
+    std::atomic<bool> ice_pub_warn{false};
     std::atomic<uint64_t> pumps{0};
     std::atomic<DWORD> pump_tid{0};
     std::unique_ptr<Cbs> cbs;
@@ -977,6 +1021,13 @@ struct Link::Impl
         cb_reg = true;
         if (void *nu = api.NetUtils())
         {
+            const IcePolicy ip = eval_ice_policy(cfg.ice_enable);
+            ice_eff.store(ip.value);
+            ice_pub_warn.store(ip.public_ip);
+            if (ip.rejected)
+                emit_log(2, fmt("steam.ice_warn wanted=%d fallback=%d why=%s", cfg.ice_enable, ip.value, ip.why));
+            else if (ip.public_ip)
+                emit_log(2, fmt("steam.ice_warn ice=%d public_ip_exposed=1 why=%s", ip.value, ip.why));
             if (api.SetConfigValue)
             {
                 int32_t rate_min = SDR_SEND_RATE_MIN_BPS;
@@ -988,8 +1039,16 @@ struct Link::Impl
                                                   NET_CFG_TYPE_INT32, &rate_max);
                 bool ok_buf = api.SetConfigValue(nu, NET_CFG_SEND_BUFFER_SIZE, NET_CFG_SCOPE_GLOBAL, 0,
                                                  NET_CFG_TYPE_INT32, &buf_sz);
-                say(fmt("steam.net_cfg send_rate_min=%d send_rate_max=%d send_buf=%d ok=%d", rate_min, rate_max, buf_sz,
-                        (ok_min && ok_rate && ok_buf) ? 1 : 0));
+                bool ok_ice = true;
+                if (ip.apply)
+                {
+                    int32_t ice_v = ip.value;
+                    ok_ice = api.SetConfigValue(nu, NET_CFG_P2P_ICE_ENABLE, NET_CFG_SCOPE_GLOBAL, 0, NET_CFG_TYPE_INT32,
+                                                &ice_v);
+                }
+                say(fmt("steam.net_cfg send_rate_min=%d send_rate_max=%d send_buf=%d ok=%d ice=%d ice_apply=%d",
+                        rate_min, rate_max, buf_sz, (ok_min && ok_rate && ok_buf && ok_ice) ? 1 : 0, ip.value,
+                        ip.apply ? 1 : 0));
             }
             api.InitRelay(nu);
         }
@@ -2127,7 +2186,7 @@ struct Link::Impl
                    a.recv_bytes == b.recv_bytes && a.foreign == b.foreign && a.local_foreign == b.local_foreign &&
                    a.nopeer == b.nopeer && a.send_err == b.send_err && a.sess_ok == b.sess_ok &&
                    a.sess_rej == b.sess_rej && a.last_err == b.last_err && a.socks == b.socks &&
-                   a.sdr_state == b.sdr_state && a.sdr_ping == b.sdr_ping;
+                   a.sdr_state == b.sdr_state && a.sdr_ping == b.sdr_ping && std::strcmp(a.sdr_route, b.sdr_route) == 0;
         };
         auto close_sess = [&](void *ms, uint64_t id) {
             if (!ms || !id)
@@ -2377,10 +2436,12 @@ struct Link::Impl
                         Identity o{};
                         api.IdClear(&o);
                         api.IdSet(&o, qid);
-                        // Oversized zeroed buffer for ABI safety across Steamworks SDK versions; read only stable
-                        // leading fields.
+                        // Oversized zeroed buffers for ABI safety across Steamworks SDK versions; read only stable
+                        // leading fields (and validate SteamNetConnectionInfo_t::m_eState == rc before reading POP).
+                        alignas(8) uint8_t info[1024] = {};
                         alignas(8) uint8_t rts[512] = {};
-                        int rc = api.GetSessionConnectionInfo(ms, &o, nullptr, rts);
+                        int rc = api.GetSessionConnectionInfo(ms, &o, info, rts);
+                        const std::string route = format_sdr_route(rc, info, sizeof info);
                         int32_t stv = 0, ping = -1;
                         float qloc = -1.f, qrem = -1.f;
                         std::memcpy(&stv, rts + 0, sizeof stv);
@@ -2403,6 +2464,7 @@ struct Link::Impl
                             stt.sdr_ping = ping;
                             stt.sdr_qloc = qloc;
                             stt.sdr_qrem = qrem;
+                            std::snprintf(stt.sdr_route, sizeof stt.sdr_route, "%s", route.c_str());
                             first = false;
                         }
                         if (stv == 3)
@@ -2414,9 +2476,9 @@ struct Link::Impl
                             if (t - sdr_log_at >= 30.0)
                             {
                                 sdr_log_at = t;
-                                say(fmt(
-                                    "net.sdr30 ping_ms=%d quality_local=%.2f quality_remote=%.2f state=%s peer=%llu",
-                                    ping, qloc, qrem, sdr_state_name(stv), (unsigned long long)qid));
+                                say(fmt("net.sdr30 ping_ms=%d quality_local=%.2f quality_remote=%.2f state=%s route=%s "
+                                        "peer=%llu",
+                                        ping, qloc, qrem, sdr_state_name(stv), route.c_str(), (unsigned long long)qid));
                             }
                         }
                     }
@@ -2427,6 +2489,7 @@ struct Link::Impl
                     stt.sdr_ping = -1;
                     stt.sdr_qloc = -1.f;
                     stt.sdr_qrem = -1.f;
+                    std::snprintf(stt.sdr_route, sizeof stt.sdr_route, "%s", "unknown");
                 }
             }
             if (!has_pub || !stats_same(stt, last_pub) || t - last_pub_at >= 0.1)
@@ -2496,7 +2559,8 @@ Link::~Link()
     }
     else
     {
-        p_.release();
+        auto *leaked = p_.release();
+        (void)leaked;
     }
 }
 
@@ -2736,7 +2800,8 @@ bool Link::halt(bool bounded)
             I.cbs->created.p.store(nullptr);
             I.cbs->enter.p.store(nullptr);
             I.cbs->listed.p.store(nullptr);
-            I.cbs.release();
+            auto *leaked = I.cbs.release();
+            (void)leaked;
             I.emit_log(2, "steam.stop act=callbacks_inert why=no_pump_on_stop");
         }
         if (joined)
@@ -2941,12 +3006,12 @@ std::string Link::status() const
     size_t nm = members().size();
     return fmt("steam %s self=%llu lobby=%llu peer=%llu(%s) members=%d max=%d multi=%d socks=%d port=%d relay=%d "
                "sent=%llu recv=%llu foreign=%llu nopeer=%llu send_err=%llu last_err=%d "
-               "sess_ok=%llu sess_rej=%llu pumps=%llu sdr=%d(ping=%dms q=%.2f/%.2f)",
+               "sess_ok=%llu sess_rej=%llu pumps=%llu sdr=%d(ping=%dms q=%.2f/%.2f route=%s) ice=%d%s",
                state_name(state()), (unsigned long long)self(), (unsigned long long)lobby(), (unsigned long long)peer(),
                pn.c_str(), (int)nm, p_->lmax.load(), (int)multi(), s.socks, p_->port, p_->relay_port.load(),
                (unsigned long long)s.sent, (unsigned long long)s.recv, (unsigned long long)s.foreign,
                (unsigned long long)s.nopeer, (unsigned long long)s.send_err, s.last_err, (unsigned long long)s.sess_ok,
                (unsigned long long)s.sess_rej, (unsigned long long)s.pumps, s.sdr_state, s.sdr_ping, s.sdr_qloc,
-               s.sdr_qrem);
+               s.sdr_qrem, s.sdr_route, p_->ice_eff.load(), p_->ice_pub_warn.load() ? " ice_warn=public_ip" : "");
 }
 } // namespace s2r::steam

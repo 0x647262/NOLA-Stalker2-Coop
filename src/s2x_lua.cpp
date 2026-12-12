@@ -66,6 +66,22 @@ void refresh_sink_flags()
         return;
     g_logAsync.store(x0::fi("logasync", 1) == 1, std::memory_order_relaxed);
     g_logUe4ssAll.store(x0::fi("logue4ssall", 0) == 1, std::memory_order_relaxed);
+    g_nolaLogSink.set_scrub_enabled(x0::fi("logscrub", 1) != 0);
+}
+
+void register_os_log_secrets()
+{
+    auto reg_env = [](const wchar_t *name) {
+        std::wstring v = nola::log::detail::get_env_w(name);
+        if (!v.empty())
+            g_nolaLogSink.add_secret(nola::utf::w2u(v));
+    };
+    reg_env(L"USERNAME");
+    reg_env(L"COMPUTERNAME");
+    wchar_t dns[256] = {};
+    DWORD n = static_cast<DWORD>(std::size(dns));
+    if (GetComputerNameExW(ComputerNameDnsHostname, dns, &n) && n > 0)
+        g_nolaLogSink.add_secret(nola::utf::w2u(std::wstring_view(dns, n)));
 }
 } // namespace
 
@@ -97,6 +113,8 @@ void sink_init()
 
     g_logAsync.store(bf.async != 0, std::memory_order_relaxed);
     g_logUe4ssAll.store(bf.ue4ss_all != 0, std::memory_order_relaxed);
+    g_nolaLogSink.set_scrub_enabled(bf.scrub != 0);
+    register_os_log_secrets();
 
     nola::log::SinkCallbacks cbs;
     cbs.ue4ss_out = [](nola::LogLevel lvl, const std::string &line) { send_to_ue4ss(lvl, line); };
@@ -355,6 +373,16 @@ std::string log_session_id()
     return in::g_nolaLogSink.session_id();
 }
 
+void log_add_secret(std::string_view secret)
+{
+    in::g_nolaLogSink.add_secret(secret);
+}
+
+bool log_request_report(const std::string &header, double after_s)
+{
+    return in::g_nolaLogSink.request_report(header, after_s);
+}
+
 void dll_register_lua(void *w)
 {
     in::sink_init();
@@ -406,6 +434,14 @@ void dll_unreal_init()
     x0::hot::on_shutdown([] { nola::watchdog::Watchdog::get().stop(); });
     x0::on_role(Mod::x0,
                 [](const std::string &, const std::string &to) { nola::watchdog::Watchdog::get().set_role(to); });
+    x0::key(Mod::x0, VK_F10,
+            [] {
+                std::string hdr = "# NOLA Support Report\nrole=" + role() + " session=" + log_session_id() + "\n" +
+                                  in::status_text("") + "\n";
+                if (log_request_report(hdr, 20.0))
+                    log("log.report_queued trigger=hotkey delay_s=20");
+            },
+            {VK_CONTROL});
     x0::hot::cb(Unreal::Hook::RegisterEngineTickPreCallback(
         [](Unreal::Hook::TCallbackIterationData<void> &, Unreal::UEngine *, float, bool) {
             try

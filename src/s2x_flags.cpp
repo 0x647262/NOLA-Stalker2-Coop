@@ -420,6 +420,19 @@ static size_t flag_edit_distance(std::string_view a, std::string_view b)
     return prev[b.size()];
 }
 
+static std::string redact_val(bool priv, std::string_view raw)
+{
+    if (!priv || raw.empty())
+        return std::string(raw);
+    return "<redacted>";
+}
+
+static bool is_priv_locked(const Flags &f, std::string_view k)
+{
+    auto it = f.m.find(k);
+    return it != f.m.end() && it->second.priv;
+}
+
 int Flags::apply_text(std::string_view text, std::vector<std::string> *logs, bool all)
 {
     int changed = 0;
@@ -446,10 +459,11 @@ int Flags::apply_text(std::string_view text, std::vector<std::string> *logs, boo
             auto &v = seen[k];
             if (v.size() < 2)
                 continue;
+            const bool priv = is_priv_locked(*this, k);
             std::string lines_v;
             for (size_t j = 0; j < v.size(); ++j)
-                lines_v += (j ? "," : "") + std::to_string(v[j].first) + ":" + v[j].second;
-            std::string t = "key=" + k + " lines=" + lf_q(lines_v) + " win=" + lf_q(v.back().second);
+                lines_v += (j ? "," : "") + std::to_string(v[j].first) + ":" + redact_val(priv, v[j].second);
+            std::string t = "key=" + k + " lines=" + lf_q(lines_v) + " win=" + lf_q(redact_val(priv, v.back().second));
             sig += t + ";";
             duplog.push_back(t);
         }
@@ -502,8 +516,8 @@ int Flags::apply_text(std::string_view text, std::vector<std::string> *logs, boo
             if (nv == cur)
                 continue;
             if (logs && (all || !en.lua_known))
-                logs->push_back("flags.change key=" + l.k + " from=" + lf_q(cur.str()) + " to=" + lf_q(nv.str()) +
-                                " src=file");
+                logs->push_back("flags.change key=" + l.k + " from=" + lf_q(redact_val(en.priv, cur.str())) +
+                                " to=" + lf_q(redact_val(en.priv, nv.str())) + " src=file");
             if (adopted)
             {
                 own[l.k] = nv;
@@ -547,8 +561,8 @@ bool Flags::set(std::string_view k, const Val &v, std::vector<std::string> *logs
         e.v = v;
         e.sync_atomics();
         if (logs)
-            logs->push_back("flags.change key=" + std::string(k) + " from=" + lf_q(before.str()) +
-                            " to=" + lf_q(v.str()) + " why=" + lf_q(why));
+            logs->push_back("flags.change key=" + std::string(k) + " from=" + lf_q(redact_val(e.priv, before.str())) +
+                            " to=" + lf_q(redact_val(e.priv, v.str())) + " why=" + lf_q(why));
         note = {std::string(k), std::move(before), v};
         cb = g_notify;
         changed = true;
@@ -586,8 +600,8 @@ bool Flags::reset_to_default(std::string_view k, std::vector<std::string> *logs,
                 return false;
             own[ks] = en.def;
             if (logs)
-                logs->push_back("flags.reset key=" + ks + " from=" + lf_q(cur.str()) + " to=" + lf_q(en.def.str()) +
-                                " why=" + lf_q(why) + " adopted=1");
+                logs->push_back("flags.reset key=" + ks + " from=" + lf_q(redact_val(en.priv, cur.str())) +
+                                " to=" + lf_q(redact_val(en.priv, en.def.str())) + " why=" + lf_q(why) + " adopted=1");
             return true;
         }
         if (ext_adopted)
@@ -597,8 +611,8 @@ bool Flags::reset_to_default(std::string_view k, std::vector<std::string> *logs,
             if (g_hc_hook.set_own)
                 g_hc_hook.set_own(ks, en.def);
             if (logs)
-                logs->push_back("flags.reset key=" + ks + " from=" + lf_q(ext_own.str()) + " to=" + lf_q(en.def.str()) +
-                                " why=" + lf_q(why) + " adopted=1");
+                logs->push_back("flags.reset key=" + ks + " from=" + lf_q(redact_val(en.priv, ext_own.str())) +
+                                " to=" + lf_q(redact_val(en.priv, en.def.str())) + " why=" + lf_q(why) + " adopted=1");
             return true;
         }
         if (en.v == en.def && en.v.k == en.def.k)
@@ -607,8 +621,8 @@ bool Flags::reset_to_default(std::string_view k, std::vector<std::string> *logs,
         en.v = en.def;
         en.sync_atomics();
         if (logs)
-            logs->push_back("flags.reset key=" + ks + " from=" + lf_q(before.str()) + " to=" + lf_q(en.def.str()) +
-                            " why=" + lf_q(why));
+            logs->push_back("flags.reset key=" + ks + " from=" + lf_q(redact_val(en.priv, before.str())) +
+                            " to=" + lf_q(redact_val(en.priv, en.def.str())) + " why=" + lf_q(why));
         note = {ks, std::move(before), en.def};
         cb = g_notify;
         changed = true;
@@ -662,7 +676,8 @@ static void hc_give_back_locked(Flags &f, std::string_view why, std::string_view
                 if (before != ov)
                     notes.push_back({k, std::move(before), ov});
             }
-            ch.push_back(k + ":" + hv.str() + "->" + ov.str());
+            const bool priv = is_priv_locked(f, k);
+            ch.push_back(k + ":" + redact_val(priv, hv.str()) + "->" + redact_val(priv, ov.str()));
             if (oi != f.own.end())
                 f.own.erase(oi);
             it = f.ad.erase(it);
@@ -741,7 +756,8 @@ int Flags::hc_adopt(std::string_view rest, const std::string &hc_keys, std::vect
                 ad.erase(k);
                 own.erase(k);
                 if (logs)
-                    logs->push_back("flags.hc_match key=" + k + " val=" + lf_q(hv.str()) + " prev=" + lf_q(cur.str()));
+                    logs->push_back("flags.hc_match key=" + k + " val=" + lf_q(redact_val(it->second.priv, hv.str())) +
+                                    " prev=" + lf_q(redact_val(it->second.priv, cur.str())));
                 if (cur != hv)
                     notes.push_back({k, cur, hv});
             }
@@ -753,8 +769,10 @@ int Flags::hc_adopt(std::string_view rest, const std::string &hc_keys, std::vect
                 it->second.sync_atomics();
                 ad[k] = hv;
                 if (logs)
-                    logs->push_back("flags.hc_adopt key=" + k + " from=" + lf_q(cur.str()) + " to=" + lf_q(hv.str()) +
-                                    " local=" + lf_q(own[k].str()));
+                    logs->push_back("flags.hc_adopt key=" + k +
+                                    " from=" + lf_q(redact_val(it->second.priv, cur.str())) +
+                                    " to=" + lf_q(redact_val(it->second.priv, hv.str())) +
+                                    " local=" + lf_q(redact_val(it->second.priv, own[k].str())));
                 notes.push_back({k, cur, hv});
             }
         }
@@ -861,7 +879,7 @@ int flags_role_switch(Flags &f, const std::string &to, std::vector<std::string> 
             }
             if (!follow)
             {
-                kept.push_back(k + "=" + e.v.str());
+                kept.push_back(k + "=" + redact_val(e.priv, e.v.str()));
                 continue;
             }
             Val before = e.v;
@@ -873,7 +891,11 @@ int flags_role_switch(Flags &f, const std::string &to, std::vector<std::string> 
         {
             std::string a, b;
             for (auto &n : notes)
-                a += (a.empty() ? "" : ",") + n.k + ":" + n.before.str() + "->" + n.after.str();
+            {
+                const bool priv = is_priv_locked(f, n.k);
+                a += (a.empty() ? "" : ",") + n.k + ":" + redact_val(priv, n.before.str()) + "->" +
+                     redact_val(priv, n.after.str());
+            }
             for (auto &k : kept)
                 b += (b.empty() ? "" : ",") + k;
             logs->push_back("flags.role_defaults role=" + to + " changed=" + std::to_string(notes.size()) +
@@ -944,6 +966,7 @@ bool load_default_tables(Flags &f, std::vector<std::string> *logs)
             FlagEnt &e = f.ent(k);
             e.scope = c.size() >= 6 && !c[5].empty() ? c[5] : "internal";
             e.hc = c.size() >= 7 && c[6] == "1";
+            e.priv = c.size() >= 8 && c[7] == "1";
         }
         Val hv, cv;
         bool hasH = c.size() >= 4 && !c[3].empty() && parse_typed_val(c[1], c[3], hv);
@@ -1335,3 +1358,12 @@ void flags_poll(double t, bool force)
     flush_logs();
 }
 } // namespace x0::in
+
+namespace x0
+{
+std::string redact_flag_val(std::string_view key, std::string_view raw)
+{
+    std::lock_guard<std::recursive_mutex> g(in::g_flags_mu);
+    return in::redact_val(in::is_priv_locked(in::flags(), key), raw);
+}
+} // namespace x0

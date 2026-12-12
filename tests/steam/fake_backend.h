@@ -44,6 +44,8 @@ struct FakeCounters
     int32_t cfg_send_rate_min;
     int32_t cfg_send_rate_max;
     int32_t cfg_send_buf_size;
+    int32_t cfg_ice_enable;
+    int32_t cfg_ice_before_relay;
     int32_t cfg_last_scope;
     int32_t cfg_last_type;
     uint64_t sent;

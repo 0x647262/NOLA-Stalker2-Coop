@@ -111,9 +111,9 @@ inline bool parse_hex(std::string_view s, uint64_t &out)
         if (c >= '0' && c <= '9')
             nib = static_cast<uint64_t>(c - '0');
         else if (c >= 'a' && c <= 'f')
-            nib = static_cast<uint64_t>(c - 'a' + 10);
+            nib = static_cast<uint64_t>(c - 'a') + 10u;
         else if (c >= 'A' && c <= 'F')
-            nib = static_cast<uint64_t>(c - 'A' + 10);
+            nib = static_cast<uint64_t>(c - 'A') + 10u;
         else
             return false;
         v = (v << 4) | nib;

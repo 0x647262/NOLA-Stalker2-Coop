@@ -155,6 +155,8 @@ void on_eos_event(const steam::Event &e)
     n.code = e.code;
     n.host_ready = e.host_ready;
     n.why = e.why;
+    if (!e.name.empty() && e.name != "?")
+        x0::log_add_secret(e.name);
     switch (e.kind)
     {
     case K::ready: {
@@ -274,6 +276,8 @@ StartInputs start_inputs(const Config &c)
         }
     }
     in.display_name = eos::clamp_utf8_display_name(nm, 32);
+    if (!in.display_name.empty())
+        x0::log_add_secret(in.display_name);
     return in;
 }
 

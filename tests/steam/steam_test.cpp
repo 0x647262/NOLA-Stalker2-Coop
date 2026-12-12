@@ -825,15 +825,17 @@ int main()
           "A calls=" + std::to_string(ka.api_calls) + " off=" + std::to_string(ka.off_pump) +
               " B calls=" + std::to_string(kb.api_calls) + " off=" + std::to_string(kb.off_pump));
     check("relay access initialised once per start", ka.relay_init == 1 && kb.relay_init == 2);
-    check(
-        "ISteamNetworkingUtils::SetConfigValue called for SendRateMin, SendRateMax and SendBufferSize (Global, Int32)",
-        ka.cfg_calls == 3 && kb.cfg_calls == 6 && ka.cfg_send_rate_min == kSdrSendRateMinBps &&
-            ka.cfg_send_rate_max == st::SDR_SEND_RATE_MAX_BPS && ka.cfg_send_buf_size == st::SDR_SEND_BUFFER_SIZE_B &&
-            kb.cfg_send_rate_min == kSdrSendRateMinBps && kb.cfg_send_rate_max == st::SDR_SEND_RATE_MAX_BPS &&
-            kb.cfg_send_buf_size == st::SDR_SEND_BUFFER_SIZE_B && ka.cfg_last_scope == st::NET_CFG_SCOPE_GLOBAL &&
-            ka.cfg_last_type == st::NET_CFG_TYPE_INT32,
-        "A cfg=" + std::to_string(ka.cfg_calls) + " min=" + std::to_string(ka.cfg_send_rate_min) +
-            " rate=" + std::to_string(ka.cfg_send_rate_max) + " buf=" + std::to_string(ka.cfg_send_buf_size));
+    check("ISteamNetworkingUtils::SetConfigValue called for SendRateMin, SendRateMax, SendBufferSize and ICE_Enable "
+          "(Global, Int32)",
+          ka.cfg_calls == 4 && kb.cfg_calls == 8 && ka.cfg_send_rate_min == kSdrSendRateMinBps &&
+              ka.cfg_send_rate_max == st::SDR_SEND_RATE_MAX_BPS && ka.cfg_send_buf_size == st::SDR_SEND_BUFFER_SIZE_B &&
+              ka.cfg_ice_enable == st::ICE_ENABLE_DEFAULT && ka.cfg_ice_before_relay == 1 &&
+              kb.cfg_send_rate_min == kSdrSendRateMinBps && kb.cfg_send_rate_max == st::SDR_SEND_RATE_MAX_BPS &&
+              kb.cfg_send_buf_size == st::SDR_SEND_BUFFER_SIZE_B && kb.cfg_ice_enable == st::ICE_ENABLE_DEFAULT &&
+              ka.cfg_last_scope == st::NET_CFG_SCOPE_GLOBAL && ka.cfg_last_type == st::NET_CFG_TYPE_INT32,
+          "A cfg=" + std::to_string(ka.cfg_calls) + " min=" + std::to_string(ka.cfg_send_rate_min) +
+              " rate=" + std::to_string(ka.cfg_send_rate_max) + " buf=" + std::to_string(ka.cfg_send_buf_size) +
+              " ice=" + std::to_string(ka.cfg_ice_enable));
     check("no failure callbacks in the happy path", fail_a == 0 && fail_b == 0);
 
     {
@@ -1020,6 +1022,151 @@ int main()
 
         CB.stop();
         HA.stop();
+    }
+    {
+        // ICE policy + SDR route formatting unit + wired verification
+        const auto p_skip = st::eval_ice_policy(-2);
+        const auto p_sdr = st::eval_ice_policy(0);
+        const auto p_def = st::eval_ice_policy(2);
+        const auto p_pub4 = st::eval_ice_policy(4);
+        const auto p_pub6 = st::eval_ice_policy(6);
+        const auto p_turn = st::eval_ice_policy(3);
+        const auto p_all = st::eval_ice_policy(7);
+        const auto p_bad = st::eval_ice_policy(-1);
+        check("eval_ice_policy handles skip/-2, sdr/0, lan+sdr/2, public/4,6, and rejects TURN/bad -> 2",
+              !p_skip.apply && p_skip.value == -2 && !p_skip.public_ip && !p_skip.rejected && p_sdr.apply &&
+                  p_sdr.value == 0 && !p_sdr.public_ip && !p_sdr.rejected && p_def.apply && p_def.value == 2 &&
+                  !p_def.public_ip && !p_def.rejected && p_pub4.apply && p_pub4.value == 4 && p_pub4.public_ip &&
+                  !p_pub4.rejected && p_pub6.apply && p_pub6.value == 6 && p_pub6.public_ip && !p_pub6.rejected &&
+                  p_turn.apply && p_turn.value == 2 && !p_turn.public_ip && p_turn.rejected && p_all.apply &&
+                  p_all.value == 2 && !p_all.public_ip && p_all.rejected && p_bad.apply && p_bad.value == 2 &&
+                  !p_bad.public_ip && p_bad.rejected);
+
+        auto mk_info = [](uint32_t pop, int32_t ist) {
+            std::vector<uint8_t> buf(1024, 0);
+            std::memcpy(buf.data() + st::SDR_INFO_POP_RELAY_OFF, &pop, sizeof pop);
+            std::memcpy(buf.data() + st::SDR_INFO_STATE_OFF, &ist, sizeof ist);
+            return buf;
+        };
+        const auto i_dir = mk_info(0u, 3);
+        const auto i_fra = mk_info((uint32_t('f') << 24) | (uint32_t('r') << 16) | (uint32_t('a') << 8), 3);
+        const auto i_iad1 =
+            mk_info((uint32_t('i') << 24) | (uint32_t('a') << 16) | (uint32_t('d') << 8) | uint32_t('1'), 3);
+        const auto i_badpop = mk_info(0x01020304u, 3);
+        const auto i_drift = mk_info((uint32_t('f') << 24) | (uint32_t('r') << 16) | (uint32_t('a') << 8), 1);
+        check("format_sdr_route decodes direct, 3-char POP, 4-char POP, invalid POP, and guards state drift",
+              st::format_sdr_route(3, i_dir.data(), i_dir.size()) == "direct" &&
+                  st::format_sdr_route(0, mk_info(0u, 0).data(), 1024) == "unknown" &&
+                  st::format_sdr_route(3, i_fra.data(), i_fra.size()) == "sdr:fra" &&
+                  st::format_sdr_route(3, i_iad1.data(), i_iad1.size()) == "sdr:iad1" &&
+                  st::format_sdr_route(3, i_badpop.data(), i_badpop.size()) == "sdr:unknown" &&
+                  st::format_sdr_route(3, i_drift.data(), i_drift.size()) == "unknown" &&
+                  st::format_sdr_route(3, nullptr, 0) == "unknown");
+
+        // Wired Link tests: ice_enable=-2 (skip), 6 (public IP warn + status), 3 (TURN fallback -> 2 + warn)
+        B.init(&w.be, B_ID, 1, 1, 1);
+        pb.hold = false;
+        auto run_ice_case = [&](int wanted, std::vector<std::pair<uint8_t, std::string>> &lvl_logs,
+                                FakeCounters &before_ctr, FakeCounters &after_ctr, std::string &out_status) {
+            B.init(&w.be, B_ID, 1, 1, 1);
+            before_ctr = B.counters();
+            st::Link L;
+            std::mutex lm;
+            L.set_log_lvl([&](uint8_t lvl, const std::string &m) {
+                std::lock_guard<std::mutex> g(lm);
+                lvl_logs.push_back({lvl, m});
+            });
+            st::Config c = cb;
+            c.cmdline.clear();
+            c.net_port = free_port();
+            c.ice_enable = wanted;
+            L.start(c, lf.fn("ICE"), {});
+            wait_for([&] { return L.ready(); }, 4);
+            out_status = L.status();
+            after_ctr = B.counters();
+            L.stop();
+        };
+        {
+            std::vector<std::pair<uint8_t, std::string>> logs;
+            FakeCounters kb0{}, kc{};
+            std::string st_txt;
+            run_ice_case(-2, logs, kb0, kc, st_txt);
+            check("ice_enable=-2 skips SetConfigValue(104) (+3 cfg_calls)",
+                  (kc.cfg_calls - kb0.cfg_calls) == 3 && kc.cfg_ice_enable == kb0.cfg_ice_enable &&
+                      st_txt.find("ice=-2") != std::string::npos);
+        }
+        {
+            std::vector<std::pair<uint8_t, std::string>> logs;
+            FakeCounters kb0{}, kc{};
+            std::string st_txt;
+            run_ice_case(6, logs, kb0, kc, st_txt);
+            bool saw_warn = false;
+            for (const auto &[lvl, m] : logs)
+                if (lvl == 2 && m.find("steam.ice_warn") != std::string::npos &&
+                    m.find("public_ip_exposed=1") != std::string::npos)
+                    saw_warn = true;
+            check("ice_enable=6 applies 6, emits Warn log, and flags ice_warn=public_ip in status",
+                  (kc.cfg_calls - kb0.cfg_calls) == 4 && kc.cfg_ice_enable == 6 && saw_warn &&
+                      st_txt.find("ice=6 ice_warn=public_ip") != std::string::npos);
+        }
+        {
+            std::vector<std::pair<uint8_t, std::string>> logs;
+            FakeCounters kb0{}, kc{};
+            std::string st_txt;
+            run_ice_case(3, logs, kb0, kc, st_txt);
+            bool saw_warn = false;
+            for (const auto &[lvl, m] : logs)
+                if (lvl == 2 && m.find("steam.ice_warn") != std::string::npos &&
+                    m.find("fallback=2") != std::string::npos)
+                    saw_warn = true;
+            check("ice_enable=3 (TURN bit 0) warns and falls back to 2",
+                  (kc.cfg_calls - kb0.cfg_calls) == 4 && kc.cfg_ice_enable == 2 && saw_warn &&
+                      st_txt.find("ice=2") != std::string::npos &&
+                      st_txt.find("ice_warn=public_ip") == std::string::npos);
+        }
+        // Wired net.sdr30 route check via Fake_SetSdrInfo
+        auto set_sdr_a = reinterpret_cast<void (*)(int, int, uint32_t, int)>(GetProcAddress(A.mod, "Fake_SetSdrInfo"));
+        if (set_sdr_a)
+        {
+            set_sdr_a(3, 19, (uint32_t('f') << 24) | (uint32_t('r') << 16) | (uint32_t('a') << 8), 3);
+            A.init(&w.be, A_ID, 1, 1, 1);
+            B.init(&w.be, B_ID, 1, 1, 1);
+            st::Link HA, CB;
+            Logs ha_log;
+            st::Config ra = ca;
+            ra.cmdline.clear();
+            ra.net_port = free_port();
+            st::Config rb = cb;
+            rb.cmdline.clear();
+            rb.net_port = free_port();
+            HA.start(ra, ha_log.fn("SRH"), {});
+            CB.start(rb, lf.fn("SRC"), {});
+            wait_for([&] { return HA.ready() && CB.ready(); }, 4);
+            st::HostOpts ho;
+            ho.members = 2;
+            HA.host_open(ho);
+            wait_for([&] { return HA.state() == st::State::hosting && HA.lobby() != 0; }, 4);
+            CB.join(HA.lobby());
+            bool got_route = wait_for(
+                [&] {
+                    auto st_s = HA.stats();
+                    return st_s.sdr_state == 3 && std::string(st_s.sdr_route) == "sdr:fra" && ha_log.has("net.sdr30") &&
+                           ha_log.has("route=sdr:fra");
+                },
+                5);
+            check("wired SDR telemetry logs route=sdr:fra in net.sdr30 and exposes it in Link::status()",
+                  got_route && HA.status().find("route=sdr:fra") != std::string::npos);
+            CB.stop();
+            bool cleared_route = wait_for(
+                [&] {
+                    auto st_s = HA.stats();
+                    return st_s.sdr_state == 0 && std::string(st_s.sdr_route) == "unknown";
+                },
+                5);
+            check("peer disconnect resets sdr_route to unknown", cleared_route);
+            HA.stop();
+            set_sdr_a(3, 24, 0u, 3);
+        }
     }
     {
         // detect_sdk() should recognize Steam via env even if ThirdParty\EOSSDK exists, and ignore dormant Steamworks

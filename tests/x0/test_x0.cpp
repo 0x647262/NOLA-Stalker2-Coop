@@ -3968,6 +3968,74 @@ static void t_flags_unknown_key()
     check(count_substr(logs, "flags.unknown key=natnpx") == 1, "unknown key re-arms after flags_reset()");
 }
 
+static void t_flags_private()
+{
+    flags_reset();
+    flags_poll(0, true);
+
+    // All 5 sensitive keys marked private=1; non-private keys (including steamice and logscrub) are 0.
+    for (const char *k : {"coopsavedir", "eospeers", "netpeer", "steampeers", "steamtag"})
+        check(flags().ent(k).priv, (std::string("private flag loaded: ") + k).c_str());
+    check(!flags().ent("steamice").priv && flags().ent("steamice").v.integer() == 2,
+          "steamice defaults to 2 and is not private");
+    check(!flags().ent("logscrub").priv && flags().ent("logscrub").v.integer() == 1,
+          "logscrub defaults to 1 and is not private");
+
+    // FlagEnt copy constructor and copy assignment preserve priv.
+    {
+        FlagEnt a = flags().ent("netpeer");
+        FlagEnt b;
+        b = a;
+        check(a.priv && b.priv, "FlagEnt copy ctor and operator= preserve priv");
+    }
+
+    // redact_flag_val redacts non-empty private values, preserves empty strings and public values.
+    check(x0::redact_flag_val("netpeer", "203.0.113.42") == "<redacted>", "redact_flag_val redacts private value");
+    check(x0::redact_flag_val("netpeer", "").empty(), "redact_flag_val keeps empty private value empty");
+    check(x0::redact_flag_val("steamice", "2") == "2", "redact_flag_val keeps non-private value verbatim");
+
+    auto no_leak = [](const std::vector<std::string> &logs, const char *secret) {
+        for (const auto &l : logs)
+            if (l.find(secret) != std::string::npos)
+                return false;
+        return true;
+    };
+
+    // apply_text + flags.dup redact private values in both lines= and win= and flags.change.
+    std::vector<std::string> logs;
+    flags().apply_text("netpeer=203.0.113.10\nnetpeer=203.0.113.20\nsteamtag=my-secret-tag\n", &logs, true);
+    check(no_leak(logs, "203.0.113.10") && no_leak(logs, "203.0.113.20") && no_leak(logs, "my-secret-tag"),
+          "apply_text and flags.dup never leak private values");
+    check(count_substr(logs, "flags.dup key=netpeer") == 1 && count_substr(logs, "<redacted>") >= 3,
+          "apply_text and flags.dup log <redacted> for private values");
+
+    // set and reset_to_default redact private values.
+    logs.clear();
+    flags().set("coopsavedir", Val::S("CustomPrivateDir"), &logs, "console");
+    flags().reset_to_default("coopsavedir", &logs, "console");
+    check(no_leak(logs, "CustomPrivateDir") && no_leak(logs, "SaveGamesNOLA") && count_substr(logs, "<redacted>") >= 2,
+          "set and reset_to_default redact private values");
+
+    // hc_adopt, hc_match, hc_revert redact private values.
+    logs.clear();
+    std::string sum;
+    flags().hc_adopt("steamtag=host-secret-tag", "steamtag", &logs, "p1", sum);
+    flags().hc_adopt("steamtag=my-secret-tag", "steamtag", &logs, "p1", sum);
+    flags().hc_adopt("steamtag=host-secret-tag2", "steamtag", &logs, "p1", sum);
+    flags().hc_give_back("disconnect", "", &logs);
+    check(no_leak(logs, "host-secret-tag") && no_leak(logs, "host-secret-tag2") && no_leak(logs, "my-secret-tag"),
+          "hc_adopt, hc_match, and hc_revert never leak private values");
+
+    // flags_role_switch redacts private values if a private key differs on role switch.
+    logs.clear();
+    flags().set("eospeers", Val::S("puid-secret-peer"), nullptr, "test");
+    flags_role_switch(flags(), "client", &logs);
+    check(no_leak(logs, "puid-secret-peer"), "flags_role_switch never leaks private values");
+
+    flags_reset();
+    flags_poll(0, true);
+}
+
 int main(int argc, char **argv)
 {
     std::wstring dir = tmpdir();
@@ -3983,6 +4051,7 @@ int main(int argc, char **argv)
     log_sink().out = [](const std::string &l) { g_log.push_back(l); };
     t_flags_poll(dir);
     t_flags_unknown_key();
+    t_flags_private();
     t_role(dir);
     t_log();
     t_diag();

@@ -12,7 +12,16 @@ TESTS = os.path.join(ROOT, "tests")
 
 LINT_EXPECT_SKIP = set()
 
-FLAGS_COLS = ("key", "type", "default", "role_host", "role_client", "scope", "hc")
+FLAGS_COLS = (
+    "key",
+    "type",
+    "default",
+    "role_host",
+    "role_client",
+    "scope",
+    "hc",
+    "private",
+)
 FLAGS_SCOPES = ("dev", "internal", "user")
 ARTSPAWN_COLS = ("sid", "proto", "x", "y", "z", "onstart")
 DETECTOR_COLS = (
@@ -44,10 +53,10 @@ def check_flags_tsv(path):
     prev_key = None
     for lineno, line in enumerate(lines[1:], 2):
         cols = line.split("\t")
-        if len(cols) != 7:
-            errs.append(f"{path}:{lineno} expected 7 columns, got {len(cols)}")
+        if len(cols) != 8:
+            errs.append(f"{path}:{lineno} expected 8 columns, got {len(cols)}")
             continue
-        key, typ, default, role_host, role_client, scope, hc = cols
+        key, typ, default, role_host, role_client, scope, hc, private = cols
         if not key:
             errs.append(f"{path}:{lineno} empty key")
             continue
@@ -64,6 +73,8 @@ def check_flags_tsv(path):
             errs.append(f"{path}:{lineno} invalid scope {scope!r} for {key}")
         if hc not in ("0", "1"):
             errs.append(f"{path}:{lineno} invalid hc {hc!r} for {key}")
+        if private not in ("0", "1"):
+            errs.append(f"{path}:{lineno} invalid private {private!r} for {key}")
         for colname, val in (
             ("default", default),
             ("role_host", role_host),

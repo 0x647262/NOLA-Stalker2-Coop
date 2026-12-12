@@ -692,5 +692,52 @@ EXP bool SteamAPI_ISteamNetworkingUtils_SetConfigValue(void *, int eValue, int e
         ctr.cfg_send_rate_max = v;
     else if (eValue == 9)
         ctr.cfg_send_buf_size = v;
+    else if (eValue == 104)
+    {
+        ctr.cfg_ice_enable = v;
+        if (ctr.relay_init == 0 || ctr.cfg_ice_before_relay >= 0)
+            ctr.cfg_ice_before_relay = 1;
+    }
     return true;
+}
+
+namespace
+{
+std::atomic<int> sdr_rc{3};
+std::atomic<int> sdr_ping_v{24};
+std::atomic<uint32_t> sdr_pop_v{0};
+std::atomic<int> sdr_info_st{3};
+} // namespace
+
+EXP void Fake_SetSdrInfo(int rc, int ping_ms, uint32_t pop_relay, int info_state)
+{
+    sdr_rc.store(rc);
+    sdr_ping_v.store(ping_ms);
+    sdr_pop_v.store(pop_relay);
+    sdr_info_st.store(info_state);
+}
+
+EXP int SteamAPI_ISteamNetworkingMessages_GetSessionConnectionInfo(void *, const Ident *, void *pInfo, void *pRts)
+{
+    const int rc = sdr_rc.load();
+    if (pInfo)
+    {
+        uint8_t *b = static_cast<uint8_t *>(pInfo);
+        uint32_t pop = sdr_pop_v.load();
+        int32_t ist = sdr_info_st.load();
+        std::memcpy(b + 0xB0, &pop, sizeof pop);
+        std::memcpy(b + 0xB4, &ist, sizeof ist);
+    }
+    if (pRts)
+    {
+        uint8_t *r = static_cast<uint8_t *>(pRts);
+        int32_t stv = rc;
+        int32_t ping = sdr_ping_v.load();
+        float qloc = 0.98f, qrem = 0.97f;
+        std::memcpy(r + 0, &stv, sizeof stv);
+        std::memcpy(r + 4, &ping, sizeof ping);
+        std::memcpy(r + 8, &qloc, sizeof qloc);
+        std::memcpy(r + 12, &qrem, sizeof qrem);
+    }
+    return rc;
 }
