@@ -2378,8 +2378,9 @@ inline bool tgt_ce_ok(int collisionEnabled)
 struct TgtCollPolicy
 {
     bool actor = true;
-    bool capsule = true; // CapsuleComponent QueryAndPhysics + tgt_capsule_response() when true, NoCollision when false
-    int mesh = 3;        // QueryAndPhysics on every SkeletalMeshComponent
+    bool capsule =
+        true;     // CapsuleComponent QueryAndPhysics (+ tgt_capsule_override()) when true, NoCollision when false
+    int mesh = 3; // QueryAndPhysics on every SkeletalMeshComponent
 };
 
 inline TgtCollPolicy tgt_coll_policy(bool collide, bool overlap)
@@ -2454,27 +2455,15 @@ inline bool tgt_channel_blocked(int channel)
     return tgt_channel_response(channel) == 2;
 }
 
-// Responses the proxy's capsule carries while it is ON. The capsule exists only to stop the local
-// player's capsule sweep, so Pawn blocks; the world/physics/vehicle/destructible channels follow the
-// engine's standard capsule setup. Visibility, Camera, the interaction channel and every game-specific
-// trace channel (bullet traces among them) ignore: a bullet must resolve on the mesh's PhysicsAsset
-// bone bodies, and an enclosing capsule that blocked the same trace would swallow the hit.
-inline int tgt_capsule_response(int channel)
+// The proxy's capsule keeps its native responses (bullets resolved on the mesh bones with them before
+// the capsule was ever parked) and pins only two channels while it is ON: Pawn blocks, so the local
+// player cannot walk through the remote player, and the interaction channel ignores, so the invisible
+// twin never answers [F] prompts.
+inline constexpr int kTgtCapsuleOverrides[2] = {2, 15}; // Pawn, tgt_interact_channel()
+
+inline int tgt_capsule_override(int channel)
 {
-    if (channel == tgt_interact_channel())
-        return 0; // ECR_Ignore
-    switch (channel)
-    {
-    case 0:       // WorldStatic
-    case 1:       // WorldDynamic
-    case 2:       // Pawn
-    case 5:       // PhysicsBody
-    case 6:       // Vehicle
-    case 7:       // Destructible
-        return 2; // ECR_Block
-    default:
-        return 0; // ECR_Ignore
-    }
+    return channel == tgt_interact_channel() ? 0 /* ECR_Ignore */ : 2 /* ECR_Block */;
 }
 
 // A hit proxy must never be leader-posed: the engine refuses to create physics state on a

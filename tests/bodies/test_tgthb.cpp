@@ -112,19 +112,13 @@ int main()
     CHECK(!lg::tgt_coll_policy(false, true).actor && !lg::tgt_coll_policy(false, true).capsule &&
               lg::tgt_coll_policy(false, true).mesh == 0,
           "collision-off mode ignores the overlap state");
-    for (int ch = 0; ch < 32; ch++)
-    {
-        const int r = lg::tgt_capsule_response(ch);
-        CHECK(r == 0 || r == 2, "capsule responses are Ignore or Block");
-    }
-    CHECK(lg::tgt_capsule_response(2) == 2, "the clear capsule blocks Pawn so the local player cannot walk through");
-    CHECK(lg::tgt_capsule_response(lg::tgt_interact_channel()) == 0,
+    // The clear capsule pins exactly two channels and leaves every other native response alone.
+    CHECK(sizeof(lg::kTgtCapsuleOverrides) / sizeof(int) == 2 && lg::kTgtCapsuleOverrides[0] == 2 &&
+              lg::kTgtCapsuleOverrides[1] == lg::tgt_interact_channel(),
+          "only Pawn and the interaction channel are overridden");
+    CHECK(lg::tgt_capsule_override(2) == 2, "the clear capsule blocks Pawn so the local player cannot walk through");
+    CHECK(lg::tgt_capsule_override(lg::tgt_interact_channel()) == 0,
           "the clear capsule ignores the interaction channel so [F] is never hijacked");
-    CHECK(lg::tgt_capsule_response(3) == 0 && lg::tgt_capsule_response(4) == 0, "visibility and camera pass through");
-    CHECK(lg::tgt_capsule_response(20) == 0 && lg::tgt_capsule_response(31) == 0,
-          "game trace channels never stop on the capsule ahead of the bone bodies");
-    CHECK(lg::tgt_channel_blocked(3) && lg::tgt_capsule_response(3) == 0,
-          "bullet traces resolve on the mesh, not the capsule");
     CHECK(lg::tgt_ce_effective(3, false) == 0, "a disabled actor masks the component's QueryAndPhysics mode");
     CHECK(lg::tgt_ce_effective(3, true) == 3, "an enabled actor reports the real component mode");
     CHECK(lg::tgt_ce_needs_fix(0, true) && lg::tgt_ce_needs_fix(1, true),

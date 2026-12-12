@@ -301,30 +301,28 @@ bool tgt_actor_coll_force(const Ref &r)
 }
 
 // NoCollision disables every query and physics interaction of the component whatever its responses
-// say, and it leaves the responses alone: they are rewritten wholesale by tgt_capsule_on, so zeroing
-// them here would only add a call.
+// say, and it leaves the responses alone, so switching back on restores the native setup.
 void tgt_capsule_off(const Ref &cap)
 {
     Call(cap, L"SetCollisionEnabled").i(L"NewType", 0).run();
 }
 
-// The capsule carries the one table of responses in lg::tgt_capsule_response(): Pawn blocks (the
-// remote player becomes solid for the local one), the interaction channel stays ignored so the
-// invisible twin never answers [F] prompts, and Visibility/Camera/custom trace channels ignore so a
-// bullet resolves on the mesh's bone bodies instead of the enclosing capsule.
+// Switching on restores the capsule's native setup (its responses were never touched, and bullets
+// resolved on the mesh bones with it before the capsule was ever parked) and pins only the two
+// channels the proxy cares about, see lg::tgt_capsule_override().
 void tgt_capsule_on(const Ref &cap)
 {
     Call(cap, L"SetCollisionEnabled").i(L"NewType", 3).run();
-    for (int ch = 0; ch < 32; ch++)
+    for (int ch : lg::kTgtCapsuleOverrides)
     {
         Call c(cap, L"SetCollisionResponseToChannel");
-        c.i(L"Channel", ch).i(L"NewResponse", lg::tgt_capsule_response(ch));
+        c.i(L"Channel", ch).i(L"NewResponse", lg::tgt_capsule_override(ch));
         c.run();
     }
 }
 
 // True when the capsule already carries the wanted state. The hit-proxy sweep re-asserts the capsule
-// every couple of seconds, and a full response rewrite there would be 33 reflected calls for nothing.
+// every couple of seconds, so this stays at a CE read plus two response reads.
 bool tgt_capsule_is(const Ref &cap, bool on)
 {
     const int ce = tgt_ce(cap);
@@ -332,46 +330,40 @@ bool tgt_capsule_is(const Ref &cap, bool on)
         return ce == 0;
     if (ce != 3)
         return false;
-    for (int ch : {2, 3, lg::tgt_interact_channel()})
+    for (int ch : lg::kTgtCapsuleOverrides)
     {
         Call c(cap, L"GetCollisionResponseToChannel");
         c.i(L"Channel", ch);
-        if (!c.run() || (int)c.ri() != lg::tgt_capsule_response(ch))
+        if (!c.run() || (int)c.ri() != lg::tgt_capsule_override(ch))
             return false;
     }
     return true;
 }
 
-// Returns false only when the pawn has no capsule to drive. The first switch-on of a capsule always
-// writes the full response table (like the mesh profile, once per component), so a proxy never keeps
-// the spawn-time responses until some later overlap rewrites them.
-bool tgt_capsule_set(Body &T, bool on)
+// Returns false only when the pawn has no capsule to drive.
+bool tgt_capsule_set(const Ref &pawn, bool on)
 {
-    Ref cap = pref(T.pawn, "CapsuleComponent");
+    Ref cap = pref(pawn, "CapsuleComponent");
     if (!valid(cap))
         return false;
-    if (!on)
-    {
-        if (!tgt_capsule_is(cap, false))
-            tgt_capsule_off(cap);
+    if (tgt_capsule_is(cap, on))
         return true;
-    }
-    if (tgt_hb_seen(T, cap.address()) && tgt_capsule_is(cap, true))
-        return true;
-    tgt_capsule_on(cap);
-    tgt_hb_mark(T, cap.address());
+    if (on)
+        tgt_capsule_on(cap);
+    else
+        tgt_capsule_off(cap);
     return true;
 }
 
 // Applies lg::tgt_coll_policy() to the proxy. The actor flag stays on and the meshes are never touched
 // here, so the bone hitboxes survive every state; only the capsule follows the overlap/cine state.
-bool tgt_coll_apply(Body &T, bool overlap)
+bool tgt_coll_apply(const Ref &pawn, bool overlap)
 {
     const bool collide = FL("tgthb", 1) == 1;
     const lg::TgtCollPolicy p = lg::tgt_coll_policy(collide, overlap);
     if (collide)
-        tgt_actor_coll_force(T.pawn);
-    return tgt_capsule_set(T, p.capsule);
+        tgt_actor_coll_force(pawn);
+    return tgt_capsule_set(pawn, p.capsule);
 }
 
 // A live human NPC body is the authority for how a mesh that bullets DO resolve per bone is set up:
@@ -530,7 +522,7 @@ HitCfg tgt_hitbox_setup(Body &T)
     // tgt_tick decides its first state, so it is never switched on for a tick while the local player
     // stands inside the proxy. Unconditional on `collide`, so a live tgthb 1->0 flip parks it too.
     if (T.tgtHitParts > 0)
-        capOk = tgt_capsule_set(T, policy.capsule);
+        capOk = tgt_capsule_set(T.pawn, policy.capsule);
     o.profName = lg::tgt_prof_choice(prof.name, FS("tgthbprof"));
     o.profSrc = prof.src;
     o.ce1 = tgt_ce(mesh);
@@ -935,7 +927,7 @@ void tgt_tick()
         {
             // Park only the capsule: clearing the actor flag would make every mesh read NoCollision and
             // strip the hitbox for as long as the cinematic (including a remote NPC dialogue) lasts.
-            tgt_coll_apply(T, true);
+            tgt_coll_apply(T.pawn, true);
             T.tgtNoColl = true;
             LOG("body.target_coll on=1 cap=0 why=cine");
         }
@@ -1135,7 +1127,7 @@ void tgt_tick()
             const bool actorWas = tgt_actor_coll_on(T.pawn);
             Ref cap = pref(T.pawn, "CapsuleComponent");
             const int capCeWas = valid(cap) ? tgt_ce(cap) : -1;
-            tgt_coll_apply(T, wantNoColl);
+            tgt_coll_apply(T.pawn, wantNoColl);
             T.tgtNoColl = wantNoColl;
             // Report only when the proxy's collision actually moved.
             const int capCeNow = valid(cap) ? tgt_ce(cap) : -1;
