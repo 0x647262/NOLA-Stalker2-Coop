@@ -1272,7 +1272,7 @@ struct SeatBoolField
 };
 struct SeatFields
 {
-    uint32_t gen = 0;
+    uint64_t gen = 0;
     bool ok = false;
     SeatBoolField ctx;
     SeatBoolField noLegIk;

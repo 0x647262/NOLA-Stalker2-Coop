@@ -4444,7 +4444,7 @@ auto pend_tick(double now, UObject *me, UObject *pup, UObject *tgt, const std::v
             return;
         }
         float mh = c_float(o, STR("GetMaxHP"), 0.f);
-        if (!s2n_cli::vend_hp_accept(mh, cls_cut(oc), K.pend.isVendNpc))
+        if (!s2n_cli::vend_hp_accept(mh, static_cast<float>(cls_cut(oc)), K.pend.isVendNpc))
         {
             rej(2, o, d, "hp");
             return;

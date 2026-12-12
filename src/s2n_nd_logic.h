@@ -83,6 +83,10 @@ struct DdTgtSnap
     uint8_t activeMask = 0;
 };
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 struct alignas(64) DdViewQ
 {
     SRWLOCK lock = SRWLOCK_INIT;
@@ -324,6 +328,9 @@ struct State
         idleOut = id;
     }
 };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 inline void sanitize_bone(std::string &b)
 {
