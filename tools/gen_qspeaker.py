@@ -5,6 +5,9 @@ count: story/side quest families, not forced or comment dialogs and not the base
 heal, bye, busy). `trader` is 1 when the speaker spawns as a vendor (trader, medic, technician, bartender) in
 data/s2u_vendor.tsv's source data, so the runtime never delays a talk that leads to a trade window.
 `x`/`y` are the speaker's spawn position (0 when the guid is not a placed NPC), used to find the actor at runtime.
+`journal` is what the host quest log knows the quest as: the `JournalQuestSID` its `SetJournal` nodes write (a quest
+prototype often differs from its journal quest, e.g. `E05_MQ01_P` journals as `E05_MQ01`), else the quest SID with the
+`_P`/`_OWL`/`_Cn` variant suffixes stripped. A comma lists several journal quests.
 """
 
 from __future__ import annotations
@@ -32,10 +35,11 @@ BASE_TOPIC = re.compile(
     r"_(hello|trade|upgrade|heal|bye|busy)topic(_\d+)?$", re.IGNORECASE
 )
 SKIP_QUEST = re.compile(r"_(Audio|VFX)$")
+VARIANT_SUFFIX = re.compile(r"(_P|_OWL|_C\d+)+$", re.IGNORECASE)
 
 
-def parse_set_dialogs(paths):
-    """Yield (node sid, quest sid, [member guids]) for every player-started mission SetDialog node."""
+def parse_nodes(paths):
+    """Yield (node sid, top-level fields, [member guids]) for every quest node."""
     for key, _attrs, lines in s2cfg.iter_top_blocks(paths, warn=False):
         stack: list[str] = []
         d: dict[str, str] = {}
@@ -62,6 +66,12 @@ def parse_set_dialogs(paths):
                 mm = MEMBER.match(ln)
                 if mm:
                     members.append(mm.group(1).upper())
+        yield key, d, members
+
+
+def parse_set_dialogs(nodes):
+    """Yield (node sid, quest sid, [member guids]) for every player-started mission SetDialog node."""
+    for key, d, members in nodes:
         if d.get("NodeType", "").split("::")[-1] != "SetDialog":
             continue
         q = d.get("QuestSID", "")
@@ -76,6 +86,38 @@ def parse_set_dialogs(paths):
         members = [g for g in members if s2cfg.is_valid_npc_guid(g)]
         if members:
             yield key, q, members
+
+
+def journal_map(nodes):
+    """quest prototype sid -> set of JournalQuestSID its SetJournal nodes write."""
+    out: dict[str, set[str]] = {}
+    for _key, d, _members in nodes:
+        if d.get("NodeType", "").split("::")[-1] != "SetJournal":
+            continue
+        q = d.get("QuestSID", "")
+        j = d.get("JournalQuestSID", "").strip()
+        if q and j:
+            out.setdefault(q, set()).add(j)
+    return out
+
+
+def journal_of(quest, jmap, known):
+    """Journal quest SIDs for a quest prototype (see module docstring).
+
+    The quest's own journal wins, then its base quest when some node writes that journal, and only then whatever
+    other journals the prototype writes: a variant that merely touches a bigger quest must not hold its speaker for
+    that whole quest.
+    """
+    base = VARIANT_SUFFIX.sub("", quest)
+    own = jmap.get(quest, set())
+    for want in (quest, base):
+        if want in own:
+            return [want]
+    if base in known:
+        return [base]
+    if own:
+        return sorted(own)
+    return [base]
 
 
 def spawn_info(paths, wanted):
@@ -111,7 +153,10 @@ def build(gd):
     qpaths = s2cfg.quest_paths(gd)
     if not qpaths:
         raise SystemExit("no QuestNodePrototypes found under " + gd)
-    nodes = list(parse_set_dialogs(qpaths))
+    allnodes = list(parse_nodes(qpaths))
+    jmap = journal_map(allnodes)
+    known = {j for js in jmap.values() for j in js}
+    nodes = list(parse_set_dialogs(allnodes))
     wanted = {g for _n, _q, ms in nodes for g in ms}
     spawn = spawn_info(s2cfg.cfg_sources(gd, "SpawnActorPrototypes"), wanted)
     vendor_rows, _trade = gen_vendor.build(gd)
@@ -123,13 +168,24 @@ def build(gd):
         trader = 1 if proto in vendor_protos else 0
         if st != "Obj":
             x = y = 0
-        rows.append((g, q, trader, x, y, proto))
-    return rows, len(wanted), len(spawn)
+        rows.append((g, q, trader, x, y, proto, ",".join(journal_of(q, jmap, known))))
+    return rows, len(wanted), len(spawn), known
+
+
+def coverage(rows, known):
+    """(rows, guids) whose journal SID is one a SetJournal node writes, and the totals: (hit rows, rows, hit guids, guids)."""
+    hit = [r for r in rows if r[6] and all(j in known for j in r[6].split(","))]
+    return (
+        len(hit),
+        len(rows),
+        len({r[0] for r in hit if not r[2]}),
+        len({r[0] for r in rows if not r[2]}),
+    )
 
 
 def render(rows):
-    return "guid\tquest\ttrader\tx\ty\tobj\n" + "".join(
-        f"{g}\t{q}\t{t}\t{x}\t{y}\t{p}\n" for g, q, t, x, y, p in rows
+    return "guid\tquest\ttrader\tx\ty\tobj\tjournal\n" + "".join(
+        f"{g}\t{q}\t{t}\t{x}\t{y}\t{p}\t{j}\n" for g, q, t, x, y, p, j in rows
     )
 
 
@@ -144,13 +200,17 @@ def main(argv=None):
         sys.exit(
             f"GameData path not found: {gd} (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
         )
-    rows, nguid, nspawn = build(gd)
+    rows, nguid, nspawn, known = build(gd)
     if s2cfg.write_or_check(a.out, render(rows), a.check):
         sys.exit(1)
     traders = len({r[0] for r in rows if r[2]})
     print(
         f"{len(rows)} speaker rows ({nguid} guids, {nspawn} placed, {traders} traders, "
         f"{len({r[1] for r in rows})} quests) -> {a.out}"
+    )
+    hr, nr, hg, ng = coverage(rows, known)
+    print(
+        f"journal coverage: {hr}/{nr} rows, {hg}/{ng} non-trader speakers map to a journal quest the quest log can name"
     )
 
 

@@ -1670,6 +1670,7 @@ void World::door_fast(double now)
         double y;
         if (!env_.valid(n.o) || !door_leaf_yaw(n.o, y))
             continue;
+        ++D.fast_reads;
         door_leaf(n.o, n.k, y, now, true);
     }
 }
@@ -1824,7 +1825,10 @@ void World::door_leaf(Ref o, const std::string &k, double y, double now, bool fa
     D.pend.erase(k);
     aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
     env_.log(fmt("world.door_state key=%s open=%d y0=%.0f yaw=%.0f", k.c_str(), open ? 1 : 0, s.y0, y));
-    if (tapped)
+    // Until a tap has matched a door by name, any tap opens the old window: a door changing within it goes out at
+    // once, so a client's own doors still sync promptly when tap names never match.
+    const bool tap_window = aux.ixtap_door_n == 0 && aux.ixtap_n > 0 && now - aux.ixtap_last <= kDoorTapWindow;
+    if (tapped || tap_window)
         env_.flush_out();
 }
 
@@ -5925,14 +5929,15 @@ std::string World::status()
         "world door.seen=%d door.pend=%d dobj.seen=%d dobj.miss=%d dobj.broken=%d dobj.mine=%d ien.seen=%d "
         "anom.list=%d door.lock=%d door.lpend=%d ien.bpend=%d anom.htx=%d anom.hecho=%d anom.hfar=%d anom.rxok=%d "
         "anom.rxmiss=%d anom.ctx=%d anom.crx=%d anom.atx=%d anom.arx=%d anom.actv=%d anom.amb=%d anom.noas=%d "
-        "anom.wake=%d anom.wmiss=%d anom.mwake=%d anom.btx=%d anom.brx=%d aa.tx=%d aa.rx=%d aa.miss=%d",
+        "anom.wake=%d anom.wmiss=%d anom.mwake=%d anom.btx=%d anom.brx=%d aa.tx=%d aa.rx=%d aa.miss=%d door.fast=%llu",
         (int)door_.seen.size(), (int)door_.pend.size(), (int)dobj_.seen.size(), (int)dobj_.miss.size(),
         (int)dobj_.broken.size(), (int)dobj_.mine.size(), (int)ien_.seen.size(), (int)anom_.list.size(),
         (int)door_.lseen.size(), (int)door_.lpend.size(), (int)ien_.bpend.size(), anom_.hookTx,
         anom_.hookSuppressedEcho, anom_.hookFarSkip, anom_.rxOk, anom_.rxMiss, anom_.stats.clicker_tx,
         anom_.stats.clicker_rx, anom_.stats.act_tx, anom_.stats.act_rx, anom_.stats.active_tx, anom_.stats.ambient_skip,
         anom_.stats.no_asset_drop, anom_.stats.wake_ok, anom_.stats.wake_miss, anom_.stats.move_wake,
-        anom_.stats.bubble_tx, anom_.stats.bubble_rx, anom_.stats.arch_tx, anom_.stats.arch_rx, anom_.archMiss);
+        anom_.stats.bubble_tx, anom_.stats.bubble_rx, anom_.stats.arch_tx, anom_.stats.arch_rx, anom_.archMiss,
+        (unsigned long long)door_.fast_reads);
 }
 
 } // namespace s2m

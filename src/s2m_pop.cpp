@@ -74,12 +74,20 @@ struct Hn
     std::unordered_set<Id> sk;
 };
 
+constexpr double kVendKeepTtlS = 1.0;
+
 struct Alife
 {
     bool off = false;
     bool hasPawn = false;
     Id pawn = 0;
     int fails = 0;
+    int shown = 0; // NPCs unhidden by the one-time sweep, reported when the enable lands
+    // An enable/disable command that did not fully land (the AI half or the A-Life half failed). Stays set until a
+    // retry succeeds, whatever the role or co-op state does meanwhile.
+    bool dirty = false;
+    bool swept = false; // the one-time unhide of every NPC after leaving co-op has run
+    double retryAt = -1e9;
     int dh = 0;
     long long hidden = 0;
     long long total = 0;
@@ -105,6 +113,13 @@ struct Alife
     std::unordered_map<Id, int> inr;
     std::unordered_map<Id, HnCache> hnCache;
     std::unordered_map<Id, bool> clsHuman;
+    // Id -> (host-vendor flag seen, when): the flag lookup needs a reflected GetGUID per actor.
+    struct VKeep
+    {
+        bool vend = false;
+        double at = 0;
+    };
+    std::unordered_map<Id, VKeep> vkeep;
     std::set<long long> blockUids;
     bool blockDirty = false;
     bool fastActive = false;
@@ -880,6 +895,7 @@ void alifeTick()
                 A.hm.clear();
                 A.hnCache.clear();
                 A.clsHuman.clear();
+                A.vkeep.clear();
                 clearBlockUids();
                 inertClear();
                 g_env->log("pop.alife act=reapply why=new_local_pawn");
@@ -893,19 +909,24 @@ void alifeTick()
     }
     if (!clGate && !A.blockUids.empty())
         clearBlockUids();
-    if (want != A.off && (lpOk || !want))
+    if ((want != A.off || A.dirty) && (lpOk || !want) && g_env->now() >= A.retryAt)
     {
         bool ok1 = g_env->aiFeatures(want, want ? (long long)g_cfg.aimask : AI_ALL);
         bool ok2 = g_env->aLife(want);
-        bool retry = false;
-        if (ok1 && ok2)
+        const bool ok = ok1 && ok2;
+        if (ok)
         {
             A.off = want;
+            A.dirty = false;
             A.fails = 0;
+            if (want)
+                A.swept = false;
         }
         else
         {
             A.fails++;
+            A.dirty = true;
+            A.retryAt = g_env->now() + 1.0;
             if (A.fails <= 3 || A.fails % 30 == 0)
             {
                 char b[200];
@@ -913,14 +934,10 @@ void alifeTick()
                               ok2 ? 1 : 0, A.fails);
                 g_env->log(nola::LogLevel::Warn, b);
             }
-            if (want)
-                retry = true;
-            else
-                A.off = want;
         }
-        int back = 0;
-        if (!want)
+        if (!want && !A.swept)
         {
+            A.swept = true;
             std::vector<Id> ps;
             g_env->pawns(PawnClass::All, ps);
             for (Id o : ps)
@@ -929,24 +946,26 @@ void alifeTick()
                     continue;
                 g_env->setHidden(o, false);
                 g_env->setCollision(o, true);
-                back++;
+                A.shown++;
             }
             A.hid.clear();
             A.hm.clear();
             A.hnCache.clear();
             A.clsHuman.clear();
+            A.vkeep.clear();
             dnUnhideAll();
             A.dnSeen.clear();
             clearBlockUids();
             inertClear();
         }
-        if (!retry)
+        if (ok)
         {
             char b[256];
-            std::snprintf(b, sizeof b, "pop.alife act=%s ok=%d ai_ok=%d alife_ok=%d mask=%s%s",
-                          want ? "disable" : "enable", (ok1 && ok2) ? 1 : 0, ok1 ? 1 : 0, ok2 ? 1 : 0,
-                          num(g_cfg.aimask).c_str(), want ? "" : (" shown=" + std::to_string(back)).c_str());
+            std::snprintf(b, sizeof b, "pop.alife act=%s ok=1 ai_ok=1 alife_ok=1 mask=%s%s",
+                          want ? "disable" : "enable", num(g_cfg.aimask).c_str(),
+                          want ? "" : (" shown=" + std::to_string(A.shown)).c_str());
             g_env->log(b);
+            A.shown = 0;
         }
     }
     if (!want || !lpOk)
@@ -1123,10 +1142,18 @@ void alifeTick()
         // A vendor the host flags is kept wherever it stands: one vendor per table
         // row lets a second NPC near the same counter (a bartender a few metres
         // from the anchor) lose the row and be hidden and inerted.
-        if (!keep && isHumanCached(o))
+        // Client only (the host never holds a vendor row), and re-asked once a second per actor: the answer needs
+        // a reflected GetGUID.
+        if (!keep && !g_env->isHost() && isHumanCached(o))
         {
-            long long vu = 0;
-            if (g_env->guid(o, vu) && vu > 0 && g_env->natVendorUid(vu))
+            auto vk = A.vkeep.find(o);
+            if (vk == A.vkeep.end() || now - vk->second.at >= kVendKeepTtlS || now < vk->second.at)
+            {
+                long long vu = 0;
+                const bool vend = g_env->guid(o, vu) && vu > 0 && g_env->natVendorUid(vu);
+                vk = A.vkeep.insert_or_assign(o, Alife::VKeep{vend, now}).first;
+            }
+            if (vk->second.vend)
             {
                 keep = true;
                 A.kept++;
@@ -1180,6 +1207,8 @@ void alifeTick()
         else
             ++it;
     }
+    for (auto it = A.vkeep.begin(); it != A.vkeep.end();)
+        it = !seen.count(it->first) ? A.vkeep.erase(it) : std::next(it);
     for (auto it = A.dnHid.begin(); it != A.dnHid.end();)
         it = !seen.count(*it) ? A.dnHid.erase(it) : std::next(it);
     for (auto it = A.dnSeen.begin(); it != A.dnSeen.end();)
@@ -1728,6 +1757,8 @@ bool isHiddenLocal(Id p)
 
 bool isVendor(Id p, double *distCm)
 {
+    if (!g_env)
+        return false;
     V3 q;
     if (!g_env->loc(p, q))
         return false;
@@ -1744,6 +1775,14 @@ bool isVendor(Id p, double *distCm)
     if (distCm)
         *distCm = d;
     return true;
+}
+
+void vendorIds(std::vector<Id> &out)
+{
+    if (!g_env)
+        return;
+    for (const auto &kv : vendSet())
+        out.push_back(kv.first);
 }
 
 bool vendSkip(Id p)
@@ -1939,7 +1978,8 @@ void tickAlifeFast()
         return;
     A.fastActive = true;
     loadCfg();
-    if (g_cfg.alifeoff != 1 || !g_env->coop())
+    // Leaving co-op (or switching the feature off) still has the re-enable to deliver and retry.
+    if (!A.off && !A.dirty && (g_cfg.alifeoff != 1 || !g_env->coop()))
         return;
     static int eAlifeFast = 0;
     try

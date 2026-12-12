@@ -33,6 +33,10 @@ struct Fake : Env
     bool hasLp = true;
     bool host = false;
     bool aiOk = true;
+    bool coopOn = true;
+    int aiFailN = 0; // the next N aiFeatures calls fail
+    int pawnsAllCalls = 0;
+    int guidCalls = 0;
     std::vector<std::string> calls;
     Body tg, pu;
     std::string wk = "w1";
@@ -68,6 +72,10 @@ struct Fake : Env
     {
         return t;
     }
+    bool coop() override
+    {
+        return coopOn;
+    }
     double flag(const char *n, double d) override
     {
         auto i = flags.find(n);
@@ -101,6 +109,8 @@ struct Fake : Env
     {
         if (c == PawnClass::Humans)
             ++humanPawnCalls;
+        if (c == PawnClass::All)
+            ++pawnsAllCalls;
         for (auto &kv : ps)
             if (c == PawnClass::All || kv.second.human)
                 out.push_back(kv.first);
@@ -212,6 +222,11 @@ struct Fake : Env
     bool aiFeatures(bool off, long long m) override
     {
         calls.push_back(std::string(off ? "deact " : "act ") + std::to_string(m));
+        if (aiFailN > 0)
+        {
+            --aiFailN;
+            return false;
+        }
         return aiOk;
     }
     bool aLife(bool off) override
@@ -229,6 +244,7 @@ struct Fake : Env
     }
     bool guid(Id p, long long &u) override
     {
+        ++guidCalls;
         u = ps[p].uid;
         return u != 0;
     }
@@ -645,9 +661,132 @@ int main(int argc, char **argv)
         check(f.ps[3].hidden && !f.ps[3].coll, "an unflagged far NPC is hidden");
         f.vendorUid.insert(671);
         for (int i = 0; i < 12; ++i)
+        {
+            f.t += 0.6;
             tick1000();
+        }
         check(!f.ps[3].hidden && f.ps[3].coll && !f.inr.count(3),
               "a vendor flagged after the hide is shown again with collision");
+    }
+
+    {
+        // The host-vendor keep costs a reflected GetGUID per actor: only a client holds vendor rows, and it asks
+        // once per second per actor, not once per pass.
+        Fake f;
+        f.host = true;
+        f.flags["alifeoff"] = 1;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player";
+        P farNpc;
+        farNpc.at = {300000, 0, 0};
+        farNpc.name = "Bartender_Ed";
+        farNpc.uid = 670;
+        f.ps[2] = farNpc;
+        f.vendorUid.insert(670);
+        init(&f);
+        tickAlifeFast();
+        tickAlifeFast();
+        tickAlifeFast();
+        check(f.ps[2].hidden, "host: the client-side vendor-row keep does not apply");
+        Fake c;
+        c.flags["alifeoff"] = 1;
+        c.ps[1] = P();
+        c.ps[1].name = "BP_Player";
+        P cfar;
+        cfar.at = {300000, 0, 0};
+        cfar.name = "Merc_Far";
+        cfar.uid = 671;
+        c.ps[2] = cfar;
+        init(&c);
+        c.t = 10;
+        for (int i = 0; i < 4; ++i)
+        {
+            c.t += 0.25;
+            tickAlifeFast();
+        }
+        check(c.ps[2].hidden, "client: an unflagged far NPC is hidden");
+        const int within = c.guidCalls;
+        c.t = 10.0 + 0.25 * 4;
+        for (int i = 0; i < 8; ++i)
+        {
+            c.t += 0.1;
+            tickAlifeFast();
+        }
+        check(c.guidCalls - within <= 2 * 2,
+              "client: the vendor-flag lookup repeats about once a second per actor, not every pass");
+        c.vendorUid.insert(671);
+        c.t += 1.2;
+        tickAlifeFast();
+        check(!c.ps[2].hidden && c.ps[2].coll, "client: a vendor flagged later is shown within a second");
+    }
+
+    {
+        // Leaving co-op after a failed disable: the enable must still be delivered and retried through the 250 ms
+        // path, the unhide sweep runs once, and a retry that lands clears the pending state.
+        Fake f;
+        f.flags["alifeoff"] = 1;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player";
+        P farNpc;
+        farNpc.at = {300000, 0, 0};
+        farNpc.name = "Merc_Far";
+        farNpc.uid = 801;
+        f.ps[2] = farNpc;
+        init(&f);
+        f.t = 1;
+        tickAlifeFast();
+        check(has(f, "pop.alife act=disable ok=1") && f.ps[2].hidden, "co-op on: AI off and the far NPC is hidden");
+        f.coopOn = false;
+        f.aiFailN = 2;
+        f.calls.clear();
+        const int sweepBase = f.pawnsAllCalls;
+        f.t = 2;
+        tickAlifeFast();
+        check(has(f, "pop.alife ok=0 why=cmd_failed") && !has(f, "act=enable"),
+              "left co-op: a failed enable is reported, not swallowed");
+        const size_t callsAfterFirst = f.calls.size();
+        f.t = 2.3;
+        tickAlifeFast();
+        check(f.calls.size() == callsAfterFirst, "left co-op: retries are throttled to about one a second");
+        f.t = 3.1;
+        tickAlifeFast();
+        check(!has(f, "act=enable"), "left co-op: the second failure still has not enabled");
+        f.t = 4.2;
+        tickAlifeFast();
+        check(has(f, "pop.alife act=enable ok=1"), "left co-op: the retry lands once the engine accepts it");
+        check(!f.ps[2].hidden && f.ps[2].coll, "left co-op: the hidden NPC is shown again");
+        check(f.pawnsAllCalls - sweepBase >= 1, "left co-op: the unhide sweep ran");
+        const size_t callsDone = f.calls.size();
+        f.t = 6;
+        tickAlifeFast();
+        tickAlifeFast();
+        check(f.calls.size() == callsDone, "left co-op: nothing is retried after the enable landed");
+    }
+
+    {
+        // The unhide sweep walks every pawn once per episode, not once per retry.
+        Fake f;
+        f.flags["alifeoff"] = 1;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player";
+        init(&f);
+        f.t = 1;
+        tickAlifeFast();
+        f.coopOn = false;
+        f.aiFailN = 3;
+        const int base = f.pawnsAllCalls;
+        for (int i = 0; i < 5; ++i)
+        {
+            f.t = 2 + i * 1.1;
+            tickAlifeFast();
+        }
+        check(has(f, "pop.alife act=enable ok=1"), "sweep: the enable landed after three failures");
+        int sweeps = 0;
+        for (auto &l : f.logs)
+            sweeps += l.find("act=enable") != std::string::npos;
+        check(sweeps == 1, "sweep: the enable is logged once");
+        // Each tick also lists pawns for the maintenance pass only while co-op is on; here it is off.
+        check(f.pawnsAllCalls - base == 1, "sweep: every pawn is walked once across the retries");
     }
 
     {
@@ -1614,6 +1753,9 @@ int main(int argc, char **argv)
         f.innerFive = -1;
         f.t = 60.0;
         check(isVendor(4) && f.innerFive == 0, "vend re-entry: re-entry after init() sees no stale row index");
+        f.t = 70.0;
+        check(isVendor(4) && reenterLogs(f) == 2,
+              "vend re-entry: a new episode (after init) logs once more, and only once");
     }
 
     std::printf("%s (%d failures)\n", fails ? "FAILED" : "ALL PASS", fails);

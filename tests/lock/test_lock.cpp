@@ -8,6 +8,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <unordered_set>
 #include <vector>
 #include "s2m_lock.h"
 #include "s2m_pop.h"
@@ -33,9 +34,20 @@ std::string g_ds;
 bool g_ds_set = false;
 std::map<int, std::string> g_vds;
 
+std::vector<std::string> g_out;
+
 void emit(const std::string &s)
 {
+    g_out.push_back(s);
     std::cout << s << "\n";
+}
+
+bool logged(const char *sub)
+{
+    for (const std::string &l : g_out)
+        if (l.find(sub) != std::string::npos)
+            return true;
+    return false;
 }
 } // namespace
 
@@ -442,6 +454,21 @@ struct FakeWorld : s2m_lock::detail::World
     int64_t scene_end_ms = 0;
     bool open_ok = true;
     int open_calls = 0;
+    bool inter_vendor = false;
+    std::unordered_set<uint64_t> vend;
+    int vend_lookups = 0;
+    int refuse_on = 0; // the next N attempts to switch an NPC back on fail
+    bool refuse_off = false;
+
+    bool interacted_vendor() override
+    {
+        return inter_vendor;
+    }
+    void vendor_addrs(std::unordered_set<uint64_t> &out) override
+    {
+        ++vend_lookups;
+        out = vend;
+    }
 
     uint32_t dialog_npc_uid(const Ref &) override
     {
@@ -559,6 +586,12 @@ struct FakeWorld : s2m_lock::detail::World
     {
         if (FNpc *n = by_comp(comp))
         {
+            if (on ? refuse_on > 0 : refuse_off)
+            {
+                if (on)
+                    --refuse_on;
+                return false;
+            }
             emit("A npc " + n->id + " active " + (on ? "1" : "0"));
             n->active = on;
             return true;
@@ -1312,6 +1345,359 @@ int run_self_tests()
         g_ms += 300;
         eng.vend_trade_tick();
         chk(w.open_calls == 2, "vend_default_service_list_still_forces_trade_for_traders");
+    }
+
+    const char *kNoRows = "k1\tk2\tk3\tt\tv\n";
+    auto medic_rows = [] {
+        s2m_pop::loadVendorRows("k1\tk2\tk3\tt\tv\n"
+                                "srows\ti1\ti1\ti\t100\n"
+                                "srows\ti1\ti2\ti\t100\n"
+                                "srows\ti1\ti3\ti\t0\n"
+                                "srows\ti1\ti4\ts\tmedic\n"
+                                "srows\ti1\ti5\ts\tMedicAlpha\n");
+    };
+
+    // A service kind (the medic's answers) belongs to the NPC standing at the table row. Another vendor a few
+    // metres away is matched to the row by nearness alone and still gets its trade window.
+    {
+        g_host = false;
+        g_ms = 1000;
+        g_peer_set = false;
+        g_flags.clear();
+        g_flags["vendtrade"] = x0::Val::I(1);
+        medic_rows();
+        FakeWorld w;
+        w.view_on = true;
+        w.has_q = true;
+        w.q = Vec3{1100, 100, 0}; // 10 m from the medic row
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+        for (int i = 0; i < 3; ++i)
+        {
+            g_ms += 300;
+            eng.vend_trade_tick();
+        }
+        chk(w.open_calls == 1 && eng.vend_trade_open(), "vend_service_row_far_from_the_npc_does_not_keep_answers");
+    }
+
+    // A trade the player opens by hand from the medic's dialogue (the answers were kept) counts as a vendor trade
+    // for the save and travel gates until the dialogue is back or the NPC is gone.
+    {
+        g_host = false;
+        g_ms = 1000;
+        g_peer_set = false;
+        g_flags.clear();
+        g_flags["vendtrade"] = x0::Val::I(1);
+        medic_rows();
+        FakeWorld w;
+        w.view_on = true;
+        w.has_q = true;
+        w.q = Vec3{150, 100, 0};
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+        for (int i = 0; i < 3; ++i)
+        {
+            g_ms += 300;
+            eng.vend_trade_tick();
+        }
+        chk(w.open_calls == 0 && !eng.vend_trade_open(), "vend_manual_trade_dialogue_alone_is_not_a_trade");
+        w.view_on = false; // the player picked Trade: the trade window replaced the dialogue
+        g_ms += 300;
+        eng.vend_trade_tick();
+        chk(!eng.vend_trade_open(), "vend_manual_trade_needs_the_view_gone_for_a_moment");
+        g_ms += 300;
+        eng.vend_trade_tick();
+        g_ms += 300;
+        eng.vend_trade_tick();
+        chk(eng.vend_trade_open(), "vend_manual_trade_open_sets_vt_state");
+        w.view_on = true; // trade closed, back at the dialogue
+        g_ms += 300;
+        eng.vend_trade_tick();
+        chk(!eng.vend_trade_open() && w.open_calls == 0, "vend_manual_trade_closed_when_the_dialogue_returns");
+        w.view_on = false;
+        for (int i = 0; i < 4; ++i)
+        {
+            g_ms += 300;
+            eng.vend_trade_tick();
+        }
+        chk(eng.vend_trade_open(), "vend_manual_trade_can_open_again");
+        w.has_q = false; // dialogue over, nothing interacted with any more
+        g_ms += 300;
+        eng.vend_trade_tick();
+        chk(!eng.vend_trade_open(), "vend_manual_trade_ends_when_the_npc_is_gone");
+
+        FakeWorld w2;
+        w2.view_on = true;
+        w2.has_q = true;
+        w2.q = Vec3{150, 100, 0};
+        s2m_lock::detail::Engine eng2(w2);
+        s2m_lock::detail::bind(&eng2);
+        for (int i = 0; i < 3; ++i)
+        {
+            g_ms += 300;
+            eng2.vend_trade_tick();
+        }
+        w2.view_on = false;
+        w2.has_q = false; // the dialogue simply ended
+        for (int i = 0; i < 6; ++i)
+        {
+            g_ms += 300;
+            eng2.vend_trade_tick();
+        }
+        chk(!eng2.vend_trade_open(), "vend_service_dialogue_that_just_ends_is_not_a_trade");
+    }
+
+    // A hold that starts before the interacted actor resolves as a vendor flips to the vendor flow, by identity
+    // only: a story NPC next to a trader is not flipped, and a dialogue the peer's answers are mirrored into is not.
+    {
+        g_host = false;
+        g_ms = 60000;
+        g_flags.clear();
+        g_flags["lead"] = x0::Val::I(1);
+        g_flags["dsync"] = x0::Val::I(1);
+        g_ds_set = false;
+        g_lo_set = false;
+        g_mcnet = false;
+        g_peer_set = true;
+        g_peer = "h,5,1000,dlg,1000,2000,0";
+        medic_rows(); // a vendor table 0.5 m from the NPC: nearness must not decide anything here
+        g_out.clear();
+        FakeWorld w;
+        w.view_on = true;
+        w.vis = 0;
+        w.has_q = true;
+        w.q = Vec3{150, 100, 0};
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+        eng.ld_tick();
+        chk(w.vis == 1 && !eng.in_vendor(), "late_vendor_hold_starts_with_answers_hidden");
+        for (int i = 0; i < 4; ++i)
+        {
+            g_ms += 600;
+            eng.ld_tick();
+        }
+        chk(w.vis == 1 && !eng.in_vendor(), "late_vendor_story_npc_near_a_vendor_table_is_not_flipped");
+        w.inter_vendor = true;
+        g_ms += 100;
+        eng.ld_tick();
+        chk(w.vis == 1 && !eng.in_vendor(), "late_vendor_check_is_throttled");
+        g_ms += 600;
+        eng.ld_tick();
+        chk(w.vis == 0 && eng.in_vendor() && logged("mode=vend why=late_vendor"),
+            "late_vendor_flips_hold_to_vendor_and_restores_answers");
+        g_ms += 600;
+        eng.ld_tick();
+        chk(w.vis == 0 && eng.in_vendor(), "late_vendor_stays_in_the_vendor_flow");
+
+        // The peer's dialogue is mirrored here (#DS seen): never flip, the answers stay the leader's.
+        g_ms += 100000;
+        g_host = true;
+        FakeWorld wl;
+        wl.view_on = true;
+        wl.has_q = true;
+        wl.q = Vec3{100, 100, 0};
+        wl.dlg_npc_uid = 4242;
+        g_peer_set = false;
+        s2m_lock::detail::Engine leader(wl);
+        s2m_lock::detail::bind(&leader);
+        leader.ld_tick();
+        leader.dlg_answer("Some_Phrase");
+        std::string dsWire = leader.ds_out();
+        std::string lkWire = leader.ld_out();
+        g_host = false;
+        g_peer_set = true;
+        g_peer = lkWire.rfind("#LK:", 0) == 0 ? lkWire.substr(4) : lkWire;
+        g_ds_set = true;
+        g_ds = dsWire.rfind("#DS:", 0) == 0 ? dsWire.substr(4) : dsWire;
+        FakeWorld wf;
+        wf.view_on = true;
+        wf.vis = 0;
+        wf.has_q = true;
+        wf.q = Vec3{100, 100, 0};
+        wf.inter_vendor = true;
+        wf.phrases = {"Some_Phrase"};
+        s2m_lock::detail::Engine follower(wf);
+        s2m_lock::detail::bind(&follower);
+        for (int i = 0; i < 4; ++i)
+        {
+            g_ms += 600;
+            follower.ld_tick();
+        }
+        chk(wf.vis == 1 && !follower.in_vendor(), "late_vendor_never_flips_a_dialogue_mirrored_from_the_leader");
+        g_ds_set = false;
+        g_peer_set = false;
+    }
+
+    // Blocking NPC interaction while a peer talks: a restore the engine refuses is retried, never forgotten; a
+    // refused block is never recorded; vendors (by identity, one lookup per pass) are never left blocked.
+    {
+        g_host = false;
+        g_ms = 200000;
+        g_flags.clear();
+        g_flags["lead"] = x0::Val::I(1);
+        g_flags["ldblk"] = x0::Val::I(1);
+        g_flags["ldblkr"] = x0::Val::I(3000);
+        s2m_pop::loadVendorRows(kNoRows);
+        g_peer_set = true;
+        g_peer = "h,5,1000,dlg,1000,2000,0";
+        auto mk_npc = [](const char *id, uint64_t addr, double x) {
+            FNpc n;
+            n.id = id;
+            n.addr = addr;
+            n.x = x;
+            n.y = 2000;
+            n.z = 100;
+            n.idx = (int)(addr & 0xff);
+            return n;
+        };
+        x0::Vec3 orig{1000, 2000, 160};
+        x0::Vec3 toward{1, 0, 0};
+        {
+            FakeWorld w;
+            w.paddr = 2000;
+            w.ppos = {1000, 2000, 100};
+            w.npcs["n1"] = mk_npc("n1", 0x50000, 1180);
+            s2m_lock::detail::Engine eng(w);
+            s2m_lock::detail::bind(&eng);
+            eng.ld_blk_tick();
+            chk(!w.npcs["n1"].active, "blk_restore_setup_blocks_the_npc");
+            g_peer_set = false;
+            w.refuse_on = 2;
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            chk(!w.npcs["n1"].active && logged("lock.blk_free why=peer_released restored=0 gone=0 failed=1 pending=1"),
+                "blk_free_failed_restore_goes_to_pending");
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            chk(!w.npcs["n1"].active, "blk_pending_second_refusal_keeps_retrying");
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            chk(w.npcs["n1"].active && logged("lock.blk_retry restored=1 expired=0 pending=0"),
+                "blk_pending_restore_lands_after_retries");
+            g_ms += 1000;
+            const size_t outs = g_out.size();
+            eng.ld_blk_tick();
+            chk(g_out.size() == outs, "blk_pending_is_quiet_once_restored");
+        }
+        {
+            // A restore that never works expires, and the pending entry never feeds the aim toast.
+            g_peer_set = true;
+            FakeWorld w;
+            w.paddr = 2000;
+            w.ppos = {1000, 2000, 100};
+            w.npcs["n1"] = mk_npc("n1", 0x50000, 1180);
+            s2m_lock::detail::Engine eng(w);
+            s2m_lock::detail::bind(&eng);
+            eng.ld_blk_tick();
+            g_peer_set = false;
+            w.refuse_on = 100000;
+            for (int i = 0; i < 59; ++i)
+            {
+                g_ms += 1000;
+                eng.ld_blk_tick();
+            }
+            chk(!logged("expired=1"), "blk_pending_lives_for_its_ttl");
+            chk(!s2m_lock::detail::ld_blk_aim_hit(eng, orig, toward, &w.ppos, 10.0),
+                "blk_pending_never_raises_the_aim_toast");
+            g_ms += 3000;
+            eng.ld_blk_tick();
+            chk(logged("lock.blk_retry restored=0 expired=1 pending=0"), "blk_pending_expires_after_its_ttl");
+            w.refuse_on = 0;
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            chk(!w.npcs["n1"].active, "blk_expired_entry_is_no_longer_retried");
+        }
+        {
+            // A pending restore only applies to the object that was blocked: another actor that reuses the
+            // address (switched off by someone else) is left alone.
+            g_peer_set = true;
+            FakeWorld w;
+            w.paddr = 2000;
+            w.ppos = {1000, 2000, 100};
+            w.npcs["n1"] = mk_npc("n1", 0x50000, 1180);
+            s2m_lock::detail::Engine eng(w);
+            s2m_lock::detail::bind(&eng);
+            eng.ld_blk_tick();
+            g_peer_set = false;
+            w.refuse_on = 1;
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            chk(logged("pending=1"), "blk_reuse_setup_pending");
+            FNpc other = mk_npc("n2", 0x50000, 1180);
+            other.idx = 0x77;
+            other.active = false;
+            w.npcs.erase("n1");
+            w.npcs["n2"] = other;
+            w.refuse_on = 0;
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            chk(!w.npcs["n2"].active, "blk_pending_skips_another_actor_at_the_same_address");
+        }
+        {
+            // The pending cap holds.
+            g_peer_set = true;
+            FakeWorld w;
+            w.paddr = 2000;
+            w.ppos = {1000, 2000, 100};
+            for (int i = 0; i < 80; ++i)
+            {
+                std::string id = "n" + std::to_string(i);
+                w.npcs[id] = mk_npc(id.c_str(), 0x60000 + (uint64_t)i * 16, 1100 + i);
+            }
+            s2m_lock::detail::Engine eng(w);
+            s2m_lock::detail::bind(&eng);
+            eng.ld_blk_tick();
+            g_peer_set = false;
+            w.refuse_on = 100000;
+            g_out.clear();
+            eng.ld_blk_tick();
+            chk(logged("pending=64"), "blk_pending_is_capped");
+        }
+        {
+            // A refused block is not recorded as blocked.
+            g_peer_set = true;
+            FakeWorld w;
+            w.paddr = 2000;
+            w.ppos = {1000, 2000, 100};
+            w.npcs["n1"] = mk_npc("n1", 0x50000, 1180);
+            w.refuse_off = true;
+            s2m_lock::detail::Engine eng(w);
+            s2m_lock::detail::bind(&eng);
+            g_out.clear();
+            eng.ld_blk_tick();
+            chk(w.npcs["n1"].active && !logged("lock.blk_apply") &&
+                    !s2m_lock::detail::ld_blk_aim_hit(eng, orig, toward, &w.ppos, 10.0),
+                "blk_refused_block_is_not_recorded");
+        }
+        {
+            // A vendor already blocked is unblocked, a vendor is never blocked, and one pass asks once.
+            g_peer_set = true;
+            FakeWorld w;
+            w.paddr = 2000;
+            w.ppos = {1000, 2000, 100};
+            w.npcs["a"] = mk_npc("a", 0x70000, 1150);
+            w.npcs["b"] = mk_npc("b", 0x71000, 1200);
+            w.npcs["c"] = mk_npc("c", 0x72000, 1250);
+            s2m_lock::detail::Engine eng(w);
+            s2m_lock::detail::bind(&eng);
+            eng.ld_blk_tick();
+            chk(!w.npcs["a"].active && !w.npcs["b"].active && !w.npcs["c"].active, "blk_vend_setup_blocks_all");
+            w.vend.insert(0x71000);
+            w.npcs["b"].active = false;
+            w.vend_lookups = 0;
+            g_out.clear();
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            chk(w.npcs["b"].active && !w.npcs["a"].active && !w.npcs["c"].active && logged("lock.blk_vend restored=1"),
+                "blk_vendor_already_blocked_is_unblocked");
+            chk(w.vend_lookups == 1, "blk_vendor_set_is_resolved_once_per_pass");
+            g_ms += 1000;
+            eng.ld_blk_tick();
+            chk(w.npcs["b"].active, "blk_vendor_is_never_blocked_again");
+        }
+        g_peer_set = false;
     }
     return fails ? 1 : 0;
 }

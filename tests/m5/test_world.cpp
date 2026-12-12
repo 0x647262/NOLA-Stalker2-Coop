@@ -2674,7 +2674,8 @@ int run_throttle_selftest(const std::string &datadir)
         check(tripped && sent == 3, "four local flips in 10 s trip the breaker after three were sent");
     }
 
-    // 20. Urgent flush follows the tapped door only, and only inside the tap window.
+    // 20. Urgent flush follows the tapped door only, and only inside the tap window. Until a tap has matched a door
+    //     by name, any tap opens that window for every door.
     {
         Runner r;
         r.env.datadir = datadir;
@@ -2690,18 +2691,46 @@ int run_throttle_selftest(const std::string &datadir)
         const int f0 = r.env.flushes;
         r.exec("setyaw D2 90");
         step(r, 1.2);
-        check(r.any_since("world.door_state key=60,0,0 open=1") && r.env.flushes == f0,
-              "a door nobody tapped changes without an urgent flush");
+        check(r.any_since("world.door_state key=60,0,0 open=1") && r.env.flushes == f0 + 1,
+              "before a tap has matched a door by name, a door changing right after any tap flushes at once");
         r.exec("setyaw D1 90");
         r.exec("time 1.4");
         r.exec("ixtap D1");
         r.exec("tick");
-        check(r.any_since("world.door_state key=50,0,0 open=1") && r.env.flushes == f0 + 1,
+        check(r.any_since("world.door_state key=50,0,0 open=1") && r.env.flushes == f0 + 2,
               "the tapped door flushes at once");
         r.exec("setyaw D1 0");
         step(r, 7);
-        check(r.any_since("world.door_state key=50,0,0 open=0") && r.env.flushes == f0 + 1,
+        check(r.any_since("world.door_state key=50,0,0 open=0") && r.env.flushes == f0 + 2,
               "the tap no longer attributes changes after the window");
+        r.exec("ixtap D1");
+        const int f1 = r.env.flushes;
+        r.exec("setyaw D2 0");
+        step(r, 8);
+        check(r.any_since("world.door_state key=60,0,0 open=0") && r.env.flushes == f1,
+              "once a tap has matched a door, a door nobody tapped changes without an urgent flush");
+    }
+    {
+        // Tap names that never match a door: the global window stays, a client's own door still goes out at once
+        // inside it and not after it.
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "client");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        step(r, 1);
+        r.exec("ixtap SomeNpc");
+        const int f0 = r.env.flushes;
+        r.exec("setyaw D1 90");
+        step(r, 1.2);
+        check(r.any_since("OUT #O:50,0,0;1") && r.env.flushes == f0 + 1,
+              "a door opening inside the tap window flushes at once when no tap name ever matches a door");
+        r.exec("setyaw D1 0");
+        step(r, 7);
+        check(r.any_since("OUT #O:50,0,0;0") && r.env.flushes == f0 + 1,
+              "outside the tap window the same door waits for the regular send");
     }
 
     // 21. Closed->open edges of nearby doors are read between full scans, capped at the 64 nearest, at their own
@@ -2722,9 +2751,16 @@ int run_throttle_selftest(const std::string &datadir)
         }
         step(r, 1);
         const int base = r.env.leaf_reads;
+        auto fast_n = [&] {
+            const std::string s = w.status();
+            const size_t at = s.find("door.fast=");
+            return at == std::string::npos ? -1LL : std::atoll(s.c_str() + at + 10);
+        };
+        const long long fast0 = fast_n();
         r.exec("setyaw N0 90");
         step(r, 1.2);
         check(r.env.leaf_reads - base == 64, "a fast read polls the 64 nearest doors only");
+        check(fast0 >= 0 && fast_n() - fast0 == 64, "the stats line counts the doors the fast read polled");
         check(r.any_since("world.door_state key=10,0,0 open=1") && r.any_since("OUT #O:10,0,0;1"),
               "an opening is sent from the fast read before the next full scan");
         const int mark = r.env.leaf_reads;

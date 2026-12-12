@@ -53,6 +53,20 @@ void test_table()
         "speaker keeps spawn point and prototype");
     const auto tr = t.find("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB");
     chk(tr != t.end() && tr->second.trader, "trader flag survives CRLF rows");
+
+    gather::Table j;
+    gather::parse("guid\tquest\ttrader\tx\ty\tobj\tjournal\n"
+                  "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB1\tE05_SQ03\t0\t1\t2\tO\tE05_SQ03\n"
+                  "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB1\tE05_SQ03_P\t0\t1\t2\tO\tE05_SQ03\n"
+                  "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB1\tE06_MQ01_P\t0\t1\t2\tO\tE06_MQ01,E06_MQ02\n"
+                  "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2\tOLD_Q\t0\t1\t2\tO\t\n",
+                  j);
+    const auto jb = j.find("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB1");
+    chk(jb != j.end() && jb->second.quests == std::vector<std::string>{"E05_SQ03", "E06_MQ01", "E06_MQ02"},
+        "the gate keys on the journal column, once per journal quest, splitting a comma list");
+    const auto jo = j.find("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2");
+    chk(jo != j.end() && jo->second.quests == std::vector<std::string>{"OLD_Q"},
+        "a row with an empty journal column falls back to the quest column");
 }
 
 void test_gate_rule()

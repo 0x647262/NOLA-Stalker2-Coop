@@ -142,6 +142,7 @@ struct Dlg
     bool ds_grace = false;
     double ds_grace_until = 0;
     int ds_owner_pid = -1;
+    double vchk = -1e9;
 };
 
 struct DsKey
@@ -181,7 +182,14 @@ struct VendTrade
     int av = 0;
     std::string st;
     double t1 = 0;
+    double gone_at = 0; // service dialogue: when its view left the screen while the NPC was still interacted with
 };
+
+// A service vendor's row only describes the NPC standing at it (within this distance of the table row).
+constexpr double kSvcMatchCm = 300;
+// A service dialogue whose view stays gone this long while the NPC is still interacted with is a trade the player
+// opened by hand.
+constexpr double kManualTradeS = 0.5;
 
 std::function<bool()> g_beds_probe;
 Engine *g_eng = nullptr;
@@ -221,6 +229,19 @@ struct Engine::Impl
 
     std::unordered_set<uint64_t> off;
     std::unordered_map<uint64_t, Vec3> off_pos;
+    // The object each `off` address held when it was blocked: a freed address can be reused by another actor.
+    std::unordered_map<uint64_t, x0::Ref> off_ref;
+    // NPCs whose interaction could not be switched back on (call refused, or the NPC was streamed out): retried
+    // once a second until restored or expired, only on the very object that was blocked. Kept apart from `off`
+    // so the aim toast never counts them.
+    struct BlkPend
+    {
+        double at = 0;
+        x0::Ref ref;
+    };
+    std::unordered_map<uint64_t, BlkPend> blk_pend;
+    static constexpr size_t kBlkPendCap = 64;
+    static constexpr double kBlkPendTtlS = 60;
     double npc_toast_at = -1e9;
 
     bool led_loaded = false;
@@ -1042,6 +1063,21 @@ struct Engine::Impl
             d.ds_grace = false;
             d.ds_owner_pid = ld_owner_pid();
             ds_tick(now, vw, d, d.ds_owner_pid);
+            // The interacted actor can resolve as a vendor after the hold began (the vendor table loads late, or the
+            // actor only just became the interacted one). The peer's dialogue is not mirrored here (no answers seen
+            // from it), so this is the player's own vendor: give the answers back and let the trade flow run.
+            if (!d.ds_saw_remote && now - d.vchk >= 0.5)
+            {
+                d.vchk = now;
+                if (W.interacted_vendor())
+                {
+                    ld_hide(vw, false, "late_vendor");
+                    d.ds_sh = false;
+                    d.mode = "vend";
+                    x0::log("lock.dlg_open mode=vend why=late_vendor");
+                    return;
+                }
+            }
             ld_hide(vw, true, "peer_leads");
             d.ds_sh = true;
             if (!d.ds_saw_remote && now - d.held_at >= fnum("ldclose", 4) && now - d.cl >= 0.5)
@@ -1137,22 +1173,96 @@ struct Engine::Impl
         ld_dlg(now);
     }
 
+    void blk_pend_add(uint64_t addr, const x0::Ref &ref)
+    {
+        if (blk_pend.size() >= kBlkPendCap && !blk_pend.count(addr))
+        {
+            auto oldest = blk_pend.begin();
+            for (auto it = blk_pend.begin(); it != blk_pend.end(); ++it)
+                if (it->second.at < oldest->second.at)
+                    oldest = it;
+            blk_pend.erase(oldest);
+        }
+        blk_pend[addr] = BlkPend{x0::now(), ref};
+    }
+
+    // Switch an NPC's interaction back on; an NPC the engine refuses to restore goes to the retry map.
+    bool blk_restore(const NpcSnap &s)
+    {
+        if (!s.comp_ok || s.active || W.set_active(s.comp, true))
+            return true;
+        blk_pend_add(s.addr, s.ref);
+        return false;
+    }
+
     void ld_blk_free(const std::string &why)
     {
-        int n = 0;
+        int n = 0, failed = 0;
         for (auto &s : W.humans())
         {
             if (!off.count(s.addr))
                 continue;
             off.erase(s.addr);
-            if (s.comp_ok && !s.active)
-                W.set_active(s.comp, true);
-            ++n;
+            off_ref.erase(s.addr);
+            if (blk_restore(s))
+                ++n;
+            else
+                ++failed;
         }
+        // Entries not in the world any more may stream back in still switched off: keep them for the retry.
         int gone = (int)off.size();
+        for (uint64_t a : off)
+        {
+            auto r = off_ref.find(a);
+            if (r != off_ref.end())
+                blk_pend_add(a, r->second);
+        }
         off.clear();
         off_pos.clear();
-        x0::log(sf("lock.blk_free why=%s restored=%d gone=%d", lf_q(why).c_str(), n, gone));
+        off_ref.clear();
+        x0::log(sf("lock.blk_free why=%s restored=%d gone=%d failed=%d pending=%d", lf_q(why).c_str(), n, gone, failed,
+                   (int)blk_pend.size()));
+    }
+
+    void blk_pend_tick()
+    {
+        if (blk_pend.empty())
+            return;
+        const double now = x0::now();
+        std::unordered_map<uint64_t, NpcSnap> here;
+        for (auto &s : W.humans())
+            here.emplace(s.addr, s);
+        int restored = 0, expired = 0;
+        for (auto it = blk_pend.begin(); it != blk_pend.end();)
+        {
+            const uint64_t addr = it->first;
+            bool done = false;
+            if (now - it->second.at > kBlkPendTtlS)
+            {
+                ++expired;
+                done = true;
+            }
+            else if (off.count(addr))
+                done = true; // blocked again on purpose
+            else
+            {
+                auto h = here.find(addr);
+                if (h != here.end())
+                {
+                    const NpcSnap &s = h->second;
+                    if (!s.ref.same(it->second.ref) || !s.alive || !s.comp_ok)
+                        done = true; // another actor reuses the address, or the NPC is gone for good
+                    else if (s.active || W.set_active(s.comp, true))
+                    {
+                        ++restored;
+                        done = true;
+                    }
+                }
+            }
+            it = done ? blk_pend.erase(it) : std::next(it);
+        }
+        if (restored > 0 || expired > 0)
+            x0::log(sf("lock.blk_retry restored=%d expired=%d pending=%d", restored, expired, (int)blk_pend.size()));
     }
 
     void ld_blk_tick()
@@ -1165,6 +1275,8 @@ struct Engine::Impl
             if (!off.empty())
                 ld_blk_free(fint("ldblk", 0) != 1 ? "ldblk_off"
                                                   : (fint("lead", 0) != 1 ? "lead_off" : "peer_released"));
+            else
+                blk_pend_tick();
             return;
         }
         uint64_t la = 0;
@@ -1174,7 +1286,18 @@ struct Engine::Impl
         double r = fnum("ldblkr", 3000);
         double r2 = r * r;
         double vr = fnum("vendtr", 1500);
-        int n = 0, back = 0;
+        int n = 0, back = 0, unblk = 0;
+        // Vendors by identity, resolved once for the whole pass.
+        std::unordered_set<uint64_t> vend;
+        bool vend_got = false;
+        auto is_vend = [&](uint64_t addr) {
+            if (!vend_got)
+            {
+                vend_got = true;
+                W.vendor_addrs(vend);
+            }
+            return vend.count(addr) != 0;
+        };
         for (auto &s : W.humans())
         {
             if (!s.comp_ok)
@@ -1183,10 +1306,19 @@ struct Engine::Impl
             {
                 if (!s.alive)
                 {
-                    W.set_active(s.comp, true);
+                    blk_restore(s);
                     off.erase(s.addr);
                     off_pos.erase(s.addr);
+                    off_ref.erase(s.addr);
                     ++back;
+                }
+                else if (is_vend(s.addr))
+                {
+                    blk_restore(s);
+                    off.erase(s.addr);
+                    off_pos.erase(s.addr);
+                    off_ref.erase(s.addr);
+                    ++unblk;
                 }
                 else
                 {
@@ -1206,9 +1338,14 @@ struct Engine::Impl
                 continue;
             if (!s.active)
                 continue;
-            W.set_active(s.comp, false);
+            if (is_vend(s.addr))
+                continue;
+            if (!W.set_active(s.comp, false))
+                continue;
             off.insert(s.addr);
             off_pos[s.addr] = s.pos;
+            off_ref[s.addr] = s.ref;
+            blk_pend.erase(s.addr);
             ++n;
             lg_note('N', s.ref);
         }
@@ -1217,6 +1354,8 @@ struct Engine::Impl
                        lf_q(p.why).c_str(), p.seq));
         if (back > 0)
             x0::log(sf("lock.blk_dead restored=%d", back));
+        if (unblk > 0)
+            x0::log(sf("lock.blk_vend restored=%d", unblk));
     }
 
     void led_load()
@@ -1650,8 +1789,30 @@ struct Engine::Impl
         {
             if (!has(vw))
             {
+                if (vt.seen && vt.st == "svc" && W.interacted_actor(nullptr))
+                {
+                    if (vt.gone_at == 0)
+                        vt.gone_at = now;
+                    else if (now - vt.gone_at >= kManualTradeS)
+                    {
+                        vt.on = true;
+                        vt.st = "manual";
+                        vt.t1 = now;
+                        x0::log("lock.vend_state act=manual_trade_open");
+                    }
+                    return;
+                }
                 vt.seen = false;
+                vt.st.clear();
+                vt.gone_at = 0;
                 return;
+            }
+            if (vt.st == "svc" && vt.gone_at != 0)
+            {
+                // The view is back before the gap counted as a trade: a new dialogue, judged afresh.
+                vt.seen = false;
+                vt.st.clear();
+                vt.gone_at = 0;
             }
             if (vt.has_av)
                 vend_show(vw, "new_dialog");
@@ -1685,10 +1846,14 @@ struct Engine::Impl
             }
             if (!row)
                 return;
-            if (vend_keeps_dialog(row->kind))
+            // A service kind only applies to the NPC standing at that table row: a trader a few metres from the
+            // medic's counter is matched to the row by nearness alone and must still get its trade window.
+            if (row->dist <= kSvcMatchCm && vend_keeps_dialog(row->kind))
             {
                 x0::log(sf("lock.vend_open act=skip why=service_answers kind=%s obj=%s dist_cm=%.0f",
                            lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist));
+                vt.st = "svc";
+                vt.gone_at = 0;
                 return;
             }
             int hint = W.trade_hint_vis(vw);
@@ -1752,6 +1917,24 @@ struct Engine::Impl
                 x0::log("lock.vend_state act=trade_closed_dlg_gone");
             }
         }
+        else if (vt.st == "manual")
+        {
+            if (has(vw))
+            {
+                // Back at the dialogue: the hand-opened trade is over, the answers are still the player's.
+                vt.on = false;
+                vt.st = "svc";
+                vt.gone_at = 0;
+                x0::log(sf("lock.vend_state act=manual_trade_closed dur_s=%.1f", now - vt.t1));
+            }
+            else if (!W.interacted_actor(nullptr))
+            {
+                vt.on = false;
+                vt.st.clear();
+                vt.gone_at = 0;
+                x0::log(sf("lock.vend_state act=manual_trade_closed_dlg_gone dur_s=%.1f", now - vt.t1));
+            }
+        }
         else if (vt.st == "closing")
         {
             if (!has(vw))
@@ -1771,6 +1954,7 @@ struct Engine::Impl
     {
         if (!off.empty())
             ld_blk_free("role_changed");
+        blk_pend.clear();
         if (has_av)
         {
             Ref vw = W.dialog_view();
@@ -2185,6 +2369,12 @@ void dlg_answer(std::string_view phrase_sid)
 #include "s2m_text.h"
 #include "s2n_offsets.h"
 #include "s2x_extern.h"
+
+namespace s2m_pop
+{
+bool is_vendor_ref(const x0::Ref &a);
+void vendor_addrs(std::unordered_set<uint64_t> &out);
+} // namespace s2m_pop
 bool s2m_travel_frozen();
 bool s2m_travel_remote_cine();
 namespace s2m_lock
@@ -2332,6 +2522,20 @@ struct ProdWorld : World
     Ref vend_view() override
     {
         return dialog_on_screen(2.5);
+    }
+
+    bool interacted_vendor() override
+    {
+        Ref p = x0::first_of(L"BP_Stalker2Character_C");
+        if (!p)
+            return false;
+        Ref a = x0::call_o(p, L"GetInteractedActor");
+        return a && s2m_pop::is_vendor_ref(a);
+    }
+
+    void vendor_addrs(std::unordered_set<uint64_t> &out) override
+    {
+        s2m_pop::vendor_addrs(out);
     }
 
     bool interacted_actor(Vec3 *pos) override

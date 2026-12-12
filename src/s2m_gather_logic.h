@@ -1,6 +1,7 @@
 #pragma once
 // Pure decision logic for holding a mission conversation until every player is near the host. No engine types: the
 // glue (s2m_gather.cpp) supplies the target and peer state and acts on the decisions.
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -16,8 +17,8 @@
 
 namespace gather
 {
-// One mission-dialogue speaker: the quests that host a conversation with them, whether they are a vendor, and where
-// they were placed in the world (0,0 = not a placed NPC).
+// One mission-dialogue speaker: the host-journal quests of the conversations they host, whether they are a vendor, and
+// where they were placed in the world (0,0 = not a placed NPC).
 struct Speaker
 {
     std::string obj;
@@ -27,7 +28,8 @@ struct Speaker
 };
 using Table = std::unordered_map<std::string, Speaker>;
 
-// Rows are `guid quest trader x y obj` after one header line; a guid may repeat for several quests.
+// Rows are `guid quest trader x y obj journal` after one header line; a guid may repeat for several quests. `journal`
+// (comma list) is the name the host quest log knows the quest by; a row without it falls back to `quest`.
 inline int parse(const std::string &text, Table &out)
 {
     int n = 0;
@@ -63,7 +65,20 @@ inline int parse(const std::string &text, Table &out)
         if (g.empty() || f[1].empty())
             continue;
         Speaker &s = out[g];
-        s.quests.push_back(f[1]);
+        const std::string &jr = f.size() > 6 && !f[6].empty() ? f[6] : f[1];
+        for (size_t b = 0; b <= jr.size();)
+        {
+            size_t c = jr.find(',', b);
+            if (c == std::string::npos)
+                c = jr.size();
+            if (c > b)
+            {
+                const std::string q = jr.substr(b, c - b);
+                if (std::find(s.quests.begin(), s.quests.end(), q) == s.quests.end())
+                    s.quests.push_back(q);
+            }
+            b = c + 1;
+        }
         s.trader = s.trader || f[2] == "1";
         s.x = std::atof(f[3].c_str());
         s.y = std::atof(f[4].c_str());

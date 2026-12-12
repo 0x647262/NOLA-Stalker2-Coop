@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 #include "s2x.h"
 
@@ -120,6 +121,15 @@ struct World
     virtual int64_t solo_scene_end_ms()
     {
         return 0;
+    }
+    // The actor the player is interacting with is itself a vendor (identity, not nearness to a vendor table).
+    virtual bool interacted_vendor()
+    {
+        return false;
+    }
+    // Addresses of the vendor actors the population layer knows, resolved once per call (never per actor).
+    virtual void vendor_addrs(std::unordered_set<uint64_t> &)
+    {
     }
 };
 

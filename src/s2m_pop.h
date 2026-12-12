@@ -195,6 +195,8 @@ bool nearHub(double x, double y);
 bool nearTrade(double x, double y);
 bool isHiddenLocal(Id p);
 bool isVendor(Id p, double *distCm = nullptr);
+// Every actor the vendor table currently pairs with a row (one set build, not one lookup per actor).
+void vendorIds(std::vector<Id> &out);
 bool vendSkip(Id p);
 bool ownBody(Id p);
 

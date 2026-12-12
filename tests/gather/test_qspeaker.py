@@ -11,6 +11,7 @@ GEN = REPO / "tools" / "gen_qspeaker.py"
 DATA = REPO / "data" / "s2u_qspeaker.tsv"
 
 GIVER = "0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A01"
+VARIANT = "0E0E0E0E0E0E0E0E0E0E0E0E0E0E0E05"
 TRADER = "0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B02"
 UNPLACED = "0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C03"
 HUBONLY = "0D0D0D0D0D0D0D0D0D0D0D0D0D0D0D04"
@@ -33,6 +34,18 @@ def node(sid, quest, members, forced="false", comment="false"):
     )
 
 
+def journal(sid, quest, journal_quest):
+    return (
+        f"{sid} : struct.begin\n"
+        f"   SID = {sid}\n"
+        f"   QuestSID = {quest}\n"
+        "   NodeType = EQuestNodeType::SetJournal\n"
+        f"   JournalQuestSID = {journal_quest}\n"
+        "   JournalAction = EJournalAction::Add\n"
+        "struct.end\n"
+    )
+
+
 QUESTS = "".join(
     [
         node("E05_MQ01_SetDialog_Giver", "E05_MQ01", [GIVER]),
@@ -45,6 +58,19 @@ QUESTS = "".join(
         node("Zalesie_Hub_SetDialog_Plain", "Zalesie_Hub", [HUBONLY]),
         node("AI2QuestBP_SetDialog_Test", "AI2QuestBP", [HUBONLY]),
         node("E05_MQ01_SetDialog_Player", "E05_MQ01", ["A" * 32]),
+        # a variant prototype journals under its base quest, and also touches a bigger quest
+        journal("E05_MQ01_P_SetJournal_A", "E05_MQ01_P", "E05_MQ01"),
+        journal("E05_MQ01_P_SetJournal_B", "E05_MQ01_P", "E05_MQ09"),
+        journal("E05_MQ01_SetJournal", "E05_MQ01", "E05_MQ01"),
+        # a quest whose prototype writes only other journals, but whose base quest has a journal elsewhere
+        node("E06_MQ02_P_SetDialog", "E06_MQ02_P", [VARIANT]),
+        journal("E06_MQ02_P_SetJournal", "E06_MQ02_P", "E06_MQ05"),
+        journal("E06_MQ02_SetJournal", "E06_MQ02", "E06_MQ02"),
+        # no journal anywhere: the base quest SID with the suffix stripped
+        node("E07_SQ04_C03_SetDialog", "E07_SQ04_C03", [VARIANT]),
+        # nothing own, nothing for the base: whatever the prototype journals
+        node("E08_SQ05_SetDialog", "E08_SQ05", [VARIANT]),
+        journal("E08_SQ05_SetJournal", "E08_SQ05", "E08_SQ06"),
     ]
 )
 
@@ -116,7 +142,8 @@ def main():
             print(r.stdout + r.stderr)
             return 1
         rows = rows_of(out)
-        by = {(g, q): (t, x, y, o) for g, q, t, x, y, o in rows}
+        by = {(g, q): (t, x, y, o) for g, q, t, x, y, o, _j in rows}
+        jr = {(g, q): j for g, q, _t, _x, _y, _o, j in rows}
         check(
             (GIVER, "E05_MQ01") in by and (GIVER, "E05_MQ01_P") in by,
             "a quest speaker appears once per quest that hosts a dialogue with it",
@@ -124,6 +151,23 @@ def main():
         check(
             by.get((GIVER, "E05_MQ01")) == ("0", "1000", "2001", "PlainStalker"),
             "the speaker row carries a non-trader flag, spawn point and prototype",
+        )
+        check(
+            jr.get((GIVER, "E05_MQ01")) == "E05_MQ01"
+            and jr.get((GIVER, "E05_MQ01_P")) == "E05_MQ01",
+            "a _P speaker maps to the journal quest its prototype writes, not to a bigger quest it also touches",
+        )
+        check(
+            jr.get((VARIANT, "E06_MQ02_P")) == "E06_MQ02",
+            "a variant that only journals other quests maps to its base quest when that has a journal",
+        )
+        check(
+            jr.get((VARIANT, "E07_SQ04_C03")) == "E07_SQ04",
+            "a quest with no journal node falls back to its base SID with the _Cn suffix stripped",
+        )
+        check(
+            jr.get((VARIANT, "E08_SQ05")) == "E08_SQ06",
+            "a quest with no own or base journal takes the journals its prototype writes",
         )
         check(
             by.get((TRADER, "E05_SQ03"), ("",))[0] == "1",
@@ -161,7 +205,7 @@ def main():
     if DATA.is_file():
         lines = DATA.read_text(encoding="utf-8").splitlines()
         check(
-            lines[0] == "guid\tquest\ttrader\tx\ty\tobj" and len(lines) > 100,
+            lines[0] == "guid\tquest\ttrader\tx\ty\tobj\tjournal" and len(lines) > 100,
             "data/s2u_qspeaker.tsv has the expected header and rows",
         )
         real = [tuple(ln.split("\t")) for ln in lines[1:]]
@@ -170,8 +214,18 @@ def main():
             "data/s2u_qspeaker.tsv holds both traders and plain speakers",
         )
         check(
-            all(len(r) == 6 and len(r[0]) == 32 for r in real),
-            "every data row has 6 columns and a 32-hex guid",
+            all(len(r) == 7 and len(r[0]) == 32 and r[6] for r in real),
+            "every data row has 7 columns, a 32-hex guid and a journal quest",
+        )
+        known = {r[1]: r[6] for r in real}
+        check(
+            known.get("E05_SQ03_P") == "E05_SQ03"
+            and known.get("E05_SQ03") == "E05_SQ03",
+            "a real _P speaker quest maps to its journal quest",
+        )
+        check(
+            sum(1 for r in real if r[1] != r[6]) > 100,
+            "many speaker quests differ from the journal quest the host log names them by",
         )
         check(
             ("0027C2C14F2D5F7D31FF7F9AC15B82CA", "E05_SQ03", "1")

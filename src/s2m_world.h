@@ -451,6 +451,7 @@ class World
         // Nearest in-range doors from the last full scan, re-read between scans for closed->open edges.
         std::vector<NearDoor> nearby;
         double fast_at = -1e9;
+        uint64_t fast_reads = 0; // leaf reads made by the fast path this session (never reset with the doors)
         double list_at = 0;
         double rot_at = 0;
         int rot = 0;

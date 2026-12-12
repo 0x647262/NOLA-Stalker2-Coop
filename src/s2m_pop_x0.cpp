@@ -17,6 +17,8 @@
 #include <optional>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 extern "C"
 {
@@ -605,6 +607,27 @@ class XEnv : public Env
 XEnv g_xenv;
 
 } // namespace
+} // namespace s2m_pop
+
+namespace s2m_pop
+{
+// The actor itself is a vendor. Population ids are sequential handles, not addresses: map the reference first.
+bool is_vendor_ref(const x0::Ref &a)
+{
+    return a.valid() && isVendor(g_xenv.idOf(a));
+}
+
+void vendor_addrs(std::unordered_set<uint64_t> &out)
+{
+    std::vector<Id> ids;
+    vendorIds(ids);
+    for (Id id : ids)
+    {
+        const x0::Ref r = g_xenv.ref(id);
+        if (r.valid())
+            out.insert(r.address());
+    }
+}
 } // namespace s2m_pop
 
 extern "C" void s2m_pop_unmute_audio(uint64_t p)
