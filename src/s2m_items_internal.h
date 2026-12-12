@@ -425,12 +425,25 @@ struct LsRead
     double ta = 0;
     bool body = false;
 };
+struct LsHold
+{
+    Counts snap;
+    Counts last;
+    bool hasLast = false;
+    bool openActive = false;
+    uint64_t lru = 0;
+};
 struct Ls
 {
+    static constexpr size_t kHoldCap = 64;
     std::map<std::string, std::string> canon, mine, cb;
     std::set<std::string> done, rc, emp;
     size_t ix = 0;
     std::map<std::string, bool> nog;
+    std::map<std::string, LsHold> hold;
+    std::map<std::string, Counts> tookBySid;
+    uint64_t holdTick = 0;
+    uint64_t throwSeq = 0;
     uint64_t worldEpoch = 0;
     double at = 0;
     int err = 0;
@@ -1095,6 +1108,12 @@ void lootTick();
 std::optional<std::string> lsBody(const std::string &id);
 bool lsHold(const std::string &k);
 void lsOpen(const std::string &id, Obj pw);
+void lsThrowAdjust(const std::string &sid, const std::string &itemSid, long long delta);
+void lsThrowCancel(const std::string &sid);
+void lsThrowDiff(const std::string &sid, const std::string &mine, const Lock &K, const Counts &after,
+                 const Counts *afterWorn);
+void lsThrowNote(const std::string &sid, const Counts &postEq, const Counts *preTook = nullptr);
+void lsThrowSample(const std::string &sid);
 void lsTick();
 Rot3 nlerpRot(const Rot3 &a, const Rot3 &b, double t);
 void notifyLootLocked(double now);

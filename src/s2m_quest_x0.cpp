@@ -472,28 +472,48 @@ struct ProdEnv final : Env
 
     bool inv_open() override
     {
-        x0::Ref w = x0::first_of(L"InventoryNew");
-        return w && x0::call_b(w, L"IsVisible", false);
+        for (const x0::Ref &w : x0::all_of(L"InventoryNew", 0.5))
+        {
+            if (!w || x0::obj_name(w).rfind("Default__", 0) == 0)
+                continue;
+            if (x0::call_b(w, L"IsVisible", false))
+                return true;
+        }
+        return false;
     }
     Id hovered() override
     {
-        x0::Ref w = x0::first_of(L"InventoryNew");
-        if (!w || !x0::call_b(w, L"IsVisible", false))
-            return 0;
-        x0::Ref h;
-        if (!x0::prop<x0::Ref>(w, "HoveredItem", h) || !h)
-            return 0;
-        return h.address();
+        for (const x0::Ref &w : x0::all_of(L"InventoryNew", 0.5))
+        {
+            if (!w || x0::obj_name(w).rfind("Default__", 0) == 0 || !x0::call_b(w, L"IsVisible", false))
+                continue;
+            x0::Ref h;
+            if (x0::prop<x0::Ref>(w, "HoveredItem", h) && h)
+                return h.address();
+        }
+        return 0;
     }
     bool inv_call(const char *fn, std::string &err) override
     {
-        x0::Ref w = x0::first_of(L"InventoryNew");
-        if (!w)
+        x0::Ref target;
+        for (const x0::Ref &w : x0::all_of(L"InventoryNew", 0.5))
+        {
+            if (!w || x0::obj_name(w).rfind("Default__", 0) == 0)
+                continue;
+            if (!target)
+                target = w;
+            if (x0::call_b(w, L"IsVisible", false))
+            {
+                target = w;
+                break;
+            }
+        }
+        if (!target)
         {
             err = "no_inv_widget";
             return false;
         }
-        if (!x0::call0(w, W(fn).c_str()))
+        if (!x0::call0(target, W(fn).c_str()))
         {
             err = std::string(fn) + "_failed";
             return false;

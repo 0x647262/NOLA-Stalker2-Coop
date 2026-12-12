@@ -503,8 +503,14 @@ class XEnv : public Env
 
     bool inventoryOpen() override
     {
-        x0::Ref w = x0::first_of(L"InventoryNew");
-        return w.valid() && x0::call_b(w, L"IsVisible", false);
+        for (const x0::Ref &w : x0::all_of(L"InventoryNew", 0.5))
+        {
+            if (!w.valid() || x0::obj_name(w).rfind("Default__", 0) == 0)
+                continue;
+            if (x0::call_b(w, L"IsVisible", false))
+                return true;
+        }
+        return false;
     }
     void containers(std::vector<Cont> &out) override
     {

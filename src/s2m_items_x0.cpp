@@ -16,6 +16,7 @@
 #include "s2m_lock.h"
 #include "s2m_quest.h"
 #include "s2m_save.h"
+#include "s2m_vault.h"
 #include "s2n_nat_api.h"
 #include "s2m_cgc.h"
 #include "s2m_inter.h"
@@ -1945,6 +1946,10 @@ class XEnv : public Env
         if (!x.valid())
             return 0;
         return ctOf(static_cast<uintptr_t>(x.address()), inv_where_id(InvWhere::Container));
+    }
+    bool restoreSuppress() override
+    {
+        return s2m_vault::restore_suppress_active();
     }
     std::string peerId() override
     {

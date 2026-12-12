@@ -358,6 +358,10 @@ class Env
     {
         return 0;
     }
+    virtual bool restoreSuppress()
+    {
+        return false;
+    }
 };
 
 void bind(Env *env);

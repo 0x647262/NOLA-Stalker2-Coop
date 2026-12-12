@@ -913,6 +913,8 @@ void tkReset(const std::string &why)
     L.rc.clear();
     L.emp.clear();
     L.nog.clear();
+    L.hold.clear();
+    L.tookBySid.clear();
     L.ix = 0;
     L.crd.reset();
     st.ap.taken.clear();
@@ -3261,6 +3263,8 @@ void lockDropSnapshot(Lock &K, Obj pw, const char *why)
     S().invUi.stashCtr = 0;
     K.mine.reset();
     K.denied.reset();
+    if (K.psid)
+        lsThrowCancel(*K.psid);
     K.psid.reset();
     K.psnap.reset();
     K.wornSnap.clear();
@@ -3326,7 +3330,9 @@ void depSample()
                 }
                 if (r && done != 0)
                 {
-                    K.ceq[it.sid] += sg > 0 ? std::llabs(done) : -std::llabs(done);
+                    long long adj = sg > 0 ? std::llabs(done) : -std::llabs(done);
+                    K.ceq[it.sid] += adj;
+                    lsThrowAdjust(*K.psid, it.sid, adj);
                     any = true;
                 }
                 ch.push_back((sg > 0 ? "+" : "-") + it.sid + "x" + lld(it.n) + (r ? "" : "(err)"));
@@ -3563,6 +3569,8 @@ void lockTick()
         notifyLootLocked(NOW());
         K.mine.reset();
         E().ioUrgent("item_claim");
+        if (K.psid)
+            lsThrowCancel(*K.psid);
         K.psid.reset();
         K.psnap.reset();
         K.wornSnap.clear();
@@ -3572,7 +3580,11 @@ void lockTick()
         depReset(K);
     }
     if (open && id && K.mine && *id == *K.mine)
+    {
         depSample();
+        if (K.psid && !has(*K.mine, "PlayerStash"))
+            lsThrowSample(*K.psid);
+    }
     if (!open)
     {
         if (K.mine)
@@ -3634,6 +3646,7 @@ void lockTick()
                 }
                 else
                     LOG("items.ptake_noop sid=" + *K.psid);
+                lsThrowDiff(*K.psid, mine, K, after, hasAfterWorn ? &afterWorn : nullptr);
                 std::string put = depOn() ? depItems(K, after, hasAfterWorn ? &afterWorn : nullptr) : std::string();
                 if (!put.empty())
                 {
@@ -5055,13 +5068,23 @@ std::string refreshUI()
 {
     if (!g_env)
         return "sem-env";
-    Obj w = E().first("InventoryNew");
-    if (!VAL(w))
+    bool anyValid = false;
+    bool anyVis = false;
+    bool anyOk = false;
+    for (Obj w : E().invWidgets())
+    {
+        if (!VAL(w))
+            continue;
+        anyValid = true;
+        bool v = false;
+        if (E().visible(w, v) && v)
+            anyVis = true;
+        if (E().natRefresh(w))
+            anyOk = true;
+    }
+    if (!anyValid)
         return "InventoryNew ausente";
-    bool vis = false;
-    E().visible(w, vis);
-    bool ok = E().natRefresh(w);
-    return std::string("InventoryNew ") + (ok ? "ok" : "falhou") + " vis=" + (vis ? "1" : "0");
+    return std::string("InventoryNew ") + (anyOk ? "ok" : "falhou") + " vis=" + (anyVis ? "1" : "0");
 }
 bool itemSend(const std::string &kind, const std::string &a, const std::string &b, const std::string &c)
 {

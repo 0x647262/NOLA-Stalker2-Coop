@@ -257,9 +257,15 @@ void lootTickRun()
                 if (nm && L.given.count(*nm) && !L.qkeep.count(*nm))
                 {
                     bool vis = false;
-                    Obj w = E().first("InventoryNew");
-                    if (w)
-                        E().visible(w, vis);
+                    for (Obj w : E().invWidgets())
+                    {
+                        bool v = false;
+                        if (VAL(w) && E().visible(w, v) && v)
+                        {
+                            vis = true;
+                            break;
+                        }
+                    }
                     if (vis)
                     {
                         bool ok = E().closeLoot(E().controller());
@@ -817,6 +823,8 @@ bool lsWorldReset(Ls &L, const char *why)
     L.rc.clear();
     L.emp.clear();
     L.nog.clear();
+    L.hold.clear();
+    L.tookBySid.clear();
     L.ix = 0;
     L.crd.reset();
     L.at = 0;
@@ -1264,6 +1272,205 @@ void lsMark(const std::string &sid, const Counts &cur)
         K.hasPlastWorn = false;
     }
 }
+void lsDelta(const std::string &sid, Counts &took, Counts &lost);
+Obj lootWin();
+
+Counts lsThrowFilter(const Counts &src)
+{
+    Counts out;
+    for (const auto &kv : src)
+        if (kv.second > 0 && syncableSid(kv.first))
+            out[kv.first] = kv.second;
+    return out;
+}
+
+LsHold &lsHoldTouch(Ls &L, const std::string &sid)
+{
+    auto it = L.hold.find(sid);
+    if (it != L.hold.end())
+    {
+        it->second.lru = ++L.holdTick;
+        return it->second;
+    }
+    if (L.hold.size() >= Ls::kHoldCap)
+    {
+        auto oldest = L.hold.begin();
+        for (auto cur = L.hold.begin(); cur != L.hold.end(); ++cur)
+            if (cur->second.lru < oldest->second.lru)
+                oldest = cur;
+        L.tookBySid.erase(oldest->first);
+        L.hold.erase(oldest);
+    }
+    LsHold &h = L.hold[sid];
+    h.lru = ++L.holdTick;
+    return h;
+}
+
+void lsThrowNote(const std::string &sid, const Counts &postEq, const Counts *preTook)
+{
+    Ls &L = S().ls;
+    Counts cur = lsThrowFilter(postEq);
+    Counts base = cur;
+    if (preTook)
+    {
+        for (const auto &kv : *preTook)
+            if (kv.second > 0 && syncableSid(kv.first))
+                base[kv.first] += kv.second;
+    }
+    LsHold &h = lsHoldTouch(L, sid);
+    h.snap = std::move(base);
+    h.last = std::move(cur);
+    h.hasLast = true;
+    h.openActive = true;
+    L.tookBySid.erase(sid);
+}
+
+void lsThrowAnchor(const LsRead &R, Obj w, const Counts &fallbackCur)
+{
+    if (has(R.id, "PlayerStash"))
+        return;
+    Counts postEq, preTook, preLost;
+    lsDelta(R.sid, preTook, preLost);
+    if (!VAL(w) || !E().natItems(w, inv_where_id(InvWhere::Container), false, postEq))
+        postEq = fallbackCur;
+    lsThrowNote(R.sid, postEq, &preTook);
+}
+
+void lsThrowSample(const std::string &sid)
+{
+    Obj w = lootWin();
+    Counts raw;
+    if (!VAL(w) || !E().natItems(w, inv_where_id(InvWhere::Container), false, raw))
+        return;
+    Counts cur = lsThrowFilter(raw);
+    Ls &L = S().ls;
+    auto it = L.hold.find(sid);
+    if (it == L.hold.end() || !it->second.openActive)
+    {
+        Counts took, lost;
+        lsDelta(sid, took, lost);
+        lsThrowNote(sid, cur, &took);
+        return;
+    }
+    it->second.last = std::move(cur);
+    it->second.hasLast = true;
+    it->second.lru = ++L.holdTick;
+}
+
+void lsThrowAdjust(const std::string &sid, const std::string &itemSid, long long delta)
+{
+    if (delta == 0 || !syncableSid(itemSid))
+        return;
+    Ls &L = S().ls;
+    auto it = L.hold.find(sid);
+    if (it == L.hold.end() || !it->second.openActive)
+        return;
+    long long nv = g0(it->second.snap, itemSid) + delta;
+    if (nv > 0)
+        it->second.snap[itemSid] = nv;
+    else
+        it->second.snap.erase(itemSid);
+    it->second.lru = ++L.holdTick;
+}
+
+void lsThrowCancel(const std::string &sid)
+{
+    Ls &L = S().ls;
+    auto it = L.hold.find(sid);
+    if (it != L.hold.end())
+        it->second.openActive = false;
+    L.tookBySid.erase(sid);
+}
+
+void lsThrowDiff(const std::string &sid, const std::string &mine, const Lock &K, const Counts &after,
+                 const Counts *afterWorn)
+{
+    if (has(mine, "PlayerStash") || E().restoreSuppress() || !FON("ptake") || !FON("taken") || K.psnapInf || !K.psnap)
+    {
+        lsThrowCancel(sid);
+        return;
+    }
+    Ls &L = S().ls;
+    auto itH = L.hold.find(sid);
+    if (itH == L.hold.end() || !itH->second.openActive)
+    {
+        L.tookBySid.erase(sid);
+        return;
+    }
+    LsHold &h = itH->second;
+    h.openActive = false;
+    h.lru = ++L.holdTick;
+    Obj w = lootWin();
+    Counts liveCur;
+    if (VAL(w) && E().natItems(w, inv_where_id(InvWhere::Container), false, liveCur))
+    {
+        h.last = lsThrowFilter(liveCur);
+        h.hasLast = true;
+    }
+    if (!h.hasLast)
+    {
+        L.tookBySid.erase(sid);
+        return;
+    }
+    Counts before = *K.psnap;
+    Counts cur = after;
+    if (K.hasWorn && afterWorn)
+    {
+        for (const auto &kv : K.wornSnap)
+            before[kv.first] += kv.second;
+        for (const auto &kv : *afterWorn)
+            cur[kv.first] += kv.second;
+    }
+    Counts sessionGain;
+    for (const auto &kv : cur)
+    {
+        long long d = kv.second - g0(before, kv.first);
+        if (d > 0 && syncableSid(kv.first))
+            sessionGain[kv.first] = d;
+    }
+    Counts priorTook;
+    if (auto itT = L.tookBySid.find(sid); itT != L.tookBySid.end())
+        priorTook = itT->second;
+    Counts nextTook;
+    std::vector<std::string> parts;
+    for (const auto &kv : h.snap)
+    {
+        const std::string &item = kv.first;
+        if (kv.second <= 0 || !syncableSid(item))
+            continue;
+        long long drop = kv.second - g0(h.last, item);
+        long long acct = g0(sessionGain, item) + g0(priorTook, item);
+        if (drop > acct)
+            parts.push_back(item + "x" + lld(drop - acct));
+        else if (drop > 0 && acct > drop)
+            nextTook[item] = acct - drop;
+        else if (drop <= 0 && acct > 0)
+            nextTook[item] = acct;
+    }
+    h.snap = h.last;
+    if (nextTook.empty())
+        L.tookBySid.erase(sid);
+    else
+        L.tookBySid[sid] = std::move(nextTook);
+    if (parts.empty())
+        return;
+    std::sort(parts.begin(), parts.end());
+    std::string thrown = join(parts, ",");
+    ++L.throwSeq;
+    std::string key =
+        sf("ctake@%s;t%d:%llu;%s", sid.c_str(), E().myPid(), (unsigned long long)L.throwSeq, thrown.c_str());
+    State &st = S();
+    st.pt.applied.insert(key);
+    if (HOST())
+        takenAdd(key);
+    else
+    {
+        st.tList.push_back(TOut{key, NOW() + F("resend", 6)});
+        takenAdd(key);
+    }
+    LOG("items.lsthrow_take sid=" + sid + " key=" + lf_q(key) + " items=" + lf_q(thrown));
+}
+
 void lsCreadDep(const LsRead &R, Obj w, const Counts &cur)
 {
     State &st = S();
@@ -1329,6 +1536,7 @@ void lsCreadDep(const LsRead &R, Obj w, const Counts &cur)
     if (has)
         L.cb[R.sid] = tl;
     lsMark(R.sid, cur);
+    lsThrowAnchor(R, w, cur);
 }
 void lsCread()
 {
@@ -1380,6 +1588,7 @@ void lsCread()
                 return;
             if (dep)
                 lsMark(R.sid, cur);
+            lsThrowAnchor(R, w, cur);
         }
         else
         {
@@ -1416,6 +1625,7 @@ void lsCread()
         }
         else
             lsGenNew(R.sid, w, cur);
+        lsThrowAnchor(R, w, cur);
         return;
     }
     if (!L.canon.count(R.sid) && !L.mine.count(R.sid))
@@ -1451,6 +1661,7 @@ void lsCread()
     if (L.worldEpoch != ep0)
         return;
     L.cb[R.sid] = tl;
+    lsThrowAnchor(R, w, cur);
 }
 bool lsCfill(const std::string &sid, const std::string &newL, const std::optional<std::string> &oldL)
 {

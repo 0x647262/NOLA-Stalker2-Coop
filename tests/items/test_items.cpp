@@ -7105,6 +7105,434 @@ static int lootDropArtifactFixes()
     return fails - before;
 }
 
+int worldStashThrowAndInvWidgets()
+{
+    int fails = 0;
+    auto check = [&](bool ok, const char *what) {
+        if (!ok)
+        {
+            std::printf("FAIL world-stash/inv-widgets: %s\n", what);
+            ++fails;
+        }
+    };
+
+    struct ThrowWorld : Fake
+    {
+        std::vector<std::string> logs;
+        std::vector<Obj> widgets;
+        std::map<Obj, bool> widgetVis;
+        std::vector<Obj> refreshed;
+        int closeCount = 0;
+        bool suppressRestore = false;
+        uint64_t epochVal = 1;
+        bool containerNatFail = false;
+
+        ThrowWorld()
+        {
+            res["loot_sids.tsv"] = "k1\tt\tv\n"
+                                   "i1\ts\tMedkit\n"
+                                   "i2\ts\tBandage\n"
+                                   "i3\ts\tA012A\n"
+                                   "i4\ts\tGunAK74_ST\n";
+            fl["locks"] = FlagV{true, 1, ""};
+            fl["taken"] = FlagV{true, 1, ""};
+            fl["loot"] = FlagV{true, 1, ""};
+            fl["ptake"] = FlagV{true, 1, ""};
+            fl["lootshare"] = FlagV{true, 1, ""};
+            fl["lscont"] = FlagV{true, 1, ""};
+            fl["contall"] = FlagV{true, 1, ""};
+            fl["ground"] = FlagV{true, 0, ""};
+            fl["cdeposit"] = FlagV{true, 0, ""};
+            fl["lockfirst"] = FlagV{true, 1, ""};
+            fl["lsctake"] = FlagV{true, 0.3, ""};
+            acts[0].pos = {5000, 100, 0};
+        }
+        void log(const std::string &line) override
+        {
+            logs.push_back(line);
+        }
+        bool readText(const std::string &, std::string &) override
+        {
+            return false;
+        }
+        bool appendText(const std::string &, const std::string &) override
+        {
+            return true;
+        }
+        bool writeText(const std::string &, const std::string &) override
+        {
+            return true;
+        }
+        bool restoreSuppress() override
+        {
+            return suppressRestore;
+        }
+        uint64_t localEpoch() override
+        {
+            return epochVal;
+        }
+        bool valid(Obj o) override
+        {
+            for (Obj w : widgets)
+                if (w == o)
+                    return true;
+            return Fake::valid(o);
+        }
+        Obj first(const char *cls) override
+        {
+            if (std::string(cls) == "InventoryNew" && !widgets.empty())
+                return widgets.front();
+            return Fake::first(cls);
+        }
+        std::vector<Obj> invWidgets() override
+        {
+            if (!widgets.empty())
+                return widgets;
+            return Fake::invWidgets();
+        }
+        bool visible(Obj o, bool &out) override
+        {
+            auto it = widgetVis.find(o);
+            if (it != widgetVis.end())
+            {
+                out = it->second;
+                return true;
+            }
+            return Fake::visible(o, out);
+        }
+        bool natRefresh(Obj o) override
+        {
+            refreshed.push_back(o);
+            return true;
+        }
+        bool closeLoot(Obj) override
+        {
+            ++closeCount;
+            return true;
+        }
+        bool natItems(Obj o, int where, bool all, Counts &out) override
+        {
+            if (where == 1 && containerNatFail)
+            {
+                out.clear();
+                return false;
+            }
+            return Fake::natItems(o, where, all, out);
+        }
+        int addBox(const std::string &clsName, const std::string &nm, double x, double y, double z)
+        {
+            Act a;
+            a.cls = clsName;
+            a.name = nm;
+            a.pos = {x, y, z};
+            a.cont = true;
+            a.cc = true;
+            int idx = (int)acts.size();
+            acts.push_back(a);
+            order.push_back(idx);
+            byName[nm] = idx;
+            return idx;
+        }
+        void step(double dt)
+        {
+            t += dt;
+            tick100();
+        }
+        std::vector<std::string> ctakeKeys() const
+        {
+            std::vector<std::string> r;
+            for (const auto &k : S().tk.list)
+                if (k.rfind("ctake@", 0) == 0)
+                    r.push_back(k);
+            return r;
+        }
+    };
+
+    // 1. Multi-InventoryNew: refreshUI refreshes all valid widgets and reports visible widget 1.
+    {
+        ThrowWorld w;
+        bind(&w);
+        reset();
+        constexpr Obj W0 = 30, W1 = 31;
+        w.widgets = {W0, W1};
+        w.widgetVis[W0] = false;
+        w.widgetVis[W1] = true;
+        std::string res = refreshUI();
+        check(res == "InventoryNew ok vis=1", "refreshUI reports vis=1 when second InventoryNew widget is visible");
+        bool hasW0 = std::find(w.refreshed.begin(), w.refreshed.end(), W0) != w.refreshed.end();
+        bool hasW1 = std::find(w.refreshed.begin(), w.refreshed.end(), W1) != w.refreshed.end();
+        check(hasW0 && hasW1, "refreshUI refreshes every valid InventoryNew widget");
+    }
+
+    // 2. Multi-InventoryNew: host body_given close detects visible second InventoryNew widget.
+    {
+        ThrowWorld w;
+        bind(&w);
+        reset();
+        constexpr Obj W0 = 30, W1 = 31;
+        w.widgets = {W0, W1};
+        w.widgetVis[W0] = false;
+        w.widgetVis[W1] = true;
+        Act body;
+        body.cls = "BP_AI_Human_C";
+        body.name = "BP_AI_Human_C_77";
+        body.alive = false;
+        body.pos = {5050, 100, 0};
+        int bi = (int)w.acts.size();
+        w.acts.push_back(body);
+        w.order.push_back(bi);
+        w.ia = bi;
+        S().loot.given.insert("BP_AI_Human_C_77");
+        w.step(0.2);
+        check(w.closeCount == 1, "host body_given closes loot when second InventoryNew widget is visible");
+    }
+
+    // 3. Normal backpack + worn-slot container loot emits 1 ctake@ (zero 2x double-count).
+    {
+        ThrowWorld w;
+        bind(&w);
+        reset();
+        int bx = w.addBox("BP_Box_C", "BP_Box_C_1", 5200, 300, 10);
+        w.acts[(size_t)bx].inv["Medkit"] = 2;
+        w.acts[(size_t)bx].inv["GunAK74_ST"] = 1;
+        w.step(0.2);
+        w.ia = bx;
+        w.vis = true;
+        w.step(0.1);
+        w.step(0.5); // lsCread anchors at +0.3 s
+        // Take 1 Medkit into backpack and 1 GunAK74_ST directly into worn slot.
+        w.acts[(size_t)bx].inv["Medkit"] = 1;
+        w.acts[(size_t)bx].inv.erase("GunAK74_ST");
+        w.acts[0].inv["Medkit"] = 1;
+        w.wornSids = "1=GunAK74_ST";
+        w.step(0.2);
+        w.vis = false;
+        w.ia = -1;
+        w.step(0.2);
+        auto ks = w.ctakeKeys();
+        check(ks.size() == 1, "normal backpack+worn container loot emits exactly one ctake@ key");
+        check(ks.size() == 1 && ks[0].find("Medkitx1") != std::string::npos &&
+                  ks[0].find("GunAK74_STx1") != std::string::npos,
+              "normal backpack+worn ctake@ carries both taken items without duplicate throw record");
+    }
+
+    // 4. Direct world-stash throw (cdeposit=0) emits monotonic pid:seq ctake@.
+    {
+        ThrowWorld w;
+        w.me = 0;
+        bind(&w);
+        reset();
+        int bx = w.addBox("BP_Box_C", "BP_Box_C_2", 5300, 300, 10);
+        w.acts[(size_t)bx].inv["Medkit"] = 2;
+        w.acts[(size_t)bx].inv["Bandage"] = 1;
+        w.step(0.2);
+        w.ia = bx;
+        w.vis = true;
+        w.step(0.1);
+        w.step(0.5); // lsCread anchors
+        // Throw 1 Medkit directly onto ground: container loses it, pawn does not gain it.
+        w.acts[(size_t)bx].inv["Medkit"] = 1;
+        w.step(0.2);
+        w.vis = false;
+        w.ia = -1;
+        w.step(0.2);
+        auto ks = w.ctakeKeys();
+        check(ks.size() == 1, "direct world-stash throw emits one ctake@ key");
+        check(ks.size() == 1 && ks[0].find(";t0:1;Medkitx1") != std::string::npos,
+              "world-stash throw key uses monotonic pid:seq and thrown item count");
+    }
+
+    // 5. Client mixed take + direct throw + deposit (cdeposit=1): both ctake@ keys survive on #T:, deposit ignored.
+    {
+        ThrowWorld w;
+        w.isHost = false;
+        w.me = 2;
+        w.fl["cdeposit"] = FlagV{true, 1, ""};
+        bind(&w);
+        reset();
+        int bx = w.addBox("BP_Box_C", "BP_Box_C_3", 5400, 300, 10);
+        w.acts[(size_t)bx].inv["Medkit"] = 2;
+        w.acts[(size_t)bx].inv["Bandage"] = 1;
+        w.acts[0].inv["A012A"] = 10;
+        w.step(0.2);
+        w.ia = bx;
+        w.vis = true;
+        w.step(0.1);
+        w.step(0.5); // lsCread anchors + lsMark sets K.cfirst
+        // Take Bandage x1 into backpack, throw Medkit x1 onto ground, deposit A012A x10 into container.
+        w.acts[(size_t)bx].inv.erase("Bandage");
+        w.acts[0].inv["Bandage"] = 1;
+        w.acts[(size_t)bx].inv["Medkit"] = 1;
+        w.acts[0].inv.erase("A012A");
+        w.acts[(size_t)bx].inv["A012A"] = 10;
+        w.step(0.2);
+        w.vis = false;
+        w.ia = -1;
+        w.step(0.2);
+        auto ks = w.ctakeKeys();
+        std::string wire = outLoot();
+        check(ks.size() == 2, "mixed take+throw+deposit emits one take ctake@ and one throw ctake@");
+        check(wire.find("Bandagex1") != std::string::npos && wire.find(";t2:1;Medkitx1") != std::string::npos &&
+                  wire.find("cput@") != std::string::npos,
+              "client #T: carries take, throw, and deposit keys without clobbering");
+        check(ks.size() == 2 && ks[1].find("A012A") == std::string::npos,
+              "world-stash throw diff ignores deposited items");
+    }
+
+    // 6. Modded non-vanilla SID throw (istate=1, syncableSid=true, isSid=false) is synced.
+    {
+        ThrowWorld w;
+        w.fl["istate"] = FlagV{true, 1, ""};
+        bind(&w);
+        reset();
+        int bx = w.addBox("BP_Box_C", "BP_Box_C_4", 5500, 300, 10);
+        w.acts[(size_t)bx].inv["ModCustomMedkit"] = 2;
+        w.step(0.2);
+        w.ia = bx;
+        w.vis = true;
+        w.step(0.1);
+        w.step(0.5);
+        w.acts[(size_t)bx].inv["ModCustomMedkit"] = 1;
+        w.step(0.2);
+        w.vis = false;
+        w.ia = -1;
+        w.step(0.2);
+        auto ks = w.ctakeKeys();
+        check(ks.size() == 1 && ks[0].find("ModCustomMedkitx1") != std::string::npos,
+              "world-stash throw syncs non-vanilla modded SIDs via syncableSid");
+    }
+
+    // 7. restoreSuppress() blocks throw diff emission while vault restore is active.
+    {
+        ThrowWorld w;
+        bind(&w);
+        reset();
+        int bx = w.addBox("BP_Box_C", "BP_Box_C_5", 5600, 300, 10);
+        w.acts[(size_t)bx].inv["Medkit"] = 2;
+        w.step(0.2);
+        w.ia = bx;
+        w.vis = true;
+        w.step(0.1);
+        w.step(0.5);
+        w.acts[(size_t)bx].inv["Medkit"] = 1;
+        w.step(0.2);
+        w.suppressRestore = true;
+        w.vis = false;
+        w.ia = -1;
+        w.step(0.2);
+        check(w.ctakeKeys().empty(), "restoreSuppress suppresses world-stash throw diff");
+    }
+
+    // 8. PlayerStash is excluded even with sharedstash=0 (Vault owns PlayerStash).
+    {
+        ThrowWorld w;
+        w.fl["sharedstash"] = FlagV{true, 0, ""};
+        bind(&w);
+        reset();
+        int ps = w.addBox("BP_PlayerStash_C", "BP_PlayerStash_C_1", 5700, 300, 10);
+        w.acts[(size_t)ps].inv["Medkit"] = 2;
+        w.step(0.2);
+        w.ia = ps;
+        w.vis = true;
+        w.step(0.5);
+        w.acts[(size_t)ps].inv["Medkit"] = 1;
+        w.step(0.2);
+        w.vis = false;
+        w.ia = -1;
+        w.step(0.2);
+        check(w.ctakeKeys().empty(), "PlayerStash drop never emits world-stash throw ctake@");
+    }
+
+    // 9. Live remote ctake@ via depSample while open does not trigger a phantom throw on close.
+    {
+        ThrowWorld w;
+        w.fl["cdeposit"] = FlagV{true, 1, ""};
+        bind(&w);
+        reset();
+        int bx = w.addBox("BP_Box_C", "BP_Box_C_6", 5800, 300, 10);
+        w.acts[(size_t)bx].inv["Medkit"] = 2;
+        w.step(0.2);
+        w.ia = bx;
+        w.vis = true;
+        w.step(0.1);
+        w.step(0.5);
+        std::string sid = *S().lock.psid;
+        std::string remoteKey = "ctake@" + sid + ";c9001;Medkitx1";
+        S().tk.set.insert(remoteKey);
+        S().tk.list.push_back(remoteKey);
+        w.step(0.2); // depSample removes 1 Medkit from widget
+        w.vis = false;
+        w.ia = -1;
+        w.step(0.2);
+        auto ks = w.ctakeKeys();
+        check(ks.size() == 1 && ks[0] == remoteKey, "remote live ctake@ applied in depSample emits no phantom throw");
+    }
+
+    // 10. Pre-lsCread sample + lsEqWin removal + immediate unreadable close emits no phantom throw.
+    {
+        ThrowWorld w;
+        bind(&w);
+        reset();
+        int bx = w.addBox("BP_Box_C", "BP_Box_C_7", 5900, 300, 10);
+        w.acts[(size_t)bx].inv["Medkit"] = 2;
+        w.step(0.2);
+        w.ia = bx;
+        w.vis = true;
+        w.step(0.1); // open + pre-lsCread sample while lsCread waits for 0.3 s
+        std::string sid = *S().lock.psid;
+        std::string canonKey = "lsc@" + sid + ";Medkitx2";
+        std::string remoteKey = "ctake@" + sid + ";c9002;Medkitx1";
+        S().tk.set.insert(canonKey);
+        S().tk.list.push_back(canonKey);
+        S().tk.set.insert(remoteKey);
+        S().tk.list.push_back(remoteKey);
+        w.step(0.3); // lsCread equalizes Medkit 2 -> 1
+        w.containerNatFail = true;
+        w.vis = false;
+        w.ia = -1;
+        w.step(0.2);
+        auto ks = w.ctakeKeys();
+        check(ks.size() == 1 && ks[0] == remoteKey,
+              "lsCread equalization updates hold last so unreadable immediate close emits no phantom throw");
+    }
+
+    // 11. hold LRU cap stays at 64 entries and lsWorldReset clears hold and tookBySid.
+    {
+        ThrowWorld w;
+        bind(&w);
+        reset();
+        w.step(0.2);
+        std::string firstSid;
+        std::string lastSid;
+        for (int i = 0; i < 70; ++i)
+        {
+            int bx = w.addBox("BP_Box_C", "BP_Box_C_lru_" + std::to_string(i), 6000.0 + i * 200.0, 300.0, 10.0);
+            w.acts[(size_t)bx].inv["Medkit"] = 1;
+            w.ia = bx;
+            w.vis = true;
+            w.step(0.5);
+            if (i == 0 && S().lock.psid)
+                firstSid = *S().lock.psid;
+            if (i == 69 && S().lock.psid)
+                lastSid = *S().lock.psid;
+            w.vis = false;
+            w.ia = -1;
+            w.step(0.2);
+        }
+        check(S().ls.hold.size() == 64, "ls hold cache enforces 64-entry LRU cap");
+        check(!firstSid.empty() && S().ls.hold.count(firstSid) == 0 && !lastSid.empty() &&
+                  S().ls.hold.count(lastSid) == 1,
+              "ls hold LRU evicts oldest container and retains newest");
+        S().ls.tookBySid[lastSid]["Medkit"] = 1;
+        w.epochVal = 2;
+        w.step(1.2); // lsTick triggers lsWorldReset on localEpoch change
+        check(S().ls.hold.empty() && S().ls.tookBySid.empty(), "lsWorldReset clears hold and tookBySid");
+    }
+
+    std::printf("world-stash throw & inv widgets: %s\n", fails ? "FAIL" : "ok");
+    return fails;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 5)
@@ -7122,5 +7550,6 @@ int main(int argc, char **argv)
     int dc = detectorChaseFixes();
     int ld = lootDropArtifactFixes();
     int ci = corpseInteractionFixes();
-    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci ? 1 : 0;
+    int ws = worldStashThrowAndInvWidgets();
+    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || ws ? 1 : 0;
 }
