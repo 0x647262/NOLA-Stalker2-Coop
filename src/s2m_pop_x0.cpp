@@ -237,7 +237,13 @@ class XEnv : public Env
     bool ownBodyBase(Id p) override
     {
         x0::Ref r = ref(p);
-        return r.valid() && m01::is_own_body_except(r, x0::Mod::pop);
+        return r.valid() && m01::is_own_body_except(r, {x0::Mod::pop});
+    }
+    bool vendBodyBase(Id p) override
+    {
+        // x0's check covers every taken NAT body (K.own), including adopted native vendors.
+        x0::Ref r = ref(p);
+        return r.valid() && m01::is_own_body_except(r, {x0::Mod::pop, x0::Mod::x0});
     }
     bool natOwn(Id p) override
     {

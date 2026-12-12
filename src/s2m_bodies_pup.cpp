@@ -1,6 +1,7 @@
 #include "nola_seh.h"
 #include "s2m_bodies_internal.h"
 #include "s2n_equip_raw.h"
+#include <algorithm>
 
 extern "C" uint64_t s2m_bodies_spawn_actor_none(const wchar_t *, double, double, double, double, double, double)
 {
@@ -5897,7 +5898,7 @@ bool pend_body(const x0::Ref &r)
         }
     return false;
 }
-static bool own_body_impl(const x0::Ref &r, const x0::Mod *skip)
+static bool own_body_impl(const x0::Ref &r, std::initializer_list<x0::Mod> skip)
 {
     if (is_m1_body(r))
         return true;
@@ -5906,17 +5907,17 @@ static bool own_body_impl(const x0::Ref &r, const x0::Mod *skip)
     if (pend_body(r))
         return true;
     for (auto &c : S().own)
-        if ((!skip || c.first != *skip) && c.second && c.second(r))
+        if (std::find(skip.begin(), skip.end(), c.first) == skip.end() && c.second && c.second(r))
             return true;
     return false;
 }
 bool is_own_body(const x0::Ref &r)
 {
-    return own_body_impl(r, nullptr);
+    return own_body_impl(r, {});
 }
-bool is_own_body_except(const x0::Ref &r, x0::Mod skip)
+bool is_own_body_except(const x0::Ref &r, std::initializer_list<x0::Mod> skip)
 {
-    return own_body_impl(r, &skip);
+    return own_body_impl(r, skip);
 }
 bool body_gate()
 {

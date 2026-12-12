@@ -67,6 +67,11 @@ class Env
     virtual std::string meshName(Id p, const char *comp) = 0;
 
     virtual bool ownBodyBase(Id p) = 0;
+    // ownBodyBase minus NAT ownership, for vendSet: adopted native vendors stay eligible.
+    virtual bool vendBodyBase(Id p)
+    {
+        return ownBodyBase(p);
+    }
     virtual bool natOwn(Id p) = 0;
     virtual bool natOwnNonVendorSpawn(Id)
     {

@@ -425,7 +425,7 @@ const std::unordered_map<Id, VEnt> &vendSet()
             continue;
         // Skip only non-vendor spawned host copies and base own-body pawns (never call ownBody(p) here,
         // which recurses via vendSkip -> vendOf -> vendSet, and never skip adopted native vendors).
-        if (g_env->ownBodyBase(p) || g_env->natOwnNonVendorSpawn(p))
+        if (g_env->vendBodyBase(p) || g_env->natOwnNonVendorSpawn(p))
             continue;
         if (g_env->inThreat(p) || g_env->focusIsLocal(p))
             continue;
