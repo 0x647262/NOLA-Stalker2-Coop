@@ -2432,6 +2432,8 @@ std::string debug_command(const std::vector<std::string> &parts)
 
     if (act == "ref")
         return x0::ref_miss_report();
+    if (act == "refdump")
+        return x0::ref_dump_class(parts.size() > 3 ? parts[3].c_str() : "");
 
     auto local_pawn = []() -> x0::Ref { return local_pawn_ref(); };
 

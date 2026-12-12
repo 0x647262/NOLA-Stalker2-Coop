@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <unordered_map>
 #include <unordered_set>
@@ -115,6 +116,111 @@ static int seh_pe(UObject *o, UFunction *f, void *p)
     __except (NOLA_SEH_FILTER(__func__))
     {
         s2n_pf::fix(pf0);
+        return 0;
+    }
+}
+
+constexpr uint32_t kRefDumpMaxProps = 64;
+constexpr uint32_t kRefDumpMaxFns = 64;
+constexpr uint32_t kRefDumpMaxSupers = 8;
+constexpr uint32_t kRefDumpScanCap = 4096;
+constexpr size_t kRefDumpNameCap = 96;
+
+// Fixed-size output rows for ref_dump_class; the walk never hands back pointers into UE memory.
+struct RefDumpProp
+{
+    wchar_t name[kRefDumpNameCap];
+    wchar_t type[kRefDumpNameCap];
+    int32_t off;
+    int32_t size;
+};
+
+struct RefDumpFn
+{
+    wchar_t name[kRefDumpNameCap];
+    uint32_t params;
+};
+
+struct RefDumpWalk
+{
+    wchar_t full[kRefDumpNameCap * 2];
+    wchar_t chain[kRefDumpMaxSupers][kRefDumpNameCap];
+    uint32_t nChain = 0;
+    bool chainTruncated = false;
+    RefDumpProp props[kRefDumpMaxProps];
+    uint32_t nProps = 0;
+    uint32_t propsTotal = 0;
+    RefDumpFn fns[kRefDumpMaxFns];
+    uint32_t nFns = 0;
+    uint32_t fnsTotal = 0;
+};
+
+template <size_t N> void ref_dump_copy(wchar_t (&dst)[N], const std::wstring &src)
+{
+    const size_t n = std::min(src.size(), N - 1);
+    std::memcpy(dst, src.data(), n * sizeof(wchar_t));
+    dst[n] = L'\0';
+}
+
+// Pointer walk over one UStruct's own properties and functions; only called from seh_ref_dump_walk.
+static void ref_dump_fields_of(UStruct *s, RefDumpWalk *w)
+{
+    uint32_t scanned = 0;
+    for (FProperty *p : TFieldRange<FProperty>(s, EFieldIterationFlags::IncludeDeprecated))
+    {
+        if (++scanned > kRefDumpScanCap)
+            break;
+        ++w->propsTotal;
+        if (w->nProps >= kRefDumpMaxProps)
+            continue;
+        RefDumpProp &row = w->props[w->nProps++];
+        ref_dump_copy(row.name, std::wstring(p->GetName()));
+        ref_dump_copy(row.type, std::wstring(p->GetClass().GetFName().ToString()));
+        row.off = p->GetOffset_Internal();
+        row.size = static_cast<int32_t>(p->GetSize());
+    }
+    scanned = 0;
+    for (UFunction *f : TFieldRange<UFunction>(s, EFieldIterationFlags::IncludeAll))
+    {
+        if (++scanned > kRefDumpScanCap)
+            break;
+        ++w->fnsTotal;
+        if (w->nFns >= kRefDumpMaxFns)
+            continue;
+        RefDumpFn &row = w->fns[w->nFns++];
+        ref_dump_copy(row.name, std::wstring(f->GetName()));
+        row.params = 0;
+        for (FProperty *q : TFieldRange<FProperty>(f, EFieldIterationFlags::IncludeDeprecated))
+        {
+            if (q->GetPropertyFlags() & CPF_Parm)
+                ++row.params;
+        }
+    }
+}
+
+static void ref_dump_walk_chain(UStruct *top, RefDumpWalk *w)
+{
+    ref_dump_copy(w->full, std::wstring(top->GetFullName()));
+    UStruct *s = top;
+    for (; s && w->nChain < kRefDumpMaxSupers; s = s->GetSuperStruct())
+    {
+        ref_dump_copy(w->chain[w->nChain++], std::wstring(s->GetName()));
+        ref_dump_fields_of(s, w);
+    }
+    w->chainTruncated = s != nullptr;
+}
+
+// SEH boundary for ref_dump_class: the __try body is a single call, so no C++ object with a destructor sits in this
+// frame.
+static int seh_ref_dump_walk(UStruct *top, RefDumpWalk *w)
+{
+    __try
+    {
+        ref_dump_walk_chain(top, w);
+        return 1;
+    }
+    __except (NOLA_SEH_FILTER("ref_dump_class"))
+    {
         return 0;
     }
 }
@@ -2042,6 +2148,80 @@ std::string ref_miss_report()
         out += "\n  " + std::to_string(rows[i].first) + " kind=" + k.substr(0, p1) +
                " cls=" + k.substr(p1 + 1, p2 - p1 - 1) + " name=" + k.substr(p2 + 1);
     }
+    return out;
+}
+
+static UClass *ref_dump_find_class(const std::wstring &name)
+{
+    auto is_class = [](UClass *c) {
+        return uobj_ready(c) && c->GetClassPrivate() && c->GetClassPrivate()->GetName() == L"Class";
+    };
+    static constexpr const wchar_t *kPkgs[] = {L"/Script/Stalker2.", L"/Script/Engine."};
+    if (UClass *c = UObjectGlobals::StaticFindObject<UClass *>(nullptr, nullptr, name); is_class(c))
+        return c;
+    if (name.find_first_of(L"/.") == std::wstring::npos)
+    {
+        for (const wchar_t *pkg : kPkgs)
+        {
+            if (UClass *c = UObjectGlobals::StaticFindObject<UClass *>(nullptr, nullptr, std::wstring(pkg) + name);
+                is_class(c))
+                return c;
+        }
+    }
+    if (UObject *o = UObjectGlobals::FindFirstOf(name); uobj_ready(o))
+    {
+        if (UClass *c = o->GetClassPrivate(); uobj_ready(c))
+            return c;
+    }
+    return nullptr;
+}
+
+std::string ref_dump_class(const char *clsName)
+{
+    std::string name = clsName ? clsName : "";
+    auto is_ws = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    size_t b = 0, e = name.size();
+    while (b < e && is_ws(name[b]))
+        ++b;
+    while (e > b && is_ws(name[e - 1]))
+        --e;
+    name = name.substr(b, e - b);
+    if (name.empty())
+        return "usage: nola debug refdump <ClassName>";
+    UClass *cls = ref_dump_find_class(u2w(name));
+    if (!cls)
+        return "refdump: class not found: " + name;
+    auto walk = std::make_unique<in::RefDumpWalk>();
+    if (!in::seh_ref_dump_walk(cls, walk.get()))
+        return "refdump: fault while walking " + name + " (see nola debug seh)";
+    std::string out = "refdump: " + name + " -> " + w2u(walk->full);
+    out += "\n  chain:";
+    for (uint32_t i = 0; i < walk->nChain; ++i)
+        out += (i ? " > " : " ") + w2u(walk->chain[i]);
+    if (walk->chainTruncated)
+        out += " > ...";
+    out += "\n  props: showing " + std::to_string(walk->nProps) + " of " + std::to_string(walk->propsTotal);
+    char buf[48];
+    for (uint32_t i = 0; i < walk->nProps; ++i)
+    {
+        const in::RefDumpProp &p = walk->props[i];
+        std::snprintf(buf, sizeof buf, "\n  +0x%04X (%uB) ", static_cast<unsigned>(p.off),
+                      static_cast<unsigned>(p.size));
+        out += buf;
+        out += w2u(p.name);
+        out += " : ";
+        out += w2u(p.type);
+    }
+    if (walk->propsTotal > walk->nProps)
+        out += "\n  ... (+" + std::to_string(walk->propsTotal - walk->nProps) + " more)";
+    out += "\n  fns: showing " + std::to_string(walk->nFns) + " of " + std::to_string(walk->fnsTotal);
+    for (uint32_t i = 0; i < walk->nFns; ++i)
+    {
+        const in::RefDumpFn &f = walk->fns[i];
+        out += "\n  fn " + w2u(f.name) + " (params=" + std::to_string(f.params) + ")";
+    }
+    if (walk->fnsTotal > walk->nFns)
+        out += "\n  ... (+" + std::to_string(walk->fnsTotal - walk->nFns) + " more)";
     return out;
 }
 

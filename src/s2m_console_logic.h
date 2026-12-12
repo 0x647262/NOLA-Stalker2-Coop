@@ -426,6 +426,7 @@ inline std::string nola_help(std::string_view topic)
                "  nola debug clock | pos | anoms [r_cm]    peer clock RTT, local pos, nearby anomalies\n"
                "  nola debug seh                           recent SEH faults: site, code, where, rip, caller\n"
                "  nola debug ref                           reflection miss table: top 32 (kind, class, name) by count\n"
+               "  nola debug refdump <ClassName>           props, fns, and super chain of a class (caps 64/64/8)\n"
                "Legacy aliases: nola clock, nola emresume, tptohost, tphosttome, tpto, vault push, peers.";
     }
     return "NOLA: unknown help topic '" + std::string(topic) + "'\n" + nola_help("");
