@@ -1,0 +1,24 @@
+TICK 1
+TICK 2
+CALL D1.ForceCloseDoor()
+LOG world.door_apply ok=1 act=close key=50,0,0
+TICK 3
+TICK 4
+TICK 5
+LOG world.door_rebase key=50,0,0 act=close y0_from=-175 y0_to=-90 yaw=-90
+TICK 6
+TICK 7
+TICK 8
+TICK 9
+TICK 10
+TICK 11
+TICK 12
+TICK 13
+TICK 14
+LOG world.door_state key=50,0,0 open=1 y0=-90 yaw=0
+OUT #O:50,0,0;1;1
+TICK 15
+OUT #O:50,0,0;1;1
+TICK 16
+OUT #O:50,0,0;1;1
+END fails=0 flushes=0

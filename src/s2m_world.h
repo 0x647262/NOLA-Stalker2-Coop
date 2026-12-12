@@ -315,7 +315,9 @@ class World
     void door_tick();
     void dobj_tick();
     void dobj_rx();
-    void note_ixtap(double now);
+    // A local interaction tap on `actor` (the interacted actor's object name). Door and lock changes are attributed
+    // to the tapped door only; other doors changing inside the window get no urgent flush.
+    void note_ixtap(double now, const std::string &actor);
     void ien_tick();
     void anom_frame_rx();
     void anom_tick();
@@ -387,6 +389,30 @@ class World
         double quiet_until = 0;
         bool has_y0 = true;
         bool y0_open = false;
+        // Verification of the last remote state this peer applied. Once the leaf settles after the quiet window,
+        // the applied target decides whether the closed-pose baseline `y0` was wrong (re-baseline) or the door
+        // refused the command (adopt its real state without echoing it back).
+        bool verify = false;
+        bool tgt_open = false;
+        bool pre_valid = false;
+        double pre_yaw = 0;
+        double verify_until = 0;
+        double settle_yaw = 0;
+        int settle_n = 0;
+        int refused = 0;
+        // Times of the latest state changes (ring of 4): a door that flips four times inside the breaker window
+        // is fighting another writer and stops syncing.
+        double flip_at[4] = {0, 0, 0, 0};
+        int flip_n = 0;
+        // State changes nobody tapped: a door that keeps doing this on its own is quest- or sensor-driven.
+        double untapped_first = 0;
+        int untapped_n = 0;
+    };
+    struct NearDoor
+    {
+        Ref o;
+        std::string k;
+        double d2 = 0;
     };
     struct OutEnt
     {
@@ -418,6 +444,13 @@ class World
         std::unordered_map<std::string, uint32_t> tseq; // per-key transition counter, never reset with the door
         std::map<std::string, DoorPend> lpend;
         std::map<std::string, double> lans;
+        // Keys that stopped syncing for the session: the flip-flop breaker tripped on them.
+        std::unordered_set<std::string> muted;
+        // Doors that change state on their own (quest or sensor logic). Clients send only tapped changes for them.
+        std::unordered_set<std::string> autod;
+        // Nearest in-range doors from the last full scan, re-read between scans for closed->open edges.
+        std::vector<NearDoor> nearby;
+        double fast_at = -1e9;
         double list_at = 0;
         double rot_at = 0;
         int rot = 0;
@@ -479,9 +512,16 @@ class World
         std::optional<std::string> wkey;
         std::optional<std::string> level;
         std::unordered_set<std::string> broken;
+        // Keys that only suppress local echoes (the bare key of a phased break, the object's home key). They are
+        // not part of the synced set, so they never reach digest(), saves or the relay.
+        std::unordered_set<std::string> broken_local;
         // Remote-broken keys the loaded world has not resolved yet. Kept out of `broken` so digest()
         // and the hide/rehide path only see keys that are actually resolved.
         std::unordered_set<std::string> pending;
+        bool held(const std::string &k) const
+        {
+            return broken.count(k) > 0 || broken_local.count(k) > 0;
+        }
         double pend_at = -1e9;
         std::vector<std::string> restored_broken;
         std::map<std::string, DSeen> seen;
@@ -690,6 +730,13 @@ class World
     Ref key_find(const std::vector<Ref> &objs, const std::string &k);
     bool door_key(Ref o, std::string &k);
     bool door_leaf_yaw(Ref o, double &yaw);
+    // One leaf reading of one door: baseline capture, post-apply verification, edge detection and TX. `fast` reads
+    // report closed->open edges only; everything else waits for the full scan.
+    void door_leaf(Ref o, const std::string &k, double yaw, double now, bool fast);
+    void door_fast(double now);
+    // Records a state change of the door; true when it is the fourth inside the breaker window.
+    static bool door_flip_trips(DoorSeen &s, double now);
+    void door_mute(const std::string &k, double now, const DoorSeen &s);
     bool lock_on();
     std::string brk_event(Ref o);
     void lock_receive(const std::string &k, char st, double now, ListOnce *list = nullptr);

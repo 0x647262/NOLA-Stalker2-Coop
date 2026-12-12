@@ -1311,7 +1311,7 @@ X0_MODULE(world)
         if (ixSeq != 0 && ixSeq != lastIxSeq)
         {
             lastIxSeq = ixSeq;
-            w->note_ixtap(x0::now());
+            w->note_ixtap(x0::now(), ixActor);
         }
         w->tick100();
         anom_diag_summary(w);

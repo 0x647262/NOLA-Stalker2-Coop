@@ -126,6 +126,7 @@ class FakeEnv : public Env
     int p0_flushes = 0;
     int list_calls = 0;
     int pawn_calls = 0;
+    int leaf_reads = 0;
     std::vector<std::string> quiets;
 
     void rec(const std::string &s)
@@ -390,6 +391,7 @@ class FakeEnv : public Env
         std::string f = fn;
         if (f == "K2_GetComponentRotation" && o->kind == "leaf")
         {
+            ++leaf_reads;
             out = {0, o->yaw, 0};
             return true;
         }
@@ -577,16 +579,18 @@ class FakeEnv : public Env
             return true;
         }
         bool b0 = !args.empty() && args[0].kind == Arg::Bool && args[0].b;
+        // A door with `prop <id> stuck 1` accepts the call but its leaf never moves (driven by other logic).
+        const bool stuck = o->pb.count("stuck") && o->pb["stuck"];
         if (f == "ForceOpenDoor")
         {
             auto lf = o->comps.find("FirstLeafMeshComponent");
-            if (lf != o->comps.end())
+            if (lf != o->comps.end() && !stuck)
                 objs[(size_t)lf->second].yaw = objs[(size_t)lf->second].sc[0] + 90;
         }
         else if (f == "ForceCloseDoor")
         {
             auto lf = o->comps.find("FirstLeafMeshComponent");
-            if (lf != o->comps.end())
+            if (lf != o->comps.end() && !stuck)
                 objs[(size_t)lf->second].yaw = objs[(size_t)lf->second].sc[0];
         }
         else if (f == "SetEnabled")
@@ -1019,6 +1023,8 @@ struct Runner
         }
         else if (c == "setyaw")
             e.objs[(size_t)e.objs[(size_t)idx(1)].comps["FirstLeafMeshComponent"]].yaw = num(2);
+        else if (c == "ixtap")
+            w->note_ixtap(e.t, t.size() > 1 ? t[1] : std::string());
         else if (c == "destroy")
         {
             Obj &o = e.objs[(size_t)idx(1)];
@@ -1889,7 +1895,7 @@ int run_throttle_selftest(const std::string &datadir)
         dr.exec("tick");
         dr.exec("yaw D1 90");
         dr.exec("time 1.1");
-        dw.note_ixtap(1.1);
+        dw.note_ixtap(1.1, "D1");
         dr.tick_from = dr.env.trace.size();
         dr.exec("tick");
         check(dr.any_since("world.door_state key=10,0,0 open=1") && dr.env.flushes == 1 && dr.env.p0_flushes == 0,
@@ -2408,6 +2414,417 @@ int run_throttle_selftest(const std::string &datadir)
         r.exec("tick");
         check(r.any_since("CALL D1.ForceOpenDoor()"),
               "remote O entry with a trailing seq applies like the legacy form");
+    }
+
+    // Door fixtures: a door at x=500+100*n gets key 50+10n,0,0.
+    auto door_world = [&](Runner &r, const char *role) {
+        r.exec(std::string("role ") + role);
+        for (const char *s :
+             {"flag doors 1", "flag doorfix 1", "flag dobj 0", "flag ien 0", "flag doorfast 0", "pawn 0 0 0"})
+            r.exec(s);
+    };
+    auto step = [&](Runner &r, double t) {
+        r.exec("time " + str_num(t));
+        r.exec("tick");
+    };
+
+    // 15. A door first met while open latches its open pose as "closed". The remote close that follows moves the
+    //     leaf to its true rest pose; the baseline is re-captured instead of reading that pose as open.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "host");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 -175");
+        r.exec("scale D1_leaf -90 0 0");
+        step(r, 1);
+        r.exec("remote O 50,0,0;0");
+        step(r, 2);
+        check(r.any_since("CALL D1.ForceCloseDoor()"), "host applies the remote close");
+        bool bounced = false, rebased = false;
+        for (int i = 3; i <= 14; ++i)
+        {
+            step(r, i);
+            bounced = bounced || r.any_since("world.door_state") || r.any_since("OUT #O:");
+            rebased = rebased || r.any_since("world.door_rebase key=50,0,0 act=close y0_from=-175 y0_to=-90");
+        }
+        check(rebased, "closed door settles and its baseline moves from -175 to -90");
+        check(!bounced, "a remotely closed door is not re-sent as open");
+        r.exec("setyaw D1 0");
+        bool opened = false;
+        for (int i = 15; i <= 18 && !opened; ++i)
+        {
+            step(r, i);
+            opened = r.any_since("world.door_state key=50,0,0 open=1") && r.any_since("OUT #O:50,0,0;1");
+        }
+        check(opened, "a genuine local open is still sent after the re-baseline");
+    }
+
+    // 16. A remote open moves a door that was latched closed at the wrong pose: the pose before the command
+    //     becomes the closed baseline, and a door that did not move (already open) keeps the open band.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "client");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        step(r, 1);
+        // D2 streams in already open and the open command does not move it; it is first met by the remote apply.
+        r.exec("obj D2 DoorView - door 600 0 0");
+        r.exec("yaw D2 90");
+        r.exec("scale D2_leaf 0 0 0");
+        r.exec("remote O 50,0,0;1|60,0,0;1");
+        bool echoed = false;
+        for (int i = 2; i <= 9; ++i)
+        {
+            step(r, i);
+            echoed = echoed || r.any_since("OUT #O:") || r.any_since("world.door_state");
+        }
+        check(!echoed, "applied opens settle without echoing a state change");
+        // D2 was already open when the command arrived: wobble inside the open band stays open, leaving it closes.
+        r.exec("setyaw D2 75");
+        step(r, 20);
+        check(!r.any_since("world.door_state key=60,0,0"), "15 degree wobble on an open-baseline door stays open");
+        r.exec("setyaw D2 60");
+        step(r, 30);
+        check(r.any_since("world.door_state key=60,0,0 open=0"), "leaving the open band reads closed");
+        // D1 moved on open, so its closed baseline is the pre-command pose: 0 degrees.
+        r.exec("setyaw D1 0");
+        step(r, 40);
+        check(r.any_since("world.door_state key=50,0,0 open=0"), "closing the applied-open door reads closed");
+    }
+
+    // 17. doorang applies to the closed-baseline side only and wraps at +-180.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "host");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        r.exec("obj D2 DoorView - door 600 0 0");
+        r.exec("yaw D2 -179");
+        step(r, 1);
+        r.exec("setyaw D1 7.9");
+        r.exec("setyaw D2 179");
+        step(r, 2);
+        check(!r.any_since("world.door_state"), "7.9 degrees and a wrapped 2 degrees stay closed");
+        r.exec("setyaw D1 8.1");
+        r.exec("setyaw D2 170");
+        step(r, 3);
+        check(r.any_since("world.door_state key=50,0,0 open=1") && r.any_since("world.door_state key=60,0,0 open=1"),
+              "8.1 degrees and a wrapped 11 degrees read open");
+    }
+
+    // 18. Doors that change without a tap, over and over, are self-driven: a client stops sending their untapped
+    //     changes, a host keeps sending, and a tapped change always goes out.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "client");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        step(r, 1);
+        // Taps that never name a door prove nothing: untapped changes are not counted until a tap has matched one.
+        r.exec("ixtap SomeNpc");
+        r.exec("setyaw D1 90");
+        step(r, 2);
+        check(r.any_since("OUT #O:50,0,0;1") && r.any_since("world.door_tap_match ok=0 key=50,0,0"),
+              "an untapped change with no door tap match is sent and reported once");
+        r.exec("setyaw D1 0");
+        step(r, 3);
+        check(r.any_since("OUT #O:50,0,0;0") && !r.any_since("world.door_auto"),
+              "without a door tap match a door is never marked self-driven");
+        r.exec("time 15");
+        r.exec("ixtap D1");
+        r.exec("setyaw D1 90");
+        r.exec("tick");
+        check(r.any_since("OUT #O:50,0,0;1"), "a tapped change is sent");
+        r.exec("setyaw D1 0");
+        step(r, 25);
+        check(r.any_since("OUT #O:50,0,0;0"), "first untapped change after a door tap match is sent");
+        r.exec("setyaw D1 90");
+        step(r, 35);
+        check(r.any_since("world.door_auto key=50,0,0 why=untapped_flips") && r.any_since("tx=0 why=self_driven") &&
+                  !r.any_since("OUT #O:50,0,0;1"),
+              "second untapped change marks the door self-driven and is not sent by a client");
+        r.exec("setyaw D1 0");
+        step(r, 45);
+        check(r.any_since("tx=0 why=self_driven") && !r.any_since("OUT #O:50,0,0;0"),
+              "a client sends no untapped change of a self-driven door");
+        r.exec("time 55");
+        r.exec("ixtap D1");
+        r.exec("setyaw D1 90");
+        r.exec("tick");
+        check(r.any_since("OUT #O:50,0,0;1"), "a tapped change of a self-driven door is sent");
+    }
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "host");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        step(r, 1);
+        r.exec("ixtap SomeNpc");
+        const char *poses[] = {"90", "0", "90"};
+        int t = 2;
+        bool sent_all = true;
+        for (const char *p : poses)
+        {
+            r.exec(std::string("setyaw D1 ") + p);
+            step(r, t++);
+            sent_all = sent_all && r.any_since("OUT #O:50,0,0;");
+        }
+        check(sent_all, "the host stays authoritative for self-driven doors");
+    }
+    // A door that ignores ForceOpen/ForceCloseDoor is self-driven; the real state is kept and never echoed.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "client");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        r.exec("prop D1 stuck 1");
+        step(r, 1);
+        bool sent = false, refused = false, auto_door = false;
+        const char *want[] = {"1", "0", "1"};
+        int t = 2;
+        for (const char *w1 : want)
+        {
+            r.exec(std::string("remote O 50,0,0;") + w1);
+            for (int i = 0; i < 12; ++i)
+            {
+                step(r, t++);
+                sent = sent || r.any_since("OUT #O:");
+                refused = refused || r.any_since("world.door_refused key=50,0,0");
+                auto_door = auto_door || r.any_since("world.door_auto key=50,0,0 why=refused");
+            }
+        }
+        check(refused && auto_door, "a door that ignores two applied states is marked self-driven");
+        check(!sent, "a refused state is not echoed back to the sender");
+    }
+
+    // 19. Flip-flop breaker: the fourth state change of one door inside 10 s mutes it for the session.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "client");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        r.exec("obj D2 DoorView - door 600 0 0");
+        r.exec("yaw D2 0");
+        step(r, 1);
+        r.exec("remote O 50,0,0;1");
+        step(r, 2);
+        r.exec("remote O 50,0,0;0");
+        step(r, 3);
+        r.exec("remote O 50,0,0;1");
+        step(r, 4);
+        check(r.any_since("CALL D1.ForceOpenDoor()"), "third change inside the window still applies");
+        r.exec("remote O 50,0,0;0");
+        step(r, 5);
+        check(r.any_since("world.door_breaker key=50,0,0") && !r.any_since("CALL D1.ForceCloseDoor()"),
+              "fourth change inside 10 s trips the breaker instead of applying");
+        r.exec("remote O 50,0,0;1");
+        step(r, 6);
+        check(!r.any_since("CALL D1.ForceOpenDoor()"), "a muted door ignores later remote states");
+        // Local flips of D2 spaced beyond the window never trip it.
+        r.exec("ixtap D2");
+        bool tripped = false;
+        for (int i = 0; i < 4; ++i)
+        {
+            r.exec(std::string("setyaw D2 ") + (i % 2 == 0 ? "90" : "0"));
+            step(r, 20.0 + 11.0 * i);
+            tripped = tripped || r.any_since("world.door_breaker key=60,0,0");
+        }
+        check(!tripped, "flips spaced beyond the window do not trip the breaker");
+    }
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "host");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        step(r, 1);
+        bool tripped = false;
+        int sent = 0;
+        for (int i = 0; i < 6; ++i)
+        {
+            r.exec(std::string("setyaw D1 ") + (i % 2 == 0 ? "90" : "0"));
+            step(r, 2 + i);
+            tripped = tripped || r.any_since("world.door_breaker key=50,0,0");
+            if (r.any_since("world.door_state key=50,0,0"))
+                ++sent;
+        }
+        check(tripped && sent == 3, "four local flips in 10 s trip the breaker after three were sent");
+    }
+
+    // 20. Urgent flush follows the tapped door only, and only inside the tap window.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "host");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        r.exec("obj D2 DoorView - door 600 0 0");
+        r.exec("yaw D2 0");
+        step(r, 1);
+        r.exec("ixtap D1");
+        const int f0 = r.env.flushes;
+        r.exec("setyaw D2 90");
+        step(r, 1.2);
+        check(r.any_since("world.door_state key=60,0,0 open=1") && r.env.flushes == f0,
+              "a door nobody tapped changes without an urgent flush");
+        r.exec("setyaw D1 90");
+        r.exec("time 1.4");
+        r.exec("ixtap D1");
+        r.exec("tick");
+        check(r.any_since("world.door_state key=50,0,0 open=1") && r.env.flushes == f0 + 1,
+              "the tapped door flushes at once");
+        r.exec("setyaw D1 0");
+        step(r, 7);
+        check(r.any_since("world.door_state key=50,0,0 open=0") && r.env.flushes == f0 + 1,
+              "the tap no longer attributes changes after the window");
+    }
+
+    // 21. Closed->open edges of nearby doors are read between full scans, capped at the 64 nearest, at their own
+    //     rate; closes wait for the full scan.
+    {
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "host");
+        r.exec("flag doorfast 1");
+        r.exec("flag doorsec 5");
+        for (int i = 0; i < 70; ++i)
+        {
+            const std::string id = "N" + std::to_string(i);
+            r.exec("obj " + id + " DoorView - door " + std::to_string(100 + i * 10) + " 0 0");
+            r.exec("yaw " + id + " 0");
+        }
+        step(r, 1);
+        const int base = r.env.leaf_reads;
+        r.exec("setyaw N0 90");
+        step(r, 1.2);
+        check(r.env.leaf_reads - base == 64, "a fast read polls the 64 nearest doors only");
+        check(r.any_since("world.door_state key=10,0,0 open=1") && r.any_since("OUT #O:10,0,0;1"),
+              "an opening is sent from the fast read before the next full scan");
+        const int mark = r.env.leaf_reads;
+        step(r, 1.25);
+        check(r.env.leaf_reads == mark, "fast reads respect their own rate limit");
+        r.exec("setyaw N69 90");
+        step(r, 1.4);
+        check(!r.any_since("world.door_state key=79,0,0"), "a door beyond the cap waits for the full scan");
+        r.exec("setyaw N0 0");
+        step(r, 1.6);
+        check(!r.any_since("world.door_state key=10,0,0"), "the fast read never sends a close");
+        step(r, 7);
+        check(r.any_since("world.door_state key=10,0,0 open=0") && r.any_since("world.door_state key=79,0,0 open=1"),
+              "the full scan sends the close and the opening beyond the cap");
+    }
+    {
+        // Doors inside their quiet window or still unverified after a remote apply are left to the full scan.
+        Runner r;
+        r.env.datadir = datadir;
+        World w(r.env);
+        r.w = &w;
+        door_world(r, "client");
+        r.exec("flag doorfast 1");
+        r.exec("flag doorsec 5");
+        r.exec("obj D1 DoorView - door 500 0 0");
+        r.exec("yaw D1 0");
+        step(r, 1);
+        r.exec("setyaw D1 90");
+        step(r, 6);
+        check(r.any_since("world.door_state key=50,0,0 open=1"), "the full scan sees the door open");
+        r.exec("remote O 50,0,0;0");
+        step(r, 6.1);
+        check(r.any_since("CALL D1.ForceCloseDoor()"), "client applies the remote close");
+        r.exec("setyaw D1 90");
+        step(r, 6.3);
+        check(!r.any_since("world.door_state") && !r.any_since("OUT #O:50,0,0;1;2"),
+              "fast reads stay silent while an applied state is quiet");
+    }
+
+    // 22. A phased loot-crate break leaves host and client digests equal and is not echoed back.
+    {
+        const char *common[] = {"flag dobj 1",   "flag dobjgen 1",  "flag dobjfast 0", "flag dobjsec 1",
+                                "flag dobjfx 0", "flag meshsafe 1", "flag doors 0",    "flag ien 0",
+                                "level LvlA",    "gate k1 1",       "pawn 0 0 0"};
+        Runner h;
+        h.env.datadir = datadir;
+        World hw(h.env);
+        h.w = &hw;
+        h.exec("role host");
+        for (const char *s : common)
+            h.exec(s);
+        h.exec("obj P6 BP_DestructibleObject_C DestructibleObject destr 800 0 0");
+        h.exec("mesh P6 SM_gen_parcel_01_c_solid");
+        h.exec("phase P6 1");
+        step(h, 1);
+        step(h, 2);
+        h.exec("mesh P6 SM_gen_parcel_01_c");
+        h.exec("phase P6 2");
+        step(h, 3);
+        check(h.any_since("world.dobj_broken dry=0 key=80,0,0@2"), "host detects the phased crate break");
+
+        Runner c;
+        c.env.datadir = datadir;
+        World cw(c.env);
+        c.w = &cw;
+        c.exec("role client");
+        for (const char *s : common)
+            c.exec(s);
+        c.exec("obj P6 BP_DestructibleObject_C DestructibleObject destr 800 0 0");
+        c.exec("mesh P6 SM_gen_parcel_01_c_solid");
+        c.exec("phase P6 1");
+        step(c, 1);
+        c.exec("remote Z 80,0,0@2");
+        bool echoed = false, replayed = false;
+        for (int i = 2; i <= 14; ++i)
+        {
+            step(c, i);
+            echoed = echoed || c.any_since("world.dobj_broken");
+            replayed = replayed || c.any_since("world.dobj_crate key=80,0,0");
+        }
+        check(replayed, "client replays the crate break");
+        check(!echoed, "the client does not report its own replay back");
+        check(cw.digest() == hw.digest() && hw.digest() != 0, "host and client digests match after a phased break");
+        const auto exported = cw.export_dobj_broken();
+        check(exported.size() == 1 && exported[0] == "80,0,0@2", "the saved set holds only the synced key");
+
+        // A client that restored a save holds the bare key as well; the digest still matches the host.
+        // (restore adds the bare key next to every phased key)
+        Runner d;
+        d.env.datadir = datadir;
+        World dw(d.env);
+        d.w = &dw;
+        dw.restore_dobj_broken({"80,0,0@2"});
+        check(dw.digest() == hw.digest(), "a restored phased key plus its bare key hashes like the host's phased key");
+        Runner e;
+        e.env.datadir = datadir;
+        World ew(e.env);
+        e.w = &ew;
+        ew.restore_dobj_broken({"80,0,0@2", "10,0,0"});
+        check(ew.digest() != hw.digest(), "an unrelated broken key still changes the digest");
     }
 
     std::printf("SELFTEST %s fails=%d\n", fails ? "FAIL" : "OK", fails);

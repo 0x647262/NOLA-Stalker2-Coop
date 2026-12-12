@@ -128,7 +128,14 @@ struct WorldAux
     bool door_hasPos = false;
     double door_activeUntil = -1e9;
     bool door_forceScan = false;
-    double ixtap_flushUntil = -1e9;
+    // Last local tap time per interacted-actor object name, how many taps were ever seen this session, and how
+    // many door changes matched a tap by name. Untapped changes only count toward self-driven doors once a tap
+    // has matched a door: without that proof every local open would look untapped.
+    std::unordered_map<std::string, double> ixtap_at;
+    uint64_t ixtap_n = 0;
+    uint64_t ixtap_door_n = 0;
+    double ixtap_last = -1e9;
+    bool ixtap_nomatch_logged = false;
     std::optional<std::string> ien_wkey;
     std::optional<std::string> ien_level;
     double ien_scanX = 0, ien_scanY = 0, ien_scanZ = 0;
@@ -205,6 +212,10 @@ template <class DoorT> void door_reset(DoorT &D, ViewMerge &vm_o)
     D.lapp.clear();
     D.lpend.clear();
     D.lans.clear();
+    D.nearby.clear();
+    // A load or level change gives doors the breaker muted another chance.
+    D.muted.clear();
+    D.fast_at = -1e9;
     D.list_at = 0;
     D.rot_at = 0;
     D.rot = 0;
@@ -259,6 +270,25 @@ bool is_hub_autodoor(Env &env, Ref o)
     return near_hub_pos(q, 442949.0, 654430.0, -2942.0, kHubDoorR2) ||
            near_hub_pos(q, 500030.0, 530220.0, 790.0, kHubDoorR2);
 }
+
+// A local tap attributes a door change to that door for this long.
+constexpr double kDoorTapWindow = 4.0;
+// A leaf that moved less than this between reads did not move.
+constexpr double kDoorMoveDeg = 5.0;
+// Two reads this close mean the leaf stopped swinging; give up waiting for that after kDoorSettleMax seconds.
+constexpr double kDoorSettleDeg = 1.5;
+constexpr double kDoorSettleMax = 8.0;
+// Open-baseline tolerance: a door captured open stays open until it leaves this band around that pose.
+constexpr double kDoorOpenDeg = 20.0;
+// Four state changes of one door inside this window mean two writers are fighting over it.
+constexpr double kDoorBreakerWindow = 10.0;
+constexpr int kDoorBreakerFlips = 4;
+// Doors that refuse an applied state, or flip untapped, this many times are treated as self-driven.
+constexpr int kDoorRefuseTrip = 2;
+constexpr int kDoorAutoTrip = 2;
+constexpr double kDoorAutoWindow = 60.0;
+// Doors re-read between full scans.
+constexpr size_t kDoorFastCap = 64;
 
 std::string key_of_pos(const Vec3 &q)
 {
@@ -617,6 +647,15 @@ std::string dg_mesh_of(Env &env, Ref o, int &mesh_null)
         }
     }
     return std::string();
+}
+
+// True when the local player tapped this very actor within the tap window.
+bool actor_tapped(Env &env, const WorldAux &aux, Ref o, double now)
+{
+    if (aux.ixtap_at.empty())
+        return false;
+    auto it = aux.ixtap_at.find(last_segment(env.full_name(o)));
+    return it != aux.ixtap_at.end() && now - it->second <= kDoorTapWindow;
 }
 
 template <class V> void put_out(std::vector<V> &v, const std::string &key, V &&e)
@@ -1093,7 +1132,7 @@ void World::lock_scan(Ref o, const std::string &k, double now)
         {
             put_out(D.lout, k, OutEnt{k, true, now, door_tseq(D, k, true)});
             env_.log("world.doorlock_ask key=" + k);
-            if (now <= aux_of(this).ixtap_flushUntil)
+            if (actor_tapped(env_, aux_of(this), o, now))
                 env_.flush_out();
         }
         return;
@@ -1105,7 +1144,7 @@ void World::lock_scan(Ref o, const std::string &k, double now)
     put_out(D.lout, k, OutEnt{k, lk, now, door_tseq(D, k, true)});
     aux_of(this).door_activeUntil = std::max(aux_of(this).door_activeUntil, now + 4.0);
     env_.log(fmt("world.doorlock_state key=%s locked=%d", k.c_str(), lk ? 1 : 0));
-    if (now <= aux_of(this).ixtap_flushUntil)
+    if (actor_tapped(env_, aux_of(this), o, now))
         env_.flush_out();
 }
 
@@ -1411,13 +1450,21 @@ void World::door_tick()
                 D.applied[lk] = st;
                 env_.log("world.keyfix kind=door key=" + k + " local_key=" + lk);
             }
-            if (is_hub_autodoor(env_, hit))
+            if (is_hub_autodoor(env_, hit) || D.muted.count(lk))
                 continue;
-            bool ok = env_.call(hit, st == "1" ? "ForceOpenDoor" : "ForceCloseDoor", {});
+            const bool want_open = st == "1";
             auto s0 = D.seen.find(lk);
+            if (s0 != D.seen.end() && s0->second.open != want_open && door_flip_trips(s0->second, now))
+            {
+                door_mute(lk, now, s0->second);
+                continue;
+            }
+            double pre_yaw = 0;
+            const bool pre_ok = door_leaf_yaw(hit, pre_yaw);
+            bool ok = env_.call(hit, want_open ? "ForceOpenDoor" : "ForceCloseDoor", {});
             if (s0 != D.seen.end())
             {
-                s0->second.open = (st == "1");
+                s0->second.open = want_open;
                 s0->second.chg = true;
                 s0->second.quiet_until = now + 2.0;
             }
@@ -1425,7 +1472,7 @@ void World::door_tick()
             {
                 DoorSeen ns;
                 ns.y0 = 0;
-                ns.open = (st == "1");
+                ns.open = want_open;
                 ns.chg = true;
                 ns.quiet_until = now + 2.0;
                 ns.has_y0 = false;
@@ -1449,6 +1496,13 @@ void World::door_tick()
                     }
                 }
             }
+            DoorSeen &sv = D.seen[lk];
+            sv.verify = true;
+            sv.tgt_open = want_open;
+            sv.pre_valid = pre_ok;
+            sv.pre_yaw = pre_yaw;
+            sv.verify_until = sv.quiet_until + kDoorSettleMax;
+            sv.settle_n = 0;
             aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
             env_.log(fmt("world.door_apply ok=%d act=%s key=%s", ok ? 1 : 0, st == "1" ? "open" : "close", k.c_str()));
         }
@@ -1484,16 +1538,19 @@ void World::door_tick()
         const double dz = lpos.z - aux.door_scanZ;
         moved_far = (dx * dx + dy * dy + dz * dz) >= 1000.0 * 1000.0;
     }
-    bool has_unlatched_y0 = false;
-    for (const auto &[k, s] : D.seen)
+    bool verifying = false;
     {
-        if (!s.has_y0)
+        const double vr = env_.flag("doorr", 4500);
+        for (const auto &[k, s] : D.seen)
         {
-            has_unlatched_y0 = true;
-            break;
+            if (s.verify && !key_beyond(k, lpos, vr * vr))
+            {
+                verifying = true;
+                break;
+            }
         }
     }
-    const bool active = (D.list_at == 0) || has_unlatched_y0 || !D.pend.empty() || !D.lpend.empty() || !D.out.empty() ||
+    const bool active = (D.list_at == 0) || verifying || !D.pend.empty() || !D.lpend.empty() || !D.out.empty() ||
                         !D.lout.empty() || (now < aux.door_activeUntil);
     double period = base_period;
     if (!moved_far && !active)
@@ -1505,7 +1562,10 @@ void World::door_tick()
     const bool due = aux.door_forceScan || (D.list_at == 0 && !aux.door_hasScanPos) || (now - D.list_at >= period) ||
                      (moved_far && aux.door_hasScanPos);
     if (!due)
+    {
+        door_fast(now);
         return;
+    }
     aux.door_forceScan = false;
     if (!aux.door_hasScanPos || moved_far)
         aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
@@ -1514,8 +1574,13 @@ void World::door_tick()
     aux.door_scanY = lpos.y;
     aux.door_scanZ = lpos.z;
     D.list_at = now;
+    D.fast_at = now;
     double dr = env_.flag("doorr", 4500);
     double r2 = dr * dr;
+    const bool fast_on = env_.flag("doorfast", 1) == 1;
+    const double fr = env_.flag("doorfr", 1500);
+    const double fr2 = fr * fr;
+    D.nearby.clear();
     const std::vector<Ref> &doors = doorsOnce.get(env_, "DoorView");
     for (Ref o : doors)
     {
@@ -1524,7 +1589,8 @@ void World::door_tick()
         Vec3 q;
         if (!env_.location(o, q))
             continue;
-        if (d2xy(q, lpos) > r2)
+        const double d2 = d2xy(q, lpos);
+        if (d2 > r2)
             continue;
         std::string k = key_of(q);
         if (lon)
@@ -1534,58 +1600,15 @@ void World::door_tick()
         double y;
         if (!door_leaf_yaw(o, y))
             continue;
-        auto sit = D.seen.find(k);
-        if (sit == D.seen.end())
-        {
-            DoorSeen ns;
-            ns.y0 = y;
-            ns.open = false;
-            ns.has_y0 = true;
-            ns.y0_open = false;
-            D.seen[k] = ns;
-            continue;
-        }
-        DoorSeen &s = sit->second;
-        if (now < s.quiet_until)
-            continue;
-        if (!s.has_y0)
-        {
-            s.y0 = y;
-            s.y0_open = s.open;
-            s.has_y0 = true;
-            aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
-            nola::diag::note("door|y0defer|" + k, "captured", now,
-                             [&] { return fmt("world.door_y0 act=captured key=%s yaw=%.0f", k.c_str(), y); });
-            if (env_.flag("doorrot", 0) != 0)
-            {
-                if (now - D.defer_log_at >= 2.0)
-                {
-                    int sup = D.defer_log_sup;
-                    D.defer_log_at = now;
-                    D.defer_log_sup = 0;
-                    std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
-                    env_.log(fmt("world.door_y0 act=captured key=%s yaw=%.0f%s", k.c_str(), y, supStr.c_str()));
-                }
-                else
-                {
-                    ++D.defer_log_sup;
-                }
-            }
-            continue;
-        }
-        bool open = s.y0_open ? (std::fabs(ang_diff(y, s.y0)) <= 20) : (std::fabs(ang_diff(y, s.y0)) > 20);
-        if (open != s.open)
-        {
-            s.open = open;
-            s.chg = true;
-            put_out(D.out, k, OutEnt{k, open, now, door_tseq(D, k, true)});
-            D.applied[k] = open ? "1" : "0";
-            D.pend.erase(k);
-            aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
-            env_.log(fmt("world.door_state key=%s open=%d y0=%.0f yaw=%.0f", k.c_str(), open ? 1 : 0, s.y0, y));
-            if (now <= aux.ixtap_flushUntil)
-                env_.flush_out();
-        }
+        door_leaf(o, k, y, now, false);
+        if (fast_on && d2 <= fr2 && !D.muted.count(k))
+            D.nearby.push_back(NearDoor{o, std::move(k), d2});
+    }
+    if (D.nearby.size() > kDoorFastCap)
+    {
+        std::nth_element(D.nearby.begin(), D.nearby.begin() + (std::ptrdiff_t)kDoorFastCap, D.nearby.end(),
+                         [](const NearDoor &a, const NearDoor &b) { return a.d2 < b.d2; });
+        D.nearby.resize(kDoorFastCap);
     }
     for (auto it = D.seen.begin(); it != D.seen.end();)
     {
@@ -1605,6 +1628,204 @@ void World::door_tick()
         if (key_beyond(k, lpos, r2))
             e.chg = false;
     }
+}
+
+bool World::door_flip_trips(DoorSeen &s, double now)
+{
+    if (s.flip_n >= kDoorBreakerFlips - 1)
+    {
+        // flip_at keeps the latest kDoorBreakerFlips - 1 changes; the oldest is the one this change must beat.
+        if (now - s.flip_at[0] <= kDoorBreakerWindow)
+            return true;
+    }
+    if (s.flip_n < kDoorBreakerFlips - 1)
+        s.flip_at[s.flip_n++] = now;
+    else
+    {
+        for (int i = 0; i + 1 < kDoorBreakerFlips - 1; ++i)
+            s.flip_at[i] = s.flip_at[i + 1];
+        s.flip_at[kDoorBreakerFlips - 2] = now;
+    }
+    return false;
+}
+
+void World::door_mute(const std::string &k, double now, const DoorSeen &s)
+{
+    door_.muted.insert(k);
+    env_.log(nola::LogLevel::Warn,
+             fmt("world.door_breaker key=%s flips=%d window_s=%.0f act=mute open=%d span_s=%.1f", k.c_str(),
+                 kDoorBreakerFlips, kDoorBreakerWindow, s.open ? 1 : 0, now - s.flip_at[0]));
+}
+
+void World::door_fast(double now)
+{
+    Door &D = door_;
+    if (D.nearby.empty() || env_.flag("doorfast", 1) != 1)
+        return;
+    if (now - D.fast_at < env_.flag("doorfsec", 0.1))
+        return;
+    D.fast_at = now;
+    for (const NearDoor &n : D.nearby)
+    {
+        double y;
+        if (!env_.valid(n.o) || !door_leaf_yaw(n.o, y))
+            continue;
+        door_leaf(n.o, n.k, y, now, true);
+    }
+}
+
+void World::door_leaf(Ref o, const std::string &k, double y, double now, bool fast)
+{
+    Door &D = door_;
+    auto &aux = aux_of(this);
+    if (D.muted.count(k))
+        return;
+    auto sit = D.seen.find(k);
+    if (sit == D.seen.end())
+    {
+        if (fast)
+            return;
+        DoorSeen ns;
+        ns.y0 = y;
+        ns.open = false;
+        ns.has_y0 = true;
+        ns.y0_open = false;
+        D.seen[k] = ns;
+        return;
+    }
+    DoorSeen &s = sit->second;
+    if (now < s.quiet_until)
+        return;
+    // Closed-baseline side uses the tight `doorang` band so a slightly ajar door reads open; an open baseline keeps
+    // the wide band so a wobble around the captured open pose does not read closed.
+    const auto open_of = [&](double yy) {
+        const double d = std::fabs(ang_diff(yy, s.y0));
+        return s.y0_open ? d <= kDoorOpenDeg : d > env_.flag("doorang", 8);
+    };
+    if (s.verify)
+    {
+        if (fast)
+            return;
+        const bool unread = s.settle_n == 0;
+        const bool settled = !unread && std::fabs(ang_diff(y, s.settle_yaw)) <= kDoorSettleDeg;
+        s.settle_yaw = y;
+        s.settle_n = 1;
+        if (!settled && now < s.verify_until)
+            return;
+        s.verify = false;
+        // A door nobody read during its settle window (out of range, level streamed out) has no usable pre-command
+        // pose any more.
+        const bool usable = s.pre_valid && !(unread && now > s.verify_until);
+        const bool moved = usable && std::fabs(ang_diff(y, s.pre_yaw)) > kDoorMoveDeg;
+        if (!s.has_y0)
+        {
+            // Door first met through a remote apply: the pose before the command is its rest pose when the leaf
+            // moved on open; otherwise the settled pose is the baseline.
+            if (s.tgt_open && moved)
+            {
+                s.y0 = s.pre_yaw;
+                s.y0_open = false;
+            }
+            else
+            {
+                s.y0 = y;
+                s.y0_open = s.tgt_open;
+            }
+            s.has_y0 = true;
+            aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
+            nola::diag::note("door|y0defer|" + k, "captured", now,
+                             [&] { return fmt("world.door_y0 act=captured key=%s yaw=%.0f", k.c_str(), y); });
+            if (env_.flag("doorrot", 0) != 0)
+            {
+                if (now - D.defer_log_at >= 2.0)
+                {
+                    int sup = D.defer_log_sup;
+                    D.defer_log_at = now;
+                    D.defer_log_sup = 0;
+                    std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
+                    env_.log(fmt("world.door_y0 act=captured key=%s yaw=%.0f%s", k.c_str(), y, supStr.c_str()));
+                }
+                else
+                {
+                    ++D.defer_log_sup;
+                }
+            }
+            return;
+        }
+        if (!usable)
+            return;
+        const bool derived = open_of(y);
+        if (derived == s.tgt_open)
+        {
+            // Only a leaf that actually moved proves the door obeys; a door already in the target state says nothing.
+            if (moved)
+                s.refused = 0;
+            return;
+        }
+        if (moved)
+        {
+            // The command moved the leaf but the old baseline reads the new rest pose as the other state: the
+            // baseline was captured while the door was in the wrong pose. Re-baseline from the settled pose.
+            const double from = s.y0;
+            s.y0 = s.tgt_open ? s.pre_yaw : y;
+            s.y0_open = false;
+            s.refused = 0;
+            env_.log(fmt("world.door_rebase key=%s act=%s y0_from=%.0f y0_to=%.0f yaw=%.0f", k.c_str(),
+                         s.tgt_open ? "open" : "close", from, s.y0, y));
+            return;
+        }
+        // The leaf did not follow the command: something else owns this door. Keep its real state, send nothing.
+        s.open = derived;
+        ++s.refused;
+        env_.log(fmt("world.door_refused key=%s want=%d yaw=%.0f n=%d", k.c_str(), s.tgt_open ? 1 : 0, y, s.refused));
+        if (s.refused >= kDoorRefuseTrip && D.autod.insert(k).second)
+            env_.log(fmt("world.door_auto key=%s why=refused cls=%s", k.c_str(), lf_quote(env_.class_name(o)).c_str()));
+        return;
+    }
+    const bool open = open_of(y);
+    // The fast path reports closed->open edges only; the full scan owns every other transition.
+    if (open == s.open || (fast && !open))
+        return;
+    if (door_flip_trips(s, now))
+    {
+        door_mute(k, now, s);
+        return;
+    }
+    const bool tapped = actor_tapped(env_, aux, o, now);
+    s.open = open;
+    if (tapped)
+        ++aux.ixtap_door_n;
+    else if (aux.ixtap_door_n == 0 && aux.ixtap_n > 0 && now - aux.ixtap_last <= kDoorTapWindow &&
+             !aux.ixtap_nomatch_logged)
+    {
+        aux.ixtap_nomatch_logged = true;
+        env_.log(fmt("world.door_tap_match ok=0 key=%s taps=%llu", k.c_str(), (unsigned long long)aux.ixtap_n));
+    }
+    if (!tapped && aux.ixtap_door_n > 0)
+    {
+        if (now - s.untapped_first > kDoorAutoWindow)
+        {
+            s.untapped_first = now;
+            s.untapped_n = 0;
+        }
+        if (++s.untapped_n >= kDoorAutoTrip && D.autod.insert(k).second)
+            env_.log(fmt("world.door_auto key=%s why=untapped_flips n=%d window_s=%.0f cls=%s", k.c_str(), s.untapped_n,
+                         kDoorAutoWindow, lf_quote(env_.class_name(o)).c_str()));
+    }
+    if (!tapped && !env_.is_host() && D.autod.count(k))
+    {
+        env_.log(fmt("world.door_state key=%s open=%d y0=%.0f yaw=%.0f tx=0 why=self_driven", k.c_str(), open ? 1 : 0,
+                     s.y0, y));
+        return;
+    }
+    s.chg = true;
+    put_out(D.out, k, OutEnt{k, open, now, door_tseq(D, k, true)});
+    D.applied[k] = open ? "1" : "0";
+    D.pend.erase(k);
+    aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
+    env_.log(fmt("world.door_state key=%s open=%d y0=%.0f yaw=%.0f", k.c_str(), open ? 1 : 0, s.y0, y));
+    if (tapped)
+        env_.flush_out();
 }
 
 std::string World::out_o()
@@ -1743,6 +1964,7 @@ void World::dobj_reset()
 {
     Dobj &B = dobj_;
     B.broken.clear();
+    B.broken_local.clear();
     B.pending.clear();
     B.pend_at = -1e9;
     B.seen.clear();
@@ -1898,13 +2120,15 @@ std::string World::dg_apply(Ref o, const std::string &name, const std::string &k
     double quiet = env_.flag("dobjquiet", 6);
     B.quiet[name] = now + quiet;
     const bool loot_crate = (c.e && c.e->phases > 1);
+    // The synced key was admitted by the caller. The bare key of a phased break and the object's home key only
+    // keep this peer from echoing the change back, so they stay out of the synced set the digest covers.
     if (!ph || loot_crate)
     {
-        if (loot_crate)
-            B.broken.insert(k);
+        if (loot_crate && !B.broken.count(k))
+            B.broken_local.insert(k);
         auto h = B.home.find(name);
-        if (h != B.home.end())
-            B.broken.insert(h->second);
+        if (h != B.home.end() && !B.broken.count(h->second))
+            B.broken_local.insert(h->second);
     }
     if (loot_crate)
     {
@@ -2272,7 +2496,7 @@ void World::dobj_evaluate(std::map<std::string, DSeen> &cur, double now, const V
     {
         auto qt = B.quiet.find(name);
         double quiet = qt == B.quiet.end() ? 0 : qt->second;
-        if (B.broken.count(v.k) && gen == 1 && !B.pend.count(name) && now >= quiet && !dobj_hidden(v.ref))
+        if (B.held(v.k) && gen == 1 && !B.pend.count(name) && now >= quiet && !dobj_hidden(v.ref))
         {
             std::string r = dobj_hide(v.ref);
             ++B.rehid;
@@ -2355,7 +2579,7 @@ void World::dobj_evaluate(std::map<std::string, DSeen> &cur, double now, const V
         {
             DMiss m = e;
             it = B.miss.erase(it);
-            if (B.broken.count(m.k))
+            if (B.held(m.k))
                 continue;
             const std::vector<Ref> *list = cached ? cached : &dobjOnce.get(env_, "DestructibleObject");
             bool alive = false;
@@ -2394,7 +2618,7 @@ void World::dobj_evaluate(std::map<std::string, DSeen> &cur, double now, const V
             if (!alive)
             {
                 auto qt = B.quiet.find(name);
-                if (B.broken.count(m.k) || now < (qt == B.quiet.end() ? 0 : qt->second))
+                if (B.held(m.k) || now < (qt == B.quiet.end() ? 0 : qt->second))
                     B.broken.insert(m.k);
                 else
                 {
@@ -2719,7 +2943,7 @@ void World::dobj_tick()
                 if (!env_.valid(actor) || dobj_hidden(actor))
                 {
                     const char *why = env_.valid(actor) ? "why=hook_hide" : "why=hook_gone";
-                    if (!B.broken.count(k))
+                    if (!B.held(k))
                     {
                         B.broken.insert(k);
                         B.miss.erase(name);
@@ -2765,7 +2989,7 @@ void World::dobj_tick()
                 if (!env_.valid(actor) || dobj_hidden(actor))
                 {
                     const char *why = env_.valid(actor) ? "why=hook_hide" : "why=hook_gone";
-                    if (!B.broken.count(k))
+                    if (!B.held(k))
                     {
                         B.broken.insert(k);
                         ++aux.dobj_hook_reports;
@@ -2825,7 +3049,7 @@ void World::dobj_tick()
             aux.dobj_activeUntil = std::max(aux.dobj_activeUntil, now + 3.0);
             if (dobj_hidden(actor))
             {
-                if (!B.broken.count(k))
+                if (!B.held(k))
                 {
                     B.broken.insert(k);
                     ++aux.dobj_hook_reports;
@@ -2911,14 +3135,19 @@ void World::dobj_rx()
     dobj_receive(env_.now());
 }
 
-void World::note_ixtap(double now)
+void World::note_ixtap(double now, const std::string &actor)
 {
     auto &aux = aux_of(this);
     aux.door_forceScan = true;
     aux.ien_forceScan = true;
     aux.door_activeUntil = std::max(aux.door_activeUntil, now + 4.0);
     aux.ien_activeUntil = std::max(aux.ien_activeUntil, now + 4.0);
-    aux.ixtap_flushUntil = std::max(aux.ixtap_flushUntil, now + 4.0);
+    ++aux.ixtap_n;
+    aux.ixtap_last = now;
+    for (auto it = aux.ixtap_at.begin(); it != aux.ixtap_at.end();)
+        it = now - it->second > 2 * kDoorTapWindow ? aux.ixtap_at.erase(it) : std::next(it);
+    if (!actor.empty())
+        aux.ixtap_at[actor] = now;
 }
 
 std::string World::out_z()
@@ -3432,7 +3661,7 @@ void World::ien_scan(double now, const Vec3 &lpos)
                 I.bout.push_back({k, now});
             aux.ien_activeUntil = std::max(aux.ien_activeUntil, now + 4.0);
             env_.log("world.ien_broken key=" + k);
-            if (now <= aux.ixtap_flushUntil)
+            if (actor_tapped(env_, aux, o, now))
                 env_.flush_out();
         }
         if (has_br && !br && bs != I.bseen.end() && bs->second)
@@ -3493,7 +3722,7 @@ void World::ien_scan(double now, const Vec3 &lpos)
             put_out(I.out, k, std::move(e));
             aux.ien_activeUntil = std::max(aux.ien_activeUntil, now + 4.0);
             env_.log(fmt("world.ien_state key=%s on=%d", k.c_str(), en ? 1 : 0));
-            if (now <= aux.ixtap_flushUntil)
+            if (actor_tapped(env_, aux, o, now))
                 env_.flush_out();
         }
     }
@@ -5643,12 +5872,27 @@ uint64_t World::digest() const
 {
     uint64_t h = 0;
     const uint64_t brokenSeed = s2m::digest::fnv64_str("broken");
-    for (const std::string &k : dobj_.broken)
+    // A phased key `k@n` supersedes the bare key `k`: peers that restored a save or echoed the break can hold both,
+    // the host holds only the phased one, and both must hash the same.
+    std::unordered_set<std::string> phased;
+    for (const auto *set : {&dobj_.broken, &dobj_.pending})
+        for (const std::string &k : *set)
+        {
+            const size_t at = k.find('@');
+            if (at != std::string::npos && at > 0)
+                phased.insert(k.substr(0, at));
+        }
+    const auto add = [&](const std::string &k) {
+        if (k.find('@') == std::string::npos && phased.count(k))
+            return;
         h = s2m::digest::set_add(h, s2m::digest::fnv64_str(k, brokenSeed));
+    };
+    for (const std::string &k : dobj_.broken)
+        add(k);
     // Unresolved keys count too, so a destructible broken outside this peer's loaded cell still matches the host.
     for (const std::string &k : dobj_.pending)
         if (!dobj_.broken.count(k))
-            h = s2m::digest::set_add(h, s2m::digest::fnv64_str(k, brokenSeed));
+            add(k);
     return h;
 }
 

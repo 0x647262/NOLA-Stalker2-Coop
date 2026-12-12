@@ -1,0 +1,18 @@
+role host
+flag doors 1
+flag doorfix 1
+flag doorfast 0
+pawn 0 0 0
+obj D1 DoorView - door 500 0 0
+yaw D1 -175
+scale D1_leaf -90 0 0
+time 1
+tick
+remote O 50,0,0;0
+time 2
+tick
+loop 10 1
+expect_none OUT #O:
+remote O -
+setyaw D1 0
+loop 4 1

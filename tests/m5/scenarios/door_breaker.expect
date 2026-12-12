@@ -1,0 +1,14 @@
+TICK 1
+TICK 2
+CALL D1.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=50,0,0
+TICK 3
+CALL D1.ForceCloseDoor()
+LOG world.door_apply ok=1 act=close key=50,0,0
+TICK 4
+CALL D1.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=50,0,0
+TICK 5
+LOG world.door_breaker key=50,0,0 flips=4 window_s=10 act=mute open=1 span_s=3.0
+TICK 6
+END fails=0 flushes=0

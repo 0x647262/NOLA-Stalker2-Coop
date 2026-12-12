@@ -35,7 +35,7 @@ expect_none CALL D1.Force
 vremote 2 O -
 vremote 1 O 50,0,0;1
 vremote 0 O 50,0,0;0
-time 8
+time 13
 tick
 expect_new CALL D1.ForceCloseDoor()
 expect_none CALL D1.ForceOpenDoor()

@@ -1,0 +1,28 @@
+role client
+flag doors 1
+flag doorfix 1
+flag doorfast 0
+pawn 0 0 0
+obj D1 DoorView - door 500 0 0
+yaw D1 0
+time 1
+tick
+remote O 50,0,0;1
+time 2
+tick
+remote O 50,0,0;0
+time 3
+tick
+remote O 50,0,0;1
+time 4
+tick
+expect_new CALL D1.ForceOpenDoor()
+remote O 50,0,0;0
+time 5
+tick
+expect_none CALL D1.ForceCloseDoor()
+expect_new world.door_breaker key=50,0,0
+remote O 50,0,0;1
+time 6
+tick
+expect_none CALL D1.Force
