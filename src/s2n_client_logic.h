@@ -434,6 +434,10 @@ constexpr int hidden_native_how(bool hostVendor, bool hostHidden) noexcept
 constexpr uint32_t kHostFlThreat = 16u;
 constexpr uint32_t kHostFlVendor = 512u;
 constexpr double kVendPromoteDispCm = 400.0;
+// The threat or displacement has to persist this long before the promotion:
+// a real vendor whose host flag drops for a moment (another NPC stands nearer
+// the table) while it draws a weapon in a hub must not lose its vendor mode.
+constexpr double kVendPromoteHoldS = 1.0;
 constexpr double kVendLostGraceS = 20.0;
 
 struct VendLatch
@@ -441,6 +445,7 @@ struct VendLatch
     bool released = false;
     bool anchored = false;
     double ax = 0.0, ay = 0.0;
+    double condSince = -1.0;
 
     void reset() noexcept
     {
@@ -470,10 +475,13 @@ struct VendLatch
     // Returns true when the entry leaves vendor mode this call. `how` is
     // promoted from a soft adoption to a full one so kinematics, orders and the
     // kill paths apply from now on.
-    bool step(bool &vend, int &how, uint32_t hostFl, double hostX, double hostY, bool talking) noexcept
+    bool step(bool &vend, int &how, uint32_t hostFl, double hostX, double hostY, bool talking, double now) noexcept
     {
         if (!vend || talking || (hostFl & kHostFlVendor) != 0)
+        {
+            condSince = -1.0;
             return false;
+        }
         if (!anchored)
         {
             anchor(hostX, hostY);
@@ -481,6 +489,13 @@ struct VendLatch
         }
         const bool threat = (hostFl & kHostFlThreat) != 0;
         if (!threat && std::hypot(hostX - ax, hostY - ay) <= kVendPromoteDispCm)
+        {
+            condSince = -1.0;
+            return false;
+        }
+        if (condSince < 0.0)
+            condSince = now;
+        if (now - condSince < kVendPromoteHoldS)
             return false;
         vend = false;
         released = true;
@@ -489,6 +504,13 @@ struct VendLatch
         return true;
     }
 };
+
+// natkept=1 adopts every non-vendor native soft (undriven), except one that was
+// promoted out of vendor mode in this life: that NPC is ordinary again.
+constexpr bool kept_soft_adopt(int natkept, bool hostVendor, bool relatchOk) noexcept
+{
+    return !hostVendor && natkept == 1 && relatchOk;
+}
 
 // A vendor row the host stops sending for a moment is kept (not released and
 // re-taken in a loop) for a grace period: beyond the normal lost timeout, or

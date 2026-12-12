@@ -51,7 +51,7 @@ constexpr uint32_t kFlZombie = 1u << 14;
 constexpr uint32_t kFlZombFake = 1u << 15;
 constexpr uint32_t kFlTalkable = 1u << 20;
 constexpr uint32_t kFlHidden = 1u << 23;
-constexpr uint32_t kFlSeat = 1u << 29; // bits 29..31 free (1<<14 is kFlZombie; 24..28 used by s2nmab)
+constexpr uint32_t kFlSeat = 1u << 29; // bit 30 is the NPC phantom flag, bit 31 free (24..28 used by s2nmab)
 
 // T_STR flags
 constexpr uint8_t kStrFlagDefs = 0x00;

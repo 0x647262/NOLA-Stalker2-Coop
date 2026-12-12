@@ -385,6 +385,8 @@ void tick100()
         cfg.nathotkeep = NAT_FI("nathotkeep", 1) == 1 ? 1 : 0;
         cfg.natdeadkeep = NAT_FI("natdeadkeep", 1) == 1 ? 1 : 0;
         cfg.natdeadpos = NAT_FI("natdeadpos", 1) == 1 ? 1 : 0;
+        cfg.natphantom = NAT_FI("natphantom", 1) == 1 ? 1 : 0;
+        cfg.nateqhold = NAT_FI("nateqhold", 1) == 1 ? 1 : 0;
         cfg.natwide = NAT_FI("natwide", 1) == 1 ? 1 : 0;
         cfg.natfar = NAT_FI("natfar", 1) == 1 ? 1 : 0;
         cfg.natfardead = NAT_FD("natfardead", 4500.0);

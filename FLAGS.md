@@ -199,6 +199,14 @@ These are `internal`-scope entries in `data/flags.tsv`, the table whose defaults
 | `doorfast` | `1` | Re-reads nearby closed doors between full door scans so an opening is sent sooner; closings still wait for the full scan. |
 | `doorfr` | `1500` | Radius in cm for the fast door re-read (`doorfast`). |
 | `doorfsec` | `0.1` | Seconds between fast door re-reads (`doorfast`). |
+| `farhand` | `3` | Seconds the far body of a distant player stays up and moving after far mode ends, until the near puppet is placed; `0` hides it at once. |
+| `avanimd` | `0` | When `1` (with `nsmooth` and `nsip` on), a remote player's animation state and facing follow the same delay as the interpolated position. |
+| `pasprintany` | `1` | A sprint with no sprint clip for the weapon family uses the rifle sprint clip instead of the run clip. |
+| `alifeclhold` | `0` | Joiners only: keeps native units within 95 m of the local player online. |
+| `qsceneblind` | `90` | Longest, in seconds, an open host video scene whose player was never observed keeps joiners frozen and hidden; `0` uses `qscenecap`. |
+| `thrfresh` | `1` | Seconds after a throw ended during which a receiving player who never saw its flight still plays the landing or explosion; `0` = off. |
+| `natphantom` | `1` | Summoned clones and psy phantoms are marked on the host and removed on joiners the moment they die or vanish; `0` treats them as ordinary mutants. |
+| `nateqhold` | `1` | The host keeps publishing an armed NPC's weapon slot through the short zero reading during idle animations; `0` publishes the raw slot. |
 | `clsid` | `Nola_LootBody` | Class used when a client spawns its local loot body (`Nola_RemoteTarget` is the automatic fallback when that prototype is missing). |
 
 Retired keys such as `ionly1` and `ssremove` no longer exist and are skipped silently if they are still in `flags.txt`. The two historically replaced keys (`net`, `hostcoopsave`) log `flags.deprecated key=<k> action=ignored` once per session.

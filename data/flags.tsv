@@ -482,6 +482,7 @@ natdmg	i	1			internal	0	0
 natdupfix	i	1			internal	0	0
 natdyncls	i	1			internal	0	0
 nateqfix	i	1			internal	0	0
+nateqhold	i	1			internal	0	0
 nateqsync	i	1			internal	0	0
 natfar	i	1			internal	0	0
 natfardead	f	4500			internal	0	0
@@ -532,6 +533,7 @@ natnavw	i	1			internal	0	0
 natnpc	i	1			internal	0	0
 natpark	i	0			internal	0	0
 natparkage	f	10			internal	0	0
+natphantom	i	1			internal	0	0
 natpidchk	i	1			internal	0	0
 natprops	i	1			internal	0	0
 natqg	i	1			internal	0	0

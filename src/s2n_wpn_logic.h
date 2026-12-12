@@ -87,6 +87,50 @@ inline bool eq_poll_due(const EqGate &g, int hostEq, bool changed, double sinceP
     return sincePoll >= (settling ? settlePoll : idlePoll);
 }
 
+// Host side of the same pulse: an armed NPC reads slot 0 for about a third of a
+// second every couple of seconds while its idle montage owns the hand, and the
+// raw read would publish that as a holster. A zero that has not held for the
+// hold window is replaced by the last armed slot; a zero that does hold (a real
+// holster) is published once it has, and an NPC that was never armed publishes
+// 0 at once. An unreadable slot (-1) is passed through untouched.
+inline constexpr double kHostEqZeroHold = 0.5;
+
+struct HostEqFilter
+{
+    int stable = -1;         // last slot that held (> 0 armed, 0 unarmed)
+    double zeroSince = -1.0; // start of the current zero run while armed
+};
+
+inline int host_eq_publish(HostEqFilter &f, int raw, double now, bool *held = nullptr)
+{
+    if (held)
+        *held = false;
+    if (raw != 0)
+    {
+        if (raw > 0)
+            f.stable = raw;
+        f.zeroSince = -1.0;
+        return raw;
+    }
+    if (f.stable <= 0)
+    {
+        f.stable = 0;
+        f.zeroSince = -1.0;
+        return 0;
+    }
+    if (f.zeroSince < 0.0)
+        f.zeroSince = now;
+    if (now - f.zeroSince >= kHostEqZeroHold)
+    {
+        f.stable = 0;
+        f.zeroSince = -1.0;
+        return 0;
+    }
+    if (held)
+        *held = true;
+    return f.stable;
+}
+
 // Whether the copy still owns a hand weapon when it dies. Only the weapon sync
 // ever gives a spawned copy an item to hold, so a copy the sync never equipped
 // has nothing to holster. Mutants have no main-hand slot at all, and a copy
@@ -170,6 +214,15 @@ inline Issue sync_issue(const IssueIn &in)
     if (in.drawn && in.itemN == 0)
         return Issue::KeepDrawn;
     return Issue::Equip;
+}
+
+// A held (KeepDrawn) stage that timed out leaves nothing to re-enter the
+// sequence, so the per-tick driver asks again from the moment the created item
+// is old enough to be created anew, and then at the attempt gap. The step
+// itself decides what to do; this only says it is worth asking.
+inline bool recreate_due(bool made, bool pend, double madeAt, double lastAsk, double now)
+{
+    return made && !pend && now - madeAt >= kSyncRecreate && now - lastAsk >= kSyncGap;
 }
 
 // The inventory query is only worth making when the answer can change the

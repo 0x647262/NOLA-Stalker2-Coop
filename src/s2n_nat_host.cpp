@@ -387,6 +387,41 @@ auto host_name_no(UObject *a) -> std::string
     return std::all_of(t.begin(), t.end(), [](char ch) { return ch >= '0' && ch <= '9'; }) ? t : "0";
 }
 
+auto host_phantom_mark(HSel &s, const std::string &why) -> void
+{
+    if (s.phantom || !s2nat::g_phantomOn)
+        return;
+    s.phantom = true;
+    ++H.phantomN;
+    if (H.phantomN <= 40 || H.phantomN % 50 == 0)
+        logl("npc.phantom uid=" + std::to_string(s.uid) + " nm=" + s.nm + " sid=" + s.sid + " why=" + why +
+             " n=" + std::to_string(H.phantomN));
+}
+
+// Called once when a row first appears: classes and prototypes that are
+// phantoms by definition, then the clones a nearby summon cast has just made.
+auto host_phantom_first(HSel &s, UObject *o, double now) -> void
+{
+    if (cls_phantom(s.ci))
+        host_phantom_mark(s, "class");
+    else if (s2nat::summon_proto_sid(s.nsid))
+        host_phantom_mark(s, "proto");
+    if (s.phantom || !s.mut || H.summons.empty())
+        return;
+    H.summons.erase(std::remove_if(H.summons.begin(), H.summons.end(),
+                                   [&](const HostSt::SummonEv &ev) { return now - ev.at > s2nat::kSummonWindowS; }),
+                    H.summons.end());
+    double x = 0, y = 0, z = 0;
+    if (H.summons.empty() || !loc_of(o, x, y, z))
+        return;
+    for (const HostSt::SummonEv &ev : H.summons)
+        if (s2nat::summon_clone_match(now - ev.at, std::hypot(x - ev.x, y - ev.y), ev.ci == s.ci, ev.caster == o))
+        {
+            host_phantom_mark(s, "summon caster=" + std::to_string(ev.casterUid));
+            return;
+        }
+}
+
 auto host_keep(UObject *o, int ci, bool alive, double d2, double now, std::unordered_map<UObject *, HSel> &next) -> bool
 {
     auto it = H.sel.find(o);
@@ -406,7 +441,19 @@ auto host_keep(UObject *o, int ci, bool alive, double d2, double now, std::unord
         s.mut = cls_mut(ci);
         s.sid = w2u(cls_sid(ci));
         s.nsid = proto_sid_of(o);
+        s.nsidAt = now;
+        host_phantom_first(s, o, now);
         ws_host_reenter(s.uid);
+    }
+    if (s.mut && !s.phantom && s.nsid.empty() && s.nsidTries < 8 && now - s.nsidAt >= 0.5)
+    {
+        // The prototype of a freshly summoned actor may not be written yet at
+        // first sight; look again a few times before giving up.
+        s.nsidAt = now;
+        ++s.nsidTries;
+        s.nsid = proto_sid_of(o);
+        if (s2nat::summon_proto_sid(s.nsid))
+            host_phantom_mark(s, "proto");
     }
     if (!alive && !s.dead)
     {
@@ -1009,7 +1056,53 @@ auto inv_comp(UObject *a) -> uint8_t *
     int o = a ? off_of(a, STR("InvisibilityComponent")) : -1;
     return o >= 0 ? reinterpret_cast<uint8_t *>(weak_get_seh(reinterpret_cast<const uint8_t *>(a) + o)) : nullptr;
 }
-int g_hmMon = 0, g_hmSent = 0, g_hmDyn = 0, g_hmInv[3] = {}, g_hmLog = 0, g_hmCur = 0, g_hmRe = 0;
+int g_hmMon = 0, g_hmSent = 0, g_hmDyn = 0, g_hmInv[3] = {}, g_hmLog = 0, g_hmCur = 0, g_hmRe = 0, g_abLog = 0,
+    g_eqHeldLog = 0;
+// One line per mutant montage start: what it is, who it is aimed at (the AI's
+// focused enemy), and how far that is. Rate limited per mutant and in total.
+auto host_ability_log(HSel &s, UObject *o, double now, UObject *me, const std::vector<HPl> *pl, UObject *pup,
+                      UObject *tgt) -> void
+{
+    s.abNew = false;
+    const char *kind = s2nat::ability_kind(s.mon[0].path);
+    if (!C.natlog || (g_abLog >= 400 && g_abLog % 25 != 0) || now - s.abLogAt < s2nat::kAbilityLogGapS ||
+        !std::strcmp(kind, "idle"))
+        return;
+    s.abLogAt = now;
+    ++g_abLog;
+    const char *who = "none";
+    int pid = -1;
+    double d = -1;
+    if (UObject *f = focus_of(o))
+    {
+        who = "other";
+        if (f == me)
+        {
+            who = "host";
+            pid = 0;
+        }
+        else if (!pl)
+        {
+            if (f == pup || f == tgt)
+                who = "puppet";
+        }
+        else
+            for (const HPl &p : *pl)
+                if (f == p.pup || f == p.tgt)
+                {
+                    who = "puppet";
+                    pid = p.pid;
+                    break;
+                }
+        double ax = 0, ay = 0, az = 0, fx = 0, fy = 0, fz = 0;
+        if (loc_of(o, ax, ay, az) && loc_of(f, fx, fy, fz))
+            d = std::hypot(fx - ax, fy - ay);
+    }
+    char b[420];
+    snprintf(b, sizeof b, "npc.ability uid=%d nm=%s sid=%s kind=%s seq=%d target=%s pid=%d dist_cm=%.0f path=%s n=%d",
+             s.uid, s.nm.c_str(), s.sid.c_str(), kind, s.mon[0].seq, who, pid, d, lf_q(s.mon[0].path).c_str(), g_abLog);
+    logl(b);
+}
 auto host_mab(HSel &s, UObject *o, double now, uint32_t &fl, int &bs, std::string &mm, std::string &mre,
               bool emit_ascii = true) -> void
 {
@@ -1043,8 +1136,23 @@ auto host_mab(HSel &s, UObject *o, double now, uint32_t &fl, int &bs, std::strin
     if (!mMesh)
         mMesh = prop_obj(o, STR("Mesh"));
     bs = host_mon(hm, anim_fast(mMesh), now);
+    // A clone playing the summon montage itself opens no window: only a real caster makes clones.
+    if (bs != 0 && bs != sq0 && !s.phantom && s2nat::summon_montage(hm.path))
+    {
+        double sx = 0, sy = 0, sz = 0;
+        if (loc_of(o, sx, sy, sz))
+        {
+            if (H.summons.size() >= 16)
+                H.summons.erase(H.summons.begin());
+            H.summons.push_back({now, sx, sy, s.ci, o, s.uid});
+            if (C.natlog && g_hmLog < 40)
+                logl("npc.summon_cast uid=" + std::to_string(s.uid) + " nm=" + s.nm + " sid=" + s.sid +
+                     " path=" + lf_q(hm.path));
+        }
+    }
     if (bs != 0 && bs != sq0)
     {
+        s.abNew = true;
         ++g_hmMon;
         if (hm.path.empty())
             ++g_hmDyn;
@@ -1339,6 +1447,8 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
         if (s.mut)
         {
             fl |= 1024;
+            if (s.phantom)
+                fl |= s2nat::kHostPhantom;
             ++H.nMutSent;
         }
         else if (is_zombie_seh(o))
@@ -1456,6 +1566,8 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
         if (C.natmab && al && s.mut)
         {
             host_mab(s, o, now, fl, bs, mm, mre, ascii_out != nullptr);
+            if (s.abNew)
+                host_ability_log(s, o, now, me, pl, pup, tgt);
             if (bin_out && bin_out->snap && bs != 0 && !s.mon[0].path.empty())
             {
                 bool fresh = now - s.mon[0].at <= C.natmwin;
@@ -1469,13 +1581,21 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
         {
             static FastFn ffEqType, ffReload, ffChgWpn, ffWound, ffKnock;
             static FastProp fpMesh, fpStateData, fpLookAtData;
-            eq = ffEqType.call_u8(o, STR("GetMainHandEquipType"), -1);
+            const int eqRaw = ffEqType.call_u8(o, STR("GetMainHandEquipType"), -1);
             UObject *mesh = fpMesh.obj(o, STR("Mesh"));
             if (!mesh)
                 mesh = prop_obj(o, STR("Mesh"));
             UObject *ai = anim_fast(mesh);
             AnimSt as;
             anim_state(ai, as);
+            bool eqHeld = false;
+            eq = C.nateqhold ? s2nwpn::host_eq_publish(s.eqf, eqRaw, now, &eqHeld) : eqRaw;
+            if (eqHeld && C.natlog && ++s.eqHeldN <= 3 && g_eqHeldLog < 40)
+            {
+                ++g_eqHeldLog;
+                logl("npc.eq_pulse uid=" + std::to_string(s.uid) + " nm=" + s.nm + " raw=0 pub=" + std::to_string(eq) +
+                     " has_w=" + std::to_string(as.hasW) + " in_combat=" + std::to_string(as.inCombat));
+            }
             ls = as.ls < 0 ? 0 : as.ls;
             if (as.inCombat > 0)
                 cb |= 1;

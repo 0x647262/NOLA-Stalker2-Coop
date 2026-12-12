@@ -14,6 +14,7 @@
 #include "s2n_mc.h"
 #include "s2n_client_logic.h"
 #include "s2n_nd_logic.h"
+#include "s2n_wpn_logic.h"
 #include "s2n_wref_logic.h"
 #include "s2n_visual_logic.h"
 #include "s2n_offsets.h"
@@ -249,6 +250,7 @@ struct Cfg
     double natfardead = 4500;
     int nathotkeep = 1;
     int natdeadkeep = 1;
+    int nateqhold = 1;
     int natcpcap = 256;
     int natdyncls = 1;
     std::wstring natsid = L"GeneralNPC_Bandit_Stormtrooper";
@@ -628,6 +630,10 @@ struct HRec
     {
         return (fl & 1024) != 0;
     }
+    bool phantom() const
+    {
+        return s2nat::phantom_row(fl, nsid);
+    }
 };
 enum St
 {
@@ -704,6 +710,7 @@ struct Ent
     double knockAt = -100;
     int kfTries = 0;
     bool zombFake = false;
+    s2nmc::DeadMutantAudio deathAudio;
     bool zombFakeDown = false;
     double knockUpUntil = -100;
     float mws0 = -1;
@@ -1309,6 +1316,7 @@ auto cls_all(std::vector<UObject *> &out, std::vector<UObject *> *rawPawns = nul
 auto cls_by_sid(const std::wstring &sid) -> int;
 auto cls_cut(int i) -> double;
 auto cls_mut(int i) -> bool;
+auto cls_phantom(int i) -> bool;
 auto cls_of(UObject *o) -> int;
 auto cls_sid(int i) -> std::wstring;
 auto cov_hex(uint8_t *S, int uid, char *vb, size_t n) -> int;
@@ -1933,6 +1941,7 @@ struct NCls
     s2ngait::Spd spd;
     bool invis = false;
     bool dyn = false;
+    bool phantom = false;
 };
 
 struct VRow
@@ -2089,6 +2098,13 @@ struct HSel
     int shSeq = 0;
     int ci = -1;
     bool mut = false;
+    bool phantom = false;
+    int nsidTries = 0;
+    double nsidAt = -100;
+    bool abNew = false;
+    double abLogAt = -100;
+    s2nwpn::HostEqFilter eqf;
+    int eqHeldN = 0;
     std::string sid;
     std::string nsid;
     std::string qg;
@@ -2122,6 +2138,17 @@ struct HostSt
     size_t bytes = 0;
     double ms = 0, msmax = 0;
     std::unordered_set<UObject *> vend;
+    // Recent summon casts (a mutant starting its summon montage): same-class
+    // actors that first appear near one shortly after are its clones.
+    struct SummonEv
+    {
+        double at = 0, x = 0, y = 0;
+        int ci = -1;
+        UObject *caster = nullptr;
+        int32_t casterUid = 0;
+    };
+    std::vector<SummonEv> summons;
+    int phantomN = 0;
     int vendRows = 0, nFixed = 0, nRand = 0, nVend = 0;
     int combat = 0, monts = 0, montDyn = 0, hits = 0, mRe = 0;
     size_t mBytes = 0;

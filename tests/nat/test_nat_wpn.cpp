@@ -1,6 +1,7 @@
 #include "../../src/s2n_wpn_logic.h"
 #include "../../src/s2n_wref_logic.h"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <unordered_map>
@@ -512,8 +513,108 @@ static void t_arm_probe_waits_for_the_equip()
     CHECK(s2nwpn::arm_due(true, false, 60.0, 40.0, 62.0), "the probe runs after the attempt has settled");
 }
 
+// The host publishes its main-hand slot after the idle-montage filter: a zero
+// that does not hold for the hold window never leaves the host, so the copy's
+// settle logic does not even see the pulse.
+static void t_host_filter_swallows_pulses()
+{
+    s2nwpn::HostEqFilter f;
+    bool held = false;
+    CHECK(s2nwpn::host_eq_publish(f, 2, 0.0, &held) == 2 && !held, "an armed read publishes as it is");
+    int zeros = 0, heldN = 0;
+    for (int k = 0; k < 20; ++k)
+    {
+        const double t0 = 1.0 + 2.0 * k;
+        // 0.33 s pulse sampled at 10 Hz: 0.0 .. 0.3 zero, 0.4 armed again.
+        for (int s = 0; s < 4; ++s)
+        {
+            const int pub = s2nwpn::host_eq_publish(f, 0, t0 + 0.1 * s, &held);
+            zeros += pub == 0;
+            heldN += held;
+        }
+        zeros += s2nwpn::host_eq_publish(f, 2, t0 + 0.4, &held) == 0;
+    }
+    CHECK(zeros == 0, "20 idle pulses publish no zero, got %d", zeros);
+    CHECK(heldN == 80, "every pulse sample was held, got %d", heldN);
+    // End to end with the copy gate: the copy never changes.
+    s2nwpn::HostEqFilter f2;
+    s2nwpn::EqGate g;
+    int copy = 2, acts = 0;
+    for (int i = 0; i < 400; ++i)
+    {
+        const double t = 0.1 * i;
+        const bool pulse = std::fmod(t, 2.0) < 0.35;
+        const int pub = s2nwpn::host_eq_publish(f2, pulse ? 0 : 2, t);
+        const s2nwpn::EqPick p = s2nwpn::eq_pick(g, pub, copy, true, true, t);
+        if (p.act)
+        {
+            copy = p.eq;
+            ++acts;
+        }
+    }
+    CHECK(acts == 0 && copy == 2, "pulses filtered on the host never reach the copy (acts=%d)", acts);
+}
+
+static void t_host_filter_real_holster_and_draw()
+{
+    s2nwpn::HostEqFilter f;
+    bool held = false;
+    s2nwpn::host_eq_publish(f, 2, 0.0);
+    CHECK(s2nwpn::host_eq_publish(f, 0, 1.0, &held) == 2 && held, "the first zero is held");
+    CHECK(s2nwpn::host_eq_publish(f, 0, 1.0 + s2nwpn::kHostEqZeroHold - 0.01, &held) == 2 && held,
+          "a zero shorter than the hold window is still held");
+    CHECK(s2nwpn::host_eq_publish(f, 0, 1.0 + s2nwpn::kHostEqZeroHold, &held) == 0 && !held,
+          "a zero that holds is a real holster");
+    CHECK(s2nwpn::host_eq_publish(f, 0, 3.0, &held) == 0 && !held, "a holstered NPC keeps publishing zero");
+    CHECK(s2nwpn::host_eq_publish(f, 3, 4.0, &held) == 3 && !held, "a draw publishes at once");
+    CHECK(s2nwpn::host_eq_publish(f, 1, 4.1) == 1, "a slot change publishes at once");
+    // An unreadable slot is passed through and does not arm or clear anything.
+    CHECK(s2nwpn::host_eq_publish(f, -1, 4.2, &held) == -1 && !held, "an unreadable slot passes through");
+    CHECK(s2nwpn::host_eq_publish(f, 0, 4.3, &held) == 1 && held, "the armed slot survives an unreadable sample");
+    // Never armed: unarmed right away.
+    s2nwpn::HostEqFilter n;
+    CHECK(s2nwpn::host_eq_publish(n, 0, 0.0, &held) == 0 && !held, "an NPC that was never armed reads unarmed");
+    // A zero run restarts when the slot comes back.
+    s2nwpn::HostEqFilter r;
+    s2nwpn::host_eq_publish(r, 2, 0.0);
+    s2nwpn::host_eq_publish(r, 0, 1.0);
+    s2nwpn::host_eq_publish(r, 2, 1.3);
+    CHECK(s2nwpn::host_eq_publish(r, 0, 1.6, &held) == 2 && held, "a new zero run restarts the hold");
+    CHECK(s2nwpn::host_eq_publish(r, 0, 1.6 + s2nwpn::kHostEqZeroHold - 0.01, &held) == 2,
+          "the hold is counted from the new run, not the first");
+}
+
+// A held stage that timed out has nothing left to re-enter the sequence; the
+// confirm driver asks again once the created item is old enough to be created
+// anew, then at the attempt gap.
+static void t_stale_created_item_is_revisited()
+{
+    using namespace s2nwpn;
+    CHECK(!recreate_due(false, false, 0.0, -100.0, 100.0), "nothing made, nothing to revisit");
+    CHECK(!recreate_due(true, true, 0.0, -100.0, 100.0), "a pending equip is settled by the pending path");
+    CHECK(!recreate_due(true, false, 0.0, -100.0, kSyncRecreate - 0.01), "a young item is left alone");
+    CHECK(recreate_due(true, false, 0.0, -100.0, kSyncRecreate), "an item old enough is revisited");
+    CHECK(!recreate_due(true, false, 0.0, kSyncRecreate, kSyncRecreate + kSyncGap - 0.01),
+          "revisits are spaced by the attempt gap");
+    CHECK(recreate_due(true, false, 0.0, kSyncRecreate, kSyncRecreate + kSyncGap), "and repeat at the gap");
+    // End to end: a drawn wrong weapon with an unconfirmed item is held for the stage, then re-created at the window.
+    IssueIn in;
+    in.made = true;
+    in.madeAt = 0.0;
+    in.drawn = true;
+    in.itemN = 0;
+    in.now = 3.5; // stage expired, nothing re-enters
+    CHECK(sync_issue(in) == Issue::KeepDrawn, "the hold persists inside the recreate window");
+    in.now = kSyncRecreate;
+    CHECK(recreate_due(true, false, 0.0, -100.0, in.now) && sync_issue(in) == Issue::Create,
+          "the revisit at the window re-creates the item");
+}
+
 int main()
 {
+    t_host_filter_swallows_pulses();
+    t_host_filter_real_holster_and_draw();
+    t_stale_created_item_is_revisited();
     t_create_then_equip_then_confirm();
     t_unconfirmed_equip_times_out_then_retries();
     t_drawn_weapon_kept_until_item_confirmed();

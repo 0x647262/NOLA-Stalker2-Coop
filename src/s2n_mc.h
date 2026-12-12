@@ -888,11 +888,13 @@ inline bool dead_remake_due(bool on, bool trulyDead, int deadRm, bool lootBusy, 
 
 // A native corpse the swap gate refused is hidden (and its interaction
 // disabled) only when it is really away from the death spot, nothing hid it
-// yet, and neither the local loot UI nor the loot system's binding needs it.
+// yet, and the local loot UI (or a take in flight) does not need it. A corpse
+// the loot system merely owns is handed over: its binding is dropped and the
+// replacement copy re-binds, so the world does not keep two corpses.
 inline bool refused_native_hide(bool locOk, bool corpsePosOk, bool hiddenByUs, bool nativeHidden, int deadRm,
-                                bool lootBusy, bool lootOwned)
+                                bool lootBusy)
 {
-    return locOk && !corpsePosOk && !hiddenByUs && !nativeHidden && deadRm <= 0 && !lootBusy && !lootOwned;
+    return locOk && !corpsePosOk && !hiddenByUs && !nativeHidden && deadRm <= 0 && !lootBusy;
 }
 
 inline std::string encode_nl_name(std::string_view s)
@@ -963,4 +965,39 @@ inline bool zomb_fake_early_kill(bool zombFakeDown, bool hostZombFake, double de
 {
     return !zombFakeDown && hostZombFake && deadAge >= 2.0 && localAlive;
 }
+
+// A dead mutant copy keeps its attack and ambience audio components playing
+// (loops outlive the actor's death). Once the copy has stayed dead for this
+// long, they are stopped one time. Stop is reversible, so a revive or a
+// re-adoption is not left silent; reset() re-arms the stop for the next
+// identity the entry takes.
+struct DeadMutantAudio
+{
+    static constexpr double kDelayS = 3.0;
+    double deadSince = -1.0;
+    bool stopped = false;
+    // `mut`/`stDead`: the entry is a mutant tracked as dead; `localDead`: the
+    // local actor itself reports dead (a flap restarts the wait).
+    bool due(double now, bool mut, bool stDead, bool localDead)
+    {
+        if (!mut || !stDead || !localDead)
+        {
+            deadSince = -1.0;
+            return false;
+        }
+        if (stopped)
+            return false;
+        if (deadSince < 0.0)
+            deadSince = now;
+        if (now - deadSince < kDelayS)
+            return false;
+        stopped = true;
+        return true;
+    }
+    void reset()
+    {
+        deadSince = -1.0;
+        stopped = false;
+    }
+};
 } // namespace s2nmc

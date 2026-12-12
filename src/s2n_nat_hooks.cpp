@@ -367,6 +367,10 @@ auto cls_mut(int i) -> bool
 {
     return i >= 0 && i < (int)g_cls.size() && g_cls[i].mut;
 }
+auto cls_phantom(int i) -> bool
+{
+    return i >= 0 && i < (int)g_cls.size() && g_cls[i].phantom;
+}
 auto cls_sid(int i) -> std::wstring
 {
     if (i < 0 || i >= (int)g_cls.size() || g_cls[i].cls == C.natcls)

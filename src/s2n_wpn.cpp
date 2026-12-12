@@ -35,6 +35,7 @@ struct WsAux
     double first = 0;     // when this body was first seen by the sync
     double seen = 0;
     double stageAt = 0, retryAt = 0;
+    double askAt = -100; // last time the confirm driver re-entered for a stale created item
     int eq = -1;         // slot of the last equip request
     bool staged = false; // item created, equip still to run
     bool diag = false, heldLog = false;
@@ -403,6 +404,8 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
     WsAux &ax = g_wsAux[huid];
     ax.seen = now;
     w.seen = now;
+    // The confirm driver re-enters with this slot, so a holster must show here.
+    ax.eq = hostEq;
     // A holster or an empty SID drops the sync state but keeps the created
     // item: it stays in the inventory, and creating it again would stack a
     // second copy every time the host idle montage reads unarmed.
@@ -449,7 +452,6 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
         ++g_wsOff;
         return 0;
     }
-    ax.eq = hostEq;
     std::string cur;
     int n = ws_hand(a, cur);
     if (n < 0)
@@ -650,10 +652,13 @@ auto wpn_confirm(UObject *a, int32_t luid, int32_t huid, int how, double now) ->
     if (ax.staged && now - ax.stageAt > s2nwpn::kStageMax)
         ax.staged = false;
     const bool staged = ax.staged && now >= ax.retryAt;
-    if (!w.pend && !staged)
+    const bool stale = s2nwpn::recreate_due(w.made, w.pend, w.madeAt, ax.askAt, now);
+    if (!w.pend && !staged && !stale)
         return 0;
     if (ax.eq < 1 || ax.eq > 3)
         return 0;
+    if (stale)
+        ax.askAt = now;
     return wpn_step(a, luid, huid, ax.eq, now) == kEquipped ? 1 : 0;
 }
 // L3: (re)create the wanted item for the engine equip path (ChangeMainHandWeapon

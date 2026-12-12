@@ -35,6 +35,89 @@ inline bool corpse_restoring(bool shown, int deadRm, bool hostAlive)
 // Host-published NPC flag bit: ambient human the host can talk to. Bits 0..8,
 // 10..13, 14, 15, 16..19 and 23 are taken by alive/gait/focus/zombie/hidden.
 constexpr uint32_t kHostTalkable = 1u << 20;
+// Host-published NPC flag bit: a summoned clone or psy phantom. It is a
+// short-lived puppet of its summoner: no loot, no corpse, nothing to park. An
+// old peer never looks at this bit and treats the row as an ordinary mutant.
+constexpr uint32_t kHostPhantom = 1u << 30;
+// natphantom=0 turns phantom handling off on both roles: the host stops
+// marking clones and the client reads every row as an ordinary mutant.
+inline bool g_phantomOn = true;
+// Prototype sids the summon abilities spawn their clones from (pseudodog
+// combat/retreat clones, the cat collar clone). The clone shares the class of
+// its summoner, so the prototype is the only static marker.
+inline bool summon_proto_sid(const std::string &sid)
+{
+    return sid == "PseudoDogCombatSummon" || sid == "PseudoDogRetreatSummon" || sid == "Bayun_Collar_Clone";
+}
+// Montage name of a summon cast that spawns same-class clones (the deer summon
+// spawns other species and is excluded by the same-class rule on the host).
+inline bool summon_montage(const std::string &path)
+{
+    std::string p;
+    p.reserve(path.size());
+    for (char c : path)
+        p += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    return p.find("summon") != std::string::npos;
+}
+// Coarse ability family of a mutant montage, for the host diagnostics. The
+// montage name is the only ability signal that is readable without a native
+// hook: abilities without a montage (trick sounds, passive auras) leave no
+// trace there.
+inline const char *ability_kind(const std::string &path)
+{
+    std::string p;
+    p.reserve(path.size());
+    for (char c : path)
+        p += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    auto has = [&](const char *t) { return p.find(t) != std::string::npos; };
+    if (has("summon"))
+        return "summon";
+    if (has("roar") || has("growl") || has("howl") || has("grunt"))
+        return "roar";
+    if (has("psy") || has("phantom"))
+        return "psy";
+    if (has("blink") || has("teleport"))
+        return "blink";
+    if (has("throw"))
+        return "throw";
+    if (has("charge"))
+        return "charge";
+    if (has("idle") || has("relax"))
+        return "idle";
+    return "other";
+}
+// One host ability line per mutant at most this often.
+constexpr double kAbilityLogGapS = 0.5;
+// A summon cast marks same-class actors that first show up shortly after it,
+// close to the summoner, as clones.
+constexpr double kSummonWindowS = 10.0;
+constexpr double kSummonRadiusCm = 2500.0;
+inline bool summon_clone_match(double castAge, double dist, bool sameClass, bool isCaster)
+{
+    return !isCaster && sameClass && castAge >= 0.0 && castAge <= kSummonWindowS && dist <= kSummonRadiusCm;
+}
+// Client view of a host row: the host bit, or (for a host that predates the
+// bit) the prototype sid it already publishes.
+inline bool phantom_row(uint32_t fl, const std::string &nsid)
+{
+    return g_phantomOn && ((fl & kHostPhantom) != 0 || summon_proto_sid(nsid));
+}
+// A phantom is gone the moment the host reports it dead or stops listing it:
+// there is no corpse to keep and nothing to loot.
+inline bool phantom_gone(bool phantom, bool hostAlive, bool lost)
+{
+    return phantom && (!hostAlive || lost);
+}
+// A lost dead row keeps its body as a corpse unless it is a phantom.
+inline bool lost_corpse_kept(bool phantom, bool lost, bool dead, bool hasBody)
+{
+    return !phantom && lost && dead && hasBody;
+}
+// A dead phantom row never creates a copy.
+inline bool phantom_row_skip(bool phantom, bool hostAlive, bool haveEnt)
+{
+    return phantom && !hostAlive && !haveEnt;
+}
 
 // True while a stand-up hold keeps the copy planted (order/teleport/nudge off).
 inline bool npc_motion_hold(double now, double holdUntil)
@@ -213,6 +296,8 @@ struct Config
     int nathotkeep = 1;
     int natdeadkeep = 1;
     int natdeadpos = 1;
+    int natphantom = 1;
+    int nateqhold = 1;
     int natwide = 1;
     int natfar = 1;
     double natfardead = 4500.0;

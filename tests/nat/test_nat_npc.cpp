@@ -178,8 +178,83 @@ static void test_look_body_mesh()
     CHECK(!s2nat::look_mesh_skip(true, false, false, true, true), "an already-made part follows the host");
 }
 
+static void test_phantom_rows()
+{
+    using namespace s2nat;
+    CHECK(summon_proto_sid("PseudoDogCombatSummon") && summon_proto_sid("PseudoDogRetreatSummon") &&
+              summon_proto_sid("Bayun_Collar_Clone"),
+          "summon prototypes mark clones");
+    CHECK(!summon_proto_sid("") && !summon_proto_sid("PseudoDog") && !summon_proto_sid("Boar") &&
+              !summon_proto_sid("Tushkan"),
+          "real mutants and the deer summons are not clones");
+    CHECK(phantom_row(kHostPhantom | 1u | 1024u, "") && !phantom_row(1u | 1024u, "Boar"),
+          "the host bit marks a phantom row; an ordinary mutant row is not one");
+    CHECK(phantom_row(1u | 1024u, "PseudoDogCombatSummon"), "a host that predates the bit is read by its prototype");
+    CHECK((kHostPhantom &
+           (kHostTalkable | (1u << 23) | (1u << 29) | 0x7FFFu | (0xFu << 16) | (0xFu << 24) | (1u << 28))) == 0,
+          "the phantom bit does not overlap a published flag");
+    // natphantom=0 reads every row as an ordinary mutant.
+    g_phantomOn = false;
+    CHECK(!phantom_row(kHostPhantom | 1u | 1024u, "PseudoDogCombatSummon"), "phantom handling switched off");
+    g_phantomOn = true;
+    CHECK(phantom_row(kHostPhantom | 1u | 1024u, ""), "phantom handling switched back on");
+    // Corpse keeping: a lost dead row keeps its body, unless it is a phantom.
+    CHECK(lost_corpse_kept(false, true, true, true), "an ordinary dead mutant stays as a corpse when the host stops");
+    CHECK(!lost_corpse_kept(true, true, true, true), "a phantom bypasses corpse-keep");
+    CHECK(!lost_corpse_kept(false, false, true, true) && !lost_corpse_kept(false, true, false, true) &&
+              !lost_corpse_kept(false, true, true, false),
+          "no corpse is kept without lost, dead and a body");
+    // A phantom goes at once when the host reports it dead or stops sending it.
+    CHECK(phantom_gone(true, false, false), "a dead phantom row is gone at once");
+    CHECK(phantom_gone(true, true, true), "a phantom the host dropped is gone");
+    CHECK(!phantom_gone(true, true, false), "a live listed phantom stays");
+    CHECK(!phantom_gone(false, false, true), "an ordinary mutant is never culled by this rule");
+    // A dead phantom row never creates a copy, but an existing one is still updated so it can be culled.
+    CHECK(phantom_row_skip(true, false, false), "a dead phantom row creates no entry");
+    CHECK(!phantom_row_skip(true, false, true), "a dead phantom row still reaches an existing entry");
+    CHECK(!phantom_row_skip(true, true, false) && !phantom_row_skip(false, false, false),
+          "live phantoms and dead ordinary rows are unaffected");
+}
+
+static void test_summon_clone_marking()
+{
+    using namespace s2nat;
+    CHECK(summon_montage(
+              "~Animations/Creatures/pseudodog/AnimSequnces/combat/other/AS_pseudog_combat_summon_clone_Montage"),
+          "the pseudodog summon montage is a summon cast");
+    CHECK(summon_montage("MG_cat_SUMMON") && !summon_montage("MG_pseudodog_attack_jump") && !summon_montage(""),
+          "montage match is case blind and exact on the word");
+    // 5 clones spawn 3-4 s after the cast, within 14 m of the caster.
+    CHECK(summon_clone_match(3.5, 1000.0, true, false), "a same-class actor near the caster after the cast is a clone");
+    CHECK(!summon_clone_match(3.5, 1000.0, false, false), "another species is not a clone (the deer summon)");
+    CHECK(!summon_clone_match(3.5, 1000.0, true, true), "the caster itself is never its own clone");
+    CHECK(!summon_clone_match(kSummonWindowS + 0.1, 1000.0, true, false), "after the window it is a real actor");
+    CHECK(!summon_clone_match(-0.5, 1000.0, true, false), "an actor seen before the cast is not a clone");
+    CHECK(!summon_clone_match(3.5, kSummonRadiusCm + 1.0, true, false), "a same-class actor far away is not a clone");
+}
+
+static void test_ability_kind()
+{
+    using namespace s2nat;
+    const std::string cs =
+        "~Animations/Creatures/pseudodog/AnimSequnces/combat/other/AS_pseudog_combat_summon_clone_Montage";
+    CHECK(std::string(ability_kind(cs)) == "summon", "summon montage");
+    CHECK(std::string(ability_kind(
+              "~Animations/Creatures/pseudogiant/AnimSequences/combat/attack/MG_pseudogiant_combat_roar")) == "roar",
+          "roar montage");
+    CHECK(std::string(ability_kind("MG_pseudog_combat_howl")) == "roar", "howl is a roar family ability");
+    CHECK(std::string(ability_kind("MG_cat_relax_idle")) == "idle", "an idle montage is not an ability");
+    CHECK(std::string(ability_kind("MG_cat_combat_jump")) == "other", "a jump is not classified further");
+    CHECK(std::string(ability_kind("MG_burer_throw")) == "throw" &&
+              std::string(ability_kind("MG_x_Psy_strike")) == "psy",
+          "throw and psy families");
+}
+
 int main()
 {
+    test_phantom_rows();
+    test_summon_clone_marking();
+    test_ability_kind();
     test_standup_hold();
     test_revive_snap();
     test_no_impulse_kill();

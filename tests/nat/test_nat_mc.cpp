@@ -2000,35 +2000,79 @@ static void t_vend_latch()
         for (int i = 0; i < 50; ++i)
         {
             const uint32_t fl = (i % 2) ? (kAlive | kHostFlVendor) : kAlive;
-            CHECK(!l.step(vend, how, fl, 1000.0 + (i % 5), 2000.0, false), "vend latch: transient flag drop %d", i);
+            CHECK(!l.step(vend, how, fl, 1000.0 + (i % 5), 2000.0, false, i * 0.1),
+                  "vend latch: transient flag drop %d", i);
         }
         CHECK(vend && how == CopyHow::kAdoptSoft && !l.released, "vend latch: stationary vendor stays soft");
-        CHECK(!l.step(vend, how, kAlive, 1000.0 + kVendPromoteDispCm, 2000.0, false), "vend latch: at the limit stays");
+        CHECK(!l.step(vend, how, kAlive, 1000.0 + kVendPromoteDispCm, 2000.0, false, 9.0),
+              "vend latch: at the limit stays");
     }
-    // In-threat promotes at once: vendor cleared, soft -> full, no proximity re-latch.
+    // A threat that persists promotes: vendor cleared, soft -> full, no proximity re-latch.
     {
         VendLatch l;
         l.anchor(0, 0);
         bool vend = true;
         int how = CopyHow::kAdoptSoft;
-        CHECK(l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false), "vend latch: threat promotes");
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 10.0),
+              "vend latch: the first threat sample waits");
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 10.0 + kVendPromoteHoldS - 0.05),
+              "vend latch: a threat shorter than the hold waits");
+        CHECK(l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 10.0 + kVendPromoteHoldS),
+              "vend latch: a persistent threat promotes");
         CHECK(!vend && l.released && how == CopyHow::kAdoptFull, "vend latch: promoted to a driven full adoption");
         CHECK(npc_driven(how, vend) && !npc_driven(CopyHow::kAdoptSoft, true) &&
                   !npc_driven(CopyHow::kAdoptSoft, false),
               "vend latch: driven only after promotion");
         CHECK(!l.relatch_ok() && !l.latch(kAlive, true), "vend latch: no proximity re-latch for this life");
         CHECK(l.latch(kAlive | kHostFlVendor, false), "vend latch: the host flag still latches");
-        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false), "vend latch: promotion happens once");
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 20.0), "vend latch: promotion happens once");
     }
-    // Walking away from the post promotes without a threat.
+    // Walking away from the post promotes without a threat, once the walk has lasted the hold.
     {
         VendLatch l;
         l.anchor(500, 500);
         bool vend = true;
         int how = CopyHow::kAdoptSoft;
-        CHECK(!l.step(vend, how, kAlive, 500 + 399, 500, false), "vend latch: 399 cm is still the post");
-        CHECK(l.step(vend, how, kAlive, 500 + 401, 500, false) && !vend && how == CopyHow::kAdoptFull,
-              "vend latch: > 400 cm promotes");
+        CHECK(!l.step(vend, how, kAlive, 500 + 399, 500, false, 1.0), "vend latch: 399 cm is still the post");
+        CHECK(!l.step(vend, how, kAlive, 500 + 401, 500, false, 2.0), "vend latch: > 400 cm starts the hold");
+        CHECK(l.step(vend, how, kAlive, 500 + 401, 500, false, 2.0 + kVendPromoteHoldS) && !vend &&
+                  how == CopyHow::kAdoptFull,
+              "vend latch: > 400 cm for the hold promotes");
+    }
+    // A real vendor drawing a weapon in a hub while its host flag flaps stays a vendor.
+    {
+        VendLatch l;
+        l.anchor(0, 0);
+        bool vend = true;
+        int how = CopyHow::kAdoptSoft;
+        bool promoted = false;
+        for (int i = 0; i < 60; ++i)
+        {
+            const double now = 100.0 + i * 0.4;
+            // Flag present on every third sample: the threat never persists without it for the hold.
+            const uint32_t fl = kAlive | kHostFlThreat | ((i % 3 == 0) ? kHostFlVendor : 0u);
+            promoted |= l.step(vend, how, fl, 0, 0, false, now);
+        }
+        CHECK(!promoted && vend && how == CopyHow::kAdoptSoft && !l.released,
+              "vend latch: a flapping host flag during a threat never promotes");
+        // The same threat with the flag gone for good promotes after the hold.
+        l.step(vend, how, kAlive | kHostFlThreat | kHostFlVendor, 0, 0, false, 199.0);
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 200.0), "vend latch: flag gone, hold starts");
+        CHECK(l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 200.0 + kVendPromoteHoldS) && l.released,
+              "vend latch: flag gone for the hold promotes");
+    }
+    // A threat that clears inside the hold restarts it.
+    {
+        VendLatch l;
+        l.anchor(0, 0);
+        bool vend = true;
+        int how = CopyHow::kAdoptSoft;
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 5.0), "vend latch: threat begins");
+        CHECK(!l.step(vend, how, kAlive, 0, 0, false, 5.8), "vend latch: threat clears");
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 6.2),
+              "vend latch: a new threat restarts the hold");
+        CHECK(l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 6.2 + kVendPromoteHoldS),
+              "vend latch: then promotes");
     }
     // The host flag, or an open trade, always wins.
     {
@@ -2036,8 +2080,10 @@ static void t_vend_latch()
         l.anchor(0, 0);
         bool vend = true;
         int how = CopyHow::kAdoptSoft;
-        CHECK(!l.step(vend, how, kAlive | kHostFlVendor | kHostFlThreat, 9000, 0, false), "vend latch: flag wins");
-        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 9000, 0, true), "vend latch: trading wins");
+        CHECK(!l.step(vend, how, kAlive | kHostFlVendor | kHostFlThreat, 9000, 0, false, 50.0),
+              "vend latch: flag wins");
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 9000, 0, true, 60.0), "vend latch: trading wins");
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 9000, 0, true, 70.0), "vend latch: trading keeps winning");
         CHECK(vend && how == CopyHow::kAdoptSoft && !l.released, "vend latch: still a vendor");
     }
     // Entries that are not vendors, and spawned copies, are not touched / keep their mode.
@@ -2045,21 +2091,29 @@ static void t_vend_latch()
         VendLatch l;
         bool vend = false;
         int how = CopyHow::kAdoptSoft;
-        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false) && how == CopyHow::kAdoptSoft,
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false, 1.0) && how == CopyHow::kAdoptSoft,
               "vend latch: a non-vendor is not promoted");
         VendLatch s;
         s.anchor(0, 0);
         bool sv = true;
         int sh = CopyHow::kSpawned;
-        CHECK(s.step(sv, sh, kAlive | kHostFlThreat, 0, 0, false) && !sv && sh == CopyHow::kSpawned,
+        s.step(sv, sh, kAlive | kHostFlThreat, 0, 0, false, 1.0);
+        CHECK(s.step(sv, sh, kAlive | kHostFlThreat, 0, 0, false, 1.0 + kVendPromoteHoldS) && !sv &&
+                  sh == CopyHow::kSpawned,
               "vend latch: a spawned vendor copy keeps its mode");
     }
+    // natkept=1 adopts soft, except for an NPC promoted out of vendor mode in this life.
+    CHECK(kept_soft_adopt(1, false, true), "kept adopt: natkept=1 adopts an ordinary native soft");
+    CHECK(!kept_soft_adopt(1, false, false), "kept adopt: natkept=1 does not re-adopt a promoted vendor soft");
+    CHECK(!kept_soft_adopt(1, true, true), "kept adopt: a host-flagged vendor takes the vendor path");
+    CHECK(!kept_soft_adopt(2, false, true) && !kept_soft_adopt(0, false, true), "kept adopt: other modes unchanged");
     // Without an anchor the first step only records one.
     {
         VendLatch l;
         bool vend = true;
         int how = CopyHow::kAdoptSoft;
-        CHECK(!l.step(vend, how, kAlive, 7000, 7000, false) && l.anchored && l.ax == 7000, "vend latch: lazy anchor");
+        CHECK(!l.step(vend, how, kAlive, 7000, 7000, false, 1.0) && l.anchored && l.ax == 7000,
+              "vend latch: lazy anchor");
         l.reset();
         CHECK(!l.released && !l.anchored, "vend latch: reset starts a new life");
     }
@@ -2132,6 +2186,28 @@ static double kin_lunge_err(const s2n_cli::KinCfg &base, unsigned lostMask, int 
     return worst;
 }
 
+static void t_dead_audio()
+{
+    using s2nmc::DeadMutantAudio;
+    DeadMutantAudio a;
+    CHECK(!a.due(10.0, true, false, false) && a.deadSince < 0, "dead audio: an alive mutant never stops");
+    CHECK(!a.due(11.0, false, true, true), "dead audio: only mutants");
+    CHECK(!a.due(12.0, true, true, true), "dead audio: the wait starts at the first dead sample");
+    CHECK(!a.due(12.0 + DeadMutantAudio::kDelayS - 0.01, true, true, true), "dead audio: not before 3 s");
+    CHECK(a.due(12.0 + DeadMutantAudio::kDelayS, true, true, true), "dead audio: stops at 3 s");
+    CHECK(!a.due(20.0, true, true, true) && !a.due(30.0, true, true, true), "dead audio: stops once");
+    // A local-dead flap restarts the wait.
+    DeadMutantAudio b;
+    CHECK(!b.due(1.0, true, true, true), "dead audio: flap, dead");
+    CHECK(!b.due(3.5, true, true, false) && b.deadSince < 0, "dead audio: flap, the actor reports alive again");
+    CHECK(!b.due(4.0, true, true, true), "dead audio: flap, dead again restarts the wait");
+    CHECK(!b.due(6.9, true, true, true) && b.due(7.0, true, true, true), "dead audio: flap, 3 s after the restart");
+    // A revive/take/hot_adopt/release re-arms it.
+    b.reset();
+    CHECK(!b.stopped && b.deadSince < 0, "dead audio: reset re-arms");
+    CHECK(!b.due(100.0, true, true, true) && b.due(103.0, true, true, true), "dead audio: stops again after a reset");
+}
+
 static void t_kin_lunge()
 {
     using namespace s2n_cli;
@@ -2157,8 +2233,10 @@ static void t_kin_lunge()
     standing.sprint = 1e9;
     const double holeFast = kin_lunge_err(m, 6u, &snaps);
     const double holeStanding = kin_lunge_err(standing, 6u, &snaps);
-    CHECK(holeFast < 400.0 && holeFast < holeStanding, "kin lunge: a snapshot hole is bridged further (%.0f vs %.0f)",
-          holeFast, holeStanding);
+    // The plain lunge is bound by the network delay alone (a standing mutant lags the same), so only the hole
+    // separates the lifted extrapolation from the standing one; the margin is what a 150 ms extension buys.
+    CHECK(holeFast < 380.0 && holeStanding > 400.0 && holeFast < 0.9 * holeStanding,
+          "kin lunge: a snapshot hole is bridged further (%.0f vs %.0f)", holeFast, holeStanding);
 
     // Limits: walking mutants keep the standing limits, humans are untouched.
     KinCfg w = m;
@@ -2224,14 +2302,15 @@ static void t_corpse_remake_gates()
     CHECK(!dead_remake_due(true, false, 0, false, true, false, false), "remake: only a truly dead actor");
     CHECK(!dead_remake_due(false, true, 0, false, true, false, false), "remake: switch off");
     // Refused swap: the native corpse is hidden only when it is really away and nothing needs it.
-    CHECK(refused_native_hide(true, false, false, false, 0, false, false), "refused native: far corpse is hidden");
-    CHECK(!refused_native_hide(false, false, false, false, 0, false, false), "refused native: unknown position stays");
-    CHECK(!refused_native_hide(true, true, false, false, 0, false, false), "refused native: corpse in place stays");
-    CHECK(!refused_native_hide(true, false, true, false, 0, false, false), "refused native: already hidden by us");
-    CHECK(!refused_native_hide(true, false, false, true, 0, false, false), "refused native: hidden by the game");
-    CHECK(!refused_native_hide(true, false, false, false, 1, false, false), "refused native: after a remake");
-    CHECK(!refused_native_hide(true, false, false, false, 0, true, false), "refused native: open in the loot UI");
-    CHECK(!refused_native_hide(true, false, false, false, 0, false, true), "refused native: bound by the loot system");
+    CHECK(refused_native_hide(true, false, false, false, 0, false), "refused native: far corpse is hidden");
+    CHECK(!refused_native_hide(false, false, false, false, 0, false), "refused native: unknown position stays");
+    CHECK(!refused_native_hide(true, true, false, false, 0, false), "refused native: corpse in place stays");
+    CHECK(!refused_native_hide(true, false, true, false, 0, false), "refused native: already hidden by us");
+    CHECK(!refused_native_hide(true, false, false, true, 0, false), "refused native: hidden by the game");
+    CHECK(!refused_native_hide(true, false, false, false, 1, false), "refused native: after a remake");
+    // Busy covers the open loot UI and takes in flight; a binding the loot system merely holds does not block the
+    // hide (the binding is handed to the replacement), or the world keeps two corpses.
+    CHECK(!refused_native_hide(true, false, false, false, 0, true), "refused native: open or takes in flight");
     // A remade corpse is reported as restoring until its replacement shows.
     CHECK(s2nat::corpse_restoring(false, 1, false), "restoring: remade, replacement not shown");
     CHECK(!s2nat::corpse_restoring(true, 1, false), "restoring: replacement shown");
@@ -2268,6 +2347,7 @@ int main()
     t_bandwidth();
     t_secat();
     t_vend_latch();
+    t_dead_audio();
     t_kin_lunge();
     t_drift_top();
     t_corpse_remake_gates();

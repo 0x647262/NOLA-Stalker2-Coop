@@ -445,7 +445,33 @@ auto comps_of(UObject *a, const wchar_t *clsPath, std::vector<UObject *> &out) -
     if (c.run())
         c.rarr(out);
 }
-int g_akMuteN = 0, g_akUnmuteN = 0, g_paRestN = 0, g_silentCorpseN = 0;
+int g_akMuteN = 0, g_akUnmuteN = 0, g_paRestN = 0, g_silentCorpseN = 0, g_deadAudioN = 0;
+// Stops the engine audio components of a dead mutant copy. Stop only: it can
+// be played again, so a revived or re-adopted body is not left silent.
+auto stop_dead_audio(UObject *a) -> int
+{
+    if (!a)
+        return 0;
+    std::vector<UObject *> l;
+    comps_of(a, STR("/Script/Engine.AudioComponent"), l);
+    int n = 0;
+    for (UObject *ac : l)
+    {
+        if (!ac)
+            continue;
+        Call s(ac, STR("Stop"));
+        s.run();
+        ++n;
+    }
+    if (n > 0)
+    {
+        const int tot = ++g_deadAudioN;
+        if (C.natlog && (tot <= 20 || tot % 100 == 0))
+            logl("npc.dead_audio actor=" + lf_q(w2u(a->GetName())) + " comps=" + std::to_string(n) +
+                 " n=" + std::to_string(tot));
+    }
+    return n;
+}
 auto mute_ak(UObject *a, bool on) -> int
 {
     if (!a)
@@ -1093,7 +1119,7 @@ auto reid_note(int32_t uid, const std::string &nm, double now) -> int
 // protect, and corpses must stay put for looting (F3).
 auto churn_park_ok(const Ent &e, double now) -> bool
 {
-    if (e.st != LIVE || e.how != CopyHow::kSpawned || e.h.uid == 0 || e.vend || !e.body.get())
+    if (e.st != LIVE || e.how != CopyHow::kSpawned || e.h.uid == 0 || e.vend || !e.body.get() || e.h.phantom())
         return false;
     auto it = K.reid.find(e.h.uid);
     return it != K.reid.end() && it->second.n >= 2 && now - it->second.seen <= kReidKeep;
@@ -1403,6 +1429,8 @@ auto parse_nn(std::string_view s, double now) -> void
         if (!C.natmut && (fl & 1024))
             continue;
         int32_t key = ent_key(uid, nm);
+        if (s2nat::phantom_row_skip(s2nat::phantom_row(fl, std::string()), (fl & 1) != 0, K.E.count(key) > 0))
+            continue;
         Ent &E = K.E[key];
         const int reidN = reid_note(uid, nm, recv);
         if (uid != 0 && !E.h.nm.empty() && E.h.nm != nm)
@@ -2266,6 +2294,7 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
     e.how = how;
     e.st = LIVE;
     e.takeAt = now;
+    e.deathAudio.reset();
     e.shown = false;
     e.lookDone = 0;
     e.mism = -1;
@@ -2869,7 +2898,7 @@ auto vend_tick(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObjec
     const bool trading = e.vHand.talking || (me && K.talkTo == a) || s2m_lock_vend_trade_open() || s2m_lock_in_vendor();
     const int how0 = e.how;
     const double disp = e.vl.anchored ? std::hypot(e.h.x - e.vl.ax, e.h.y - e.vl.ay) : 0.0;
-    if (!e.vl.step(e.vend, e.how, e.h.fl, e.h.x, e.h.y, trading))
+    if (!e.vl.step(e.vend, e.how, e.h.fl, e.h.x, e.h.y, trading, now))
         return;
     vend_restore_all(e, a);
     e.brain0 = brain_st(a);
@@ -2894,6 +2923,30 @@ auto vend_tick(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObjec
              e.h.nm.c_str(), copy_how_name(how0), copy_how_name(e.how),
              (e.h.fl & s2n_cli::kHostFlThreat) ? "threat" : "moved", disp, e.h.fl);
     logl(b);
+}
+
+// Every model destroy goes through here so a later engine fault can be matched
+// to the exact destroy that preceded it: the uid, whether the body was alive,
+// hidden or bound to the loot system, and how long the corpse had been dead.
+int g_destroyLog = 0;
+auto destroy_model(int32_t luid, UObject *a, const Ent *e, const char *why) -> void
+{
+    if (C.natlog && (g_destroyLog < 60 || g_destroyLog % 20 == 0))
+    {
+        const uintptr_t ad = reinterpret_cast<uintptr_t>(a);
+        const double age = e && e->killAt > 0 ? now_s() - e->killAt : -1.0;
+        char b[320];
+        snprintf(
+            b, sizeof b,
+            "npc.destroy_model why=%s luid=%d uid=%d alive=%d hidden=%d loot_bound=%d loot_busy=%d dead_age_s=%.1f "
+            "n=%d",
+            why, luid, e ? e->h.uid : 0, a ? (alive_of(a) ? 1 : 0) : -1,
+            a ? (prop_bool(a, STR("bHidden"), false) ? 1 : 0) : -1, a && g_clown.count(ad) ? 1 : 0,
+            a && s2m_items_corpse_busy(static_cast<uint64_t>(ad)) ? 1 : 0, age, g_destroyLog);
+        logl(b);
+    }
+    ++g_destroyLog;
+    cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), luid);
 }
 
 auto release(Ent &e, const char *why, double now) -> void
@@ -3007,7 +3060,7 @@ auto release(Ent &e, const char *why, double now) -> void
             }
             else
             {
-                cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), e.luid);
+                destroy_model(e.luid, a, &e, "release");
                 Grave g;
                 g.r.set(a);
                 g.luid = e.luid;
@@ -3046,6 +3099,7 @@ auto release(Ent &e, const char *why, double now) -> void
     e.body.reset();
     e.st = NONE;
     e.shown = false;
+    e.deathAudio.reset();
     e.luid = 0;
     e.copyActorGen = 0;
     e.knockActive = false;
@@ -3145,9 +3199,10 @@ auto dead_out(Ent &e, UObject *a, double now) -> void
     set_hidden(a, true);
     interaction_off(a);
     release(e, "host NPC dead, local body still alive (npcvis)", now);
-    if (how == 2 || !lu)
+    // release() already destroyed the model and queued its grave for a spawned copy.
+    if (how == CopyHow::kSpawned || !lu)
         return;
-    cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), lu);
+    destroy_model(lu, a, &e, "dead_out");
     Grave g;
     g.r.set(a);
     g.luid = lu;
@@ -3396,6 +3451,30 @@ auto in_tick() -> void
 auto is_vend_addr_api(uint64_t a) -> bool;
 // An NPC is a vendor by identity (host flag, taken vendor entry, vendor table
 // proximity, or a trade/vendor component), wherever it stands.
+//
+// The two component properties are looked up by reflection, which is the
+// costly part and is asked for every hidden NPC on every maintenance pass.
+// The answer belongs to the actor object, so it is cached per actor (the
+// WRef rejects a recycled slot) and probed once.
+struct VendCompProbe
+{
+    WRef r;
+    bool comp = false;
+};
+std::unordered_map<uintptr_t, VendCompProbe> g_vendComp;
+auto vend_component(UObject *o) -> bool
+{
+    const uintptr_t k = reinterpret_cast<uintptr_t>(o);
+    auto it = g_vendComp.find(k);
+    if (it != g_vendComp.end() && it->second.r.get() == o)
+        return it->second.comp;
+    if (g_vendComp.size() >= 4096)
+        g_vendComp.clear();
+    VendCompProbe &p = g_vendComp[k];
+    p.r.set(o);
+    p.comp = prop_obj(o, STR("TradeComponent")) || prop_obj(o, STR("VendorComponent"));
+    return p.comp;
+}
 auto vend_identity(UObject *o, int32_t uid) -> bool
 {
     const bool actor = is_vend_addr_api(reinterpret_cast<uintptr_t>(o));
@@ -3403,7 +3482,7 @@ auto vend_identity(UObject *o, int32_t uid) -> bool
         return true;
     const bool table = is_vend_inline(o);
     const bool flagged = !table && s2nat::vend_uid(uid);
-    const bool comp = !table && !flagged && (prop_obj(o, STR("TradeComponent")) || prop_obj(o, STR("VendorComponent")));
+    const bool comp = !table && !flagged && vend_component(o);
     return s2n_cli::vend_by_identity(actor, table, flagged, comp);
 }
 auto inert_api(uintptr_t a, int32_t uid, int on) -> bool
@@ -3462,7 +3541,7 @@ auto host_link() -> int
 }
 auto park_ok(Ent &e) -> bool
 {
-    if (!C.natpark || e.st != LIVE || e.how == 3 || e.vend)
+    if (!C.natpark || e.st != LIVE || e.how == 3 || e.vend || e.h.phantom())
         return false;
     UObject *a = e.body.get();
     return a && alive_of(a) && host_knows(e.h.uid);
@@ -3801,6 +3880,7 @@ auto hot_adopt(Ent &e, const s2nmc::HotDead &h, double now) -> bool
     e.how = 2;
     e.st = DEAD;
     e.takeAt = now;
+    e.deathAudio.reset();
     e.killAt = now;
     e.intAt = now;
     e.killTry = 1;
@@ -3827,7 +3907,7 @@ auto hot_drop(double now) -> void
         if (!a)
             continue;
         set_hidden(a, true);
-        cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), h.luid ? h.luid : guid_of(a));
+        destroy_model(h.luid ? h.luid : guid_of(a), a, nullptr, "hot_expired");
         ++K.hotDrop;
         logl("npc.hot act=drop_expired uid=" + std::to_string(uid) + " luid=" + std::to_string(h.luid));
     }
@@ -4040,15 +4120,20 @@ auto dead_swap_gate(const Ent &e, UObject *a, bool &hiddenByUs, bool &nativeHidd
 // death spot, and the dead copy that replaces it now exists. Hide the native
 // one and turn its interaction off so only one corpse offers "Search". Done
 // only after the copy exists: hiding earlier would leave no corpse at all
-// when the spawn fails. Skipped when the loot system or the local loot UI needs
-// the native corpse.
+// when the spawn fails. Skipped while the local loot UI has the native corpse
+// open or takes on it are in flight; a binding the loot system merely holds is
+// released first, so the replacement corpse is the one it binds to.
 auto hide_refused_native(const Ent &e, UObject *o) -> void
 {
     if (!o || local_garbage(o) || is_ours(o) || alive_of(o) || prop_bool(o, STR("bHidden"), false))
         return;
     const uintptr_t ad = reinterpret_cast<uintptr_t>(o);
-    if ((K.talkTo && K.talkTo == o) || g_clown.count(ad) != 0 || s2m_items_corpse_busy(static_cast<uint64_t>(ad)))
+    if ((K.talkTo && K.talkTo == o) || s2m_items_corpse_busy(static_cast<uint64_t>(ad)))
         return;
+    // The loot system may already own this native; release the binding so the
+    // dead copy that replaces it is the one the loot list binds to.
+    if (g_clown.erase(ad) != 0)
+        s2m_items_corpse_remade(static_cast<uint64_t>(ad));
     set_hidden(o, true);
     interaction_off(o);
     nat_track_hidden_dead(o, e.h.uid, e.actorGen);
@@ -4087,13 +4172,15 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             return;
         }
         bool vendHere = is_vend_inline(a);
-        if (!hv && C.natkept == 1)
+        // A vendor promoted out of vendor mode in this life is an ordinary NPC
+        // again, so the soft (undriven) adoption of natkept=1 is not for it.
+        if (s2n_cli::kept_soft_adopt(C.natkept, hv, e.vl.relatch_ok()))
         {
             take(e, a, CopyHow::kAdoptSoft, now, me, pup, tgt);
             ++K.keptSoft;
             return;
         }
-        if (!hv && C.natkept >= 2)
+        if (!hv && C.natkept >= 1)
         {
             // An NPC promoted out of vendor mode in this life stays driven when it
             // is taken again near a vendor table.
@@ -4144,7 +4231,8 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
                 // and adopt it as a vendor: hiding it would leave it unusable.
                 if (g_in.erase(reinterpret_cast<uintptr_t>(a)))
                     ++g_inDrop;
-                set_hidden(a, false, false);
+                // Population code voice-muted the hidden native; it speaks again.
+                set_hidden(a, false, true);
                 interaction_on(a);
                 ai_on(a);
                 logl("npc.vend_unhide uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
@@ -4183,8 +4271,7 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             {
                 const uint64_t refusedAd = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a));
                 if (s2nmc::refused_native_hide(locOk, corpsePosOk, hiddenByUs, nativeHidden, e.deadRm,
-                                               (K.talkTo && K.talkTo == a) || s2m_items_corpse_busy(refusedAd),
-                                               g_clown.count(static_cast<uintptr_t>(refusedAd)) != 0))
+                                               (K.talkTo && K.talkTo == a) || s2m_items_corpse_busy(refusedAd)))
                     refusedNative = a;
                 // Not adopted: the corpse stays with the native side and control falls through, so a clean dead copy
                 // can spawn below. `a` is only carried on (refusedNative) to be hidden once that copy exists.
@@ -4701,7 +4788,7 @@ auto pend_orph_sweep(double now, UObject *me, UObject *pup, UObject *tgt) -> voi
         interaction_off(o);
         mute_ak(o, true);
         if (int32_t lu = guid_of(o); lu > 0)
-            cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), lu);
+            destroy_model(lu, o, nullptr, "pend_orphan");
         Call(o, STR("K2_DestroyActor")).run();
         for (auto &po : K.pendOrphs)
             po.before.insert(o);
@@ -7195,7 +7282,9 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             ++it;
             continue;
         }
-        if (cli_lost(e.h, now) && e.st == DEAD && e.body.get())
+        const bool lostRaw = cli_lost(e.h, now);
+        const bool lostNow = lostRaw || s2nat::phantom_gone(e.h.phantom(), (e.h.fl & 1) != 0, lostRaw);
+        if (s2nat::lost_corpse_kept(e.h.phantom(), lostNow, e.st == DEAD, e.body.get() != nullptr))
         {
             if (!e.lostDead)
             {
@@ -7203,7 +7292,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 logl("npc.corpse_keep uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " why=host_stopped_sending");
             }
         }
-        else if (cli_lost(e.h, now))
+        else if (lostNow)
         {
             if (e.vend && e.st == LIVE)
             {
@@ -7261,7 +7350,11 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 const double lim = K.nnPartial
                                        ? s2r::bin::tier_lost_timeout(e.h.tier, C.natlost, e.h.sleeping, e.h.settled)
                                        : C.natlost;
-                release(e, (!expDespawn && now - lastSeen > lim) ? "host_timeout" : "outside_host_snapshot", now);
+                release(e,
+                        e.h.phantom() && (e.h.fl & 1) == 0
+                            ? "phantom_gone"
+                            : ((!expDespawn && now - lastSeen > lim) ? "host_timeout" : "outside_host_snapshot"),
+                        now);
             }
             if (e.st == PEND)
             {
@@ -7344,7 +7437,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                     }
                     if (kill)
                     {
-                        cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), e.luid);
+                        destroy_model(e.luid, a, &e, "copy_lost");
                         ++g_lsKill;
                     }
                     bool give = kill && !farL && e.lostN >= C.natlostmax;
@@ -7688,6 +7781,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                     if (e.zombFake && a && alive_of(a))
                     {
                         e.st = LIVE;
+                        e.deathAudio.reset();
                         e.zombFake = false;
                         e.zombFakeDown = false;
                         e.aliveAt = -1;
@@ -7816,6 +7910,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         e.intAt = now;
                         if (!g_clown.count(reinterpret_cast<uintptr_t>(a)))
                             interaction_off(a);
+                        if (e.deathAudio.due(now, e.h.mut(), e.st == DEAD, !alive_of(a)))
+                            stop_dead_audio(a);
                     }
                     const bool skipFake = e.zombFake && (e.h.fl & kHostZombFake) != 0;
                     if (!skipFake && !e.hgtLog && now - e.killAt >= 3 && now >= e.deadChkAt)
@@ -9342,7 +9438,7 @@ auto shown_by_nm(const std::string &sx, bool deadOnly) -> Ent *
     if (sx.empty() || sx == "0")
         return nullptr;
     for (auto &[k, e] : K.E)
-        if (e.h.nm == sx && e.shown && (e.st == LIVE || e.st == DEAD) && (!deadOnly || e.st == DEAD))
+        if (e.h.nm == sx && e.shown && (e.st == LIVE || e.st == DEAD) && (!deadOnly || e.st == DEAD) && !e.h.phantom())
             return &e;
     return nullptr;
 }
@@ -9607,6 +9703,8 @@ void apply_config(const Config &cfg)
     C.nathotkeep = cfg.nathotkeep ? 1 : 0;
     C.natdeadkeep = cfg.natdeadkeep ? 1 : 0;
     C.natdeadpos = cfg.natdeadpos ? 1 : 0;
+    s2nat::g_phantomOn = cfg.natphantom != 0;
+    C.nateqhold = cfg.nateqhold ? 1 : 0;
     C.natmax = cfg.natwide ? (std::numeric_limits<int>::max)() : 8;
     C.natfar = cfg.natfar ? 1 : 0;
     C.natfardead = cfg.natfardead > 0 ? cfg.natfardead : 4500.0;
@@ -10096,7 +10194,14 @@ void classes(const std::vector<ClsRow> &rows)
     std::vector<NCls> v;
     for (const ClsRow &r : rows)
         if (!r.cls.empty() && (r.kind == "human" || r.kind == "mutant" || r.kind == "mutant_phantom"))
-            v.push_back({u2w(r.cls), r.kind != "human", u2w(r.sid), r.hpmax, {r.walk, r.run, r.sprint}, r.invis > 0});
+            v.push_back({u2w(r.cls),
+                         r.kind != "human",
+                         u2w(r.sid),
+                         r.hpmax,
+                         {r.walk, r.run, r.sprint},
+                         r.invis > 0,
+                         false,
+                         r.kind == "mutant_phantom"});
     if (v.empty())
         return;
     g_cls = std::move(v);
