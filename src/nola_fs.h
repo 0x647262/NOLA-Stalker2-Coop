@@ -14,8 +14,8 @@
 #include <string>
 #include <string_view>
 
-// Atomic file replacement. Bytes go to a unique sibling temp file, which is flushed and then moved over the
-// destination, so a reader observes either the old contents or the new ones, never a partial file.
+// Atomic file replacement. Bytes go to a unique sibling temp file, which is flushed and checked by postCheck, then
+// moved over the destination. A reader observes either the old contents or the new ones, never a partial file.
 namespace nola::fs
 {
 struct WriteOpts
@@ -23,7 +23,8 @@ struct WriteOpts
     bool durable = true;    // FlushFileBuffers before the move, MOVEFILE_WRITE_THROUGH on the move
     bool replace = true;    // allow overwriting an existing destination
     bool createDirs = true; // create missing parent directories first
-    bool (*postCheck)(const std::wstring &path, std::span<const uint8_t> expected) = nullptr; // post-move check
+    // readback check of the temp file, run before the move so a failure leaves the destination untouched
+    bool (*postCheck)(const std::wstring &path, std::span<const uint8_t> expected) = nullptr;
     unsigned long *lastErr = nullptr; // optional Win32 error out; set to 0 on success
 };
 
@@ -153,6 +154,11 @@ inline bool write_atomic(const std::wstring &dst, std::span<const uint8_t> bytes
         return detail::fail(opts.lastErr, err);
     }
     CloseHandle(h);
+    if (opts.postCheck && !opts.postCheck(tmp, bytes))
+    {
+        DeleteFileW(tmp.c_str());
+        return detail::fail(opts.lastErr, ERROR_INVALID_DATA);
+    }
 
     const DWORD moveFlags =
         (opts.replace ? MOVEFILE_REPLACE_EXISTING : 0) | (opts.durable ? MOVEFILE_WRITE_THROUGH : 0);
@@ -185,8 +191,6 @@ inline bool write_atomic(const std::wstring &dst, std::span<const uint8_t> bytes
         DeleteFileW(tmp.c_str());
         return detail::fail(opts.lastErr, mvErr);
     }
-    if (opts.postCheck && !opts.postCheck(dst, bytes))
-        return detail::fail(opts.lastErr, ERROR_INVALID_DATA);
     return true;
 }
 

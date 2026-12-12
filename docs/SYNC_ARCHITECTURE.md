@@ -26,8 +26,9 @@ Hub player stashes (`PlayerStash`) are synchronized as an authoritative full-`IS
 - **`stRxDoneVer` fast unlock**: If a client's `#SC:2|<seq>` arrives after the final `TS` chunk was already assembled and committed (`hv.stRxSeq == seq && !hv.stRxOn && hv.stRxDoneVer != 0`), `host_in_sc()` releases the lock immediately (`commit_already_done`) instead of re-entering state `2`.
 - **Timeouts & disconnect recovery**:
   - `kLockHbTimeout = 5.0 s`: releases state `1` if the client stops sending `#SC:1` heartbeats.
-  - `kLockCommitTimeout = 25.0 s`: releases state `2` if a `TS` upload stalls.
-  - `kTxTimeout = 25.0 s`: aborts stalled chunk transfers (`SR`/`TS`).
+  - `kLockCommitTimeout = 28.0 s`: releases state `2` if a `TS` upload stalls. The Client's stash upload idle limit is `kClientCommitTimeout = 18.0 s`, so one Client transport retry always lands inside the Host window.
+  - `kLockCommitAbsTimeout = 90.0 s`: releases state `2` once the commit has run 90 s since it entered `Syncing`, even with steady chunks. A retry under a new `seq` does not restart this cap.
+  - `kTxTimeout = 25.0 s`: aborts stalled chunk transfers; the Client's stash `TS` upload uses the 18 s client limit instead.
   - Peer disconnect (`p.state != Peer::up`): immediately calls `host_release_lock("peer_disconnect")`.
 
 ### Container Latch & Legacy Lock Bypass

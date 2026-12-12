@@ -69,7 +69,10 @@ constexpr double kKickGap = 0.35;
 constexpr double kTxTimeout = 25.0;
 constexpr double kTxAbsTimeout = 90.0;
 constexpr double kLockHbTimeout = 5.0;
-constexpr double kLockCommitTimeout = 25.0;
+// Client upload idle limit. Kept well under kLockCommitTimeout so the Host outlives one Client retry window.
+constexpr double kClientCommitTimeout = 18.0;
+// Host drops a stalled commit only after the Client's single retry window has passed.
+constexpr double kLockCommitTimeout = 28.0;
 constexpr double kLockCommitAbsTimeout = 90.0;
 constexpr double kPeriodicGap = 30.0;
 
@@ -1454,9 +1457,10 @@ void host_in_sc(int vi, std::string_view val)
             }
             if (H.stash.lockState != StashLock::Syncing || H.stash.lockCommitSeq != seq)
             {
+                if (H.stash.lockState != StashLock::Syncing)
+                    H.stash.lockStartedAt = now; // the 90 s cap runs from entering Syncing; a retry never restarts it
                 H.stash.lockState = StashLock::Syncing;
                 H.stash.lockCommitSeq = seq;
-                H.stash.lockStartedAt = now;
                 H.stash.lockProgressAt = now;
                 x0::logf("stash.lock act=syncing pid=%d view=%d seq=%llu", pid, vi, (unsigned long long)seq);
                 x0::io_urgent("stash_lock");
@@ -1904,9 +1908,8 @@ std::string host_out_va(int vi)
         }
         if (hv.rx.ack_active(now))
             return "A|" + std::to_string(hv.rx.id) + "|" + std::to_string(hv.rx.lastAck);
-        if (hv.askOn)
-            return "Q|" + std::to_string(hv.askSeq) + "|" + hv.askGuid;
     }
+    // Stash frames are interactive (lock handshake, chunk acks), so they go ahead of the periodic ask.
     if (stash_on())
     {
         if (hv.stRx.ack_active(now))
@@ -1917,6 +1920,8 @@ std::string host_out_va(int vi)
         if (hv.stSeSeq != 0 && now < hv.stSeUntil)
             return "SE|" + std::to_string(hv.stSeSeq) + "|" + std::to_string(hv.stSeVer);
     }
+    if (enabled() && hv.askOn)
+        return "Q|" + std::to_string(hv.askSeq) + "|" + hv.askGuid;
     if (enabled() && !hv.vsAckStr.empty() && now < hv.vsAckUntil)
         return hv.vsAckStr;
     return {};
@@ -1936,7 +1941,7 @@ void host_stash_tick(double now)
         if (H.stash.lockState == StashLock::Open && now - H.stash.lockHbAt > kLockHbTimeout)
             host_release_lock("heartbeat_timeout_5s");
         else if (H.stash.lockState == StashLock::Syncing && now - H.stash.lockProgressAt > kLockCommitTimeout)
-            host_release_lock("commit_idle_25s");
+            host_release_lock("commit_idle_28s");
         else if (H.stash.lockState == StashLock::Syncing && now - H.stash.lockStartedAt > kLockCommitAbsTimeout)
             host_release_lock("commit_abs_90s");
     }
@@ -3268,10 +3273,10 @@ void client_stash_tick(double now)
     if (C.stash.tx.on)
     {
         const int txMyPid = x0::my_pid();
-        const bool txLockLost = (C.stash.ssHolder != -1 && C.stash.ssHolder != txMyPid);
+        const bool txLockLost = C.stash.ssSeen && C.stash.ssHolder != txMyPid; // Host released (or moved) the lock
         const bool txVerStale = (C.stash.ssVer != 0 && C.stash.ssVer != C.stash.ver);
         const bool conflict = txLockLost || txVerStale;
-        if (conflict || !peerUp || C.stash.tx.timed_out(now))
+        if (conflict || !peerUp || C.stash.tx.timed_out(now, kClientCommitTimeout))
         {
             const char *why =
                 !peerUp ? "peer_down" : (txLockLost ? "lock_lost" : (txVerStale ? "ver_stale" : "timeout"));
@@ -4331,6 +4336,10 @@ void host_on_load(const std::string &hguid)
                         };
                         for (const auto &[fname, txt] : ledgers)
                             (void)x0::write_text(bdir + fname, txt, true);
+                        // Mirror the rolled-back ledgers, empty ones included: a stale mirror of the future timeline
+                        // must not be restored over the empty ledger of a clean save.
+                        cloud_mirror_file_async(L"taken.txt");
+                        cloud_mirror_file_async(L"art_taken.txt");
                     }
                     // The unpacked quest_log is the authoritative event count for this timeline; the on-disk
                     // quest_log.txt read before the load may still hold a later session's events. An empty
@@ -4563,13 +4572,14 @@ void host_on_save(const std::string &hguid, double fileWriteTime)
 
 int client_loaded_kh()
 {
-    return H.curKh;
+    return x0::is_client() ? C.rKh : H.curKh;
 }
 
 void client_on_host_save_loaded(const std::string &hguid, int hs, int kh)
 {
     if (!x0::is_client())
         return;
+    C.rKh = kh;
     modcap_invalidate();
     C.stash.ver = 0;
     C.stash.appliedVer = 0;
@@ -4602,7 +4612,6 @@ void client_on_host_save_loaded(const std::string &hguid, int hs, int kh)
     C.oldPawn = pw ? pw.address() : 0;
     C.rGuid = tok_ok(hguid, 40) ? hguid : std::string("latest");
     C.rHs = hs;
-    C.rKh = kh;
     C.rs = RState::wait_pawn;
     C.hydrationBusy = true;
     C.rAt = x0::now();

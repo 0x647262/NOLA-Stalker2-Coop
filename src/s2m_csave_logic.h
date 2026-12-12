@@ -1,5 +1,6 @@
 #pragma once
 #include "nola_fs.h"
+#include <array>
 #include <cstdint>
 #include <cwctype>
 #include <filesystem>
@@ -250,31 +251,66 @@ struct MigrateResult
     int failed = 0;
 };
 
+// Copies src to dst unless dst already exists. Bytes stream in 64 KiB blocks into a sibling temp file that is then
+// moved into place without replacement, so a file created concurrently at dst is never overwritten.
 inline bool copy_file_non_destructive(const std::filesystem::path &src, const std::filesystem::path &dst)
 {
+    namespace fs = std::filesystem;
     std::error_code ec;
-    if (std::filesystem::exists(dst, ec))
+    if (fs::exists(dst, ec))
         return true;
-    std::ifstream in(src, std::ios::binary);
-    if (!in)
+    const std::wstring srcW = src.wstring();
+    HANDLE in = CreateFileW(srcW.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (in == INVALID_HANDLE_VALUE)
         return false;
-    std::string bytes;
-    char buf[65536];
-    while (in)
-    {
-        in.read(buf, sizeof buf);
-        bytes.append(buf, static_cast<size_t>(in.gcount()));
-    }
-    if (in.bad())
-        return false;
-    auto mt = std::filesystem::last_write_time(src, ec);
+    const auto mt = fs::last_write_time(src, ec);
     const bool haveMt = !ec;
-    if (!nola::fs::write_atomic(dst, std::string_view(bytes), {.durable = true, .replace = false, .createDirs = true}))
+    if (!dst.parent_path().empty())
+    {
+        fs::create_directories(dst.parent_path(), ec);
+        if (ec)
+        {
+            CloseHandle(in);
+            return false;
+        }
+    }
+    const std::wstring dstW = dst.wstring();
+    const std::wstring tmp = nola::fs::detail::make_tmp_path(dstW);
+    HANDLE out = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(in);
         return false;
-    if (haveMt)
+    }
+    std::array<uint8_t, 64 * 1024> buf;
+    bool ok = true;
+    while (ok)
+    {
+        DWORD got = 0;
+        if (!ReadFile(in, buf.data(), static_cast<DWORD>(buf.size()), &got, nullptr))
+            ok = false;
+        if (!ok || got == 0)
+            break;
+        DWORD off = 0;
+        while (ok && off < got)
+        {
+            DWORD put = 0;
+            ok = WriteFile(out, buf.data() + off, got - off, &put, nullptr) && put != 0;
+            off += put;
+        }
+    }
+    CloseHandle(in);
+    CloseHandle(out);
+    if (ok && haveMt)
     {
         std::error_code mtEc;
-        std::filesystem::last_write_time(dst, mt, mtEc);
+        fs::last_write_time(tmp, mt, mtEc);
+    }
+    if (!ok || !MoveFileExW(tmp.c_str(), dstW.c_str(), 0))
+    {
+        DeleteFileW(tmp.c_str());
+        return false;
     }
     return true;
 }
