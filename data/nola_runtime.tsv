@@ -29,6 +29,7 @@ file	s2u_cine.tsv	a	s2m_travel_x0.cpp data			cinematic table
 file	s2u_actions.tsv	a	s2m_world.cpp read_data			interactable action table (doors, switches)
 file	s2u_qobj.tsv	a	s2m_qobj.cpp table			mission objective actors by quest guid (qhostonly, qobjsync)
 file	s2u_qspeaker.tsv	a	s2m_gather.cpp data			mission dialogue speakers by guid with quest, trader flag and spawn point (gatherdlg); without it the host never waits for players before a quest dialogue
+file	s2u_lootsp.tsv	a	s2m_items_inv.cpp gSpots			static loot spawn points and loot-dropping destructibles (gndsp); without it a ground take only matches by mesh and position, so per-peer loot rolls stay on the other peer
 file	s2u_anomaly.tsv	a	s2m_world.cpp read_data			anomaly sync table
 file	s2u_destruct.tsv	a	s2m_world.cpp read_data			destructible object table
 file	s2u_wshot.tsv	a	s2m_wshot.cpp data_tsv			world shot table

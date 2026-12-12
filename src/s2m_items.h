@@ -339,6 +339,18 @@ class Env
     virtual void setDeadMarkers(const std::vector<DeadMark> &)
     {
     }
+    // Refreshes the compass marker of a corpse whose loot just changed. Skipped: the game itself would not
+    // refresh it. Fault: the unit flags or the marker function were unavailable.
+    enum class MarkResult
+    {
+        Skipped,
+        Called,
+        Fault
+    };
+    virtual MarkResult lootMark(Obj)
+    {
+        return MarkResult::Skipped;
+    }
     virtual std::vector<Obj> invWidgets()
     {
         auto ws = all("InventoryNew");

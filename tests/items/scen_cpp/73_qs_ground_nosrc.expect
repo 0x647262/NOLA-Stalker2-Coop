@@ -24,6 +24,8 @@ h LOG qshare.grant ok=1 act=create sid=EchoE01 n=1 src=g52,3,0 who=c1 have=0 add
 c1 LOG items.taken_add key=qg@g52,3,0;EchoE01;1;1;c1.1 total=2
 c1 LOG qshare.self key=qg@g52,3,0;EchoE01;1;1;c1.1 act=skip
 c1 LOG items.taken_sync count=1 total=2
+h LOG items.spot_load ok=0 why=missing_or_empty file=s2u_lootsp.tsv
+c1 LOG items.spot_load ok=0 why=missing_or_empty file=s2u_lootsp.tsv
 MARK t=c1-picked-from-ground
 h MYQI EchoE01*1
 c1 MYQI EchoE01*1

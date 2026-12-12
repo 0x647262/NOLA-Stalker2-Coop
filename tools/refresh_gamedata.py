@@ -488,6 +488,10 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
             ],
         ),
         (
+            "gen_lootsp.py",
+            py + [gpath("gen_lootsp.py"), "--gamedata", gd, "--out", out_data],
+        ),
+        (
             "gen_qspeaker.py",
             py
             + [

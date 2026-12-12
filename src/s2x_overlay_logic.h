@@ -539,7 +539,7 @@ inline Schema schema_for(std::string_view name)
     // Mode 2a: Keyed TSV (1 key col, headerless).
     if (low == "pup_armor_gen.tsv" || low == "s2u_cont.tsv" || low == "s2u_contk.tsv" || low == "s2u_equip.tsv" ||
         low == "s2u_kit.tsv" || low == "s2u_qcatch.tsv" || low == "s2u_trade.tsv" || low == "s2u_triggers.tsv" ||
-        low == "s2u_lockbrk.tsv" || low == "s2u_hubs.tsv")
+        low == "s2u_lockbrk.tsv" || low == "s2u_hubs.tsv" || low == "s2u_lootsp.tsv")
         return {Mode::KeyedTsv, 1, false};
 
     // Mode 2b: Keyed TSV (1 key col, with header).

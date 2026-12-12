@@ -39,6 +39,10 @@ h STUB inter it1 1
 h LOG items.ground_rel why=free key=BP_ItemContainer_C@520,30,1
 c3 STUB inter it1 1
 c3 LOG items.ground_rel why=free key=BP_ItemContainer_C@520,30,1
+h LOG items.spot_load ok=0 why=missing_or_empty file=s2u_lootsp.tsv
+c1 LOG items.spot_load ok=0 why=missing_or_empty file=s2u_lootsp.tsv
+c2 LOG items.spot_load ok=0 why=missing_or_empty file=s2u_lootsp.tsv
+c3 LOG items.spot_load ok=0 why=missing_or_empty file=s2u_lootsp.tsv
 MARK t=c1-took
 h HIDDEN it1 1
 c1 HIDDEN it1 0

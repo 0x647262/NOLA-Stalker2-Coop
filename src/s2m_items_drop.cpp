@@ -350,6 +350,7 @@ void dropClear(const char *why)
            (int)D.cl.size()));
     D.loc.clear();
     D.ents.clear();
+    D.reloadBf.clear();
     D.pre.clear();
     D.cl.clear();
     D.takes.clear();
@@ -884,6 +885,8 @@ void dropSnapIn()
     bool hasVer = false;
     int bad = 0;
     double now = NOW();
+    if (!D.reloadBf.empty() && now - D.reloadBfT > 30.0)
+        D.reloadBf.clear();
     if (s != "-")
     {
         for (auto &ent : splitNE(s, '|'))
@@ -979,6 +982,8 @@ void dropSnapIn()
                 e.hasRot = pm->second.hasRot;
             }
             if (!D.snap && !D.ever && (seq > 1 || ents.size() > 1 || now >= 5.0))
+                e.bf = true;
+            if (!D.reloadBf.empty() && D.reloadBf.count(e.id))
                 e.bf = true;
         }
     }
@@ -2261,6 +2266,18 @@ void dropTick()
         D.lastRaw.clear();
         D.frameIdrRaw.clear();
         D.frameIdmRaw.clear();
+        if (!D.wk.empty() && !HOST())
+        {
+            // The registry is replaced by the next snapshot, which would carry no mark, so the ids
+            // are latched and re-applied when it is parsed.
+            D.reloadBf.clear();
+            for (auto &e : D.ents)
+            {
+                e.bf = true;
+                D.reloadBf.insert(e.id);
+            }
+            D.reloadBfT = now;
+        }
         if (!D.wk.empty() && HOST() && dRbOn() && (!D.kept.empty() || !D.ents.empty()))
         {
             D.rbAt = now + F("idroprbsec", 3);

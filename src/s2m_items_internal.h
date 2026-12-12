@@ -12,6 +12,8 @@
 #include "nola_parse.h"
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
+#include "s2m_items_cl_logic.h"
+#include "s2m_items_ground_logic.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -263,6 +265,8 @@ struct GFindDiag
     int nCls = 0, nMeshRej = 0, nDistRej = 0, nAmbig = 0;
     double bestDist = -1.0;
     std::string bestRej, bestMesh;
+    std::string spot;   // spawn point the key resolves to, empty when none
+    int nSpotCands = 0; // visible unbound items that belong to that spawn point
 };
 struct DropBindDiag
 {
@@ -378,6 +382,8 @@ struct Ground
     long long dupN = 0;
     double unblockAt = -1e9;
     long long unblockN = 0;
+    s2m_items::ground::SpTable spots; // static loot spawn points, loaded on first use
+    bool spotsLoaded = false;
 };
 struct ContRow
 {
@@ -778,6 +784,10 @@ struct Cl
     int swN = 0;
     std::optional<double> swAt;
     std::set<std::string> natNo;
+    std::set<std::string> xe; // emptied local native corpses (host list is empty), at most 256
+    // When the host list of a not yet emptied corpse first read empty: a first count the host could not
+    // read is also empty, and the host recounts only every clrc seconds.
+    std::unordered_map<std::string, double> xeSince;
     double denyLog = -1e9;
     int err = 0;
     bool mapOk = false;
@@ -941,6 +951,11 @@ struct Drop
     std::vector<DEnt> ents;
     std::vector<DTake> takes;
     std::vector<DKept> kept;
+    // Client: ids the registry held when the world changed. The next snapshots carry them again and
+    // their items are most likely still in the reloaded level, so they wait to be adopted before a
+    // spawn (the same wait a first snapshot gets).
+    std::set<std::string> reloadBf;
+    double reloadBfT = 0;
     double rbAt = 0;
     double rbGs = 0;
     bool rbGsOk = false;
@@ -998,6 +1013,7 @@ struct State
     Ss ss;
     Ap ap;
     std::optional<Cl> cl;
+    s2m_items::cl::MarkLatch markLatch; // corpse compass marker refresh, off for the session after repeated faults
     int clOutErr = 0;
     int lootErr = 0, gErr = 0, c22err = 0, b6err = 0;
     int lockErr = 0;

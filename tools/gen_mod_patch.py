@@ -66,6 +66,7 @@ KEYED_1_NOHDR = frozenset(
         "pup_armor_gen.tsv",
         "s2u_cont.tsv",
         "s2u_contk.tsv",
+        "s2u_lootsp.tsv",
         "s2u_equip.tsv",
         "s2u_kit.tsv",
         "s2u_qcatch.tsv",
@@ -895,7 +896,7 @@ _SUBTABLE_GEN_MAP = {
     },
     "NPCPrototypes": {"gen_nat_classes.py"},
     "TradePrototypes": {"gen_vendor.py", "gen_qspeaker.py"},
-    "SpawnActorPrototypes": {"gen_qspeaker.py"},
+    "SpawnActorPrototypes": {"gen_qspeaker.py", "gen_lootsp.py"},
     "QuestNodePrototypes": {
         "gen_cine.py",
         "gen_triggers.py",

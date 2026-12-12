@@ -98,6 +98,24 @@ bool invReadableSeh(uintptr_t a)
     }
 }
 
+bool unitFlagsSeh(uintptr_t a, uint8_t &flags)
+{
+    if (a < s2n::off::kMinValidPtr)
+        return false;
+    __try
+    {
+        uintptr_t p = *reinterpret_cast<volatile uintptr_t *>(a + s2n::off::kObjData);
+        if (p < s2n::off::kMinValidPtr)
+            return false;
+        flags = *reinterpret_cast<volatile uint8_t *>(p + s2n::off::kObjUnitFlags);
+        return true;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+
 uint8_t *exeBase()
 {
     return reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
@@ -879,6 +897,24 @@ class XEnv : public Env
         if (!x.valid())
             return false;
         return invReadableSeh(static_cast<uintptr_t>(x.address()));
+    }
+    MarkResult lootMark(Obj corpse) override
+    {
+        x0::Ref x = to_x(corpse);
+        if (!x.valid())
+            return MarkResult::Skipped;
+        uint8_t flags = 0;
+        const bool readable = unitFlagsSeh(static_cast<uintptr_t>(x.address()), flags);
+        switch (s2m_items::cl::mark_read(readable, flags))
+        {
+        case s2m_items::cl::MarkRead::Fault:
+            return MarkResult::Fault;
+        case s2m_items::cl::MarkRead::Skip:
+            return MarkResult::Skipped;
+        case s2m_items::cl::MarkRead::Call:
+            break;
+        }
+        return x0::call0(x, L"CreateDeathBodyMarker") ? MarkResult::Called : MarkResult::Fault;
     }
     bool count(Obj pawn, const std::string &sid, long long &out) override
     {

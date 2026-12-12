@@ -21,6 +21,10 @@ inline constexpr uintptr_t kObjProtoSid = 0x688;
 inline constexpr uintptr_t kObjMeshGen = 0x690;
 inline constexpr uintptr_t kObjHandItem = 0x7c8;
 inline constexpr uintptr_t kObjHolsterFlags = 0x260;
+// ObjData+0x1da: unit flag byte. The game creates a corpse's death-body marker only while bit 1 (0x02) is
+// clear (test byte [ObjData+0x1da],2 before the call to the CreateDeathBodyMarker body at 0xd01344, also
+// 0xd00c24, 0xd00de1, 0xd01296).
+inline constexpr uintptr_t kObjUnitFlags = 0x1da;
 
 // Headlamp / UHeadFlashlightComponent (verified on Shipping build)
 // ObjData+0x80 bit 7 = bForceFlashlightState: skips autonomous NPC AI toggles in

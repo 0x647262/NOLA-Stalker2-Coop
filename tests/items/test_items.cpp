@@ -6812,6 +6812,7 @@ static int lootDropArtifactFixes()
         s2m_items_corpse_remade(w.addr(o1));
         check(w.hasLog("loot.cl_nat_unbind why=corpse_remake") && w.bindCount() == 1,
               "loot remake: the binding is dropped, nothing is bound in between");
+        w.natBodies["BP_AI_Human_C_host1"] = 0; // the game no longer has a body for the host's corpse
         w.step(3.5);
         check(w.bindCount() == 1, "loot remake: nothing is bound while the replacement does not exist");
         const int b2 = addBody("BP_AI_Human_C_local2", 2799, false);
@@ -7932,6 +7933,55 @@ static int dropDeltasFixes()
         check(has999 && !has100, "idropbf: cap-60 evicts oldest streamed-out entry to accept new drop");
     }
 
+    // 5. A client world change latches the registry's ids: their items are likely still in the reloaded
+    // level, so they wait to be adopted, while an entry the host added meanwhile spawns at once.
+    {
+        DeltaWorld w;
+        w.isHost = false;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropbf"] = FlagV{true, 1, ""};
+        w.fl["idropbfwait"] = FlagV{true, 3.0, ""};
+        w.step(10.0);
+        w.parts["IDS"] = "V;epr;1|E;0.0.1;0;1;Medkit;1;5020;300;10;SM_medkit";
+        w.step(10.2);
+        w.step(14.0);
+        const int firstSpawns = w.spawnCalls;
+        check(firstSpawns >= 1, "idropbf: the first snapshot's drop is spawned once its wait is over");
+        for (size_t i = 1; i < w.acts.size(); ++i)
+            w.acts[i].live = false;
+        w.wkGen += 1;
+        w.parts["IDS"] =
+            "V;epr;2|E;0.0.1;0;1;Medkit;1;5020;300;10;SM_medkit|E;0.0.2;0;2;Medkit;1;5040;300;10;SM_medkit";
+        w.step(20.0);
+        w.step(20.4);
+        check(w.spawnCalls == firstSpawns + 1,
+              "idropbf: after a world change only the entry new to the registry spawns at once");
+        w.step(22.0);
+        check(w.spawnCalls == firstSpawns + 1, "idropbf: an entry carried over a world change waits for adoption");
+        w.step(24.0);
+        check(w.spawnCalls == firstSpawns + 2, "idropbf: the carried-over entry spawns once the wait has passed");
+        w.parts["IDS"] =
+            "V;epr;3|E;0.0.1;0;1;Medkit;1;5020;300;10;SM_medkit|E;0.0.2;0;2;Medkit;1;5040;300;10;SM_medkit|E;0.0.3;0;3;"
+            "Medkit;1;5060;300;10;SM_medkit";
+        w.step(25.0);
+        check(w.spawnCalls == firstSpawns + 3, "idropbf: a drop added after the reload is not held back");
+    }
+    {
+        // The host keeps its respawn timing: nothing is latched on a host world change.
+        DeltaWorld w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.step(10.0);
+        s2m_items::detail::DEnt de;
+        de.id = "0.0.1";
+        de.sid = "Medkit";
+        de.n = 1;
+        S().drop.ents.push_back(de);
+        w.wkGen += 1;
+        w.step(11.0);
+        check(S().drop.reloadBf.empty(), "idropbf: a host world change marks no entry for adoption");
+    }
+
     std::printf("drop deltas: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
@@ -8053,6 +8103,405 @@ int groundCrossMesh()
     return fails - before;
 }
 
+// A static loot spawn point rolls per peer, and the table of those spawn points gives both peers the same
+// anchor: a take retires whatever the other peer rolled at that spawn point, whatever its mesh or settle offset.
+int groundSpawnPoint()
+{
+    int before = fails;
+    const std::string cls = "BP_StaticItemContainer_C";
+    const std::string takeSid = "1;5200,300,10;" + cls + ";SM_ammo_545";
+    auto sid = [](int n) {
+        char b[40];
+        std::snprintf(b, sizeof b, "%032X", n);
+        return std::string(b);
+    };
+    auto row = [&](int n, char kind, double x, double y, double z) {
+        char b[160];
+        std::snprintf(b, sizeof b, "%s\t%c\t%.1f\t%.1f\t%.1f\tgen\n", sid(n).c_str(), kind, x, y, z);
+        return std::string(b);
+    };
+    const std::string table = row(1, 'P', 5200, 300, 10);
+    auto spotLogged = [](size_t mark, const std::string &mesh) {
+        for (size_t i = mark; i < g_out.size(); ++i)
+            if (g_out[i].find("items.ground_got ok=1") != std::string::npos &&
+                g_out[i].find("spot=") != std::string::npos && g_out[i].find("actor_mesh=" + mesh) != std::string::npos)
+                return true;
+        return false;
+    };
+    auto put = [](GroundWorld &w, int i, double x, double y, double z) { w.acts[(size_t)i].pos = {x, y, z}; };
+
+    // The logged misses: another mesh 46 and 47 cm from the take, a vertical offset, on both roles, at once.
+    for (bool host : {false, true})
+        for (double off : {46.0, 47.0})
+        {
+            GroundWorld w;
+            w.isHost = host;
+            w.files["s2u_lootsp.tsv"] = table;
+            int other = w.item(5200, "SM_ammo_762", cls);
+            put(w, other, 5200 + off, 300, 10);
+            size_t mark = g_out.size();
+            w.parts["G"] = takeSid;
+            w.step(1);
+            w.parts.clear();
+            check(w.acts[(size_t)other].hid && spotLogged(mark, "SM_ammo_762"),
+                  off == 46.0 ? "ground spot: another mesh 46 cm away is retired without a grace window"
+                              : "ground spot: another mesh 47 cm away is retired without a grace window");
+        }
+    {
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = table;
+        int up = w.item(5200, "SM_ammo_762", cls);
+        put(w, up, 5200, 300, 10 + 45);
+        w.parts["G"] = takeSid;
+        w.step(1);
+        w.parts.clear();
+        check(w.acts[(size_t)up].hid, "ground spot: an item that settled 45 cm above the spawn point is retired");
+    }
+    {
+        // 310 cm is no settle offset: that item is not from the spawn point and stays.
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = table;
+        int distant = w.item(5200, "SM_ammo_762", cls);
+        put(w, distant, 5200 + 310, 300, 10);
+        w.parts["G"] = takeSid;
+        w.step(1);
+        w.parts.clear();
+        w.step(11);
+        w.step(70);
+        check(!w.acts[(size_t)distant].hid, "ground spot: an item 310 cm from the spawn point stays");
+    }
+    {
+        // The flag off keeps the mesh and coordinate rule: 46 cm of another mesh is not bound.
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = table;
+        w.fl["gndsp"] = FlagV{true, 0, ""};
+        int other = w.item(5200, "SM_ammo_762", cls);
+        put(w, other, 5246, 300, 10);
+        w.parts["G"] = takeSid;
+        w.step(1);
+        w.parts.clear();
+        w.step(11);
+        w.step(30);
+        check(!w.acts[(size_t)other].hid, "ground spot: the flag off keeps the exact-mesh rule");
+    }
+    {
+        // Without a table the key falls back to the mesh rule.
+        GroundWorld w;
+        int other = w.item(5200, "SM_ammo_762", cls);
+        put(w, other, 5246, 300, 10);
+        w.parts["G"] = takeSid;
+        w.step(1);
+        w.parts.clear();
+        w.step(11);
+        w.step(30);
+        check(!w.acts[(size_t)other].hid, "ground spot: a missing table leaves the mesh rule alone");
+    }
+    {
+        // The spawn point wins over a same-mesh item standing at the neighbouring spawn point.
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = table + row(2, 'P', 5212, 300, 10);
+        int rolled = w.item(5200, "SM_ammo_762", cls);
+        int neighbour = w.item(5212, "SM_ammo_545", cls);
+        w.parts["G"] = takeSid;
+        w.step(1);
+        w.parts.clear();
+        check(w.acts[(size_t)rolled].hid && !w.acts[(size_t)neighbour].hid,
+              "ground spot: the item at the key's own spawn point is retired, the neighbour's item stays");
+    }
+    {
+        // Several items share a spawn point: the key's own mesh goes first, then the nearest.
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = table;
+        int closer = w.item(5200, "SM_ammo_762", cls);
+        put(w, closer, 5202, 300, 10);
+        int same = w.item(5200, "SM_ammo_545", cls);
+        put(w, same, 5230, 300, 10);
+        w.parts["G"] = takeSid;
+        w.step(1);
+        w.parts.clear();
+        check(w.acts[(size_t)same].hid && !w.acts[(size_t)closer].hid,
+              "ground spot: the item with the key's mesh is retired before a nearer one of another mesh");
+    }
+    {
+        // Two spawn points a few centimetres apart cannot be told apart: nothing is guessed, the mesh
+        // rule applies once its grace window has passed.
+        using namespace s2m_items::ground;
+        SpTable t;
+        t.parse(row(1, 'P', 5200, 300, 10) + row(2, 'P', 5214, 300, 10));
+        check(t.resolve(5207, 300, 10) == -1, "ground spot: a point between two close spawn points stays unresolved");
+        check(t.resolve(5201, 300, 10) == 0 && t.resolve(5213, 300, 10) == 1,
+              "ground spot: a point clearly nearer to one of two close spawn points resolves to it");
+        SpTable snug;
+        snug.parse(row(1, 'P', 5200, 300, 10) + row(2, 'P', 5206, 300, 10));
+        check(snug.resolve(5201, 300, 10) == 0 && snug.resolve(5205, 300, 10) == 1 && snug.resolve(5203, 300, 10) == -1,
+              "ground spot: an item resting on one of two spawn points a few cm apart resolves, the midpoint does not");
+        check(snug.resolve(5192, 300, 10) == -1, "ground spot: a point off the spawn points needs the full margin");
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = row(1, 'P', 5200, 300, 10) + row(2, 'P', 5214, 300, 10);
+        int other = w.item(5207, "SM_ammo_762", cls);
+        w.parts["G"] = "1;5207,300,10;" + cls + ";SM_ammo_545";
+        w.step(1);
+        w.parts.clear();
+        w.step(4);
+        check(!w.acts[(size_t)other].hid, "ground spot: an unresolved key does not bind before the mesh grace passes");
+        w.step(11);
+        check(w.acts[(size_t)other].hid, "ground spot: an unresolved key still falls back to the mesh rule");
+    }
+    {
+        // Crate drops: each take retires one drop of the crate, whatever it rolled.
+        GroundWorld w;
+        w.isHost = false;
+        w.files["s2u_lootsp.tsv"] = row(7, 'D', 5200, 300, 10) + row(8, 'P', 5900, 300, 10);
+        int d1 = w.item(5200, "SM_ammo_762", cls), d2 = w.item(5200, "SM_ammo_9x18", cls);
+        put(w, d1, 5203, 305, 12);
+        put(w, d2, 5190, 310, 14);
+        int elsewhere = w.item(5900, "SM_ammo_762", cls);
+        size_t g_pm = g_out.size();
+        w.parts["G"] = "1;5200,301,12;" + cls + ";SM_ammo_545";
+        w.step(1);
+        w.parts.clear();
+        check(w.acts[(size_t)d1].hid != w.acts[(size_t)d2].hid, "ground spot: a crate take retires exactly one drop");
+        w.parts["G"] = "2;5210,300,11;" + cls + ";SM_ammo_545x2";
+        w.step(4);
+        w.parts.clear();
+        check(w.acts[(size_t)d1].hid && w.acts[(size_t)d2].hid,
+              "ground spot: a second crate take retires the other drop");
+        check(!w.acts[(size_t)elsewhere].hid, "ground spot: an item at another spawn point is left alone");
+        w.parts["G"] = "3;5205,300,11;" + cls + ";SM_ammo_545x3";
+        w.step(7);
+        w.parts.clear();
+        check(!w.acts[(size_t)elsewhere].hid, "ground spot: a take with no drop left retires nothing else");
+    }
+    {
+        // Reload: a saved key retires the roll at its spawn point.
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = table;
+        w.files["taken.txt"] = "item@5200,300,10;" + cls + ";SM_ammo_545\n";
+        int other = w.item(5200, "SM_ammo_762", cls);
+        put(w, other, 5250, 300, 10);
+        w.step(1);
+        w.step(3);
+        w.step(5);
+        check(w.acts[(size_t)other].hid, "ground spot: a saved key retires the roll at its spawn point");
+    }
+    {
+        // An identical item a few centimetres from the key, settled between two close spawn points, wins over
+        // another mesh resting on the key's spawn point.
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = row(1, 'P', 5200, 300, 10) + row(2, 'P', 5214, 300, 10);
+        int rolled = w.item(5200, "SM_ammo_762", cls);
+        put(w, rolled, 5199, 300, 10);
+        int same = w.item(5200, "SM_ammo_545", cls);
+        put(w, same, 5207, 300, 10);
+        w.parts["G"] = "1;5201,300,10;" + cls + ";SM_ammo_545";
+        w.step(1);
+        w.parts.clear();
+        check(w.acts[(size_t)same].hid && !w.acts[(size_t)rolled].hid,
+              "ground spot: the key's own mesh within the match radius is retired before the spawn point roll");
+    }
+    {
+        // Reload: a saved key at a crate row leaves the drops of a crate broken again alone.
+        GroundWorld w;
+        w.files["s2u_lootsp.tsv"] = row(7, 'D', 5200, 300, 10);
+        w.files["taken.txt"] = "item@5200,300,10;" + cls + ";SM_ammo_545\n";
+        int drop = w.item(5200, "SM_ammo_762", cls);
+        put(w, drop, 5240, 300, 10);
+        w.step(1);
+        w.step(3);
+        w.step(5);
+        check(!w.acts[(size_t)drop].hid, "ground spot: a saved key never retires a crate drop by its spawn point");
+    }
+    {
+        using namespace s2m_items::ground;
+        SpTable t;
+        t.parse("junk\n" + row(1, 'P', 5200, 300, 10) + sid(2) + "\tX\t1\t2\t3\tg\n" + sid(3) + "\tD\t10\t20\n" +
+                sid(4) + "\tD\t9000.5\t-20\t7\tA,B\r\n");
+        check(t.size() == 2 && t.row(1).kind == 'D' && t.row(1).z == 7 && t.row(1).sid == sid(4),
+              "ground spot: the table skips malformed rows and reads the gen column as optional text");
+        check(t.resolve(5200 + kSpRadius + 1, 300, 10) == -1 && t.resolve(5200 + kSpRadius - 1, 300, 10) == 0,
+              "ground spot: the match radius is a hundred centimetres");
+        std::vector<SpCand> c(3);
+        c[0] = {5201, 300, 10, 0, false, false, false};
+        c[1] = {5210, 300, 10, 0, false, true, true};
+        c[2] = {5230, 300, 10, 1, false, false, true};
+        check(sp_pick(c, 0, 5200, 300, 10) == 0,
+              "ground spot: a bound item and an item of another spawn point are skipped");
+        c[0].hidden = true;
+        check(sp_pick(c, 0, 5200, 300, 10) == -1, "ground spot: a hidden item is skipped");
+    }
+    std::printf("ground spot: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
+// The client refreshes a corpse's compass marker when its loot changes, empties the local native corpses the
+// host reports as empty, and ticks at the configured cadence.
+static int corpseMarkRefresh()
+{
+    int before = fails;
+    {
+        using namespace s2m_items::cl;
+        check(light_period(0.01) == 0.05 && light_period(5.0) == 1.0 && light_period(0.3) == 0.3,
+              "corpse mark: the light tick period is clamped to 0.05..1 s");
+        check(heavy_period(0.01) == 0.2 && heavy_period(9.0) == 2.0 && heavy_period(0.5) == 0.5,
+              "corpse mark: the heavy tick period is clamped to 0.2..2 s");
+        check(light_period(std::nan("")) == kLightDefault && heavy_period(std::nan("")) == kHeavyDefault,
+              "corpse mark: a non-numeric period falls back to the default");
+        check(mark_read(true, 0x00) == MarkRead::Call && mark_read(true, 0x02) == MarkRead::Skip &&
+                  mark_read(true, 0xFD) == MarkRead::Call && mark_read(true, 0xFF) == MarkRead::Skip &&
+                  mark_read(false, 0) == MarkRead::Fault,
+              "corpse mark: the marker is refreshed only while the unit's skip bit is clear");
+        MarkLatch l;
+        check(!l.fault() && !l.fault(), "corpse mark: two faults leave the refresh on");
+        l.ok();
+        check(!l.fault() && !l.fault() && !l.off, "corpse mark: a good refresh resets the fault count");
+        check(l.fault() && l.off && !l.fault(), "corpse mark: the third consecutive fault switches it off once");
+    }
+
+    struct MarkWorld : public GroundWorld
+    {
+        int markCalls = 0;
+        MarkResult result = MarkResult::Called;
+        bool dataText(const std::string &n, std::string &out) override
+        {
+            if (n == "loot_sids.tsv")
+            {
+                out = "k1\tt\tv\ni1\ts\tA919D\ni2\ts\tBread\n";
+                return true;
+            }
+            if (n == "s2u_qitems.tsv")
+            {
+                out = "sS\tsQuestKey\t0\t0\t1\n";
+                return true;
+            }
+            return false;
+        }
+        MarkResult lootMark(Obj) override
+        {
+            if (result == MarkResult::Called)
+                ++markCalls;
+            return result;
+        }
+        int body(const std::string &hid, double x, long long uid)
+        {
+            Act b;
+            b.name = "BP_AI_Human_C_" + hid;
+            b.cls = "BP_AI_Human_C";
+            b.pos = {x, 100, 0};
+            b.alive = false;
+            b.lb = true;
+            b.uid = uid;
+            b.inv["A919D"] = 5;
+            b.inv["Bread"] = 1;
+            b.inv["QuestKey"] = 1;
+            acts.push_back(b);
+            int i = (int)acts.size() - 1;
+            byName[b.name] = i;
+            order.push_back(i);
+            natB[hid] = {b.name, 3};
+            return i;
+        }
+    };
+    auto client = [](MarkWorld &w) {
+        w.isHost = false;
+        w.natStub = true;
+        for (const char *k : {"cloot", "clnat", "cllog"})
+            w.fl[k] = FlagV{true, 1, ""};
+        w.vis = false;
+    };
+    {
+        // Adoption trims the local corpse to the host's list, and the marker is refreshed once.
+        MarkWorld w;
+        client(w);
+        int bi = w.body("h1", 5100, 2798);
+        w.parts["CL"] = "h1,5100,100,0,2798,1,0,A919D*5";
+        w.step(1.0);
+        w.step(1.2);
+        check(w.markCalls == 1 && !w.acts[(size_t)bi].inv.count("Bread"),
+              "corpse mark: trimming an adopted native corpse to the host's list refreshes its marker once");
+    }
+    {
+        // An identical list changes nothing, so the marker is left alone.
+        MarkWorld w;
+        client(w);
+        w.body("h1", 5100, 2798);
+        w.parts["CL"] = "h1,5100,100,0,2798,1,0,A919D*5.Bread*1.QuestKey*1";
+        w.step(1.0);
+        w.step(1.2);
+        check(w.markCalls == 0, "corpse mark: an adopted corpse that already matches the host is not refreshed");
+    }
+    {
+        // A native corpse the host reports as empty is emptied (quest items stay) and its marker refreshed.
+        MarkWorld w;
+        client(w);
+        int bi = w.body("h2", 5100, 2799);
+        w.parts["CL"] = "h2,5100,100,0,2799,3,0,-";
+        w.step(1.0);
+        w.step(1.2);
+        check(w.markCalls == 0 && w.acts[(size_t)bi].inv.count("Bread") == 1,
+              "corpse mark: an empty host list waits past one host recount (it can be an unreadable first count)");
+        w.step(7.5);
+        check(w.markCalls == 1 && !w.acts[(size_t)bi].inv.count("A919D") && !w.acts[(size_t)bi].inv.count("Bread"),
+              "corpse mark: a corpse the host reports empty is emptied and its marker refreshed");
+        check(w.acts[(size_t)bi].inv.count("QuestKey") == 1, "corpse mark: emptying a corpse keeps its quest items");
+        check(S().cl && S().cl->xe.count("h2") == 1, "corpse mark: the emptied corpse is remembered");
+        w.step(7.8);
+        w.step(8.1);
+        check(w.markCalls == 1, "corpse mark: an emptied corpse is not emptied again");
+        w.parts["CL"] = "h2,5100,100,0,2799,4,0,A919D*1";
+        w.step(9.0);
+        check(S().cl->xe.count("h2") == 0, "corpse mark: a corpse the host lists items for is forgotten");
+    }
+    {
+        MarkWorld w;
+        client(w);
+        w.fl["clmark"] = FlagV{true, 0, ""};
+        int bi = w.body("h4", 5100, 2801);
+        w.parts["CL"] = "h4,5100,100,0,2801,3,0,-";
+        w.step(1.0);
+        w.step(1.2);
+        check(w.markCalls == 0 && w.acts[(size_t)bi].inv.count("Bread") == 1,
+              "corpse mark: clmark off neither empties corpses nor refreshes markers");
+    }
+    {
+        // Repeated faults switch the refresh off for the session and warn once.
+        MarkWorld w;
+        client(w);
+        w.result = Env::MarkResult::Fault;
+        std::string cl;
+        for (int i = 0; i < 5; ++i)
+        {
+            w.body("f" + std::to_string(i), 5100 + 5 * i, 2900 + i);
+            cl += (i ? ";" : "") + std::string("f") + std::to_string(i) + ",5100,100,0," + std::to_string(2900 + i) +
+                  ",3,0,-";
+        }
+        w.parts["CL"] = cl;
+        size_t mark = g_out.size();
+        for (int i = 1; i <= 30; ++i)
+            w.step(1.0 + 0.3 * i);
+        int warns = 0;
+        for (size_t i = mark; i < g_out.size(); ++i)
+            if (g_out[i].find("loot.cl_mark ok=0 why=disabled") != std::string::npos)
+                ++warns;
+        check(S().markLatch.off && warns == 1,
+              "corpse mark: three marker faults switch the refresh off for the session with one warning");
+    }
+    {
+        // Tick cadence: the default is 0.1 s / 0.5 s and the flags move it within their clamps.
+        MarkWorld w;
+        client(w);
+        w.step(1.0);
+        check(S().cl && std::fabs(S().cl->lt - 1.1) < 1e-9 && std::fabs(S().cl->ht - 1.5) < 1e-9,
+              "corpse mark: the loot tick defaults to 0.1 s and the body scan to 0.5 s");
+        w.fl["cllight"] = FlagV{true, 0.4, ""};
+        w.fl["clheavy"] = FlagV{true, 9.0, ""};
+        w.step(2.0);
+        check(std::fabs(S().cl->lt - 2.4) < 1e-9 && std::fabs(S().cl->ht - 4.0) < 1e-9,
+              "corpse mark: cllight and clheavy set the tick periods, clamped");
+    }
+    std::printf("corpse mark: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 5)
@@ -8061,6 +8510,8 @@ int main(int argc, char **argv)
     int r = roleSwitch();
     int g = groundIdentity();
     int gx = groundCrossMesh();
+    int gsp = groundSpawnPoint();
+    int cm = corpseMarkRefresh();
     int a = a4Logic();
     int r4 = run4Fixes();
     int r31 = lootAndArtifactRegressions();
@@ -8073,5 +8524,7 @@ int main(int argc, char **argv)
     int ci = corpseInteractionFixes();
     int ws = worldStashThrowAndInvWidgets();
     int dd = dropDeltasFixes();
-    return u || r || g || gx || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || ws || dd ? 1 : 0;
+    return u || r || g || gx || gsp || cm || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || ws || dd
+               ? 1
+               : 0;
 }

@@ -18,6 +18,7 @@ STUB inter BP_AI_Human_C_5001 1
 STUB inter BP_AI_Human_C_5001 1
 MARK t=live
 STUB inter BP_AI_Human_C_5001 0
+STUB remove A012A BP_AI_Human_C_5001 30
 LOG loot.cl_drop why=empty mode=keep_inert hid=BP_AI_Human_C_7
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
@@ -26,7 +27,7 @@ STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
-LOG loot.cl_stat10 role=client entries=1 bodies=0 spawn=0 live=0 drop=1 fail=0 take=0 tin=0 trej=0 rc=0 deny=0 copy=0 inert=0 dur_ms=0.0 nat=0 rm=0 hrm=0 gone=0 kept=1 clx=0 gc="gc=2 keep=1"
+LOG loot.cl_stat10 role=client entries=1 bodies=0 spawn=0 live=0 drop=1 fail=0 take=0 tin=0 trej=0 rc=0 deny=0 copy=0 inert=0 dur_ms=0.0 nat=0 rm=30 hrm=0 gone=0 kept=1 clx=0 gc="gc=2 keep=1"
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0
 STUB inter BP_AI_Human_C_5001 0

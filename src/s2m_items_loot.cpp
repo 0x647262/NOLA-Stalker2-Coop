@@ -2536,6 +2536,49 @@ void clZTick(Cl &C, double now)
         clZFree(C, old, now);
     }
 }
+bool clXOn()
+{
+    return F("clmark", 1) == 1 && !S().markLatch.off;
+}
+// A corpse whose loot just changed has a stale compass marker until the game re-evaluates it.
+void clXEval(const std::string &hid, Obj o)
+{
+    if (!o || !clXOn())
+        return;
+    switch (E().lootMark(o))
+    {
+    case Env::MarkResult::Called:
+        S().markLatch.ok();
+        if (FON("cllog"))
+            LOG("loot.cl_mark ok=1 hid=" + hid);
+        break;
+    case Env::MarkResult::Skipped:
+        S().markLatch.ok();
+        break;
+    case Env::MarkResult::Fault:
+        if (S().markLatch.fault())
+            LOGW("loot.cl_mark ok=0 why=disabled faults=" + std::to_string(s2m_items::cl::MarkLatch::kLimit) +
+                 " hid=" + hid);
+        break;
+    }
+}
+// Empties a local native corpse the host reports as empty and refreshes its marker. Quest items stay: the
+// host list is the authority for what the client may loot, not for what the client's own world rolled.
+bool clXEmpty(Cl &C, const std::string &hid, Obj o)
+{
+    if (!o || !clXOn() || (C.open && *C.open == hid) || !E().invReadable(o))
+        return false;
+    Counts t, q;
+    clCount(o, true, t, q);
+    for (auto &kv : t)
+    {
+        long long r = 0;
+        if (E().removeItem(o, kv.first, kv.second, r))
+            C.s.rmv += r;
+    }
+    clXEval(hid, o);
+    return true;
+}
 bool clKeep(Cl &C, const std::string &hid, ClB &B, Obj o, double now)
 {
     if (HOST() || !B.uid || !o || F("clkeep", 1) != 1)
@@ -2575,6 +2618,7 @@ void clDrop(Cl &C, const std::string &hid, double now, const char *why)
     }
     if (o && std::string(why) == "empty" && clKeep(C, hid, B, o, now))
     {
+        clXEmpty(C, hid, o);
         C.B.erase(f);
         C.s.drop += 1;
         if (FON("cllog"))
@@ -2744,6 +2788,8 @@ bool clAdopt(Cl &C, const std::string &hid, const ClW &W, Obj o, double now)
     if (FON("cllog"))
         LOG(sf("loot.cl_nat_bind ok=1 hid=%s uid=%s actor=%s rm=%lld add=%lld list=%s", hid.c_str(),
                uidStr(B.uid).c_str(), B.nm.c_str(), r.first, r.second, lf_q(W.str).c_str()));
+    if (r.first + r.second > 0)
+        clXEval(hid, o);
     return true;
 }
 // When a corpse remake gap forced loot.cl onto a mode=proxy human stand-in, the
@@ -2857,6 +2903,8 @@ void clNatStep(Cl &C, const std::string &hid, ClB &B, double now)
         C.s.rmv += r.first;
         B.st = "n2";
         B.at = now;
+        if (r.first + r.second > 0)
+            clXEval(hid, o);
         return;
     }
     Counts t, q;
@@ -3358,6 +3406,8 @@ bool clTakeNat(Cl &C, const std::string &hid, ClE &E_, const std::string &list)
     if (FON("cllog"))
         LOG(sf("loot.cl_take_nat ok=1 hid=%s rm=%lld add=%lld ver=%lld list=%s", hid.c_str(), rm, add, E_.ver,
                lf_q(clEnc(clAdd(t, q))).c_str()));
+    if (rm + add > 0)
+        clXEval(hid, o);
     return true;
 }
 void clAckAdd(ClE &E_, const std::string &id)
@@ -4016,6 +4066,8 @@ void clBodies(Cl &C, Obj lp, double now)
                     B.ver = std::max(B.ver, W->ver);
                     if (FON("cllog"))
                         LOG("loot.cl_nat_empty hid=" + hid);
+                    if (r.first > 0)
+                        clXEval(hid, o);
                 }
                 continue;
             }
@@ -4029,6 +4081,8 @@ void clBodies(Cl &C, Obj lp, double now)
             if (FON("cllog"))
                 LOG(sf("loot.cl_nat_sync hid=%s rm=%lld add=%lld list=%s", hid.c_str(), r.first, r.second,
                        lf_q(W->str).c_str()));
+            if (r.first + r.second > 0)
+                clXEval(hid, o);
             continue;
         }
         if (why && (!C.open || *C.open != hid))
@@ -4081,6 +4135,44 @@ void clBodies(Cl &C, Obj lp, double now)
                 }
             }
         }
+    }
+    if (!HOST() && clNatOn() && clXOn())
+    {
+        // Local native corpses nobody adopted still show their marker once the host has emptied them.
+        // The empty list must hold past one host recount first.
+        const double xeHold = F("clrc", 5) + 1.0;
+        int n = 0;
+        for (auto &kv : w)
+        {
+            if (kv.second.str != "-")
+            {
+                C.xe.erase(kv.first);
+                C.xeSince.erase(kv.first);
+                continue;
+            }
+            if (C.xe.count(kv.first))
+                continue;
+            const double since = C.xeSince.emplace(kv.first, now).first->second;
+            if (n >= 2 || (C.open && *C.open == kv.first) || now - since < xeHold)
+                continue;
+            auto bf = C.B.find(kv.first);
+            if (bf != C.B.end() && bf->second.nat)
+                continue;
+            bool wait = false;
+            Obj o = clNative(C, kv.first, now, wait);
+            if (!o || !clXEmpty(C, kv.first, o))
+                continue;
+            if (C.xe.size() >= 256)
+                C.xe.erase(C.xe.begin());
+            C.xe.insert(kv.first);
+            ++n;
+            if (FON("cllog"))
+                LOG("loot.cl_mark_empty hid=" + kv.first + " actor=" + E().name(o));
+        }
+        for (auto it = C.xe.begin(); it != C.xe.end();)
+            it = w.count(*it) ? std::next(it) : C.xe.erase(it);
+        for (auto it = C.xeSince.begin(); it != C.xeSince.end();)
+            it = w.count(it->first) && !C.xe.count(it->first) ? std::next(it) : C.xeSince.erase(it);
     }
     bool gate = (!FON("bodysafe") || E().worldOpen()) && !E().bodySpawning();
     if (!gate)
@@ -4486,7 +4578,7 @@ void clTick()
     double now = NOW();
     if (now < C.lt)
         return;
-    C.lt = now + 0.2;
+    C.lt = now + s2m_items::cl::light_period(F("cllight", s2m_items::cl::kLightDefault));
     bool ok = true;
     std::string err;
     try
@@ -4500,7 +4592,7 @@ void clTick()
     }
     if (ok && now >= C.ht)
     {
-        C.ht = now + 1;
+        C.ht = now + s2m_items::cl::heavy_period(F("clheavy", s2m_items::cl::kHeavyDefault));
         try
         {
             clHeavy(C, lp, now);

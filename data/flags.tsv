@@ -104,6 +104,7 @@ clcopy	i	1			internal	0	0
 cldmgsrc	i	1			internal	0	0
 clgcmax	i	32			internal	0	0
 clgone	i	4			internal	0	0
+clheavy	f	0.5			internal	0	0
 clholdmax	i	120			internal	0	0
 clhostgc	i	1			internal	0	0
 clientalife	i	0			internal	0	0
@@ -115,7 +116,9 @@ clkgap	f	30			internal	0	0
 clkrttmax	f	1500			internal	0	0
 cllate	i	1			internal	0	0
 cllease	i	3			internal	0	0
+cllight	f	0.1			internal	0	0
 cllog	i	0			dev	0	0
+clmark	i	1			internal	0	0
 clmax	i	6			internal	0	0
 clmir	i	1			internal	0	0
 clnat	i	1			internal	0	0
@@ -279,6 +282,7 @@ gatherdlg	i	1			internal	1	0
 gatherdlgo	f	10			internal	0	0
 gatherdlgr	i	1500			internal	0	0
 gathermax	f	30			internal	0	0
+gndsp	i	1			internal	0	0
 gndstill	i	1			internal	0	0
 gndxmesh	i	1			internal	0	0
 god	i	1			internal	0	0
