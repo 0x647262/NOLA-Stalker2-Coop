@@ -2428,14 +2428,16 @@ int main(int argc, char **argv)
                 tick(t);
                 goRaised = !TAGS["GO"]().empty();
             }
-            ck(goRaised, "GO: a host both-down raises game-over for the live pawn");
+            ck(goRaised && s2m::damage::go_latched() && s2m::damage::go_until() > NOW,
+               "GO: a host both-down raises game-over and latches GO.latched/GO.until for the live pawn");
             const int oldMe = ME;
             W[oldMe].live = false;
             W[W[oldMe].cm].live = false;
             ck(!ref_of(oldMe).valid(), "GO: the destroyed old pawn handle reads invalid");
             ME = new_pawn(100.0);
             tick(NOW + 0.1);
-            ck(goRaised && TAGS["GO"]().empty(), "GO: host pawn swap after a game-over clears GO");
+            ck(goRaised && TAGS["GO"]().empty() && !s2m::damage::go_latched() && s2m::damage::go_until() == 0.0,
+               "GO: host pawn swap after a game-over clears GO.txt, GO.latched and GO.until");
         }
 
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);

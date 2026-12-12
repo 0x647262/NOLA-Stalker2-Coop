@@ -2059,7 +2059,8 @@ int main()
               "T15p: an unpaused lane resends the held tag");
     }
 
-    // B1: a paused bootstrap resend carries every unacked slot, so a cumulative ack of its seq cannot skip one.
+    // Paused lane: a paused bootstrap resend carries every unacked slot, so a cumulative ack of its seq cannot skip
+    // one.
     {
         proto::LaneDeltaTx tx;
         tx.lane = 1;
@@ -2067,29 +2068,248 @@ int main()
         const double t0 = 1.0;
         const std::vector<std::pair<std::string, std::string>> tags{{"HLD", "a"}, {"RS", "payload"}};
         check(tx.update_and_collect(tags, t0, 0.05, pkt1, true) && pkt1.find("#RS:payload") != std::string::npos,
-              "B1: a first send of a non-bootstrap tag goes out on a paused lane");
+              "paused lane: first send of a non-bootstrap tag goes out");
         // Seq 1 is lost and never acked.
         check(tx.poll_retransmit(t0 + 0.25, 0.05, pkt2, true) && pkt2.find("#HLD:a") != std::string::npos &&
                   pkt2.find("#RS:payload") != std::string::npos,
-              "B1: a paused bootstrap resend carries the held #RS tag");
+              "paused lane: paused bootstrap resend carries held #RS");
         check(tx.poll_retransmit(t0 + 0.50, 0.05, pkt3, true) && pkt3.find("#RS:payload") != std::string::npos,
-              "B1: a second paused bootstrap resend still carries #RS");
+              "paused lane: second paused bootstrap resend still carries #RS");
         tx.on_ack(3);
         check(!tx.poll_retransmit(t0 + 1.0, 0.05, pkt3, false),
-              "B1: an ack of the carrying seq leaves nothing unacked");
+              "paused lane: ack of the carrying seq leaves nothing unacked");
     }
 
-    // B1: a paused lane holds back a non-bootstrap tag whose first send was lost; an unpaused lane resends it.
+    // Paused lane: holds back a non-bootstrap tag whose first send was lost; an unpaused lane resends it.
     {
         proto::LaneDeltaTx tx;
         tx.lane = 1;
         std::string pkt;
         const std::vector<std::pair<std::string, std::string>> tags{{"RS", "payload"}};
         check(tx.update_and_collect(tags, 1.0, 0.05, pkt, true) && pkt.find("#RS:payload") != std::string::npos,
-              "B1: the first send of a non-bootstrap tag on a paused lane goes out");
-        check(!tx.poll_retransmit(2.0, 0.05, pkt, true), "B1: a paused lane does not resend a non-bootstrap tag");
+              "paused lane: first send of a non-bootstrap tag on a paused lane goes out");
+        check(!tx.poll_retransmit(2.0, 0.05, pkt, true),
+              "paused lane: does not resend a non-bootstrap tag while paused");
         check(tx.poll_retransmit(2.0, 0.05, pkt, false) && pkt.find("#RS:payload") != std::string::npos,
-              "B1: an unpaused lane resends the held non-bootstrap tag");
+              "paused lane: unpaused lane resends the held non-bootstrap tag");
+    }
+
+    // Wired pause_retx over live UDP in both 1v1 and Hub modes: loading peer (iw=0) holds back idle and send-path
+    // retransmits of an unacked non-bootstrap tag, and iw=1 resumes them.
+    {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        auto pick_port = []() -> int {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+        auto run_paused_wire = [&](int maxclients, const char *mode) {
+            SOCKET peer = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in pa{};
+            pa.sin_family = AF_INET;
+            pa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            pa.sin_port = 0;
+            bind(peer, reinterpret_cast<sockaddr *>(&pa), sizeof(pa));
+            int pal = sizeof(pa);
+            getsockname(peer, reinterpret_cast<sockaddr *>(&pa), &pal);
+            const int peer_port = ntohs(pa.sin_port);
+            u_long nb = 1;
+            ioctlsocket(peer, FIONBIO, &nb);
+
+            const int host_port = pick_port();
+            sockaddr_in ha{};
+            ha.sin_family = AF_INET;
+            ha.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            ha.sin_port = htons(static_cast<u_short>(host_port));
+
+            fs::path hd = d / (std::string("paused_wire_") + mode);
+            fs::remove_all(hd, ec);
+            fs::create_directories(hd);
+
+            Config hc;
+            hc.role = "host";
+            hc.maxclients = maxclients;
+            hc.listen = host_port;
+            hc.peer_host = "127.0.0.1";
+            hc.peer_port = peer_port;
+            hc.dir = hd.wstring();
+            hc.loop_ms = 5;
+            hc.local_only = true;
+            hc.netbin = true;
+            hc.tag_lanes = {{"RS", uint8_t{1}}};
+
+            Net host;
+            const bool started = host.start(hc, [](const std::string &) {});
+
+            auto send_peer_hdr = [&](int fnum, int iw) {
+                js::V ph = js::V::Object();
+                ph.set("v", js::V::Int(proto::PROTO));
+                ph.set("sid", js::V::Str(std::string("pw-") + mode));
+                ph.set("f", js::V::Int(fnum));
+                ph.set("t", js::V::Real(static_cast<double>(fnum) * 0.1));
+                ph.set("frag", js::V::Int(4));
+                ph.set("iw", js::V::Int(iw));
+                ph.set("x", js::V::Real(0.0));
+                ph.set("y", js::V::Real(0.0));
+                ph.set("z", js::V::Real(0.0));
+                ph.set("x1", js::V::Str("#H:cli,v1,b1,Medium,c1"));
+                ph.set("need", js::V::Str(""));
+                ph.set("ids", js::V::Arr());
+                std::string dg = proto::pack(proto::T_HDR, ph);
+                sendto(peer, dg.data(), static_cast<int>(dg.size()), 0, reinterpret_cast<sockaddr *>(&ha), sizeof(ha));
+            };
+            auto send_host_out = [&](int fnum, double ts) {
+                js::V o = js::V::Object();
+                o.set("v", js::V::Int(proto::PROTO));
+                o.set("sid", js::V::Str(std::string("pwh-") + mode));
+                o.set("f", js::V::Int(fnum));
+                o.set("t", js::V::Real(ts));
+                o.set("x", js::V::Real(0.0));
+                o.set("y", js::V::Real(0.0));
+                o.set("z", js::V::Real(0.0));
+                o.set("x1", js::V::Str("#H:host,v1,b1,Medium,h1#RS:payload"));
+                o.set("need", js::V::Str(""));
+                o.set("apps", js::V::Arr());
+                o.set("npcs", js::V::Arr());
+                host.put_out(js::dumps(o, true));
+            };
+
+            int p1_count = 0;
+            int max_hdr_f = 0;
+            std::string last_p1;
+            std::vector<char> rbuf(65536);
+            auto handle_pkt = [&](std::string_view pkt) {
+                if (pkt.size() < 4 || pkt[0] != 'S' || pkt[1] != '2' || static_cast<uint8_t>(pkt[2]) != proto::PROTO)
+                    return;
+                const uint8_t typ = static_cast<uint8_t>(pkt[3]);
+                if (typ == proto::T_X1_P1)
+                {
+                    uint8_t lt = 0;
+                    uint32_t lseq = 0;
+                    std::string body, lerr;
+                    if (proto::unpack_x1_lane(pkt, lt, lseq, body, lerr))
+                    {
+                        ++p1_count;
+                        last_p1 = std::move(body);
+                    }
+                }
+                else if (typ == proto::T_HDR)
+                {
+                    uint8_t ht = 0;
+                    js::V ho;
+                    std::string herr;
+                    if (proto::unpack(pkt, ht, ho, herr) == proto::Unpack::ok)
+                    {
+                        if (const js::V *fv = ho.get("f"); fv && fv->is_num())
+                            max_hdr_f = std::max(max_hdr_f, static_cast<int>(fv->num()));
+                    }
+                }
+            };
+            auto drain_peer = [&]() {
+                for (;;)
+                {
+                    sockaddr_in from{};
+                    int fl = sizeof(from);
+                    int r = recvfrom(peer, rbuf.data(), static_cast<int>(rbuf.size()), 0,
+                                     reinterpret_cast<sockaddr *>(&from), &fl);
+                    if (r <= 0)
+                        break;
+                    std::string_view dg(rbuf.data(), static_cast<size_t>(r));
+                    if (proto::is_bundle(dg))
+                        proto::for_each_bundle_pkt(dg, handle_pkt);
+                    else
+                        handle_pkt(dg);
+                }
+            };
+
+            // Admit peer as loading (iw=0) with lane support enabled and never ack lane 1.
+            bool peer_ready = false;
+            const double t_hand = clock_s();
+            double last_nudge = -1e9;
+            while (clock_s() - t_hand < 1.5)
+            {
+                if (clock_s() - last_nudge >= 0.04)
+                {
+                    last_nudge = clock_s();
+                    send_peer_hdr(1, 0);
+                }
+                drain_peer();
+                const Stats st = host.stats();
+                if (st.view_peer_lanes[0] && st.view_peer_loading[0])
+                {
+                    peer_ready = true;
+                    break;
+                }
+                Sleep(5);
+            }
+
+            // First send goes out even while the peer is loading.
+            send_host_out(1, 1.0);
+            const double t_first = clock_s();
+            while (clock_s() - t_first < 1.0 && p1_count == 0)
+            {
+                drain_peer();
+                Sleep(5);
+            }
+            const bool first_ok = p1_count == 1 && last_p1.find("#RS:payload") != std::string::npos;
+
+            // Idle poll window (> 2.5x 100 ms RTO) with no put_out must emit 0 retransmits.
+            const int p1_base = p1_count;
+            const double t_idle = clock_s();
+            while (clock_s() - t_idle < 0.26)
+            {
+                drain_peer();
+                Sleep(5);
+            }
+            const bool idle_quiet = p1_count == p1_base;
+
+            // Active send path after RTO with unchanged #RS must also emit 0 retransmits.
+            send_host_out(2, 2.0);
+            const double t_send = clock_s();
+            while (clock_s() - t_send < 1.0 && max_hdr_f < 2)
+            {
+                drain_peer();
+                Sleep(5);
+            }
+            const double t_post = clock_s();
+            while (clock_s() - t_post < 0.05)
+            {
+                drain_peer();
+                Sleep(5);
+            }
+            const bool send_quiet = max_hdr_f >= 2 && p1_count == p1_base;
+
+            // Peer switches to in-world (iw=1): held #RS resumes retransmitting.
+            last_p1.clear();
+            send_peer_hdr(2, 1);
+            const double t_res = clock_s();
+            while (clock_s() - t_res < 1.0 && p1_count == p1_base)
+            {
+                drain_peer();
+                Sleep(5);
+            }
+            const bool resumed = p1_count > p1_base && last_p1.find("#RS:payload") != std::string::npos;
+
+            host.stop();
+            closesocket(peer);
+
+            const std::string pfx = std::string("paused wire ") + mode + ": ";
+            check(started && peer_ready && first_ok, (pfx + "loading peer receives first #RS on lane 1").c_str());
+            check(idle_quiet, (pfx + "idle poll holds back unacked #RS while peer is loading").c_str());
+            check(send_quiet, (pfx + "send path holds back unacked #RS after RTO while peer is loading").c_str());
+            check(resumed, (pfx + "iw=1 resumes retransmitting held #RS").c_str());
+        };
+        run_paused_wire(1, "1v1");
+        run_paused_wire(2, "hub");
     }
 
     // T13h: LinkMetrics SDR ping override & Config::sx_wan_kbps=256 default

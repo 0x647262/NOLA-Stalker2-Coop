@@ -108,6 +108,50 @@ int main()
     lossy.on_window(wanLoss, 256, 0, 2.0);
     check(lossy.rate_bps < seeded, "WAN UDP loss of 3% cuts a seeded AIMD rate");
 
+    // One 10 s UDP loss reading produces at most one AIMD cut across ten 1 Hz ticks; a second reading cuts again.
+    {
+        proto::SxAimd once;
+        once.on_window(wan, 256, 0, 1.0);
+        LinkMetrics lm = wan;
+        lm.set_udp_loss(2.5);
+        int cuts = 0;
+        for (int i = 0; i < 10; ++i)
+        {
+            const double prev = once.rate_bps;
+            once.on_window(lm, 256, 0, 2.0 + i);
+            if (once.rate_bps < prev)
+                ++cuts;
+        }
+        check(cuts == 1, "one 2.5% UDP loss reading produces exactly one AIMD cut across 10 ticks");
+        check(lm.is_degraded(), "UDP loss reading remains visible to is_degraded() after AIMD consumes it");
+        const double before_second = once.rate_bps;
+        lm.set_udp_loss(2.5);
+        once.on_window(lm, 256, 0, 12.0);
+        check(once.rate_bps < before_second, "a second 2.5% UDP loss reading produces a second AIMD cut");
+    }
+
+    // One 2.5 s SDR quality reading produces at most one AIMD cut across five 1 Hz ticks; a second reading cuts again.
+    {
+        proto::SxAimd once;
+        once.on_window(wan, 256, 0, 1.0);
+        LinkMetrics lm = wan;
+        lm.set_quality(0.85f);
+        int cuts = 0;
+        for (int i = 0; i < 5; ++i)
+        {
+            const double prev = once.rate_bps;
+            once.on_window(lm, 256, 0, 2.0 + i);
+            if (once.rate_bps < prev)
+                ++cuts;
+        }
+        check(cuts == 1, "one low quality_min reading produces exactly one AIMD cut across 5 ticks");
+        check(lm.is_degraded(), "low quality_min remains visible to is_degraded() after AIMD consumes it");
+        const double before_second = once.rate_bps;
+        lm.set_quality(0.85f);
+        once.on_window(lm, 256, 0, 7.0);
+        check(once.rate_bps < before_second, "a second low quality_min reading produces a second AIMD cut");
+    }
+
     // A LAN RTT that rises with disk or tick jitter and no loss does not cut the rate; a large rise does.
     LinkMetrics jitter = lan;
     jitter.rtt_ms = 60.0;

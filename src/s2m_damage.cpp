@@ -5887,6 +5887,14 @@ double rv_ack_timeout_s()
 {
     return std::max(5.0, F_revwait.d() + 3.0);
 }
+bool go_latched()
+{
+    return GO.latched;
+}
+double go_until()
+{
+    return GO.until;
+}
 
 Links &links()
 {

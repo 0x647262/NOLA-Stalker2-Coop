@@ -1,4 +1,4 @@
-# B2: retryable trigger codes -3/-4 are retried until the enter succeeds
+# Retryable trigger codes -3/-4 are retried until the enter succeeds
 role host
 pawn 1
 t 5

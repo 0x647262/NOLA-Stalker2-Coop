@@ -84,10 +84,12 @@ _LABELLED_RE = re.compile(
 )
 _PUID_RE = re.compile(r"(?i)\b(peer)(\"?\s*[=:]\s*\"?)[0-9a-z]{16,}")
 _ROOM_CODE_RE = re.compile(r"(?i)\b(code)(\"?\s*[=:]\s*\"?)(?!0x)[0-9a-z]{4,}")
-_PEER_LIST_RE = re.compile(r"(?i)\b(?:netpeer|eospeers|steampeers)\"?\s*[=:]\s*[\"']?")
+_PEER_LIST_RE = re.compile(
+    r"(?i)\b(?:netpeer|eospeers|steampeers)\"?[ \t]*[=:][ \t]*[\"']?"
+)
 _PEER_ITEM_RE = re.compile(r"\[[^\]\s\"']*\](?::\d+)?|[^\s,;\"'\[\]]+")
 _PEER_KEY_RE = re.compile(r"[A-Za-z_][\w.]*=[^\s=,;]")
-_PEER_SEP_RE = re.compile(r"[\s,;]+")
+_PEER_SEP_RE = re.compile(r"[ \t,;]+")
 _STEAM_ID_RE = re.compile(r"(?<!\d)7656119\d{10}(?!\d)")
 _STEAM3_RE = re.compile(r"\[U:[0-9]:\d+\]")
 _EMAIL_RE = re.compile(
@@ -264,10 +266,17 @@ def _session_files(roots):
     SESSION_LIMIT sessions and SESSION_BYTES_CAP bytes. The arcname keeps the path relative to the
     root, so the same session under two roots collapses to one member.
     """
+    seen = set()
     sessions = []
     for _label, root in roots:
         pattern = os.path.join(glob.escape(root), "nola_debug", "sessions", "*")
-        sessions.extend(d for d in glob.glob(pattern) if os.path.isdir(d))
+        for d in glob.glob(pattern):
+            if not os.path.isdir(d):
+                continue
+            key = os.path.normcase(os.path.realpath(d))
+            if key not in seen:
+                seen.add(key)
+                sessions.append(d)
     sessions.sort(key=os.path.getmtime, reverse=True)
     picked = []
     total = 0
@@ -299,7 +308,7 @@ def _select(roots, logs, include_dumps):
     paths = set()
 
     def add(arc, path):
-        key = os.path.normcase(os.path.abspath(path))
+        key = os.path.normcase(os.path.realpath(path))
         if arc in arcs or key in paths or not os.path.isfile(path):
             return
         arcs.add(arc)
@@ -322,11 +331,14 @@ def _select(roots, logs, include_dumps):
     if include_dumps:
         patterns.append((DUMP_PATTERN, logs))
     for pattern, limit in patterns:
+        seen = set()
         cands = []
         for label, root in roots:
-            cands.extend(
-                (label, p) for p in glob.glob(os.path.join(glob.escape(root), pattern))
-            )
+            for p in glob.glob(os.path.join(glob.escape(root), pattern)):
+                key = os.path.normcase(os.path.realpath(p))
+                if key not in seen:
+                    seen.add(key)
+                    cands.append((label, p))
         cands.sort(key=lambda lp: os.path.getmtime(lp[1]), reverse=True)
         for label, p in cands[:limit]:
             add(f"{label}/{os.path.basename(p)}", p)

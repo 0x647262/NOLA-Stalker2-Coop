@@ -93,6 +93,8 @@ bool remote_down(int view);
 bool local_downed();
 bool life_frozen_now();
 bool life_god_now();
+bool go_latched();
+double go_until();
 double last_shot_heard();
 int shots_heard();
 // Timestamp of the last shot fired by a local player weapon. Unconditional: not gated on tgtsafe/tgtdiag, and never

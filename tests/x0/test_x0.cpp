@@ -581,6 +581,30 @@ static void t_seh_module_bounds()
     check(nola::seh::rva_of(exe + 0x1000, nola::seh::kExe) == 0x1000, "seh: rva_of is the offset inside the exe");
     check(nola::seh::rva_of(mod, nola::seh::kNola) == 0, "seh: rva_of of the NOLA module base is zero");
     check(nola::seh::rva_of(exe + 0x1000, nola::seh::kOther) == 0, "seh: rva_of is zero outside the known modules");
+    // Exercise distinct exe and NOLA module ranges so kNola classification and rva_of(kNola) are not masked by
+    // exe==mod.
+    {
+        auto &st = nola::seh::detail::ring();
+        const uintptr_t fakeExe = 0x140000000ULL;
+        const uintptr_t fakeNola = 0x180000000ULL;
+        st.exeBase.store(fakeExe, std::memory_order_relaxed);
+        st.exeEnd.store(fakeExe + 0x100000ULL, std::memory_order_relaxed);
+        st.nolaBase.store(fakeNola, std::memory_order_relaxed);
+        st.nolaEnd.store(fakeNola + 0x50000ULL, std::memory_order_relaxed);
+        check(nola::seh::classify(fakeExe + 0x1234) == nola::seh::kExe,
+              "seh: address inside disjoint exe range classifies as exe");
+        check(nola::seh::classify(fakeNola + 0x2345) == nola::seh::kNola,
+              "seh: address inside disjoint NOLA range classifies as nola");
+        check(nola::seh::classify(fakeNola + 0x60000) == nola::seh::kOther,
+              "seh: address outside both disjoint ranges classifies as other");
+        check(nola::seh::rva_of(fakeExe + 0x1234, nola::seh::kExe) == 0x1234,
+              "seh: rva_of subtracts exe_base on disjoint exe range");
+        check(nola::seh::rva_of(fakeNola + 0x2345, nola::seh::kNola) == 0x2345,
+              "seh: rva_of subtracts nola_base on disjoint NOLA range");
+        check(nola::seh::rva_of(fakeNola + 0x2345, nola::seh::kOther) == 0,
+              "seh: rva_of is zero for kOther on disjoint ranges");
+        nola::seh::init_module_bounds();
+    }
     // PE guard: a well-formed header block yields its SizeOfImage; a bad MZ or PE signature, or a null base, is
     // rejected.
     struct FakePe

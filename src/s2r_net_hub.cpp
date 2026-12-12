@@ -525,7 +525,7 @@ void Net::Impl::run()
                         if (u.ping_ms >= 0)
                             lm.sdr_ping_ms = static_cast<double>(u.ping_ms);
                         if (u.quality_min >= 0.0f)
-                            lm.quality_min = u.quality_min;
+                            lm.set_quality(u.quality_min);
                         if (u.has_proxy)
                             lm.proxy_active = u.proxy_active;
                     };
@@ -1438,7 +1438,7 @@ void Net::Impl::run()
                 uint64_t rx_max_b_w = hub ? 0 : rxmax_peer;
                 double iat_max_w = asmb.hdr_iat_max_ms, jit_w = asmb.hdr_jitter_ms, txgap_w = asmb.hdr_tx_gap_max_ms;
                 if (!hub)
-                    link_metrics.udp_loss_pct = proto::loss_pct(asmb.hdr_lost, asmb.hdr_win);
+                    link_metrics.set_udp_loss(proto::loss_pct(asmb.hdr_lost, asmb.hdr_win));
                 if (!hub)
                     asmb.reset_win_metrics();
                 if (hub)
@@ -1470,7 +1470,7 @@ void Net::Impl::run()
                                 txgap_w = k.asmb.hdr_tx_gap_max_ms;
                             if (k.asmb.hdr_jitter_ms > jit_w)
                                 jit_w = k.asmb.hdr_jitter_ms;
-                            k.metrics.udp_loss_pct = proto::loss_pct(k.asmb.hdr_lost, k.asmb.hdr_win);
+                            k.metrics.set_udp_loss(proto::loss_pct(k.asmb.hdr_lost, k.asmb.hdr_win));
                             k.asmb.reset_win_metrics();
                         }
                 }

@@ -2719,6 +2719,74 @@ class TestBundleSupport(unittest.TestCase):
         for arc, data in members.items():
             self.assertEqual(rows[arc], (hashlib.sha256(data).hexdigest(), len(data)))
 
+    def test_peer_list_redaction_stops_at_end_of_line(self):
+        log = (
+            "[12:00:01] [NOLA] netpeer=203.0.113.5:7777,198.51.100.9:7777\n"
+            "[12:00:02] [NOLA] connected ok\n"
+            "[12:00:03] [NOLA] eospeers=EOS_A;EOS_B\n"
+            "[12:00:04] [NOLA] steampeers=76561198012345678\n"
+            "[12:00:05] [NOLA] done\n"
+        )
+        out = bs.redact_text(log)
+        self.assertEqual(
+            out,
+            "[12:00:01] [NOLA] netpeer=<REDACTED>,<REDACTED>\n"
+            "[12:00:02] [NOLA] connected ok\n"
+            "[12:00:03] [NOLA] eospeers=<REDACTED>;<REDACTED>\n"
+            "[12:00:04] [NOLA] steampeers=<REDACTED>\n"
+            "[12:00:05] [NOLA] done\n",
+        )
+        flags = (
+            "netpeer=203.0.113.5:7777\n"
+            "# comment line after peer\n"
+            "netpeer=\n"
+            "# comment after empty peer\n"
+            "nloglvl=2\n"
+        )
+        self.assertEqual(
+            bs.redact_text(flags),
+            "netpeer=<REDACTED>\n"
+            "# comment line after peer\n"
+            "netpeer=\n"
+            "# comment after empty peer\n"
+            "nloglvl=2\n",
+        )
+
+    def test_duplicate_saved_and_bridge_dir_counts_each_session_and_log_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = os.path.join(tmp, "shared")
+            os.makedirs(shared)
+            for idx in range(1, 4):
+                sdir = os.path.join(
+                    shared, "nola_debug", "sessions", f"20261211_12000{idx}_host"
+                )
+                os.makedirs(sdir)
+                frd = os.path.join(sdir, f"fr_{idx}.frd")
+                with open(frd, "wb") as f:
+                    f.write(f"FRD{idx}".encode("ascii"))
+                ts = 1_700_000_000 + idx * 10
+                os.utime(frd, (ts, ts))
+                os.utime(sdir, (ts, ts))
+                logp = os.path.join(shared, f"nola_{idx}.log")
+                with open(logp, "w", encoding="utf-8") as f:
+                    f.write(f"line {idx}\n")
+                os.utime(logp, (ts, ts))
+            out = os.path.join(tmp, "bundle.zip")
+            bs.collect_bundle(
+                out,
+                ue4ss_dir=os.path.join(tmp, "no-ue4ss"),
+                saved_dir=shared,
+                bridge_dir=shared,
+                logs=3,
+            )
+            with zipfile.ZipFile(out) as z:
+                names = set(z.namelist())
+        for idx in range(1, 4):
+            self.assertIn(
+                f"nola_debug/sessions/20261211_12000{idx}_host/fr_{idx}.frd", names
+            )
+            self.assertIn(f"saved/nola_{idx}.log", names)
+
 
 class TestSymbolizeParse(unittest.TestCase):
     def test_parse_rva_token_accepts_module_and_hex_forms(self):
@@ -2851,6 +2919,9 @@ class TestSymbolizeBackend(unittest.TestCase):
             results = sz.resolve_llvm(
                 "llvm-symbolizer.exe", "NolaNative.dll", [0x1000, 0x2000, 0x3000]
             )
+        argv = run.call_args[0][0]
+        self.assertIn("--output-style=LLVM", argv)
+        self.assertNotIn("--output-style=GNU", argv)
         self.assertEqual(run.call_args[1]["input"], "0x1000\n0x2000\n0x3000\n")
         self.assertEqual(
             results, [("fn_a", "a.cpp:1:2"), ("??", "??:0"), ("fn_c", "c.cpp:5:6")]

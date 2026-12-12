@@ -1,4 +1,4 @@
-# B2: after the bounded retries the forward leaves the graph untouched
+# After bounded trigger retries the forward leaves the graph untouched
 role host
 pawn 1
 t 5

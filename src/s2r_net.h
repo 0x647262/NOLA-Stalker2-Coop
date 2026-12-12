@@ -361,10 +361,12 @@ struct LinkMetrics
     double rtt_min_ms = -1.0; // floor of the samples: path latency without queueing
     double sdr_ping_ms = -1.0;
     float quality_min = -1.0f;
+    uint64_t quality_seq = 0; // bumped on each SDR quality reading (2.5 s cadence)
     double metrics_at = -1e9;
     bool ping_sent_initial = false;
     double last_ping_at = -1e9;
     double udp_loss_pct = 0.0; // receiver-measured header loss over the last stat window, percent
+    uint64_t udp_loss_seq = 0; // bumped on each 10 s header-loss stat window
     uint32_t sx_retry_win = 0; // save-transfer chunks resent in the last pacing window
 
     double rtt_s() const
@@ -409,6 +411,16 @@ struct LinkMetrics
             rtt_min_ms = sample_ms;
         else
             rtt_min_ms += (sample_ms - rtt_min_ms) * 0.01; // recovers if the path changes
+    }
+    void set_udp_loss(double pct)
+    {
+        udp_loss_pct = pct;
+        ++udp_loss_seq;
+    }
+    void set_quality(float q)
+    {
+        quality_min = q;
+        ++quality_seq;
     }
     void reset()
     {
@@ -459,6 +471,10 @@ struct SxAimd
     double rtt_base_ms = -1.0;
     int clean_ticks = 0;
     double window_at = -1e9;
+    uint64_t last_loss_seq = 0;
+    bool has_loss_seq = false;
+    uint64_t last_quality_seq = 0;
+    bool has_quality_seq = false;
 
     static double wan_ceil_bps(int wan_kbps)
     {
@@ -489,8 +505,30 @@ struct SxAimd
         const bool rtt_up = lm.rtt_ms > 0.0 && rtt_base_ms > 0.0 && lm.rtt_ms > rtt_base_ms * 1.5 + 25.0;
         // Disk and tick jitter moves a LAN RTT without congestion, so a LAN rate is cut only by a large rise.
         const bool rtt_cut = lan ? (rtt_up && lm.rtt_ms > rtt_base_ms * 2.5 + 50.0) : rtt_up;
-        const bool quality_low = lm.quality_min > 0.0f && lm.quality_min < 0.95f;
-        const bool loss_high = lm.udp_loss_pct >= 2.0;
+        // UDP loss refreshes every 10 s and SDR quality every 2.5 s; cut at most once per reading while keeping
+        // udp_loss_pct and quality_min intact for is_degraded() and lane pacing.
+        const bool raw_quality_low = lm.quality_min > 0.0f && lm.quality_min < 0.95f;
+        const bool quality_low = raw_quality_low && (!has_quality_seq || lm.quality_seq != last_quality_seq);
+        if (quality_low)
+        {
+            has_quality_seq = true;
+            last_quality_seq = lm.quality_seq;
+        }
+        else if (!raw_quality_low && lm.quality_seq == 0)
+        {
+            has_quality_seq = false;
+        }
+        const bool raw_loss_high = lm.udp_loss_pct >= 2.0;
+        const bool loss_high = raw_loss_high && (!has_loss_seq || lm.udp_loss_seq != last_loss_seq);
+        if (loss_high)
+        {
+            has_loss_seq = true;
+            last_loss_seq = lm.udp_loss_seq;
+        }
+        else if (!raw_loss_high && lm.udp_loss_seq == 0)
+        {
+            has_loss_seq = false;
+        }
         window_at = now;
         if (retries > 0 || rtt_cut || quality_low || loss_high)
         {
