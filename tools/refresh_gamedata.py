@@ -488,6 +488,17 @@ def build_generator_commands(gd, out_data, is_custom_out, check_mode, include_pi
             ],
         ),
         (
+            "gen_qspeaker.py",
+            py
+            + [
+                gpath("gen_qspeaker.py"),
+                "--gamedata",
+                gd,
+                "--out",
+                os.path.join(out_data, "s2u_qspeaker.tsv"),
+            ],
+        ),
+        (
             "gen_qmute.py",
             py
             + [

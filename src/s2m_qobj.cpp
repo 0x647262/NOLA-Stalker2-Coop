@@ -134,7 +134,6 @@ bool tap_gate()
 
 void tick()
 {
-    s2m_ixtap::gate(&tap_gate);
     if (!x0::coop() || !x0::is_client())
         return;
     double now = x0::now();
@@ -149,6 +148,7 @@ void tick()
 
 void qobj_init()
 {
+    s2m_ixtap::add_gate(&tap_gate);
     x0::every(x0::Mod::quest, "qhostonly", x0::Rate::t1000, [] { tick(); });
 }
 ::x0::ModReg g_qobj_reg(::x0::Mod::quest, "qhostonly", &qobj_init);
@@ -162,4 +162,11 @@ bool s2m_qobj_is_objective(const x0::Ref &actor)
     if (!r)
         return false;
     return x0::is_host() ? s2m_solo_quest_hostonly(r->quest.c_str()) : s2m_solo_quest_muted(r->quest.c_str());
+}
+
+std::vector<std::string> s2m_qobj_actor_guids(const x0::Ref &actor)
+{
+    if (!actor.valid())
+        return {};
+    return guids_of(actor);
 }

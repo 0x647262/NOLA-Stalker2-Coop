@@ -392,6 +392,7 @@ CL_TESTS: list[tuple[str, str, list[str], list[str] | None]] = [
         ["--selftest", "..\\..\\data"],
     ),
     ("flight/build_test", "test_fr", ["/MD", "test_fr.cpp"], None),
+    ("gather/build_test", "test_gather", ["test_gather.cpp"], []),
     ("hot/build_test", "test_hot", ["test_hot.cpp"], []),
     (
         "istate/build_test",
@@ -476,6 +477,7 @@ CL_TESTS: list[tuple[str, str, list[str], list[str] | None]] = [
         "test_vault_timeline",
         [
             "/wd4100",
+            "/DS2M_VAULT_TEST",
             "test_vault_timeline.cpp",
             *src("s2m_vault.cpp", "s2m_wpkg.cpp", "s2m_savefile.cpp"),
         ],

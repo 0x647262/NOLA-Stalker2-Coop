@@ -2165,7 +2165,6 @@ D	E05_MQ04_C01_SetDialog_E05_MQ04_zora_mamont_0_ResumeComment	SetDialog de missa
 D	E05_MQ04_C01_SetDialog_E07_MQ03_stepsel_0_BusyTopic	SetDialog de missao so do host
 D	E05_MQ04_C01_SetDialog_E07_MQ03_stepsel_0_ByeTopic	SetDialog de missao so do host
 D	E05_MQ04_C01_SetDialog_E07_MQ03_stepsel_0_HelloTopic	SetDialog de missao so do host
-D	E05_MQ04_C01_SetDialog_E07_MQ03_stepsel_0_UpgradeTopic	SetDialog de missao so do host
 D	E05_MQ04_C01_SetDialog_E14_MQ01_stepsel_0_InfoTopic_1	SetDialog de missao so do host
 D	E05_MQ04_SetDialog_E05_MQ04_Comment_RewardFromShram	SetDialog de missao so do host
 D	E05_MQ04_SetDialog_E05_MQ04_Comment_RewardFromZotov	SetDialog de missao so do host
@@ -2662,7 +2661,6 @@ D	E07_MQ03_SetDialog_E07_MQ03_stepsel_0_ByeTopic	SetDialog de missao so do host
 D	E07_MQ03_SetDialog_E07_MQ03_stepsel_0_HelloTopic	SetDialog de missao so do host
 D	E07_MQ03_SetDialog_E07_MQ03_stepsel_0_InfoTopic_1	SetDialog de missao so do host
 D	E07_MQ03_SetDialog_E07_MQ03_stepsel_0_Meet	SetDialog de missao so do host
-D	E07_MQ03_SetDialog_E07_MQ03_stepsel_0_UpgradeTopic	SetDialog de missao so do host
 D	E07_MQ04_SetDialog_E07_MQ04_Comment_AA_EvacEnd	SetDialog de missao so do host
 D	E07_MQ04_SetDialog_E07_MQ04_Comment_AA_EvacStart	SetDialog de missao so do host
 D	E07_MQ04_SetDialog_E07_MQ04_Comment_AA_SenkevichKorshunov	SetDialog de missao so do host
@@ -2850,10 +2848,7 @@ D	E07_SQ01_SetDialog_Sovenok_BuisyInCombat	SetDialog de missao so do host
 D	E07_SQ01_SetDialog_Sovenok_FirstHello	SetDialog de missao so do host
 D	E07_SQ01_SetDialog_Speach_ZalyssaDestroyed	SetDialog de missao so do host
 D	E07_SQ01_SetDialog_Speach_ZalyssaSaved_1	SetDialog de missao so do host
-D	E07_SQ01_SetDialog_Zalesie_Hub_koldun_0_Trade	SetDialog de missao so do host
 D	E07_SQ01_SetDialog_Zalesie_Hub_nikolaic_0_BusyTopic_1	SetDialog de missao so do host
-D	E07_SQ01_SetDialog_Zalesie_Hub_nikolaic_0_HealTopic	SetDialog de missao so do host
-D	E07_SQ01_SetDialog_Zalesie_Hub_nikolaic_0_TradeTopic	SetDialog de missao so do host
 D	E08_EQ01_Dialog_RomaniukAsksToLureBayun	SetDialog de missao so do host
 D	E08_EQ01_P_SetDialog_E08_EQ01_radovoj_somov_0_BusyTopic	SetDialog de missao so do host
 D	E08_EQ01_P_SetDialog_E08_EQ01_radovoj_somov_0_ByeTopic	SetDialog de missao so do host
@@ -3601,7 +3596,6 @@ D	E14_MQ01_P_SetDialog_E14_MQ01_serzant_ivajlov_0_InfoTopic_1	SetDialog de missa
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzant_ivajlov_0_Meet	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzant_ivajlov_0_Meet_2	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzant_ivajlov_0_Meet_3	SetDialog de missao so do host
-D	E14_MQ01_P_SetDialog_E14_MQ01_serzant_ivajlov_0_UpgradeTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzdot_hoteev_0_BusyTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzdot_hoteev_0_ByeTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzdot_hoteev_0_HelloTopic	SetDialog de missao so do host
@@ -3610,7 +3604,6 @@ D	E14_MQ01_P_SetDialog_E14_MQ01_serzdot_hoteev_0_Meet	SetDialog de missao so do 
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzdot_hoteev_0_Meet_2	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzdot_hoteev_0_Meet_3	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_serzdot_hoteev_0_Meet_4	SetDialog de missao so do host
-D	E14_MQ01_P_SetDialog_E14_MQ01_serzdot_hoteev_0_TradeTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_stepsel_0_BusyTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_stepsel_0_ByeTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_stepsel_0_HelloTopic	SetDialog de missao so do host
@@ -3618,7 +3611,6 @@ D	E14_MQ01_P_SetDialog_E14_MQ01_stepsel_0_InfoTopic_1	SetDialog de missao so do 
 D	E14_MQ01_P_SetDialog_E14_MQ01_stepsel_0_Meet	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_stepsel_0_Meet_2	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_stepsel_0_Meet_3	SetDialog de missao so do host
-D	E14_MQ01_P_SetDialog_E14_MQ01_stepsel_0_UpgradeTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_suska_0_BusyTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_suska_0_ByeTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_suska_0_HelloTopic	SetDialog de missao so do host
@@ -3626,7 +3618,6 @@ D	E14_MQ01_P_SetDialog_E14_MQ01_suska_0_InfoTopic_1	SetDialog de missao so do ho
 D	E14_MQ01_P_SetDialog_E14_MQ01_suska_0_Meet	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_suska_0_Meet_2	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_E14_MQ01_suska_0_Meet_3	SetDialog de missao so do host
-D	E14_MQ01_P_SetDialog_E14_MQ01_suska_0_TradeTopic	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_KorshunovOnInteract	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_Shram_Interact	SetDialog de missao so do host
 D	E14_MQ01_P_SetDialog_Vityaz_Interact	SetDialog de missao so do host
@@ -3698,7 +3689,6 @@ D	E14_MQ02_C03_SetDialog_E14_MQ02_Comment_RichterBossfight4	SetDialog de missao 
 D	E14_MQ02_C03_SetDialog_E14_MQ02_Comment_RichterBossfight5	SetDialog de missao so do host
 D	E14_MQ02_C03_SetDialog_E14_MQ02_Comment_RichterBossfight5_1	SetDialog de missao so do host
 D	E14_MQ02_SetDialogBizon_0_BusyTopic_1	SetDialog de missao so do host
-D	E14_MQ02_SetDialogBizon_0_TradeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_0_HelloTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_Bizon_0_ByeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_Bizon_0_HelloTopic	SetDialog de missao so do host
@@ -3731,25 +3721,21 @@ D	E14_MQ02_SetDialog_E14_MQ01_serzant_ivajlov_0_ByeTopic	SetDialog de missao so 
 D	E14_MQ02_SetDialog_E14_MQ01_serzant_ivajlov_0_HelloTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_serzant_ivajlov_0_InfoTopic_1	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_serzant_ivajlov_0_Meet_2	SetDialog de missao so do host
-D	E14_MQ02_SetDialog_E14_MQ01_serzant_ivajlov_0_UpgradeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_serzdot_hoteev_0_BusyTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_serzdot_hoteev_0_ByeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_serzdot_hoteev_0_HelloTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_serzdot_hoteev_0_InfoTopic_1	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_serzdot_hoteev_0_Meet_2	SetDialog de missao so do host
-D	E14_MQ02_SetDialog_E14_MQ01_serzdot_hoteev_0_TradeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_stepsel_0_BusyTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_stepsel_0_ByeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_stepsel_0_HelloTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_stepsel_0_InfoTopic_1	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_stepsel_0_Meet_2	SetDialog de missao so do host
-D	E14_MQ02_SetDialog_E14_MQ01_stepsel_0_UpgradeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_suska_0_BusyTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_suska_0_ByeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_suska_0_HelloTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_suska_0_InfoTopic_1	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ01_suska_0_Meet_2	SetDialog de missao so do host
-D	E14_MQ02_SetDialog_E14_MQ01_suska_0_TradeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ02_Comment_Agatha_AboutSuit	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ02_Comment_Agatha_Interact	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_E14_MQ02_Comment_Agatha_Interact_1	SetDialog de missao so do host
@@ -3816,7 +3802,6 @@ D	E14_MQ02_SetDialog_E14_MQ02_predstavitel_0_ResumeComment	SetDialog de missao s
 D	E14_MQ02_SetDialog_Infotopic_Bison	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_Pripyat_Hub_medlak_0_BusyTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_Pripyat_Hub_medlak_0_InfoTopic_1	SetDialog de missao so do host
-D	E14_MQ02_SetDialog_Pripyat_Hub_medlak_0_UpgradeTopic	SetDialog de missao so do host
 D	E14_MQ02_SetDialog_poplavok_0_ByeTopic	SetDialog de missao so do host
 D	E15_MQ01_SetDialog_E15_MQ01_Comment_GermanSecondBunker	SetDialog de missao so do host
 D	E15_MQ01_SetDialog_E15_MQ01_Comment_GermanStation	SetDialog de missao so do host
@@ -3919,7 +3904,6 @@ D	E16_Bossfight_Strelok_WoundInTheDark_SetDialog_E16_Bossfight_Strelok_Comment_S
 D	E16_Bossfight_Strelok_WoundInTheDark_SetDialog_E16_Bossfight_Strelok_Comment_Strelok_WoundInTheDark2	SetDialog de missao so do host
 D	E16_Bossfight_Strelok_WoundInTheDark_SetDialog_E16_Bossfight_Strelok_Comment_Strelok_WoundInTheDark3	SetDialog de missao so do host
 D	E16_MQ01_SetDialog_E14_MQ01_serzant_ivajlov_0_Meet_3	SetDialog de missao so do host
-D	E16_MQ01_SetDialog_E14_MQ01_serzant_ivajlov_0_UpgradeTopic	SetDialog de missao so do host
 D	E16_MQ01_SetDialog_E16_MQ01_Comment_Ionesku_Protocol78	SetDialog de missao so do host
 D	E16_MQ01_SetDialog_E16_MQ01_Comment_KorshunovConfession	SetDialog de missao so do host
 D	E16_MQ01_SetDialog_E16_MQ01_Comment_Korshunov_ItIsTime	SetDialog de missao so do host
@@ -3952,13 +3936,11 @@ D	E16_MQ02_SetDialog_E14_MQ01_stepsel_0_ByeTopic	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E14_MQ01_stepsel_0_HelloTopic	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E14_MQ01_stepsel_0_InfoTopic_1	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E14_MQ01_stepsel_0_Meet_3	SetDialog de missao so do host
-D	E16_MQ02_SetDialog_E14_MQ01_stepsel_0_UpgradeTopic	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E14_MQ01_suska_0_BusyTopic	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E14_MQ01_suska_0_ByeTopic	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E14_MQ01_suska_0_HelloTopic	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E14_MQ01_suska_0_InfoTopic_1	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E14_MQ01_suska_0_Meet_3	SetDialog de missao so do host
-D	E16_MQ02_SetDialog_E14_MQ01_suska_0_TradeTopic	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E16_MQ02_Comment_GranitBehindTheDoor	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E16_MQ02_Comment_KlerikOnIteract	SetDialog de missao so do host
 D	E16_MQ02_SetDialog_E16_MQ02_Comment_KlerikWishesLuck	SetDialog de missao so do host
@@ -6320,7 +6302,6 @@ D	SQ94_P_SetDialog_SQ94_gonta_0_InfoTopic_1	SetDialog de missao so do host
 D	SQ94_P_SetDialog_SQ94_gonta_0_InfoTopic_alive	SetDialog de missao so do host
 D	SQ94_P_SetDialog_SQ94_gonta_0_InfoTopic_dead	SetDialog de missao so do host
 D	SQ94_P_SetDialog_SQ94_gonta_0_ResumeComment	SetDialog de missao so do host
-D	SQ94_P_SetDialog_SQ94_gonta_0_TradeTopic	SetDialog de missao so do host
 D	SQ94_SetDialog_SQ94_QC_Gonta_AgrroSkif	SetDialog de missao so do host
 D	SQ94_SetDialog_SQ94_QC_Gonta_ChimeraKilled	SetDialog de missao so do host
 D	SQ94_SetDialog_SQ94_QC_Gonta_ComeBackTomorrow	SetDialog de missao so do host

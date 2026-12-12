@@ -43,10 +43,13 @@ int g_uiErr = 0;
 int g_nextH = 0;
 
 constexpr int kTextJustifyCenter = 1;
+constexpr int kTextJustifyRight = 2;
 constexpr int kSlateVisHitTestInvisible = 3;
 constexpr int kToastZOrder = 1000;
 constexpr float kToastDefaultY = 160.0f;
 constexpr float kToastTopY = 320.0f;
+constexpr double kCornerMarginX = 40.0;
+constexpr float kCornerTopY = 110.0f;
 
 using nola::lf_q;
 
@@ -103,7 +106,14 @@ UObject *make(UClass *cls, UObject *outer)
     return UObjectGlobals::StaticConstructObject(P);
 }
 
-bool create(Msg &m, const std::string &txt, std::string &why, double y, bool top)
+enum class Place
+{
+    mid,
+    top,
+    corner
+};
+
+bool create(Msg &m, const std::string &txt, std::string &why, double y, Place place)
 {
     Ref pc = local_pc();
     if (!pc)
@@ -148,12 +158,14 @@ bool create(Msg &m, const std::string &txt, std::string &why, double y, bool top
         why = "set_text_failed";
         return false;
     }
-    Call(rtb, L"SetJustification").i(L"InJustification", kTextJustifyCenter).run();
+    Call(rtb, L"SetJustification")
+        .i(L"InJustification", place == Place::corner ? kTextJustifyRight : kTextJustifyCenter)
+        .run();
     double so[2] = {2, 2};
     Call(rtb, L"SetShadowOffset").raw(L"InShadowOffset", so, (int)sizeof so).run();
     float sc[4] = {0, 0, 0, 1};
     Call(rtb, L"SetShadowColorAndOpacity").raw(L"InShadowColorAndOpacity", sc, (int)sizeof sc).run();
-    double rt[2] = {0, y};
+    double rt[2] = {place == Place::corner ? -kCornerMarginX : 0.0, y};
     Call(rtb, L"SetRenderTranslation").raw(L"Translation", rt, (int)sizeof rt).run();
     if (!Call(rw, L"SetVisibility").i(L"InVisibility", kSlateVisHitTestInvisible).run())
     {
@@ -165,12 +177,19 @@ bool create(Msg &m, const std::string &txt, std::string &why, double y, bool top
         why = "add_to_viewport_failed";
         return false;
     }
-    if (top)
+    if (place == Place::top)
     {
         Call(rtb, L"SetAutoWrapText").b(L"InAutoTextWrap", true).run();
         double an[4] = {0, 0, 1, 1};
         Call(rw, L"SetAnchorsInViewport").raw(L"Anchors", an, (int)sizeof an).run();
         double al[2] = {0, 0};
+        Call(rw, L"SetAlignmentInViewport").raw(L"Alignment", al, (int)sizeof al).run();
+    }
+    else if (place == Place::corner)
+    {
+        double an[4] = {1, 0, 1, 0};
+        Call(rw, L"SetAnchorsInViewport").raw(L"Anchors", an, (int)sizeof an).run();
+        double al[2] = {1, 0};
         Call(rw, L"SetAlignmentInViewport").raw(L"Alignment", al, (int)sizeof al).run();
     }
     m.w = rw;
@@ -186,11 +205,11 @@ bool same_world(const Msg &m)
     return m.world && cur && m.world.same(cur);
 }
 
-int w_create(const std::string &txt, double y = kToastDefaultY, bool top = false)
+int w_create(const std::string &txt, double y = kToastDefaultY, Place place = Place::mid)
 {
     Msg m;
     std::string why;
-    if (!create(m, txt, why, y, top))
+    if (!create(m, txt, why, y, place))
     {
         ui_log(why);
         return 0;
@@ -236,6 +255,7 @@ struct Top
     int h = 0;
     std::string txt;
     double until = 0;
+    bool corner = false;
 };
 
 std::unordered_map<std::string, Top> &tops()
@@ -254,11 +274,11 @@ void top_drop(const std::string &id)
     w_remove(h);
 }
 
-void top_show(const std::string &id, const std::string &txt, double secs)
+void top_show(const std::string &id, const std::string &txt, double secs, bool corner = false)
 {
     double until = secs > 0 ? now() + secs : 0;
     auto it = tops().find(id);
-    if (it != tops().end() && w_alive(it->second.h))
+    if (it != tops().end() && it->second.corner == corner && w_alive(it->second.h))
     {
         if (it->second.txt != txt && w_set(it->second.h, txt))
             it->second.txt = txt;
@@ -266,11 +286,12 @@ void top_show(const std::string &id, const std::string &txt, double secs)
         return;
     }
     top_drop(id);
-    int h = w_create(txt, kToastTopY, true);
+    int h = w_create(txt, corner ? kCornerTopY : kToastTopY, corner ? Place::corner : Place::top);
     if (!h)
         return;
-    tops()[id] = Top{h, txt, until};
-    logf("ui.top_show id=%s kind=viewport ttl_s=%d", lf_q(id).c_str(), secs > 0 ? (int)secs : 0);
+    tops()[id] = Top{h, txt, until, corner};
+    logf("ui.top_show id=%s kind=%s ttl_s=%d", lf_q(id).c_str(), corner ? "corner" : "viewport",
+         secs > 0 ? (int)secs : 0);
 }
 
 void top_tick()
@@ -593,6 +614,31 @@ void ui_top(std::string_view id, std::string_view text, double secs)
     {
         in::ui_exc("ui_top", i);
     }
+}
+
+void ui_corner(std::string_view id, std::string_view text, double secs)
+{
+    if (fi("uimsg", 1) != 1)
+        return;
+    std::string i(id), t(text);
+    if (!on_game_thread())
+    {
+        post([i, t, secs] { ui_corner(i, t, secs); });
+        return;
+    }
+    try
+    {
+        in::top_show(i, t, secs, true);
+    }
+    catch (...)
+    {
+        in::ui_exc("ui_corner", i);
+    }
+}
+
+void ui_corner_clear(std::string_view id)
+{
+    ui_top_clear(id);
 }
 
 void ui_top_clear(std::string_view id)

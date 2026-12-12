@@ -253,6 +253,27 @@ struct Engine::Impl
         return x0::fi(key, def);
     }
 
+    // Vendor kinds whose dialogue offers more than trade (the medic's free heal): the client keeps their answers
+    // visible instead of jumping straight to the trade window. `vendsvc` is a comma-separated kind list.
+    static bool kind_listed(std::string_view csv, std::string_view kind)
+    {
+        while (!csv.empty())
+        {
+            const size_t c = csv.find(',');
+            if (csv.substr(0, c) == kind)
+                return true;
+            if (c == std::string_view::npos)
+                break;
+            csv.remove_prefix(c + 1);
+        }
+        return false;
+    }
+    bool vend_keeps_dialog(std::string_view kind)
+    {
+        const x0::Val v = x0::flag("vendsvc");
+        return kind_listed(v.k == x0::Val::nil ? std::string("medic") : v.str(), kind);
+    }
+
     void ld_log(const std::string &key, const std::string &msg)
     {
         double now = x0::now();
@@ -1664,6 +1685,12 @@ struct Engine::Impl
             }
             if (!row)
                 return;
+            if (vend_keeps_dialog(row->kind))
+            {
+                x0::log(sf("lock.vend_open act=skip why=service_answers kind=%s obj=%s dist_cm=%.0f",
+                           lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist));
+                return;
+            }
             int hint = W.trade_hint_vis(vw);
             bool tech = row->kind == "technician";
             std::string fn = tech ? "UIDialogOpenUpgrade" : "UIDialogOpenTrade";

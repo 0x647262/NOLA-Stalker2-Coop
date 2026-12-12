@@ -15,6 +15,7 @@
 
 #include "s2x.h"
 #include "s2m_ixtap.h"
+#include "s2m_ixtap_logic.h"
 
 namespace
 {
@@ -66,7 +67,7 @@ PLH::x64Detour *g_skipCineDet = nullptr;
 bool g_tried = false;
 bool g_extraTried = false;
 std::atomic<s2m_ixtap::Probe> g_probe{nullptr};
-std::atomic<s2m_ixtap::Gate> g_gate{nullptr};
+s2m_ixtap::GateList g_gates;
 std::atomic<s2m_ixtap::Gate> g_skipGate{nullptr};
 std::mutex g_mu;
 std::string g_act;
@@ -164,8 +165,7 @@ void __fastcall tap_detour(int64_t ipu)
     InterlockedIncrement64(&g_calls);
     if (tap_seh(ipu))
     {
-        auto gate = g_gate.load(std::memory_order_acquire);
-        if (gate && gate())
+        if (g_gates.any())
             return;
         note();
     }
@@ -178,15 +178,11 @@ void __fastcall tap_detour(int64_t ipu)
 
 void __fastcall hold_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
 {
-    if ((a2 & 1) == 0)
+    if ((a2 & 1) == 0 && g_gates.any())
     {
-        auto gate = g_gate.load(std::memory_order_acquire);
-        if (gate && gate())
-        {
-            LONG64 n = InterlockedIncrement64(&g_holdBlocks);
-            log_block_rate(g_lastHoldLogMs, "HoldIPU", n);
-            return;
-        }
+        LONG64 n = InterlockedIncrement64(&g_holdBlocks);
+        log_block_rate(g_lastHoldLogMs, "HoldIPU", n);
+        return;
     }
     uint64_t tr = g_holdTramp.load(std::memory_order_acquire);
     if (!tr)
@@ -349,9 +345,9 @@ bool install(Probe p)
     install_extra_ipus((uintptr_t)f);
     return true;
 }
-void gate(Gate g)
+void add_gate(Gate g)
 {
-    g_gate.store(g, std::memory_order_release);
+    g_gates.add(g);
 }
 void skip_gate(Gate g)
 {

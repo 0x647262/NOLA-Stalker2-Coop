@@ -1247,7 +1247,71 @@ int run_self_tests()
         w.open_ok = true;
         g_ms += 300;
         eng.vend_trade_tick();
-        chk(w.open_calls == 2 && w.vis == 1 && eng.vend_trade_open(), "vend_open_retries_after_view_closes_and_succeeds");
+        chk(w.open_calls == 2 && w.vis == 1 && eng.vend_trade_open(),
+            "vend_open_retries_after_view_closes_and_succeeds");
+    }
+
+    // A medic's dialogue offers a free heal next to trade: the client keeps the answers instead of forcing the trade
+    // window, while other vendor kinds still open it. `vendsvc` picks the kinds that keep their dialogue.
+    {
+        g_host = false;
+        g_ms = 1000;
+        g_peer_set = false;
+        g_lo_set = false;
+        g_mcnet = false;
+        g_flags.clear();
+        g_flags["vendtrade"] = x0::Val::I(1);
+        s2m_pop::loadVendorRows("k1\tk2\tk3\tt\tv\n"
+                                "srows\ti1\ti1\ti\t100\n"
+                                "srows\ti1\ti2\ti\t100\n"
+                                "srows\ti1\ti3\ti\t0\n"
+                                "srows\ti1\ti4\ts\tmedic\n"
+                                "srows\ti1\ti5\ts\tMedicAlpha\n");
+
+        FakeWorld w;
+        w.vis = 0;
+        w.view_on = true;
+        w.has_q = true;
+        w.q = Vec3{150, 100, 0};
+        w.open_ok = true;
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+
+        for (int i = 0; i < 6; ++i)
+        {
+            g_ms += 300;
+            eng.vend_trade_tick();
+        }
+        chk(w.open_calls == 0 && w.vis == 0 && !eng.vend_trade_open(), "vend_medic_keeps_dialog_answers");
+
+        w.view_on = false;
+        g_ms += 300;
+        eng.vend_trade_tick();
+        g_flags["vendsvc"] = x0::Val::S("");
+        w.view_on = true;
+        g_ms += 300;
+        eng.vend_trade_tick();
+        chk(w.open_calls == 1 && eng.vend_trade_open(), "vend_service_list_empty_forces_trade_for_medic");
+
+        w.view_on = false;
+        w.has_q = false;
+        for (int i = 0; i < 12; ++i)
+        {
+            g_ms += 300;
+            eng.vend_trade_tick();
+        }
+        w.has_q = true;
+        s2m_pop::loadVendorRows("k1\tk2\tk3\tt\tv\n"
+                                "srows\ti1\ti1\ti\t100\n"
+                                "srows\ti1\ti2\ti\t100\n"
+                                "srows\ti1\ti3\ti\t0\n"
+                                "srows\ti1\ti4\ts\ttrader\n"
+                                "srows\ti1\ti5\ts\tTraderAlpha\n");
+        g_flags.erase("vendsvc");
+        w.view_on = true;
+        g_ms += 300;
+        eng.vend_trade_tick();
+        chk(w.open_calls == 2, "vend_default_service_list_still_forces_trade_for_traders");
     }
     return fails ? 1 : 0;
 }

@@ -1,5 +1,6 @@
 #include "s2m_quest_internal.h"
 #include "s2m_digest_logic.h"
+#include "s2m_gather_api.h"
 
 namespace s2m_quest
 {
@@ -6286,9 +6287,35 @@ bool is_hub_autodoor_node_sid(std::string_view sid)
 {
     return isHubAutoDoorNodeSid(sid);
 }
+
+// Host only: 0 when the quest log has no journal entry for `quest` (not started, or not a journal quest),
+// 2 when it holds a quest-level Finish/Fail/Cancel, 1 otherwise (started and still running).
+int quest_journal_state(const std::string &quest)
+{
+    if (!E || !host())
+        return 0;
+    qlogLoad();
+    const std::string pre = "J," + quest + ",";
+    int st = 0;
+    for (const LogE &l : S.qs.log)
+    {
+        if (l.e.rfind(pre, 0) != 0)
+            continue;
+        st = 1;
+        auto f = gm(l.e, ',');
+        if (f.size() >= 4 && f[2] == "-" && (f[3] == "Finish" || f[3] == "Fail" || f[3] == "Cancel"))
+            return 2;
+    }
+    return st;
+}
 } // namespace s2m_quest
 
 extern "C" void s2m_quest_hot_flush()
 {
     s2m_quest::hotFlush();
+}
+
+extern "C" int s2m_quest_journal_state(const char *quest)
+{
+    return quest ? s2m_quest::quest_journal_state(quest) : 0;
 }

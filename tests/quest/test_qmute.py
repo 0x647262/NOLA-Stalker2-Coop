@@ -11,6 +11,10 @@ GEN_QMUTE = REPO / "tools" / "gen_qmute.py"
 
 BRAVO_SID = "E05_MQ01_SetDialog_E05_MQ01_Dialog_BravoCommander"
 CONTROL_SID = "E05_MQ01_SetDialog_E05_MQ01_Dialog_ControlForced"
+HEAL_SID = "E05_MQ01_SetDialog_Camp_medic_0_Heal"
+TRADE_SID = "E05_MQ01_SetDialog_Camp_trader_0_Trade"
+GIVER_SID = "E05_MQ01_SetDialog_Camp_Dialog_QuestGiver"
+KOLDUN_SID = "E07_SQ01_SetDialog_Zalesie_Hub_koldun_0_Trade"
 
 SYNTH_CFG = f"""\
 root_to_e05 : struct.begin
@@ -40,6 +44,30 @@ struct.end
    DialogMembers : struct.begin
       [0] = Control_NPC
    struct.end
+struct.end
+{HEAL_SID} : struct.begin
+   SID = {HEAL_SID}
+   QuestSID = E05_MQ01
+   NodeType = EQuestNodeType::SetDialog
+   StartForcedDialog = false
+   IsComment = false
+   DialogChainPrototypeSID = Camp_medic_0_HealTopic
+struct.end
+{TRADE_SID} : struct.begin
+   SID = {TRADE_SID}
+   QuestSID = E05_MQ01
+   NodeType = EQuestNodeType::SetDialog
+   StartForcedDialog = false
+   IsComment = false
+   DialogChainPrototypeSID = Camp_trader_0_TradeTopic
+struct.end
+{GIVER_SID} : struct.begin
+   SID = {GIVER_SID}
+   QuestSID = E05_MQ01
+   NodeType = EQuestNodeType::SetDialog
+   StartForcedDialog = false
+   IsComment = false
+   DialogChainPrototypeSID = Camp_Dialog_QuestGiver
 struct.end
 """
 
@@ -106,6 +134,10 @@ def main() -> int:
             ("T", BRAVO_SID) in real_rows,
             "data/qmute_client.txt keeps T row for BravoCommander",
         )
+        check(
+            ("D", KOLDUN_SID) not in real_rows,
+            "data/qmute_client.txt keeps the hub trade topic of a muted quest unmuted",
+        )
         if TOOLS_ALLOW.is_file():
             allow_sids = parse_allow(TOOLS_ALLOW)
             check(
@@ -142,6 +174,16 @@ def main() -> int:
             check(
                 ("D", CONTROL_SID) in rows1 and ("T", CONTROL_SID) in rows1,
                 "gen_qmute.py still emits D and T rows for non-allowlisted forced dialogs",
+            )
+
+        if r1.returncode == 0 and out_default.is_file():
+            check(
+                ("D", HEAL_SID) not in rows1 and ("D", TRADE_SID) not in rows1,
+                "gen_qmute.py leaves heal and trade service topics unmuted",
+            )
+            check(
+                ("D", GIVER_SID) in rows1,
+                "gen_qmute.py still mutes an ordinary quest dialog next to the service topics",
             )
 
         empty_allow = root / "empty_allow.txt"

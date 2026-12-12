@@ -28,6 +28,9 @@ CLOSE = re.compile(r"^\s*struct\.end")
 KV = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 CUT = re.compile(r"^C_|Cutscene")
 TRADE = re.compile(r"Trad|Barter|Vendor|Shop", re.IGNORECASE)
+# Service topics a vendor offers next to trade (trade window, upgrades, the medic's heal). Their dialog chains only open
+# those menus or heal the player, so a client keeps them even when the node sits inside a host-only quest.
+SERVICE_CHAIN = re.compile(r"_(trade|upgrade|heal)topic$", re.IGNORECASE)
 KEEP = (
     "StartForcedDialog",
     "IsComment",
@@ -208,7 +211,9 @@ def main(argv=None):
         s for s, d in nodes.items() if d["t"] == "SetDialog" and d["q"] in muted
     )
     for s in dlg:
-        if s in allow:
+        if s in allow or SERVICE_CHAIN.search(
+            nodes[s].get("DialogChainPrototypeSID", "")
+        ):
             continue
         rows.append(f"D\t{s}\tSetDialog de missao so do host\n")
     scn = {}
