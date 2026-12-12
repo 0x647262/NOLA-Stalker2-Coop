@@ -17,7 +17,7 @@ lock	par	40		build lock/build_test ;; exe lock/out/test_lock.exe --self ;; py lo
 damage	par	30		build damage/build_test	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv
 items	par	40		build items/build_test ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py
 istate	par	10		build istate/build_test	
-quest	par	30		build quest/build_test ;; py quest/run_mc.py ;; py quest/qbranch_cov.py	data/s2u_q*;tools/gen_q*.py
+quest	par	30		build quest/build_test ;; exe quest/out/test_quest.exe --unit ;; py quest/run_mc.py ;; py quest/qbranch_cov.py	data/s2u_q*;tools/gen_q*.py;src/s2m_evstream.h
 save	par	60		build save/build_test ;; exe save/out/test_save.exe --unit ;; build save/build_join_api ;; exe save/out/test_join_api.exe ;; py save/run_scen_cpp.py ;; build save/build_vault_timeline ;; py save/test_migrate_save.py	
 bodies	par	95		py bodies/run_all.py ;; build bodies/build_adapter	
 m5	par	30		build m5/build ;; py m5/compare.py ;; py m5/flags_check.py	

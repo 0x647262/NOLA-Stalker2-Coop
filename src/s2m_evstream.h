@@ -73,8 +73,7 @@ struct Host
     // that base or above the shorter log.
     void truncate(size_t newLen, uint64_t newEpoch, uint64_t newSaveKh)
     {
-        if (newLen < log.size())
-            log.resize(newLen);
+        log.clear();
         const bool epChanged = newEpoch != 0 && newEpoch != epoch;
         if (epChanged)
             saveKh = newSaveKh;
@@ -103,6 +102,13 @@ struct Host
             // holding a foreign epoch cannot be placed in this log, so it restarts from the top (string dedupe holds).
             ackV[v] = (ep == 0 || ep == epoch) ? ack : 0;
             seedPending[v] = false;
+            return;
+        }
+        if (ep == 0)
+        {
+            // A freshly seeded client on the same host epoch reports epoch 0 with its loaded-save cursor; accept it
+            // directly so a reload to a lower or equal save kh never stalls behind the pre-reload ackV[v].
+            ackV[v] = ack;
             return;
         }
         if (ep != epoch)
@@ -159,7 +165,8 @@ struct Client
     uint64_t nextSeq = 1;
     std::map<uint64_t, std::string> buf;
     size_t maxBuf = 256;
-    int64_t seededKh = -1; // loaded-save kh the cursor was last seeded from; -1 = not seeded yet
+    int64_t seededKh = -1;  // loaded-save kh the cursor was last seeded from; -1 = not seeded yet
+    uint64_t seededGen = 0; // loaded-save stamp generation last seeded from (re-seeds on same-kh reloads)
 
     void reset(uint64_t startAfter = 0)
     {
@@ -170,10 +177,11 @@ struct Client
     }
 
     // Seeds the cursor from the loaded save's kh and records it, so a seeded cursor is told apart from a fresh one.
-    void seed(uint64_t kh)
+    void seed(uint64_t kh, uint64_t gen = 0)
     {
         reset(kh);
         seededKh = static_cast<int64_t>(kh);
+        seededGen = gen;
     }
 
     bool ingest(std::string_view raw, uint64_t &outSaveKh)

@@ -209,6 +209,11 @@ class Env
     {
         return -1;
     }
+    // Monotonic counter bumped on each non-negative loaded-save kh stamp (re-seeds #EV on same-kh reloads).
+    virtual uint64_t client_loaded_gen()
+    {
+        return 0;
+    }
     virtual int trig_enter(const std::string &, int, std::string &info)
     {
         info = "sem motor nativo";

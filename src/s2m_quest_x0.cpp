@@ -644,6 +644,10 @@ struct ProdEnv final : Env
     {
         return s2m_vault::client_loaded_kh();
     }
+    uint64_t client_loaded_gen() override
+    {
+        return s2m_vault::client_loaded_gen();
+    }
     int qb_force(const std::string &node, const std::string &q, const std::string &pin, bool fin,
                  std::string &err) override
     {

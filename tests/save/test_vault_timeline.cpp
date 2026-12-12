@@ -2342,8 +2342,36 @@ int main()
         check(s2m_vault::client_loaded_kh() == -1, "client-kh: the Host timeline does not leak into a client's kh");
         s2m_vault::client_on_host_save_loaded("44444444444444444444444444444444", 0, 7);
         check(s2m_vault::client_loaded_kh() == 7, "client-kh: a client reports the kh of the save it loaded");
+        check(s2m_vault::client_loaded_gen() == 1, "client-kh: loading a non-negative kh bumps client_loaded_gen once");
         G.roleCb("host", "client");
-        check(s2m_vault::client_loaded_kh() == -1, "client-kh: a role change resets the loaded kh to -1");
+        check(s2m_vault::client_loaded_kh() == -1 && s2m_vault::client_loaded_gen() == 0,
+              "client-kh: a role change resets the loaded kh to -1 and gen to 0");
+
+        // Narrow kh stamp with both hostinvsave=0 and sharedstash=0: records kh and bumps gen without vault/stash.
+        G.flagsI["hostinvsave"] = 0;
+        G.flagsI["sharedstash"] = 0;
+        G.logs.clear();
+        s2m_vault::client_note_loaded_kh(42);
+        check(s2m_vault::client_loaded_kh() == 42 && s2m_vault::client_loaded_gen() == 1,
+              "client-kh: narrow stamp records kh and bumps gen with vault and stash flags off");
+        check(!s2m_vault::client_hydration_busy() && !s2m_vault::client_restore_pending(),
+              "client-kh: narrow stamp does not arm vault restore or hydration");
+        bool sawStashPull = false;
+        for (const auto &l : G.logs)
+            if (l.find("stash.pull") != std::string::npos || l.find("vault.restore") != std::string::npos)
+                sawStashPull = true;
+        check(!sawStashPull, "client-kh: narrow stamp never arms stash pull or vault restore");
+        s2m_vault::client_note_loaded_kh(42);
+        check(s2m_vault::client_loaded_kh() == 42 && s2m_vault::client_loaded_gen() == 2,
+              "client-kh: repeating the same kh still bumps client_loaded_gen");
+        s2m_vault::client_note_loaded_kh(-5);
+        check(s2m_vault::client_loaded_kh() == -1 && s2m_vault::client_loaded_gen() == 2,
+              "client-kh: negative kh clamps to -1 without bumping client_loaded_gen");
+        G.isClient = false;
+        G.isHost = true;
+        s2m_vault::client_note_loaded_kh(99);
+        check(s2m_vault::client_loaded_gen() == 0, "client-kh: host role ignores client_note_loaded_kh");
+        G.flagsI["hostinvsave"] = 1;
     }
 
     // -------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+#include "s2m_evstream.h"
 #include "s2m_quest.h"
 #include "s2m_text.h"
 #include <cmath>
@@ -76,6 +77,11 @@ struct World
     std::set<std::string> qbAct, dlgAns, muted, mqSids;
     std::deque<int> trigCodes;
     bool qbErr = false;
+    bool unitMode = false;
+    int loadedKh = -1;
+    uint64_t loadedGen = 0;
+    Id apPawn = 0;
+    s2m_save::Counts saveAp;
 };
 
 static World Wd;
@@ -523,7 +529,25 @@ struct FakeEnv final : Env
     }
     s2m_save::Counts &applied() override
     {
+        if (Wd.unitMode)
+        {
+            if (Wd.pw != 0 && Wd.apPawn != Wd.pw)
+            {
+                Wd.apPawn = Wd.pw;
+                QS.ap = Wd.saveAp;
+                QS.evApplied.clear();
+            }
+            return QS.ap;
+        }
         return AP;
+    }
+    int client_loaded_kh() override
+    {
+        return Wd.loadedKh;
+    }
+    uint64_t client_loaded_gen() override
+    {
+        return Wd.loadedGen;
     }
     int qb_force(const std::string &node, const std::string &, const std::string &pin, bool fin,
                  std::string &err) override
@@ -587,8 +611,303 @@ static std::string retApplied(const Applied &a)
     return "RET true " + r1 + " " + (a.why ? *a.why : std::string("nil"));
 }
 
+static int runUnitTests()
+{
+    int fails = 0;
+    auto chk = [&](bool ok, const char *what) {
+        std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+        std::fflush(stdout);
+        if (!ok)
+            ++fails;
+    };
+    const fs::path base = fs::temp_directory_path() / "s2m_quest_unit_evstream";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    static FakeEnv env;
+    bind(&env);
+
+    auto initUnit = [&](const std::string &sub, const std::string &role) {
+        OUTL.clear();
+        Wd = World{};
+        Wd.unitMode = true;
+        Wd.role = role;
+        Wd.flags["qsync"] = "1";
+        Wd.flags["qevstream"] = "1";
+        Wd.flags["qrollback"] = "1";
+        Wd.flags["qnode"] = "1";
+        Wd.pw = 100;
+        Wd.t = 10.0;
+        QS = s2m_save::QState{};
+        AP.clear();
+        BR = base / sub;
+        fs::create_directories(BR, ec);
+        reset();
+        role_changed();
+    };
+
+    auto driveHostToClient = [&](s2m_evstream::Host &h, int rounds) {
+        for (int r = 0; r < rounds; ++r)
+        {
+            const std::string ev = h.emit(0);
+            if (!ev.empty())
+                Wd.parts["EV"] = ev.substr(4);
+            else
+                Wd.parts.erase("EV");
+            tick100();
+            const std::string ea = out_ea();
+            if (ea.rfind("#EA:", 0) == 0)
+                h.on_ack(0, std::string_view(ea).substr(4));
+            Wd.t += 0.25;
+        }
+    };
+
+    auto hostLogDigest = [](const s2m_evstream::Host &h) {
+        return s2m_save::applied_digest_log(h.log,
+                                            [](const s2m_evstream::Entry &e) -> std::string_view { return e.ev; });
+    };
+
+    // 1. Wired questRollback non-prefix compaction, #J logSeq reset, and qrollback=0 epoch stability.
+    {
+        initUnit("rollback_compaction", "host");
+        {
+            std::ofstream f(BR / "quest_log.txt", std::ios::binary | std::ios::trunc);
+            f << "10.0\tJ,q1,s1,Start,N1\n"
+                 "20.0\tJ,q1,s2,Start,N2\n"
+                 "30.0\tJ,q1,s3,Start,N3\n"
+                 "100.0\tJ,q1,s4,Start,N4\n"
+                 "110.0\tJ,q1,s5,Start,N5\n"
+                 "120.0\tJ,q1,s6,Start,N6\n";
+        }
+        Wd.gs = 50.0;
+        tick1000();
+        tick1000();
+        tick1000();
+        tick1000();
+        tick1000(); // hit 1, latches base = 50.0
+        Wd.gs = 51.0;
+        console("s2q J q1 s7 Start L7");
+        Wd.gs = 52.0;
+        console("s2q J q1 s8 Start L8");
+        Wd.gs = 53.0;
+        console("s2q J q1 s9 Start L9");
+        Wd.gs = 54.0;
+        console("s2q J q1 s10 Start L10");
+        tick100(); // syncs initial 10-entry log at epoch 1
+        Wd.parts["EA"] = "1,10";
+        tick100(); // acks 10 on view 0
+        for (int hit = 0; hit < 2; ++hit)
+        {
+            Wd.gs = *Wd.gs + 1.0;
+            for (int k = 0; k < 5; ++k)
+                tick1000();
+        }
+        const std::string jAfter = out_j();
+        chk(jAfter.find("@2:7") == std::string::npos && jAfter.find("@2:10") == std::string::npos,
+            "questRollback: stale pre-compaction logSeq tags are cleared from #J");
+        tick100(); // rebuilds evHost from compacted Q.log
+        const std::string ev0 = out_ev_v(0);
+        chk(ev0 == "#EV:2,3;4:J,q1,s7,Start,L7|5:J,q1,s8,Start,L8|6:J,q1,s9,Start,L9|7:J,q1,s10,Start,L10",
+            "questRollback: compacted host emits kept live tail instead of stale N4..N6");
+        const std::string ev1 = out_ev_v(1);
+        chk(ev1 ==
+                "#EV:2,3;1:J,q1,s1,Start,N1|2:J,q1,s2,Start,N2|3:J,q1,s3,Start,N3|4:J,q1,s7,Start,L7|5:J,q1,s8,Start,"
+                "L8|6:J,q1,s9,Start,L9|7:J,q1,s10,Start,L10",
+            "questRollback: view 1 at ack 0 receives exact compacted log");
+
+        // Same compaction with qrollback=0 must not bounce epoch backwards on the following tick.
+        initUnit("rollback_qrollback_off", "host");
+        Wd.flags["qrollback"] = "0";
+        {
+            std::ofstream f(BR / "quest_log.txt", std::ios::binary | std::ios::trunc);
+            f << "10.0\tJ,q1,s1,Start,N1\n120.0\tJ,q1,s2,Start,N2\n";
+        }
+        Wd.gs = 50.0;
+        tick100();
+        for (int hit = 0; hit < 3; ++hit)
+        {
+            Wd.gs = *Wd.gs + 1.0;
+            for (int k = 0; k < 5; ++k)
+                tick1000();
+        }
+        const std::string preEv = out_ev_v(0);
+        tick100();
+        const std::string postEv = out_ev_v(0);
+        chk(preEv.empty() && postEv == "#EV:1,1;1:J,q1,s1,Start,N1",
+            "questRollback with qrollback=0: keeps epoch 1 without bouncing G+2 -> G+1");
+    }
+
+    // 2. Client seed with hostinvsave=0 and sharedstash=0 uses stamped loaded kh, not 0 fallback.
+    {
+        initUnit("seed_flags_off", "client");
+        Wd.flags["hostinvsave"] = "0";
+        Wd.flags["sharedstash"] = "0";
+        Wd.lshold = false;
+        Wd.vaultRestore = false;
+        Wd.loadedKh = 42;
+        Wd.loadedGen = 1;
+        tick100();
+        chk(out_ea() == "#EA:0,42", "evCliSeed: stamped kh seeds cursor when hostinvsave=0 and sharedstash=0");
+        chk(QS.evBase == 42, "evCliSeed: evBase matches stamped kh when both vault flags are off");
+
+        initUnit("seed_missing_stamp", "client");
+        Wd.flags["hostinvsave"] = "0";
+        Wd.flags["sharedstash"] = "0";
+        Wd.loadedKh = -1;
+        Wd.loadedGen = 0;
+        tick100();
+        chk(out_ea() == "#EA:0,0" && QS.evBase == 0, "evCliSeed: missing stamp falls back to cursor 0 and evBase 0");
+    }
+
+    // 3. Wired Host + Client rollback with spliced reload achieves #SD fam=quest parity.
+    {
+        const std::string e1 = "J,q1,s1,Start,E1";
+        const std::string e2 = "J,q1,s2,Start,E2";
+        const std::string e3 = "J,q1,s3,Start,E3";
+        const std::string e4 = "J,q1,s4,Start,E4";
+        const std::string e6 = "J,q1,s6,Start,E6";
+        const std::string e7 = "J,q1,s7,Start,E7";
+
+        initUnit("rollback_with_reload", "client");
+        Wd.loadedKh = 4;
+        Wd.loadedGen = 1;
+        Wd.saveAp = {{e1, 1}, {e2, 1}, {e3, 1}, {e4, 1}};
+
+        s2m_evstream::Host h;
+        h.reset(5, 4);
+        h.sync_from_log({e1, e2, e3, e4, e2, e6}, 5);
+        h.on_join(0);
+        driveHostToClient(h, 6);
+        chk(digest_applied() == hostLogDigest(h),
+            "rollback reload: initial host log and client applied counts have matching quest digest");
+
+        // Host rolls back to epoch 6, saveKh=2, and produces new live events including a string from 1..2.
+        h.set_save_kh(2);
+        h.sync_from_log({e1, e2, e1, e7}, 6);
+        // Client reloads the rolled-back save: new pawn resets Q.ap from client_applied.txt, kh updates to 2.
+        Wd.saveAp = {{e1, 1}, {e2, 1}};
+        Wd.pw = 200;
+        Wd.loadedKh = 2;
+        Wd.loadedGen = 2;
+        driveHostToClient(h, 6);
+        chk(QS.evBase == 2, "rollback reload: evBase refreshes to the rolled-back save kh");
+        chk(QS.ap[e1] == 2 && QS.ap[e7] == 1, "rollback reload: repeated string above new save kh applies");
+        chk(digest_applied() == hostLogDigest(h), "rollback reload: quest digest matches host after rollback");
+    }
+
+    // 4. Wired Host + Client rollback with non-lshold paired reload (loadedKh unchanged): epoch change clamps evBase.
+    {
+        const std::string e1 = "J,q1,s1,Start,E1";
+        const std::string e2 = "J,q1,s2,Start,E2";
+        const std::string e3 = "J,q1,s3,Start,E3";
+        const std::string e4 = "J,q1,s4,Start,E4";
+        const std::string e6 = "J,q1,s6,Start,E6";
+        const std::string e7 = "J,q1,s7,Start,E7";
+
+        initUnit("rollback_paired_reload", "client");
+        Wd.flags["hostinvsave"] = "0";
+        Wd.loadedKh = 4;
+        Wd.loadedGen = 1;
+        Wd.saveAp = {{e1, 1}, {e2, 1}, {e3, 1}, {e4, 1}};
+
+        s2m_evstream::Host h;
+        h.reset(5, 4);
+        h.sync_from_log({e1, e2, e3, e4, e2, e6}, 5);
+        h.on_join(0);
+        driveHostToClient(h, 6);
+        chk(digest_applied() == hostLogDigest(h), "paired rollback: initial quest digest matches host");
+
+        // Host rolls back to epoch 6, saveKh=2; client reloads locally (pawn swaps, Q.ap resets, loadedKh stays 4).
+        h.set_save_kh(2);
+        h.sync_from_log({e1, e2, e1, e7}, 6);
+        Wd.saveAp = {{e1, 1}, {e2, 1}};
+        Wd.pw = 200;
+        driveHostToClient(h, 6);
+        chk(QS.evBase == 2, "paired rollback: epoch change clamps stale evBase down to host saveKh");
+        chk(QS.ap[e1] == 2 && QS.ap[e7] == 1, "paired rollback: repeated string in saveKh+1..oldEvBase is not dropped");
+        chk(digest_applied() == hostLogDigest(h), "paired rollback: quest digest matches host after rollback");
+    }
+
+    // 5. Wired same-epoch reseed to lower kh: host lowers ackV and replays the tail.
+    {
+        const std::string e1 = "J,q1,s1,Start,E1";
+        const std::string e2 = "J,q1,s2,Start,E2";
+        const std::string e3 = "J,q1,s3,Start,E3";
+        const std::string e4 = "J,q1,s4,Start,E4";
+        const std::string e5 = "J,q1,s5,Start,E5";
+        const std::string e6 = "J,q1,s6,Start,E6";
+
+        initUnit("same_epoch_lower_kh", "client");
+        Wd.loadedKh = 4;
+        Wd.loadedGen = 1;
+        Wd.saveAp = {{e1, 1}, {e2, 1}, {e3, 1}, {e4, 1}};
+
+        s2m_evstream::Host h;
+        h.reset(5, 4);
+        h.sync_from_log({e1, e2, e3, e4, e5, e6}, 5);
+        h.on_join(0);
+        driveHostToClient(h, 6);
+        chk(h.ackV[0] == 6 && digest_applied() == hostLogDigest(h),
+            "same-epoch lower kh: initial stream settles with matching digest");
+
+        // Client reloads an older save (kh=2) while host stays on epoch 5.
+        Wd.saveAp = {{e1, 1}, {e2, 1}};
+        Wd.pw = 200;
+        Wd.loadedKh = 2;
+        Wd.loadedGen = 2;
+        const std::string reseedEa = out_ea();
+        chk(reseedEa == "#EA:0,2", "same-epoch lower kh: client emits epoch 0 reseed cursor");
+        h.on_ack(0, std::string_view(reseedEa).substr(4));
+        chk(h.ackV[0] == 2, "same-epoch lower kh: host lowers ackV immediately on epoch 0 ack");
+        driveHostToClient(h, 6);
+        chk(QS.evBase == 2 && h.ackV[0] == 6 && QS.ap[e3] == 1 && QS.ap[e6] == 1,
+            "same-epoch lower kh: host replays 3..6 and reconverges ackV");
+        chk(digest_applied() == hostLogDigest(h), "same-epoch lower kh: quest digest matches host after replay");
+    }
+
+    // 6. Wired same-epoch reload to the exact same kh: bumped load generation forces reseed and replays tail.
+    {
+        const std::string e1 = "J,q1,s1,Start,E1";
+        const std::string e2 = "J,q1,s2,Start,E2";
+        const std::string e3 = "J,q1,s3,Start,E3";
+        const std::string e4 = "J,q1,s4,Start,E4";
+
+        initUnit("same_epoch_same_kh", "client");
+        Wd.loadedKh = 2;
+        Wd.loadedGen = 1;
+        Wd.saveAp = {{e1, 1}, {e2, 1}};
+
+        s2m_evstream::Host h;
+        h.reset(5, 2);
+        h.sync_from_log({e1, e2, e3, e4}, 5);
+        h.on_join(0);
+        driveHostToClient(h, 6);
+        chk(h.ackV[0] == 4 && digest_applied() == hostLogDigest(h),
+            "same-kh reload: initial stream settles at 4 with matching digest");
+
+        // Client reloads the same kh=2 save (new pawn resets Q.ap, load generation bumps 1 -> 2).
+        Wd.saveAp = {{e1, 1}, {e2, 1}};
+        Wd.pw = 200;
+        Wd.loadedKh = 2;
+        Wd.loadedGen = 2;
+        const std::string reseedEa = out_ea();
+        chk(reseedEa == "#EA:0,2", "same-kh reload: generation bump triggers epoch 0 reseed");
+        h.on_ack(0, std::string_view(reseedEa).substr(4));
+        chk(h.ackV[0] == 2, "same-kh reload: host lowers ackV to 2 on epoch 0 ack");
+        driveHostToClient(h, 6);
+        chk(QS.ap[e3] == 1 && QS.ap[e4] == 1 && h.ackV[0] == 4,
+            "same-kh reload: host replays 3..4 instead of skipping them");
+        chk(digest_applied() == hostLogDigest(h), "same-kh reload: quest digest matches host after replay");
+    }
+
+    fs::remove_all(base, ec);
+    std::printf("QUEST UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 2 && std::string(argv[1]) == "--unit")
+        return runUnitTests();
     if (argc < 5)
     {
         std::cerr << "usage: test_quest <scen> <root> <data> <loot>\n";

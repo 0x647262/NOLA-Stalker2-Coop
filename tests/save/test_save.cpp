@@ -2351,6 +2351,46 @@ static int runUnitTests()
         chk(got == ev_seqs(3201, 3210), "rollback, ahead client: the ack clamps to the save and 3201..3210 arrive");
     }
 
+    // Non-prefix host log truncation: middle non-live entries dropped while live tail survives.
+    {
+        const std::vector<std::string> oldLog{"N1", "N2", "N3", "N4", "N5", "N6", "L7", "L8", "L9", "L10"};
+        const std::vector<std::string> kept{"N1", "N2", "N3", "L7", "L8", "L9", "L10"};
+        s2m_evstream::Host h;
+        h.reset(1, 6);
+        h.sync_from_log(oldLog, 1);
+        h.on_ack(0, "1,10");
+        chk(h.ackV[0] == 10, "truncate: initial ack covers the pre-compaction log");
+        h.truncate(kept.size(), 2, 3);
+        h.set_save_kh(3);
+        h.sync_from_log(kept, 2);
+        chk(h.ackV[0] == 3, "truncate: ack clamps to the new save kh");
+        chk(h.emit(0) == "#EV:2,3;4:L7|5:L8|6:L9|7:L10",
+            "truncate: post-compaction emit carries kept live tail, not stale middle entries");
+        chk(h.emit(1) == "#EV:2,3;1:N1|2:N2|3:N3|4:L7|5:L8|6:L9|7:L10",
+            "truncate: full replay from ack 0 carries exact kept log");
+    }
+
+    // Same-epoch client reseed to a lower cursor: epoch-0 ack lowers ackV so replay does not stall.
+    {
+        const std::vector<std::string> live = ev_live(10);
+        s2m_evstream::Host h;
+        h.reset(5, 0);
+        h.sync_from_log(live, 5);
+        s2m_evstream::Client c;
+        c.seed(0);
+        std::vector<uint64_t> got;
+        ev_run(h, c, UINT64_MAX, got);
+        chk(h.ackV[0] == 10 && c.nextSeq == 11, "same-epoch reseed: initial stream settles at 10");
+        got.clear();
+        c.seed(3);
+        chk(c.ack() == "#EA:0,3", "same-epoch reseed: freshly seeded client reports epoch 0 cursor");
+        h.on_ack(0, "0,3");
+        chk(h.ackV[0] == 3, "same-epoch reseed: host accepts epoch 0 cursor and lowers ackV");
+        ev_run(h, c, UINT64_MAX, got);
+        chk(got == ev_seqs(4, 10), "same-epoch reseed: host replays 4..10 without stalling");
+        chk(h.ackV[0] == 10 && c.nextSeq == 11, "same-epoch reseed: cursors reconverge at 10");
+    }
+
     // Client #EV seed gate: a recorded kh seeds at once; the 0 fallback waits for the pawn, a settled load and the
     // vault.
     {

@@ -2276,6 +2276,7 @@ struct ClientState
     uint64_t oldPawn = 0;
     std::string rGuid;
     int rHs = -1, rKh = -1;
+    uint64_t rKhGen = 0;
     uint64_t rSeq = 0;
     std::string rSrc;
     ChunkRx rRx;
@@ -4575,11 +4576,26 @@ int client_loaded_kh()
     return x0::is_client() ? C.rKh : H.curKh;
 }
 
+uint64_t client_loaded_gen()
+{
+    return x0::is_client() ? C.rKhGen : 0;
+}
+
+void client_note_loaded_kh(int kh)
+{
+    if (!x0::is_client())
+        return;
+    const int clamped = kh < 0 ? -1 : kh;
+    C.rKh = clamped;
+    if (clamped >= 0)
+        ++C.rKhGen;
+}
+
 void client_on_host_save_loaded(const std::string &hguid, int hs, int kh)
 {
     if (!x0::is_client())
         return;
-    C.rKh = kh;
+    client_note_loaded_kh(kh);
     modcap_invalidate();
     C.stash.ver = 0;
     C.stash.appliedVer = 0;

@@ -357,6 +357,7 @@ void resume(Arr a, const char *how)
 
 void release_stock(const std::string &why)
 {
+    s2m_vault::client_note_loaded_kh(-1);
     clear_ram_want();
     clear_prefetch(false);
     std::wstring br = x0::bridge_dir();
@@ -403,6 +404,8 @@ void apply_splice(const std::string &raw, const std::string &detail, bool instal
              g_h.hs, g_h.kh, g_h.cid.c_str(), lf_q(detail).c_str());
     if (x0::fi("hostinvsave", 1) == 1 || x0::fi("sharedstash", 1) == 1)
         s2m_vault::client_on_host_save_loaded(g_h.hguid, g_h.hs, g_h.kh);
+    else
+        s2m_vault::client_note_loaded_kh(g_h.kh);
     resume(a, g_h.fresh ? "host_world" : "host_world_spliced");
 }
 

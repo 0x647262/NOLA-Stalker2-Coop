@@ -3415,13 +3415,15 @@ void questRollback()
           static_cast<int>(Q.log.size() - keep.size())));
     Q.log = keep;
     qlogRewrite();
-    S.evHost.truncate(Q.log.size(), static_cast<uint64_t>(rbGen() + 2), save_kh_of(Q.log));
-    S.evSynced = false;
+    for (auto &e : Q.list)
+        e.logSeq = 0;
     rwLedgerPrune();
     Q.cu.reset();
     for (auto &c : Q.cuv)
         c.cu.reset();
     rbBumpI("clock_rewound");
+    S.evHost.truncate(Q.log.size(), static_cast<uint64_t>(std::max<long long>(1, rbGen() + 1)), save_kh_of(Q.log));
+    S.evSynced = false;
 }
 
 std::string questOutJ()
@@ -5584,13 +5586,16 @@ void tick100()
 // pending instead of replaying its log from the top.
 bool evCliSeed()
 {
-    const int64_t want = s2m_save::ev_cli_seed_kh(E->client_loaded_kh(), S.evCli.seededKh, E->pawn() != 0,
-                                                  E->lshold_busy(), rbReadyI(), E->vault_restore_busy());
+    const int loadedKh = E->client_loaded_kh();
+    const uint64_t loadedGen = E->client_loaded_gen();
+    const int64_t want = s2m_save::ev_cli_seed_kh(loadedKh, S.evCli.seededKh, E->pawn() != 0, E->lshold_busy(),
+                                                  rbReadyI(), E->vault_restore_busy());
     if (want < 0)
         return false;
-    if (want != S.evCli.seededKh)
+    const bool reseed = want != S.evCli.seededKh || (loadedKh >= 0 && loadedGen != S.evCli.seededGen);
+    if (reseed)
     {
-        S.evCli.seed(static_cast<uint64_t>(want));
+        S.evCli.seed(static_cast<uint64_t>(want), loadedKh >= 0 ? loadedGen : S.evCli.seededGen);
         SQ().evBase = static_cast<uint64_t>(want);
     }
     return true;
@@ -5635,7 +5640,10 @@ void evStreamTick()
     if (!E->part("EV", evp) || evp.empty())
         return;
     uint64_t skh = 0;
+    const uint64_t prevEp = S.evCli.epoch;
     S.evCli.ingest(evp, skh);
+    if (prevEp != 0 && S.evCli.epoch != prevEp)
+        Q.evBase = std::min(Q.evBase, skh);
     E->applied(); // syncs Q.ap to the current pawn before the identity dedupe reads it
     const uint64_t ep = S.evCli.epoch;
     S.evCli.drain(
