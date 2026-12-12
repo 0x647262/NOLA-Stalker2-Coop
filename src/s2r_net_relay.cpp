@@ -1,5 +1,10 @@
 // Relay core: JSON/proto codec, deflate, SX save transfer, fragmentation ring, discovery.
 #include "s2r_net_internal.h"
+#include "nola_hash.h"
+// nola_hash.h undefines `far`, which Winsock's FAR/FD_SET macros expand to.
+#ifndef far
+#define far
+#endif
 
 namespace s2r
 {
@@ -1417,7 +1422,7 @@ static void compress_into(std::string_view data, int level, std::string &out)
         out.push_back((char)(nlen & 0xFFu));
         out.push_back((char)((nlen >> 8) & 0xFFu));
         if (n > 0)
-            out.append(data.data(), n);
+            out.append(data.substr(0, n));
         const uint32_t ad = adler32(data);
         out.push_back((char)(ad >> 24));
         out.push_back((char)(ad >> 16));
@@ -2236,7 +2241,7 @@ void split_x1_lanes(std::string_view x1, const std::unordered_map<std::string, u
         return;
     }
     if (first_tag > 0)
-        p0_out.append(x1.data(), first_tag);
+        p0_out.append(x1.substr(0, first_tag));
     i = first_tag;
     while (i < x1.size())
     {
@@ -2825,7 +2830,86 @@ void Assembler::rebuild_merged_x1()
     hdr_.set("x1", V::Str(std::move(merged)));
 }
 
-Assembler::Err Assembler::feed(std::string_view data, double now, std::string &msg, uint8_t *typ_out)
+void RetiredSidRing::retire(std::string_view sid, double now)
+{
+    if (sid.empty())
+        return;
+    const uint64_t h = nola::hash::xxh64(sid.data(), sid.size());
+    for (auto &s : slots)
+    {
+        if (s.used && s.hash == h)
+        {
+            s.at = now;
+            return;
+        }
+    }
+    size_t pick = 0;
+    double oldest = slots[0].at;
+    for (size_t i = 0; i < kCap; ++i)
+    {
+        if (!slots[i].used || (now - slots[i].at) >= kTtlS)
+        {
+            pick = i;
+            break;
+        }
+        if (slots[i].at < oldest)
+        {
+            oldest = slots[i].at;
+            pick = i;
+        }
+    }
+    slots[pick] = Slot{h, now, true};
+}
+
+bool RetiredSidRing::is_retired(std::string_view sid, double now) const
+{
+    if (sid.empty())
+        return false;
+    const uint64_t h = nola::hash::xxh64(sid.data(), sid.size());
+    for (const auto &s : slots)
+    {
+        if (s.used && s.hash == h && (now - s.at) < kTtlS)
+            return true;
+    }
+    return false;
+}
+
+void RetiredSidRing::clear()
+{
+    for (auto &s : slots)
+        s = Slot{};
+}
+
+void Assembler::retire_sid(std::string_view sid, double now)
+{
+    retired_sids_.retire(sid, now);
+}
+
+void Assembler::on_bye(std::string_view sid, double now)
+{
+    if (!sid.empty())
+        retired_sids_.retire(sid, now);
+    else if (has_hdr_)
+    {
+        if (const V *sv = hdr_.get("sid"); sv && sv->t == V::string && !sv->s.empty())
+            retired_sids_.retire(sv->s, now);
+    }
+    has_hdr_ = false;
+    hdr_ = V{};
+    npcs_.clear();
+    bin_dec_.reset();
+    bin_str_.reset(0);
+    bin_reset_pending_ = true;
+    reset_lanes();
+    has_ws_ = false;
+    has_hdr_t_ = false;
+    last_hdr_at_ = -1;
+    last_iat_ms_ = 0;
+    apply_iw(nullptr);
+}
+
+Assembler::Err Assembler::feed(std::string_view data, double now, std::string &msg, uint8_t *typ_out,
+                               const RetiredSidRing *extra_retired)
 {
     uint8_t btyp = 0;
     if (bin::is_bin_pkt(data, btyp))
@@ -2933,6 +3017,17 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
         {
             msg = "AttributeError('header is not an object')";
             return Err::corrupt;
+        }
+        const V *sv = obj.get("sid");
+        if (!sv || sv->t != V::string || sv->s.empty() || sv->s.size() > kMaxSidLen)
+        {
+            msg = "ValueError('invalid sid')";
+            return Err::corrupt;
+        }
+        if (retired_sids_.is_retired(sv->s, now) || (extra_retired && extra_retired->is_retired(sv->s, now)))
+        {
+            ++stale;
+            return Err::none;
         }
         if (has_hdr_)
         {
@@ -3042,6 +3137,20 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
         {
             msg = "KeyError('id')";
             return Err::corrupt;
+        }
+        if (!has_hdr_)
+        {
+            ++stale;
+            return Err::none;
+        }
+        const V *sv = obj.get("sid");
+        const V *hsv = hdr_.get("sid");
+        if (!sv || sv->t != V::string || sv->s.empty() || sv->s.size() > kMaxSidLen ||
+            retired_sids_.is_retired(sv->s, now) || (extra_retired && extra_retired->is_retired(sv->s, now)) || !hsv ||
+            hsv->t != V::string || sv->s != hsv->s)
+        {
+            ++stale;
+            return Err::none;
         }
         auto it = npcs_.find(k);
         if (it != npcs_.end() && js::py_eq(it->second.sid, get_or_null(obj, "sid")) &&

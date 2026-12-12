@@ -175,13 +175,15 @@ def pair_run(ka, kb, tag, seconds=6.0, frames=50, extra_a=(), extra_b=(), proxy=
     da, db = fresh(os.path.join(base, "A")), fresh(os.path.join(base, "B"))
     pa, pb = PORT0 + 1, PORT0 + 2
     a_peer = pb
+    b_peer = pa
     if proxy:
         a_peer = PORT0 + 3
+        b_peer = PORT0 + 3
     ra = relay(ka, pa, a_peer, da, os.path.join(base, "a.log"), seconds, extra_a)
-    rb = relay(kb, pb, pa, db, os.path.join(base, "b.log"), seconds, extra_b)
+    rb = relay(kb, pb, b_peer, db, os.path.join(base, "b.log"), seconds, extra_b)
     px = None
     if proxy:
-        px = Proxy(PORT0 + 3, pb, proxy)
+        px = Proxy(PORT0 + 3, pa, pb, proxy)
         px.start()
     time.sleep(0.4)
     fa = Feeder(da, BASE_A, 1, frames, need="")
@@ -228,12 +230,12 @@ def pair_run(ka, kb, tag, seconds=6.0, frames=50, extra_a=(), extra_b=(), proxy=
 
 
 class Proxy(threading.Thread):
-    def __init__(self, listen, to, jitter):
+    def __init__(self, listen, port_a, port_b, jitter):
         super().__init__(daemon=True)
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.s.bind(("127.0.0.1", listen))
         self.s.settimeout(0.01)
-        self.to, self.jitter = to, jitter
+        self.port_a, self.port_b, self.jitter = port_a, port_b, jitter
         self.stop = False
         self.q = []
         self.rnd = random.Random(5)
@@ -242,10 +244,14 @@ class Proxy(threading.Thread):
     def run(self):
         while not self.stop:
             try:
-                d, _ = self.s.recvfrom(65535)
-                self.q.append(
-                    (time.perf_counter() + self.rnd.uniform(0, self.jitter), d)
-                )
+                d, addr = self.s.recvfrom(65535)
+                if addr[1] == self.port_b:
+                    self.s.sendto(d, ("127.0.0.1", self.port_a))
+                    self.passed += 1
+                else:
+                    self.q.append(
+                        (time.perf_counter() + self.rnd.uniform(0, self.jitter), d)
+                    )
             except (TimeoutError, ConnectionResetError):
                 pass
             now = time.perf_counter()
@@ -253,7 +259,7 @@ class Proxy(threading.Thread):
             self.q = [x for x in self.q if x[0] > now]
             due.sort(key=lambda x: x[0])
             for _, d in due:
-                self.s.sendto(d, ("127.0.0.1", self.to))
+                self.s.sendto(d, ("127.0.0.1", self.port_b))
                 self.passed += 1
 
 

@@ -8,7 +8,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
-#include "s2r_net.h"
+#include "s2r_net_internal.h"
 #include "nola_zlib.h"
 
 #include <algorithm>
@@ -25,7 +25,19 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-using namespace s2r;
+namespace proto = s2r::proto;
+namespace js = s2r::js;
+namespace bin = s2r::bin;
+namespace disc = s2r::disc;
+namespace z = s2r::z;
+using s2r::clock_s;
+using s2r::Config;
+using s2r::CRx;
+using s2r::Hub;
+using s2r::Net;
+using s2r::relay_tags_d1;
+using s2r::Roster;
+using s2r::Stats;
 
 static int fails = 0;
 static void check(bool ok, const char *what)
@@ -2722,6 +2734,587 @@ int main()
         bin::BinDeltaBatch again;
         check(dec.extract_batch(again) && again.dirty_rows.size() == 3 && again.dirty_rows.count(202) == 1,
               "mark_all_dirty: every cached NPC row is queued for re-emit");
+    }
+
+    // Session ID validation, TTL-bounded retirement ring, and cross-peer bye guard.
+    {
+        auto make_hdr = [](const std::string &sid, int64_t f, double x = 1.0) {
+            js::V h = js::V::Object();
+            h.set("sid", js::V::Str(sid));
+            h.set("f", js::V::Int(f));
+            h.set("x", js::V::Real(x));
+            return proto::pack(proto::T_HDR, h);
+        };
+        auto make_npc = [](const std::string &sid, int64_t f, const std::string &id) {
+            js::V n = js::V::Object();
+            n.set("id", js::V::Str(id));
+            js::V o = js::V::Object();
+            o.set("sid", js::V::Str(sid));
+            o.set("f", js::V::Int(f));
+            o.set("n", std::move(n));
+            return proto::pack(proto::T_NPC, o);
+        };
+        auto make_bye = [](const std::string &sid) {
+            js::V o = js::V::Object();
+            if (!sid.empty())
+                o.set("sid", js::V::Str(sid));
+            return proto::pack(proto::T_BYE, o);
+        };
+        auto make_addr = [](uint16_t port) {
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_port = htons(port);
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            return a;
+        };
+
+        // Assembler T_HDR sid shape & T_NPC gating.
+        proto::Assembler asmb;
+        std::string msg;
+        {
+            js::V h_nosid = js::V::Object();
+            h_nosid.set("f", js::V::Int(1));
+            check(asmb.feed(proto::pack(proto::T_HDR, h_nosid), 10.0, msg) == proto::Assembler::Err::corrupt,
+                  "sid validation: T_HDR without sid is rejected as corrupt");
+
+            js::V h_empty = js::V::Object();
+            h_empty.set("sid", js::V::Str(""));
+            h_empty.set("f", js::V::Int(1));
+            check(asmb.feed(proto::pack(proto::T_HDR, h_empty), 10.0, msg) == proto::Assembler::Err::corrupt,
+                  "sid validation: T_HDR with empty sid is rejected as corrupt");
+
+            js::V h_long = js::V::Object();
+            h_long.set("sid", js::V::Str(std::string(65, 'a')));
+            h_long.set("f", js::V::Int(1));
+            check(asmb.feed(proto::pack(proto::T_HDR, h_long), 10.0, msg) == proto::Assembler::Err::corrupt,
+                  "sid validation: T_HDR with >64-byte sid is rejected as corrupt");
+
+            js::V h_num = js::V::Object();
+            h_num.set("sid", js::V::Int(42));
+            h_num.set("f", js::V::Int(1));
+            check(asmb.feed(proto::pack(proto::T_HDR, h_num), 10.0, msg) == proto::Assembler::Err::corrupt,
+                  "sid validation: T_HDR with non-string sid is rejected as corrupt");
+        }
+        {
+            const uint64_t stale0 = asmb.stale;
+            check(asmb.feed(make_npc("sess-a", 1, "npc-pre"), 10.1, msg) == proto::Assembler::Err::none &&
+                      asmb.npc_count() == 0 && asmb.stale == stale0 + 1,
+                  "sid validation: T_NPC before first T_HDR is dropped as stale");
+        }
+        check(asmb.feed(make_hdr("sess-a", 1), 10.2, msg) == proto::Assembler::Err::none && asmb.hdr() != nullptr,
+              "sid validation: valid T_HDR accepted");
+        {
+            const uint64_t stale0 = asmb.stale;
+            check(asmb.feed(make_npc("sess-b", 1, "npc-other"), 10.3, msg) == proto::Assembler::Err::none &&
+                      asmb.npc_count() == 0 && asmb.stale == stale0 + 1,
+                  "sid validation: T_NPC with mismatched sid is dropped as stale");
+            check(asmb.feed(make_npc("sess-a", 1, "npc-ok"), 10.4, msg) == proto::Assembler::Err::none &&
+                      asmb.npc_count() == 1,
+                  "sid validation: T_NPC with matching sid is accepted");
+        }
+
+        // Hub T_BYE retirement, cross-peer spoof guard, TTL expiry, ring eviction, and same-addr reconnect.
+        {
+            Config hcfg;
+            hcfg.role = "host";
+            hcfg.maxclients = 4;
+            hcfg.dir = (d / "hub_retire").wstring();
+            fs::create_directories(d / "hub_retire");
+            Hub hub(hcfg);
+            hub.send = [](const std::string &, const sockaddr_in &) { return true; };
+            hub.say = [](const std::string &) {};
+            hub.warn = [](const char *, const std::string &) {};
+            hub.view_bye = [](int, const std::string &, bool) {};
+            hub.publish = [](const Roster &) {};
+            Stats hst;
+            uint64_t tot = 0;
+
+            const sockaddr_in a1 = make_addr(41001);
+            const sockaddr_in a2 = make_addr(41002);
+            hub.rx(make_hdr("hub-s1", 1), a1, 100.0, hst, tot);
+            hub.rx(make_hdr("hub-s2", 1), a2, 100.1, hst, tot);
+            check(hub.count() == 2, "hub bye retirement: both peers admitted");
+
+            // Peer 1 sends T_BYE claiming peer 2's sid; hub must retire peer 1's own c[i].sid, NOT peer 2's sid.
+            hub.rx(make_bye("hub-s2"), a1, 100.2, hst, tot);
+            check(hub.count() == 1, "hub bye retirement: peer 1 dropped on T_BYE");
+
+            // Delayed T_HDR with peer 1's retired sid must NOT re-admit and must NOT count as badpeer.
+            const uint64_t bad0 = hst.badpeer;
+            hub.rx(make_hdr("hub-s1", 2), a1, 101.0, hst, tot);
+            check(hub.count() == 1 && hst.badpeer == bad0,
+                  "hub bye retirement: delayed T_HDR with retired sid does not re-admit or bump badpeer");
+
+            // Peer 2's sid was NOT retired by peer 1's spoofed T_BYE payload.
+            hub.rx(make_hdr("hub-s2", 2, 99.0), a2, 101.1, hst, tot);
+            const bool p2_updated =
+                hub.c[1].used && hub.c[1].asmb.hdr() != nullptr && hub.c[1].asmb.hdr()->get("x")->num() == 99.0;
+            check(p2_updated, "hub bye retirement: spoofed T_BYE payload cannot retire another peer's sid");
+
+            // Reconnect same address a1 with new sid; delayed T_HDR/T_NPC carrying retired hub-s1 must be dropped.
+            hub.rx(make_hdr("hub-s1-new", 1, 55.0), a1, 102.0, hst, tot);
+            check(hub.count() == 2 && hub.c[0].used && hub.c[0].sid == "hub-s1-new",
+                  "hub bye retirement: fresh sid from same address re-admits cleanly");
+            const uint64_t stale_before = hub.c[0].asmb.stale;
+            hub.rx(make_hdr("hub-s1", 99, 123.0), a1, 102.1, hst, tot);
+            hub.rx(make_npc("hub-s1", 99, "late-npc"), a1, 102.2, hst, tot);
+            const bool kept_new = hub.c[0].asmb.hdr() != nullptr && hub.c[0].asmb.hdr()->get("x")->num() == 55.0 &&
+                                  hub.c[0].asmb.npc_count() == 0 && hub.c[0].asmb.stale == stale_before + 2;
+            check(kept_new, "hub bye retirement: delayed retired T_HDR/T_NPC on reused address are dropped as stale");
+
+            // Drop peer 1 again and verify 120 s TTL expiry allows hub-s1 after >= 120 s.
+            hub.rx(make_bye(""), a1, 103.0, hst, tot);
+            hub.rx(make_hdr("hub-s1", 3), a1, 221.0, hst, tot);
+            check(hub.count() == 2 && hub.c[0].used && hub.c[0].sid == "hub-s1",
+                  "hub bye retirement: retired sid expires after 120 s TTL");
+
+            // Flood 100 distinct sessions + T_BYE: 64-slot ring evicts oldest without locking out active peer 2.
+            const sockaddr_in a3 = make_addr(41003);
+            double tf = 300.0;
+            for (int k = 0; k < 100; ++k)
+            {
+                const std::string fsid = "flood-" + std::to_string(k);
+                hub.rx(make_hdr(fsid, 1), a3, tf, hst, tot);
+                hub.rx(make_bye(fsid), a3, tf + 0.01, hst, tot);
+                tf += 0.02;
+            }
+            // Oldest (flood-0) was evicted from the 64-slot ring; newest (flood-99) is still retired.
+            hub.rx(make_hdr("flood-99", 2), a3, tf + 0.1, hst, tot);
+            const bool newest_blocked = hub.count() == 2;
+            hub.rx(make_hdr("flood-0", 2), a3, tf + 0.2, hst, tot);
+            const bool oldest_evicted = hub.count() == 3;
+            check(newest_blocked && oldest_evicted,
+                  "hub bye retirement: 64-slot ring retains recent retired sids and evicts oldest");
+        }
+
+        // Live 1v1 T_BYE with empty sid falls back to peer_sid and retires it while clearing has_hdr_.
+        {
+            auto pick_port_local = []() -> int {
+                SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+                sockaddr_in a{};
+                a.sin_family = AF_INET;
+                a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                a.sin_port = 0;
+                bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+                int al = sizeof(a);
+                getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+                int p = ntohs(a.sin_port);
+                closesocket(s);
+                return p;
+            };
+            const int rxp = pick_port_local(), txp = pick_port_local();
+            fs::path rxd = d / "live_bye_rx";
+            fs::create_directories(rxd);
+            Config rxc;
+            rxc.role = "host";
+            rxc.maxclients = 1;
+            rxc.listen = rxp;
+            rxc.peer_host = "127.0.0.1";
+            rxc.peer_port = txp;
+            rxc.dir = rxd.wstring();
+            rxc.loop_ms = 5;
+            rxc.local_only = true;
+            Net rxnet;
+            rxnet.start(rxc, [](const std::string &) {});
+
+            SOCKET txs = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in tx_bind = make_addr((uint16_t)txp);
+            bind(txs, reinterpret_cast<sockaddr *>(&tx_bind), sizeof(tx_bind));
+            sockaddr_in rx_dst = make_addr((uint16_t)rxp);
+            auto send_dg = [&](const std::string &dg) {
+                sendto(txs, dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr *>(&rx_dst), sizeof(rx_dst));
+            };
+            uint64_t rx_seq = 0;
+            auto wait_in = [&](std::string &out, int ms) -> bool {
+                for (int k = 0; k < ms / 5; ++k)
+                {
+                    if (rxnet.take_in(out, rx_seq))
+                        return true;
+                    Sleep(5);
+                }
+                return false;
+            };
+
+            Sleep(25);
+            send_dg(make_hdr("live-s1", 1, 11.0));
+            std::string got;
+            check(wait_in(got, 300) && got.find("\"live-s1\"") != std::string::npos,
+                  "1v1 bye retirement: initial T_HDR received");
+            // Send T_BYE with empty sid; must retire peer_sid ("live-s1") and clear has_hdr_.
+            send_dg(make_bye(""));
+            Sleep(30);
+            got.clear();
+            rxnet.take_in(got, rx_seq);
+            send_dg(make_hdr("live-s1", 2, 22.0));
+            Sleep(40);
+            got.clear();
+            const bool late_revived = rxnet.take_in(got, rx_seq);
+            check(!late_revived, "1v1 bye retirement: delayed T_HDR with retired peer_sid does not revive session");
+            send_dg(make_hdr("live-s2", 1, 33.0));
+            got.clear();
+            check(wait_in(got, 300) && got.find("\"live-s2\"") != std::string::npos,
+                  "1v1 bye retirement: fresh sid accepted after retirement");
+
+            closesocket(txs);
+            rxnet.stop();
+        }
+    }
+
+    // Strict whole-packet atomic T_ROSTER validation in CRx.
+    {
+        int publish_n = 0;
+        Roster cur;
+        CRx crx;
+        crx.say = [](const std::string &) {};
+        crx.warn = [](const char *, const std::string &) {};
+        crx.view_bye = [](int, const std::string &, bool) {};
+        crx.publish = [&](const Roster &r) {
+            ++publish_n;
+            cur = r;
+        };
+        crx.roster = [&] { return cur; };
+        crx.put_view = [](int, std::string, double) {};
+        Stats st;
+
+        auto peer_obj = [](int64_t pid, const std::string &sid, const std::string &st_s) {
+            js::V e = js::V::Object();
+            e.set("pid", js::V::Int(pid));
+            e.set("sid", js::V::Str(sid));
+            e.set("st", js::V::Str(st_s));
+            return e;
+        };
+        auto base_roster = [&]() {
+            js::V r = js::V::Object();
+            r.set("you", js::V::Int(1));
+            r.set("max", js::V::Int(3));
+            r.set("w", js::V::Str("4,3"));
+            js::V ps = js::V::Arr();
+            ps.a.push_back(peer_obj(1, "s1", "up"));
+            ps.a.push_back(peer_obj(2, "s2", "up"));
+            ps.a.push_back(peer_obj(3, "", "silent"));
+            r.set("peers", std::move(ps));
+            return r;
+        };
+
+        crx.rx(proto::pack(proto::T_ROSTER, base_roster()), proto::T_ROSTER, 10.0, st);
+        check(crx.you == 1 && crx.max == 3 && crx.roster_rx == 1 && publish_n == 1 && st.badpeer == 0,
+              "roster atomic validation: valid roster with empty sxw-first sid accepted");
+
+        js::V pe = js::V::Object();
+        pe.set("pid", js::V::Int(2));
+        pe.set("sid", js::V::Str("s2"));
+        pe.set("f", js::V::Int(1));
+        crx.rx(proto::pack(proto::T_PEER, pe), proto::T_PEER, 10.1, st);
+        check(crx.cv[1].pid == 2 && crx.cv[1].sid == "s2",
+              "roster atomic validation: peer view populated before malformed rosters");
+
+        auto expect_reject = [&](const js::V &bad_obj, const char *label) {
+            const uint64_t bp0 = st.badpeer;
+            crx.rx(proto::pack(proto::T_ROSTER, bad_obj), proto::T_ROSTER, 10.2, st);
+            const bool ok = st.badpeer == bp0 + 1 && crx.you == 1 && crx.max == 3 && crx.cv[1].pid == 2 &&
+                            crx.cv[1].sid == "s2" && crx.roster_rx == 1 && publish_n == 1;
+            check(ok, label);
+        };
+
+        {
+            js::V r = base_roster();
+            r.set("max", js::V::Int(0));
+            expect_reject(r, "roster atomic validation: max=0 rejected without clamping");
+        }
+        {
+            js::V r = base_roster();
+            r.set("max", js::V::Int(proto::MAXV + 1));
+            expect_reject(r, "roster atomic validation: max>MAXV rejected without clamping");
+        }
+        {
+            js::V r = base_roster();
+            r.set("you", js::V::Int(0));
+            expect_reject(r, "roster atomic validation: you=0 rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.set("you", js::V::Int(4));
+            expect_reject(r, "roster atomic validation: you>max rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.get("peers")->a.push_back(peer_obj(4, "s4", "up"));
+            expect_reject(r, "roster atomic validation: peers.size()>max rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.get("peers")->a[2] = peer_obj(2, "s2dup", "up");
+            expect_reject(r, "roster atomic validation: duplicate pid in peers rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.get("peers")->a[2] = peer_obj(0, "s0", "up");
+            expect_reject(r, "roster atomic validation: pid=0 in peers rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.get("peers")->a[2] = peer_obj(3, std::string(65, 'x'), "up");
+            expect_reject(r, "roster atomic validation: peer sid>64 rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.get("peers")->a[2] = peer_obj(3, "s3", "bogus");
+            expect_reject(r, "roster atomic validation: invalid peer st rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.set("w", js::V::Str(std::string(129, 'w')));
+            expect_reject(r, "roster atomic validation: world>128 rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.get("peers")->a[2] = js::V::Int(99);
+            expect_reject(r, "roster atomic validation: non-object entry in peers rejected");
+        }
+        {
+            js::V r = base_roster();
+            r.pop("peers", nullptr);
+            expect_reject(r, "roster atomic validation: missing peers array rejected");
+        }
+    }
+
+    // Bounded UDP RX drain fairness and loopback source check + post-auth fragment latch.
+    {
+        auto pick_port_local = []() -> int {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = 0;
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            int al = sizeof(a);
+            getsockname(s, reinterpret_cast<sockaddr *>(&a), &al);
+            int p = ntohs(a.sin_port);
+            closesocket(s);
+            return p;
+        };
+        auto make_hdr = [](const std::string &sid, int64_t f, double x = 1.0) {
+            js::V h = js::V::Object();
+            h.set("sid", js::V::Str(sid));
+            h.set("f", js::V::Int(f));
+            h.set("x", js::V::Real(x));
+            return proto::pack(proto::T_HDR, h);
+        };
+        auto bind_loop = [](int port) {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a.sin_port = htons((uint16_t)port);
+            bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+            return s;
+        };
+
+        // Drain fairness: slow 250 ms loop_ms + 360-packet burst + trailing valid T_HDR must land in < 100 ms.
+        {
+            const int rxp = pick_port_local(), txp = pick_port_local();
+            fs::path rxd = d / "rx_cap_fair";
+            fs::create_directories(rxd);
+            Config rxc;
+            rxc.role = "host";
+            rxc.maxclients = 1;
+            rxc.listen = rxp;
+            rxc.peer_host = "127.0.0.1";
+            rxc.peer_port = txp;
+            rxc.dir = rxd.wstring();
+            rxc.loop_ms = 250;
+            rxc.local_only = true;
+            Net rxnet;
+            rxnet.start(rxc, [](const std::string &) {});
+
+            SOCKET txs = bind_loop(txp);
+            sockaddr_in dst{};
+            dst.sin_family = AF_INET;
+            dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            dst.sin_port = htons((uint16_t)rxp);
+            Sleep(30);
+
+            const std::string init_hdr = make_hdr("cap-s", 1, 1.0);
+            sendto(txs, init_hdr.data(), (int)init_hdr.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+            std::string got;
+            uint64_t rx_seq = 0;
+            bool init_ok = false;
+            for (int k = 0; k < 60 && !init_ok; ++k)
+            {
+                if (rxnet.take_in(got, rx_seq))
+                    init_ok = true;
+                else
+                    Sleep(5);
+            }
+            check(init_ok, "bounded udp drain: initial header received");
+
+            Sleep(20);                                            // Let receiver enter its 250 ms wait.
+            const std::string filler = make_hdr("cap-s", 0, 0.0); // Stale f=0, fast drop.
+            const std::string tail = make_hdr("cap-s", 2, 777.0);
+            const double t0 = clock_s();
+            for (int k = 0; k < 360; ++k)
+                sendto(txs, filler.data(), (int)filler.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+            sendto(txs, tail.data(), (int)tail.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+
+            bool tail_ok = false;
+            double dt_ms = 999.0;
+            for (int k = 0; k < 100; ++k)
+            {
+                if (rxnet.take_in(got, rx_seq) && got.find("777") != std::string::npos)
+                {
+                    dt_ms = (clock_s() - t0) * 1000.0;
+                    tail_ok = true;
+                    break;
+                }
+                Sleep(2);
+            }
+            check(tail_ok && dt_ms < 100.0,
+                  "bounded udp drain: >256 burst drains trailing valid packet without 250 ms FD_READ stall");
+            check(s2r::net_loop_wait_ms(10.25, 10.0, true) == 0.0 &&
+                      std::fabs(s2r::net_loop_wait_ms(10.25, 10.0, false) - 250.0) < 1e-6,
+                  "bounded udp drain: rx_capped forces zero wait while uncapped preserves deadline");
+
+            closesocket(txs);
+            rxnet.stop();
+        }
+
+        // Loopback 1v1 source check: spoofed loopback port dropped before frag_rx and assembler.
+        {
+            const int rxp = pick_port_local(), txp = pick_port_local(), spoofp = pick_port_local();
+            fs::path rxd = d / "loop_spoof";
+            fs::create_directories(rxd);
+            Config rxc;
+            rxc.role = "host";
+            rxc.maxclients = 1;
+            rxc.listen = rxp;
+            rxc.peer_host = "127.0.0.1";
+            rxc.peer_port = txp;
+            rxc.dir = rxd.wstring();
+            rxc.loop_ms = 5;
+            rxc.local_only = true;
+            Net rxnet;
+            rxnet.start(rxc, [](const std::string &) {});
+
+            SOCKET spoofs = bind_loop(spoofp);
+            SOCKET reals = bind_loop(txp);
+            sockaddr_in dst{};
+            dst.sin_family = AF_INET;
+            dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            dst.sin_port = htons((uint16_t)rxp);
+            Sleep(30);
+
+            const std::string sp_hdr = make_hdr("spoof-sid", 1, 66.0);
+            sendto(spoofs, sp_hdr.data(), (int)sp_hdr.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+            // Also send fragmented packet from spoofed loopback port.
+            uint32_t fseq = 1;
+            std::string big_pad(1600, 'z');
+            js::V fh = js::V::Object();
+            fh.set("sid", js::V::Str("spoof-frag"));
+            fh.set("f", js::V::Int(2));
+            fh.set("pad", js::V::Str(big_pad));
+            const std::string fraw = proto::pack(proto::T_HDR, fh);
+            proto::send_maybe_frag(fraw, true, fseq, nullptr, nullptr, [&](const std::string &dg) {
+                sendto(spoofs, dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+                return true;
+            });
+            Sleep(50);
+
+            std::string got;
+            uint64_t rx_seq = 0;
+            const Stats st_after_spoof = rxnet.stats();
+            check(!rxnet.take_in(got, rx_seq) && st_after_spoof.tot_recv == 0 && st_after_spoof.frag_rx_ok == 0,
+                  "1v1 peer source check: spoofed loopback port dropped before frag_rx and assembler");
+
+            const std::string ok_hdr = make_hdr("real-sid", 1, 88.0);
+            sendto(reals, ok_hdr.data(), (int)ok_hdr.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+            bool real_ok = false;
+            for (int k = 0; k < 60 && !real_ok; ++k)
+            {
+                if (rxnet.take_in(got, rx_seq) && got.find("\"real-sid\"") != std::string::npos)
+                    real_ok = true;
+                else
+                    Sleep(5);
+            }
+            check(real_ok, "1v1 peer source check: matching loopback peer port accepted");
+
+            closesocket(spoofs);
+            closesocket(reals);
+            rxnet.stop();
+        }
+
+        // Pure helper unit checks: WAN same-IP port rebind allowed, different IP rejected, loopback port enforced.
+        {
+            auto mk_ip = [](uint32_t ip_hbo, uint16_t port) {
+                sockaddr_in a{};
+                a.sin_family = AF_INET;
+                a.sin_addr.s_addr = htonl(ip_hbo);
+                a.sin_port = htons(port);
+                return a;
+            };
+            const sockaddr_in wan_peer = mk_ip(0xCB00710Au, 7778);
+            const sockaddr_in wan_rebind = mk_ip(0xCB00710Au, 49152);
+            const sockaddr_in wan_other = mk_ip(0xCB00710Bu, 7778);
+            const sockaddr_in loop_peer = mk_ip(0x7F000001u, 7778);
+            const sockaddr_in loop_other_port = mk_ip(0x7F000001u, 7779);
+            check(!s2r::accept_1v1_peer_src(wan_peer, wan_peer, false),
+                  "1v1 peer source check: unresolved peer rejects all sources");
+            check(s2r::accept_1v1_peer_src(wan_rebind, wan_peer, true),
+                  "1v1 peer source check: non-loopback same-IP port rebind allowed");
+            check(!s2r::accept_1v1_peer_src(wan_other, wan_peer, true),
+                  "1v1 peer source check: different source IP rejected");
+            check(s2r::accept_1v1_peer_src(loop_peer, loop_peer, true),
+                  "1v1 peer source check: loopback exact IP+port allowed");
+            check(!s2r::accept_1v1_peer_src(loop_other_port, loop_peer, true),
+                  "1v1 peer source check: loopback mismatched port rejected");
+        }
+
+        // Unauthenticated fragment under WireGate must not advance last_rx/rx_max_b or deliver payload.
+        {
+            const int rxp = pick_port_local(), txp = pick_port_local();
+            fs::path rxd = d / "unauth_frag";
+            fs::create_directories(rxd);
+            Config rxc;
+            rxc.role = "host";
+            rxc.maxclients = 1;
+            rxc.listen = rxp;
+            rxc.peer_host = "127.0.0.1";
+            rxc.peer_port = txp;
+            rxc.dir = rxd.wstring();
+            rxc.loop_ms = 5;
+            rxc.local_only = true;
+            rxc.wire_ver = "wire-gate-test";
+            Net rxnet;
+            rxnet.start(rxc, [](const std::string &) {});
+
+            SOCKET txs = bind_loop(txp);
+            sockaddr_in dst{};
+            dst.sin_family = AF_INET;
+            dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            dst.sin_port = htons((uint16_t)rxp);
+            Sleep(30);
+
+            uint32_t fseq = 1;
+            js::V fh = js::V::Object();
+            fh.set("sid", js::V::Str("unauth-frag"));
+            fh.set("f", js::V::Int(1));
+            fh.set("pad", js::V::Str(std::string(1600, 'q')));
+            const std::string fraw = proto::pack(proto::T_HDR, fh);
+            proto::send_maybe_frag(fraw, true, fseq, nullptr, nullptr, [&](const std::string &dg) {
+                sendto(txs, dg.data(), (int)dg.size(), 0, reinterpret_cast<sockaddr *>(&dst), sizeof(dst));
+                return true;
+            });
+            Sleep(50);
+
+            const Stats st_unauth = rxnet.stats();
+            std::string got;
+            uint64_t rx_seq = 0;
+            check(!rxnet.take_in(got, rx_seq) && st_unauth.tot_recv == 0 && st_unauth.rxmax == 0 &&
+                      st_unauth.last_rx < 0 && !st_unauth.wire_hello_ok,
+                  "1v1 fragment gate: unauthenticated fragment does not advance rxmax, last_rx, or deliver payload");
+
+            closesocket(txs);
+            rxnet.stop();
+        }
     }
 
     fs::remove_all(d, ec);

@@ -568,6 +568,25 @@ struct LaneDeltaTx
     bool poll_retransmit(double now, double rtt_s, std::string &out_pkt, bool pause_retx = false);
 };
 
+inline constexpr size_t kMaxSidLen = 64;
+
+struct RetiredSidRing
+{
+    static constexpr size_t kCap = 64;
+    static constexpr double kTtlS = 120.0;
+    struct Slot
+    {
+        uint64_t hash = 0;
+        double at = -1e9;
+        bool used = false;
+    };
+    Slot slots[kCap]{};
+
+    void retire(std::string_view sid, double now);
+    bool is_retired(std::string_view sid, double now) const;
+    void clear();
+};
+
 class Assembler
 {
   public:
@@ -577,7 +596,10 @@ class Assembler
         proto,
         corrupt
     };
-    Err feed(std::string_view data, double now, std::string &msg, uint8_t *typ_out = nullptr);
+    Err feed(std::string_view data, double now, std::string &msg, uint8_t *typ_out = nullptr,
+             const RetiredSidRing *extra_retired = nullptr);
+    void retire_sid(std::string_view sid, double now);
+    void on_bye(std::string_view sid, double now);
     bool render(const std::set<std::string> &local_need, double now, double dx, std::string &out, int pid = -1);
     bool render_with_bin(const std::set<std::string> &local_need, double now, double dx, std::string &base_out,
                          RenderX1Slot &slot, bin::BinDeltaBatch &bin_out, int pid = -1);
@@ -675,6 +697,7 @@ class Assembler
     bool bin_reset_pending_ = false;
     bool iw_in_world_ = true;
     bool iw_loading_ = false;
+    RetiredSidRing retired_sids_;
 };
 
 struct SxStats

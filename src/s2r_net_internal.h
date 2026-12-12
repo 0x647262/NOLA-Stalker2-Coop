@@ -166,6 +166,20 @@ bool is_loopback_addr(const sockaddr_in &a)
     return (ntohl(a.sin_addr.s_addr) >> 24) == 127u;
 }
 
+inline bool accept_1v1_peer_src(const sockaddr_in &from, const sockaddr_in &peer, bool peer_ok)
+{
+    if (!peer_ok || from.sin_addr.s_addr != peer.sin_addr.s_addr)
+        return false;
+    if (is_loopback_addr(peer) && from.sin_port != peer.sin_port)
+        return false;
+    return true;
+}
+
+inline double net_loop_wait_ms(double deadline, double now, bool rx_capped)
+{
+    return rx_capped ? 0.0 : (deadline - now) * 1000.0;
+}
+
 // A peer on a private or link-local address has no routed hop between the two
 // ends, so link speed rather than measured path latency bounds a save transfer.
 // Proxied peers and public addresses keep the WAN pacing.
@@ -510,6 +524,7 @@ struct Hub
     nola::StrMap<int> by_addr;
     nola::StrMap<PreFrag> pre_frag;
     nola::StrMap<double> refused;
+    proto::RetiredSidRing retired_sids_;
     std::string nonce;
     std::string sid;
     bool roster_dirty = true;
@@ -738,20 +753,24 @@ struct Hub
                 warn("peer", "net.frag err=corrupt_frag");
                 return;
             }
+            if (rc == 0)
+            {
+                if (i >= 0)
+                    c[(size_t)i].last_rx = now;
+                return;
+            }
+            if (proto::is_frag(reasm))
+            {
+                st.badpeer++;
+                warn("peer", "net.frag err=nested_frag");
+                return;
+            }
             if (i >= 0)
             {
                 Conn &kc = c[(size_t)i];
                 kc.peer_frag = true;
                 kc.last_rx = now;
                 kc.rx_max = std::max<uint64_t>(kc.rx_max, wire_sz);
-            }
-            if (rc == 0)
-                return;
-            if (proto::is_frag(reasm))
-            {
-                st.badpeer++;
-                warn("peer", "net.frag err=nested_frag");
-                return;
             }
             data = reasm;
             from_frag = true;
@@ -786,6 +805,9 @@ struct Hub
             if (proto::unpack(data, bt, bo, berr) == proto::Unpack::ok && bo.t == V::object)
                 if (const V *v = bo.get("sid"))
                     bsid = js::py_str(*v);
+            // Retire only the sender slot's own sid so a spoofed T_BYE payload cannot retire another peer.
+            if (!c[(size_t)i].sid.empty())
+                retired_sids_.retire(c[(size_t)i].sid, now);
             ++byes_rx;
             view_bye(i, bsid, true);
             drop(i, "bye");
@@ -899,7 +921,16 @@ struct Hub
                     warn("peer", "net.err act=hdr_corrupt err=" + lf_quote(err));
                     return;
                 }
-                std::string peer_sid = js::py_str(proto::get_or_null(obj, "sid"));
+                const V *sv = obj.get("sid");
+                if (!sv || sv->t != V::string || sv->s.empty() || sv->s.size() > proto::kMaxSidLen)
+                {
+                    st.badpeer++;
+                    warn("peer", "net.err act=hdr_corrupt err=invalid_sid");
+                    return;
+                }
+                if (retired_sids_.is_retired(sv->s, now))
+                    return;
+                std::string peer_sid = sv->s;
                 for (int j = 0; j < max; ++j)
                 {
                     Conn &o = c[(size_t)j];
@@ -1020,7 +1051,7 @@ struct Hub
         std::string msg;
         uint64_t h0 = k.asmb.hdr_n;
         uint8_t ftyp = 0;
-        auto e = k.asmb.feed(data, now, msg, &ftyp);
+        auto e = k.asmb.feed(data, now, msg, &ftyp, &retired_sids_);
         if (e == proto::Assembler::Err::none)
         {
             st.recv++;
@@ -2077,39 +2108,78 @@ struct CRx
         }
         if (typ == proto::T_ROSTER)
         {
-            ++roster_rx;
-            int64_t new_you = -1, mx = 1;
-            if (const js::V *v = obj.get("you"))
-                py_int(*v, new_you);
-            if (const js::V *v = obj.get("max"))
-                py_int(*v, mx);
-            if (mx < 1)
-                mx = 1;
-            if (mx > proto::MAXV)
-                mx = proto::MAXV;
+            int64_t new_you = -1, mx = -1;
+            const js::V *mv = obj.get("max");
+            const js::V *yv = obj.get("you");
+            const js::V *ps = obj.get("peers");
+            auto reject_roster = [&]() {
+                st.badpeer++;
+                warn("peer", "net.err act=roster_invalid");
+            };
+            if (!mv || !py_int(*mv, mx) || mx < 1 || mx > proto::MAXV)
+            {
+                reject_roster();
+                return;
+            }
+            if (!yv || !py_int(*yv, new_you) || new_you < 1 || new_you > mx)
+            {
+                reject_roster();
+                return;
+            }
+            if (!ps || ps->t != js::V::array || ps->a.size() > (size_t)mx)
+            {
+                reject_roster();
+                return;
+            }
             Roster r;
             r.hub = true;
             r.you = (int)new_you;
             r.max = (int)mx;
-            if (const js::V *ps = obj.get("peers"))
-                if (ps->t == js::V::array)
-                    for (auto &e : ps->a)
-                    {
-                        if (e.t != js::V::object)
-                            continue;
-                        RosterEnt re;
-                        int64_t pid = 0;
-                        if (const js::V *v = e.get("pid"))
-                            py_int(*v, pid);
-                        re.pid = (int)pid;
-                        if (const js::V *v = e.get("sid"))
-                            re.sid = js::py_str(*v);
-                        if (const js::V *v = e.get("st"))
-                            re.st = js::py_str(*v);
-                        r.peers.push_back(std::move(re));
-                    }
-            if (const js::V *v = obj.get("w"))
-                r.world = js::py_str(*v);
+            r.peers.reserve(ps->a.size());
+            uint8_t seen[proto::MAXV + 1] = {};
+            for (const auto &e : ps->a)
+            {
+                if (e.t != js::V::object)
+                {
+                    reject_roster();
+                    return;
+                }
+                int64_t pid = 0;
+                const js::V *pv = e.get("pid");
+                const js::V *sv = e.get("sid");
+                const js::V *stv = e.get("st");
+                if (!pv || !py_int(*pv, pid) || pid < 1 || pid > mx || seen[pid])
+                {
+                    reject_roster();
+                    return;
+                }
+                if (!sv || sv->t != js::V::string || sv->s.size() > proto::kMaxSidLen)
+                {
+                    reject_roster();
+                    return;
+                }
+                if (!stv || stv->t != js::V::string || (stv->s != "up" && stv->s != "silent"))
+                {
+                    reject_roster();
+                    return;
+                }
+                seen[pid] = 1;
+                RosterEnt re;
+                re.pid = (int)pid;
+                re.sid = sv->s;
+                re.st = stv->s;
+                r.peers.push_back(std::move(re));
+            }
+            if (const js::V *wv = obj.get("w"))
+            {
+                if (wv->t != js::V::string || wv->s.size() > 128)
+                {
+                    reject_roster();
+                    return;
+                }
+                r.world = wv->s;
+            }
+            ++roster_rx;
             bool you_changed = r.you != you;
             for (int v = 1; v < proto::MAXV; ++v)
             {

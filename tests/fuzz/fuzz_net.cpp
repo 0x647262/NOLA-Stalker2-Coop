@@ -253,12 +253,12 @@ static int crx_selftest()
     ro.set("max", V::Int(3));
     ro.set("w", V::Str("w1"));
     V ps = V::Arr();
-    for (int i = 0; i < 3; ++i)
+    for (int i = 1; i <= 3; ++i)
     {
         V e = V::Object();
         e.set("pid", V::Int(i));
         e.set("sid", V::Str("s" + std::to_string(i)));
-        e.set("st", V::Str("on"));
+        e.set("st", V::Str("up"));
         ps.a.push_back(std::move(e));
     }
     ro.set("peers", std::move(ps));

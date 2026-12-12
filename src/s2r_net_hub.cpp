@@ -428,6 +428,7 @@ void Net::Impl::run()
         {
             double now = clock_s();
             double iter_t0 = now;
+            bool rx_capped = false;
             {
                 bool has_b = false;
                 SxBuildFn bfn;
@@ -857,9 +858,21 @@ void Net::Impl::run()
             if (s.valid())
             {
                 if (rx_ev != WSA_INVALID_EVENT)
-                    WSAResetEvent(rx_ev);
+                {
+                    WSANETWORKEVENTS ne{};
+                    WSAEnumNetworkEvents(s.get(), rx_ev, &ne);
+                }
+                static constexpr int kMaxRxBatch = 256;
+                static constexpr double kMaxRxBudgetS = 0.004;
+                const double rx_t0 = clock_s();
+                int rx_batch = 0;
                 while (true)
                 {
+                    if (rx_batch >= kMaxRxBatch || (rx_batch > 0 && (clock_s() - rx_t0) >= kMaxRxBudgetS))
+                    {
+                        rx_capped = true;
+                        break;
+                    }
                     sockaddr_in from{};
                     int fl = sizeof(from);
                     int r = recvfrom(s.get(), buf.data(), (int)buf.size(), 0, reinterpret_cast<sockaddr *>(&from), &fl);
@@ -870,6 +883,7 @@ void Net::Impl::run()
                             break;
                         if (e == WSAEMSGSIZE)
                         {
+                            ++rx_batch;
                             st.badpeer++;
                             warn("peer", "net.err act=recv err=oversize_65535");
                             continue;
@@ -877,6 +891,7 @@ void Net::Impl::run()
                         warn("recv", fmt("net.err act=recv wsa=%d", e));
                         break;
                     }
+                    ++rx_batch;
                     std::string_view data(buf.data(), (size_t)r);
                     st.rx_bytes += data.size();
                     if (cfg.loss > 0 && uni(rng) < cfg.loss)
@@ -923,6 +938,8 @@ void Net::Impl::run()
                         hub->rx(data, from, now, st, tot_recv);
                         continue;
                     }
+                    if (!accept_1v1_peer_src(from, peer, peer_ok))
+                        continue;
                     std::string reasm;
                     bool from_frag = false;
                     const size_t wire_sz = data.size();
@@ -938,17 +955,23 @@ void Net::Impl::run()
                             warn("peer", "net.frag err=corrupt_frag");
                             continue;
                         }
-                        if (wg1v1.allow_data(cfg))
-                            last_rx = now;
-                        peer_frag = true;
-                        rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
                         if (rc == 0)
+                        {
+                            if (wg1v1.allow_data(cfg))
+                                last_rx = now;
                             continue;
+                        }
                         if (proto::is_frag(reasm))
                         {
                             st.badpeer++;
                             warn("peer", "net.frag err=nested_frag");
                             continue;
+                        }
+                        if (wg1v1.allow_data(cfg))
+                        {
+                            last_rx = now;
+                            peer_frag = true;
+                            rxmax_peer = std::max<uint64_t>(rxmax_peer, data.size());
                         }
                         data = reasm;
                         from_frag = true;
@@ -1052,9 +1075,12 @@ void Net::Impl::run()
                             lane_tx[1].reset();
                             sx_cursor.reset();
                             sx_aimd = proto::SxAimd{};
-                            asmb.reset_lanes();
-                            // A reconnect starts in-world; the next header sets the peer's real state.
-                            asmb.apply_iw(nullptr);
+                            // Prefer the known peer_sid over an untrusted payload sid when retiring the session.
+                            const std::string retire_target =
+                                !peer_sid.empty()
+                                    ? peer_sid
+                                    : ((!bsid.empty() && bsid.size() <= proto::kMaxSidLen) ? bsid : std::string{});
+                            asmb.on_bye(retire_target, now);
                             peer_sid.clear();
                             peer_bundle = false;
                             peer_lanes = false;
@@ -1146,12 +1172,13 @@ void Net::Impl::run()
                         }
                         std::string msg;
                         uint8_t ftyp = 0;
+                        const uint64_t h0 = asmb.hdr_n;
                         auto e = asmb.feed(pkt, now, msg, &ftyp);
                         if (e == proto::Assembler::Err::none)
                         {
                             if (!from_frag)
                                 rxmax_peer = std::max<uint64_t>(rxmax_peer, outer_sz);
-                            if (ftyp == proto::T_HDR)
+                            if (ftyp == proto::T_HDR && asmb.hdr_n != h0)
                                 if (const js::V *h = asmb.hdr())
                                 {
                                     if (hdr_has_frag(*h))
@@ -1837,7 +1864,7 @@ void Net::Impl::run()
                     if (vfile_dirty[v] && vfile_next[v] < deadline)
                         deadline = vfile_next[v];
             }
-            double wait_ms = (deadline - clock_s()) * 1000.0;
+            double wait_ms = net_loop_wait_ms(deadline, clock_s(), rx_capped);
             if (wait_ms > 0.0)
             {
                 DWORD wto = (DWORD)wait_ms + 50;
