@@ -69,6 +69,8 @@ struct Links
     std::function<int(const x0::Ref &npc, const MdHit &hit, int64_t atk)> md_apply;
     std::function<std::string(bool &any)> md_stat;
     std::function<bool(const x0::Ref &pawn, HeldWpn &out)> held_weapon;
+    // Measured link RTT in seconds to the peer; unset or <= 0 means unknown.
+    std::function<double()> link_rtt_s;
 };
 Links &links();
 
@@ -76,6 +78,13 @@ double revive_start_at();
 void protect_until(double t);
 void down_until(double t);
 void respawn_reset(double protect_t);
+// Both-down game-over debounce: a both-down state must hold this long before the host raises it. max(0.5, 2*rtt).
+double alldown_debounce_s(double rtt_s);
+// Recent-shot window for pairing an MD hit with a shot: an unsequenced hit (shotSeq <= 0) only pairs with a shot fired
+// within 0.25 s, so an older shot's ray is never reused and the hit defers onto the incoming @shots instead.
+double md_pair_window_s(int64_t shotSeq, double win);
+// Revive ack restate hold: never shorter than the reviver's ack timeout, so a lost ack cannot refund a medkit.
+double rv_ack_timeout_s();
 
 bool remote_life(char &st, double &hp, double &mx);
 bool remote_down();

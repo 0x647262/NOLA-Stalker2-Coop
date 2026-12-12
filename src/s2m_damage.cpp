@@ -596,6 +596,9 @@ struct GoSt
     int hostSes = -1;
     bool dying = false;
 } GO;
+double g_allDownSince = -1.0;
+// A raised game-over is restated for the whole latch, so a client still loading when it is raised receives it.
+constexpr double kGoLatchSec = 60.0;
 
 struct SOut
 {
@@ -2015,6 +2018,7 @@ bool camera_ray(Vec3 &o, Vec3 &d)
     return true;
 }
 
+bool ff_on();
 void on_shot_sound(const Ref &self)
 {
     if (F_tgtsafe.i() == 1 || F_tgtdiag.i() == 1)
@@ -2041,7 +2045,8 @@ void on_shot_sound(const Ref &self)
     Vec3 o, d;
     if (!camera_ray(o, d))
         return;
-    m01::note_local_shot(o, d);
+    if (!ff_on() || (g_links.ff_bodies && !FF.bodies.empty()))
+        m01::note_local_shot(o, d);
 }
 
 std::string held_cal_key(const HeldWpn &hw, const std::string &wname)
@@ -2425,7 +2430,7 @@ void rv_ack_set(int view, int64_t req, int64_t tpid, int code, double hd, double
     a.req = req;
     a.tpid = tpid;
     a.code = code;
-    a.until = x0::now() + 3;
+    a.until = x0::now() + rv_ack_timeout_s();
     a.hd = hd;
     a.cd = cd;
     a.hx = h.x;
@@ -2926,7 +2931,7 @@ void go_raise(const char *kind, int pid, double now)
     GO.seq++;
     GO.latched = true;
     GO.at = now;
-    GO.until = now + 10;
+    GO.until = now + kGoLatchSec;
     GO.txt = pid >= 0 ? fmt("%lld,%s,%d", (long long)GO.seq, kind, pid) : fmt("%lld,%s", (long long)GO.seq, kind);
     x0::logf("damage.gameover_raise seq=%lld kind=%s pid=%d go=%s", (long long)GO.seq, kind, pid, GO.txt.c_str());
     go_apply(kind, pid, now);
@@ -2943,7 +2948,7 @@ void go_watch(double now)
 {
     if (x0::is_host())
     {
-        if (GO.latched && now - GO.at > 60)
+        if (GO.latched && now - GO.at > kGoLatchSec)
             GO.latched = false;
         return;
     }
@@ -2980,7 +2985,10 @@ void go_watch(double now)
 void go_alldown(double now)
 {
     if (!x0::is_host() || F_bothdown.i() != 1 || F_bothdie.i() != 1 || !LF.down || LF.both)
+    {
+        g_allDownSince = -1.0;
         return;
+    }
     int up = 0;
     bool all = true;
     x0::each_view([&](int v, const x0::Snap &s, const x0::Peer &p) {
@@ -2997,8 +3005,17 @@ void go_alldown(double now)
         if (!(parse_life(st, rh, rm, v) && st == 'w' && (now - s.recv) < 2))
             all = false;
     });
-    if (up > 0 && all)
-        go_raise("alldown", -1, now);
+    if (up == 0 || !all)
+    {
+        g_allDownSince = -1.0;
+        return;
+    }
+    if (g_allDownSince < 0.0)
+        g_allDownSince = now;
+    const double rtt = g_links.link_rtt_s ? g_links.link_rtt_s() : 0.0;
+    if (now - g_allDownSince < alldown_debounce_s(rtt))
+        return;
+    go_raise("alldown", -1, now);
 }
 
 void rv_watch_multi(double now)
@@ -3581,7 +3598,7 @@ void rv_ack_tick(double now)
         RV.ackReq = 0;
         return;
     }
-    const double ackTimeout = std::max(5.0, F_revwait.d() + 3.0);
+    const double ackTimeout = rv_ack_timeout_s();
     if (now - RV.pendAt > ackTimeout)
     {
         const bool native = RV.pendNative;
@@ -5494,9 +5511,10 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
                 }
                 else
                 {
+                    const double pairWin = md_pair_window_s(h.shotSeq, win);
                     for (auto it = rvec.rbegin(); it != rvec.rend(); ++it)
                     {
-                        if (it->epoch != mdEp || now - it->at > win)
+                        if (it->epoch != mdEp || now - it->at > pairWin)
                             continue;
                         if (it->hitsUsed < 16)
                         {
@@ -5846,6 +5864,21 @@ std::string status_line()
     return o;
 }
 } // namespace
+
+// Unsequenced MD hit (shotSeq <= 0): only a shot fired within 0.25 s may pair with it. An older shot's ray belongs to a
+// previous target, so the hit defers onto the incoming @shots instead.
+double md_pair_window_s(int64_t shotSeq, double win)
+{
+    return shotSeq > 0 ? win : std::min(win, 0.25);
+}
+double alldown_debounce_s(double rtt_s)
+{
+    return std::max(0.5, 2.0 * std::max(0.0, rtt_s));
+}
+double rv_ack_timeout_s()
+{
+    return std::max(5.0, F_revwait.d() + 3.0);
+}
 
 Links &links()
 {

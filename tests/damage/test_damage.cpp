@@ -1220,6 +1220,17 @@ int main(int argc, char **argv)
         ck(nola::archetype::is_mutant_class("BP_AI_Bloodsucker_C") &&
                !nola::archetype::is_mutant_class("BP_AI_Strelok_C") && !nola::archetype::is_mutant_class("BP_Door_C"),
            "archetype: BP_AI_ non-human is mutant, quest humans and non-AI are not");
+        // Both-down game-over debounce is max(0.5, 2*rtt) and falls back to 0.5 s when the RTT is unknown.
+        ck(s2m::damage::alldown_debounce_s(0.0) == 0.5 && s2m::damage::alldown_debounce_s(0.1) == 0.5 &&
+               s2m::damage::alldown_debounce_s(0.25) == 0.5 &&
+               std::fabs(s2m::damage::alldown_debounce_s(0.3) - 0.6) < 1e-9,
+           "alldown: debounce is max(0.5, 2*rtt) with 0.5 s fallback");
+        // An unsequenced MD hit pairs only with a shot from the last 0.25 s; a sequenced hit keeps the md window.
+        ck(s2m::damage::md_pair_window_s(-1, 2.5) == 0.25 && s2m::damage::md_pair_window_s(0, 2.5) == 0.25 &&
+               s2m::damage::md_pair_window_s(-1, 0.1) == 0.1 && s2m::damage::md_pair_window_s(7, 2.5) == 2.5,
+           "md: unsequenced hit pairs within 0.25 s, sequenced hit keeps the md window");
+        // Revive ack restate must last at least the reviver's ack timeout (6.3 s at the default revwait of 3.3 s).
+        ck(s2m::damage::rv_ack_timeout_s() >= 6.3 - 1e-9, "rv: ack restate hold covers the 6.3 s ack timeout");
         // Decision 2: downsecs defaults to 300 in flags_s2core.tsv.
         ck(FL.count("downsecs") && FL["downsecs"].num() == 300.0, "downsecs default is 300");
         // Decision 1 + CRIT-4: host receives client MD without local puppet (farbody / avatar=0), world_epoch works in

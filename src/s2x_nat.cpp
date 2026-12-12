@@ -54,6 +54,7 @@ std::string host_bin(int mode, uint64_t me, double rx, double ry, double rz, uin
 std::string host_views_bin(uint64_t me, const std::vector<Player> &pl, std::string &bin_out);
 std::string host_nd();
 void client_nd(std::string_view s);
+bool take_dirty_on_pawn();
 } // namespace s2nat
 
 namespace x0::in
@@ -273,6 +274,8 @@ void client(int via)
     {
         err("client");
     }
+    if (s2nat::take_dirty_on_pawn())
+        x0::mark_npc_bin_dirty();
     if (via == 1)
         g_brAt = now();
 }

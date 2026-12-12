@@ -696,6 +696,11 @@ auto floor_trace_z(UObject *worldCtx, UObject *ignoreActor, double x, double y, 
 }
 uint32_t g_nextActorGen = 1;
 CliSt K;
+// A local_pawn_changed wipe discards the NPC rows while the bin decoder still holds the old pawn's state. The first
+// valid pawn after it hands the caller a one-shot request (take_dirty_on_pawn) to mark the decoder dirty; a null pawn
+// never does.
+bool g_dirtyOnPawn = false;
+bool g_markNpcDirty = false;
 
 std::unordered_set<std::wstring> g_badSid;
 bool g_copyOkLogged = false;
@@ -6310,6 +6315,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
     double now = now_s();
     if (mode != 1)
     {
+        g_dirtyOnPawn = false; // NPC layer off: nothing is left to recover
         if (!K.E.empty() || !K.twin.empty())
             release_all("natnpc=0", now);
         bown_clear();
@@ -6338,7 +6344,10 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
     if (meU != K.meAddr || (me && (K.me.r.idx != K.meIdx || !(K.me.r.nm == K.meNm))))
     {
         if (K.meAddr)
+        {
             release_all("local_pawn_changed", now);
+            g_dirtyOnPawn = true;
+        }
         K.meAddr = meU;
         if (me)
         {
@@ -6398,6 +6407,11 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
         K.ivName.clear();
         K.idxAt = now - 0.65;
         clear_refl_caches();
+    }
+    if (me && g_dirtyOnPawn)
+    {
+        g_dirtyOnPawn = false;
+        g_markNpcDirty = true;
     }
     if (!K.idxList.empty())
         wpn_tick(now, &K.idxList);
@@ -9105,6 +9119,14 @@ bool client(int mode, const std::string &nn, const std::string &nl, uint64_t me,
 {
     return client_api(mode, nn, nl, me, pup, tgt, busy, via);
 }
+
+bool take_dirty_on_pawn()
+{
+    bool due = g_markNpcDirty;
+    g_markNpcDirty = false;
+    return due;
+}
+
 bool own(uint64_t a)
 {
     return own_api(a);
