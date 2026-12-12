@@ -11,6 +11,7 @@
 #include "nola_hash.h"
 #include "s2x_fr.h"
 #include "s2x_hot_logic.h"
+#include "s2x_log_secret.h"
 #include "s2n_join_api.h"
 
 #include <Windows.h>
@@ -293,6 +294,11 @@ Config role_config(bool host, const RoleSnap &s)
         c.peer_host = s.speer;
         c.peer_port = s.sport;
     }
+    // Registered here so every net.* line that prints the peer (net.start, net.listen, net.err act=resolve) is
+    // already redacted; IP literals are skipped and `:port` is stripped.
+    for (const auto &peer : ps)
+        x0::log_add_peer_secret(peer);
+    x0::log_add_peer_secret(c.peer_host);
     c.disc_name = host_name();
     c.dir = x0::bridge_dir();
     c.dx = f_netdx.d();
@@ -576,6 +582,7 @@ bool x0_session(int mode, const std::string &peer, int port, std::string &why)
         return false;
     }
     const SessionMode m = static_cast<SessionMode>(mode);
+    x0::log_add_peer_secret(peer);
     static const x0::Flag f_menurole{"menurole", int64_t{1}};
     bool rt = f_menurole.i() == 1;
     if (!rt && m == SessionMode::Host && !x0::is_host())
@@ -933,6 +940,7 @@ void x0_init()
     }
     {
         const auto &h = x0::hot::handoff::take();
+        x0::log_add_peer_secret(h.ip_peer);
         {
             std::lock_guard<std::mutex> g(g_mu);
             const uint32_t gen = static_cast<uint32_t>(std::max<long long>(0, x0::hot::logic::cur_gen()));

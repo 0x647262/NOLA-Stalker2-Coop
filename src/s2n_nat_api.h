@@ -266,6 +266,12 @@ struct Config
     int natmbh = 1;
     int natqgsafe = 1;
     int natlostfix = 1;
+    // Ship the look of fixed (vendor / unique) rows so a fallback copy can be dressed.
+    int natfixlook = 1;
+    // List dead quest NPCs that were never seen alive.
+    int natfdq = 0;
+    // Seconds before a copy that was given up on is tried again (0 = never).
+    double natgiveup = 30.0;
     int nateqfix = 1;
     int natkinmv = 1;
     int nateqsync = 1;
@@ -319,6 +325,10 @@ bool client(int mode, const std::string &nn, const std::string &nl, uint64_t me,
 bool own(uint64_t a);
 bool own_non_vendor_spawn(uint64_t a);
 bool is_vend_addr(uint64_t a);
+// Re-writes the host's name into the interaction prompt of a copy; runs every frame.
+void prompt_name_frame();
+// The copy on this actor was promoted out of vendor mode (it is an ordinary NPC again).
+bool vend_released(uint64_t a);
 bool bullet_on();
 bool host_bullet_covered(uint64_t actorAddr);
 bool dead(const std::string &hid);

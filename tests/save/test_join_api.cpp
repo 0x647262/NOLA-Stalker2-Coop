@@ -1,15 +1,18 @@
 #include <Windows.h>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 
 #include "s2m_csave_logic.h"
 #include "s2m_savefile.h"
 #include "s2m_vault.h"
+#include "s2m_vault_meta.h"
 #include "s2m_wpkg.h"
 
 extern "C" bool s2n_join_api_host(const std::wstring *br, int kh, double nowS, std::string *out);
@@ -48,6 +51,245 @@ static std::string get(const fs::path &p)
     std::ostringstream s;
     s << f.rdbuf();
     return s.str();
+}
+
+static uint64_t unix_ms_of(const fs::path &p)
+{
+    // Same conversion the vault uses: FILETIME (1601) to unix ms.
+    std::error_code ec;
+    const auto t = fs::last_write_time(p, ec);
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(t.time_since_epoch()).count()) -
+           11644473600000ULL;
+}
+
+static bool junction(const fs::path &link, const fs::path &target)
+{
+    const std::string cmd = "cmd /c mklink /J \"" + link.string() + "\" \"" + target.string() + "\" >nul 2>nul";
+    return std::system(cmd.c_str()) == 0 && fs::exists(link);
+}
+
+static int count_tmp(const fs::path &dir)
+{
+    int n = 0;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator();
+         it.increment(ec))
+        n += it->path().extension() == L".tmp" ? 1 : 0;
+    return n;
+}
+
+static void put_vanilla(const fs::path &plat)
+{
+    put(plat / "SaveGames" / "CampaignsSave.sav", "VAN_IDX");
+    put(plat / "SaveGames" / "AnalyticsData.sav", "VAN_ANA");
+    put(plat / "SaveGames" / "Data" / "AAAA.sav", "VAN_SLOT_A");
+    put(plat / "SaveGames" / "Data" / "BBBB.sav", "VAN_SLOT_B");
+    put(plat / "SaveGames" / "Data" / "half.tmp", "TMP_DO_NOT_COPY");
+    put(plat / "SaveGames" / "Thumbnails" / "AAAA.png", "VAN_THUMB");
+    put(plat / "SaveGames" / "TempCampaigns" / "t.sav", "TEMP_DO_NOT_COPY");
+    put(plat / "SaveGames" / "S2SE_Backups" / "b.sav", "BACKUP_DO_NOT_COPY");
+}
+
+static void seed_tests(const fs::path &root)
+{
+    using namespace csx;
+    const fs::path base = root / "seed";
+    auto hostOf = [](const fs::path &plat) { return plat / "SaveGamesNOLA" / "Host"; };
+    auto run = [&](const fs::path &plat, const SeedLimits &lim = {}) {
+        return seed_host_from_vanilla((plat / "SaveGames").wstring(), hostOf(plat).wstring() + L"\\", lim);
+    };
+
+    // Empty Host (Data\ pre-created, NolaMeta-only) seeds every platform that has source saves.
+    {
+        const fs::path steam = base / "a" / "STEAM", null = base / "a" / "NULL";
+        for (const fs::path &plat : {steam, null})
+        {
+            put_vanilla(plat);
+            fs::create_directories(hostOf(plat) / "Data");
+            put(hostOf(plat) / "NolaMeta" / "nola_AAAA.sav", "META_KEEP");
+        }
+        const fs::path old = steam / "SaveGames" / "Data" / "AAAA.sav";
+        fs::last_write_time(old, fs::last_write_time(old) - std::chrono::hours(48));
+        const auto srcMt = fs::last_write_time(old);
+        SeedResult r1 = run(steam), r2 = run(null);
+        check(r1.why == SeedWhy::copied && !r1.partial && r1.marker && r1.failed == 0 && r1.files == 5,
+              "seed: empty Host seeds slots, thumbnails, top-level files and the index");
+        check(r2.why == SeedWhy::copied && r2.files == 5, "seed: second platform seeds independently");
+        const fs::path h = hostOf(steam);
+        check(get(h / "CampaignsSave.sav") == "VAN_IDX" && get(h / "Data" / "AAAA.sav") == "VAN_SLOT_A" &&
+                  get(h / "Data" / "BBBB.sav") == "VAN_SLOT_B" && get(h / "Thumbnails" / "AAAA.png") == "VAN_THUMB" &&
+                  get(h / "AnalyticsData.sav") == "VAN_ANA",
+              "seed: copied bytes match the source");
+        check(!fs::exists(h / "TempCampaigns") && !fs::exists(h / "S2SE_Backups") &&
+                  !fs::exists(h / "Data" / "half.tmp"),
+              "seed: editor backups, scratch folders and .tmp files stay behind");
+        check(get(h / "NolaMeta" / "nola_AAAA.sav") == "META_KEEP", "seed: existing NolaMeta is untouched");
+        check(get(steam / "SaveGames" / "CampaignsSave.sav") == "VAN_IDX" && fs::exists(old),
+              "seed: normal saves are never modified");
+        check(fs::last_write_time(h / "Data" / "AAAA.sav") == srcMt,
+              "seed: slot write times are preserved (vault legacy rule and newest-save order keep working)");
+        check(get(h / kSeedMarker).find("why=copied") != std::string::npos &&
+                  get(h / kSeedMarker).find("partial=0") != std::string::npos,
+              "seed: marker records the outcome");
+        check(count_tmp(h) == 0, "seed: no temp file is left behind");
+
+        // A later boot never re-seeds, even after the player removed the seeded index.
+        fs::remove(h / "CampaignsSave.sav");
+        SeedResult again = run(steam);
+        check(again.why == SeedWhy::already_seeded && !fs::exists(h / "CampaignsSave.sav"),
+              "seed: marker stops any later seeding");
+
+        // Seeded slots obey the vault timeline rules: a legacy envelope (written without enqueue stamps) is valid
+        // only while the slot file is not newer than the envelope plus the slack.
+        namespace mt = s2m_vault::meta;
+        mt::EnvHeader legacy;
+        legacy.enq_seq = 0;
+        mt::SavFileId sf;
+        sf.present = true;
+        sf.size = fs::file_size(h / "Data" / "AAAA.sav");
+        sf.mtime_ms = unix_ms_of(h / "Data" / "AAAA.sav");
+        check(mt::judge_meta(legacy, sf, sf.mtime_ms + 1000, [] { return std::optional<uint64_t>(); }) ==
+                  mt::MetaVerdict::LegacyOk,
+              "seed: legacy envelope written after the seeded slot is accepted");
+        check(mt::judge_meta(legacy, sf, sf.mtime_ms - 6000, [] { return std::optional<uint64_t>(); }) ==
+                  mt::MetaVerdict::Stale,
+              "seed: legacy envelope older than the seeded slot by more than the slack is stale");
+    }
+
+    // Host that already holds saves is marked, not touched.
+    {
+        const fs::path plat = base / "b" / "STEAM";
+        put_vanilla(plat);
+        put(hostOf(plat) / "CampaignsSave.sav", "HOST_IDX");
+        SeedResult r = run(plat);
+        check(r.why == SeedWhy::host_has_saves && r.marker && r.files == 0,
+              "seed: Host with a campaign index is marked and not copied into");
+        check(get(hostOf(plat) / "CampaignsSave.sav") == "HOST_IDX" && !fs::exists(hostOf(plat) / "Data" / "AAAA.sav"),
+              "seed: existing Host saves are not overwritten or mixed");
+
+        const fs::path plat2 = base / "b2" / "STEAM";
+        put_vanilla(plat2);
+        put(hostOf(plat2) / "Data" / "CCCC.sav", "HOST_SLOT");
+        check(run(plat2).why == SeedWhy::host_has_saves && !fs::exists(hostOf(plat2) / "CampaignsSave.sav"),
+              "seed: Host with only a slot file also counts as non-empty");
+    }
+
+    // No campaign index in the source: nothing to seed, nothing recorded.
+    {
+        const fs::path plat = base / "c" / "STEAM";
+        put(plat / "SaveGames" / "Data" / "AAAA.sav", "ORPHAN");
+        SeedResult r = run(plat);
+        check(r.why == SeedWhy::no_source && !r.marker && !fs::exists(hostOf(plat) / kSeedMarker),
+              "seed: source without CampaignsSave.sav seeds nothing and leaves no marker");
+        const fs::path plat2 = base / "c2" / "STEAM";
+        check(run(plat2).why == SeedWhy::no_source, "seed: missing source folder is not an error");
+    }
+
+    // Caps are checked before any byte moves: the Host store stays clean and the marker never blocks anything.
+    {
+        const fs::path plat = base / "d" / "STEAM";
+        put_vanilla(plat);
+        SeedLimits few;
+        few.max_files = 3;
+        SeedResult r = run(plat, few);
+        check(r.why == SeedWhy::over_cap && r.partial && r.marker && r.files == 0,
+              "seed: file cap leaves the Host store untouched and records partial=1");
+        check(!fs::exists(hostOf(plat) / "CampaignsSave.sav") && !fs::exists(hostOf(plat) / "Data" / "AAAA.sav") &&
+                  get(hostOf(plat) / kSeedMarker).find("partial=1") != std::string::npos,
+              "seed: file cap copied no half-seeded content");
+        check(run(plat).why == SeedWhy::already_seeded, "seed: a capped seed is not retried");
+
+        const fs::path plat2 = base / "d2" / "STEAM";
+        put_vanilla(plat2);
+        SeedLimits tiny;
+        tiny.max_bytes = 10;
+        check(run(plat2, tiny).why == SeedWhy::over_cap && !fs::exists(hostOf(plat2) / "Data" / "AAAA.sav"),
+              "seed: byte cap behaves the same");
+    }
+
+    // Wall-clock budget: no index and no half files.
+    {
+        const fs::path plat = base / "e" / "STEAM";
+        put_vanilla(plat);
+        SeedLimits none;
+        none.max_seconds = 0.0;
+        SeedResult r = run(plat, none);
+        check(r.why == SeedWhy::time_budget && r.partial && !fs::exists(hostOf(plat) / "CampaignsSave.sav") &&
+                  count_tmp(hostOf(plat)) == 0,
+              "seed: exhausted time budget stops cleanly without an index or temp files");
+    }
+
+    // A failed seed removes only what it copied: a thumbnail that was already in the Host store stays.
+    {
+        const fs::path plat = base / "e3" / "STEAM";
+        put_vanilla(plat);
+        put(hostOf(plat) / "Thumbnails" / "AAAA.png", "HOST_OWN_THUMB");
+        const fs::path locked = plat / "SaveGames" / "Data" / "BBBB.sav";
+        HANDLE hl =
+            CreateFileW(locked.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        SeedResult r = run(plat);
+        if (hl != INVALID_HANDLE_VALUE)
+            CloseHandle(hl);
+        check(hl != INVALID_HANDLE_VALUE && r.why == SeedWhy::copy_failed &&
+                  get(hostOf(plat) / "Thumbnails" / "AAAA.png") == "HOST_OWN_THUMB" &&
+                  !fs::exists(hostOf(plat) / "Data" / "AAAA.sav"),
+              "seed: rollback keeps a file the Host store already had and removes the copied slot");
+    }
+
+    // A deadline already spent by an earlier platform: this store copies nothing and is left for the next boot.
+    {
+        const fs::path plat = base / "e2" / "STEAM";
+        put_vanilla(plat);
+        SeedLimits spent;
+        spent.deadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+        SeedResult r = run(plat, spent);
+        check(r.why == SeedWhy::time_budget && r.files == 0 && !r.marker && !host_has_saves(hostOf(plat)),
+              "seed: a spent shared deadline copies nothing and leaves no marker");
+        check(run(plat).why == SeedWhy::copied, "seed: a store skipped by a spent deadline seeds on the next boot");
+    }
+
+    // A slot that cannot be read: the rest arrives, the index does not, nothing half-written remains.
+    {
+        const fs::path plat = base / "f" / "STEAM";
+        put_vanilla(plat);
+        const fs::path locked = plat / "SaveGames" / "Data" / "BBBB.sav";
+        HANDLE hl =
+            CreateFileW(locked.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        SeedResult r = run(plat);
+        if (hl != INVALID_HANDLE_VALUE)
+            CloseHandle(hl);
+        check(hl != INVALID_HANDLE_VALUE && r.why == SeedWhy::copy_failed && r.failed == 1 && r.partial && !r.marker,
+              "seed: unreadable slot ends the seed as partial and leaves no marker");
+        check(!fs::exists(hostOf(plat) / "CampaignsSave.sav") && !fs::exists(hostOf(plat) / "Data" / "BBBB.sav") &&
+                  !host_has_saves(hostOf(plat)) && count_tmp(hostOf(plat)) == 0,
+              "seed: failed copy removes the slots it copied and leaves no index or temp file");
+        SeedResult again = run(plat);
+        check(again.why == SeedWhy::copied && fs::exists(hostOf(plat) / "CampaignsSave.sav") &&
+                  fs::exists(hostOf(plat) / "Data" / "BBBB.sav"),
+              "seed: once the slot is readable the next boot seeds in full");
+    }
+
+    // A junctioned SaveGames root still seeds; junctions found below it are skipped.
+    {
+        const fs::path plat = base / "g" / "STEAM";
+        const fs::path real = base / "g_real";
+        put(real / "CampaignsSave.sav", "JUN_IDX");
+        put(real / "Data" / "AAAA.sav", "JUN_SLOT");
+        put(base / "g_outside" / "outside.sav", "OUTSIDE");
+        fs::create_directories(plat);
+        const bool rootJ = junction(plat / "SaveGames", real);
+        const bool nestedJ = junction(real / "Data" / "link", base / "g_outside");
+        SeedResult r = run(plat);
+        check(rootJ && nestedJ && r.why == SeedWhy::copied && r.reparse_root && r.skipped_reparse == 1,
+              "seed: junctioned root seeds, nested junction is skipped and counted");
+        check(get(hostOf(plat) / "Data" / "AAAA.sav") == "JUN_SLOT" && !fs::exists(hostOf(plat) / "Data" / "link") &&
+                  !fs::exists(hostOf(plat) / "Data" / "outside.sav"),
+              "seed: nothing is copied through a nested junction");
+        // The junctions point into the scratch tree: drop them before the tree is removed.
+        std::error_code rec;
+        fs::remove(real / "Data" / "link", rec);
+        fs::remove(plat / "SaveGames", rec);
+    }
 }
 
 int main(int argc, char **argv)
@@ -278,6 +520,7 @@ int main(int argc, char **argv)
         MigrateResult m2 = migrate_legacy_flat_to_host(legRoot.wstring());
         check(!m2.needed && m2.ok && m2.files == 0,
               "3store: legacy migration is idempotent once Host\\CampaignsSave.sav exists");
+        seed_tests(root);
 
         // Verify s2n_save_api works with subfolder store paths (SaveGamesNOLA\Host vs SaveGamesNOLA\Client)
         std::wstring hostRel = L"SaveGamesNOLA\\Host";

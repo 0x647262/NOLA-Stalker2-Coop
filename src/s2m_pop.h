@@ -88,6 +88,13 @@ class Env
     {
         return false;
     }
+    // The nat layer promoted this actor out of vendor mode (a mercenary that
+    // left its post or went to a fight): it is an ordinary NPC again, whatever
+    // vendor table it was once paired with.
+    virtual bool natVendorReleased(Id)
+    {
+        return false;
+    }
     // Quest-owned or recently released story actor. The nat layer tracks the
     // hold after the copy is released, which the listed set no longer covers.
     virtual bool natStory(Id)

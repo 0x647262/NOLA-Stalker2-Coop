@@ -67,6 +67,7 @@ struct St
     bool haveNormal = false;
     bool legacyActive = false;
     bool migrateChecked = false;
+    bool seedChecked = false;
     std::wstring normal, coopHost, coopClient, coopDir, legacyPath;
     csx::Store active = csx::Store::normal;
     bool hasOv = false;
@@ -272,6 +273,43 @@ void run_legacy_migration(const std::wstring &coopDir)
     }
 }
 
+// Copies the normal saves into an empty Host store once (see csx::seed_host_from_vanilla). Runs on the game thread
+// after the legacy migration and before anything reads the Host store: the vault only looks at Host\ once the store
+// is active, and the cloud restore writes NolaMeta\ only, so the order against it does not matter.
+void run_vanilla_seed()
+{
+    St &s = S();
+    if (s.seedChecked || x0::fi("csaveseed", 1) != 1 || s.coopHost.empty() || s.normal.empty())
+        return;
+    std::wstring savedDir;
+    std::vector<std::wstring> plats;
+    if (!resolve_plat_roots(savedDir, plats))
+        return;
+    s.seedChecked = true;
+    const std::wstring normalRel = csx::norm_rel(s.normal);
+    const std::wstring hostRel = csx::norm_rel(s.coopHost);
+    // One deadline for every platform: the whole seed stays below the hang watchdog's first stage.
+    csx::SeedLimits lim;
+    lim.deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4000);
+    for (const auto &pl : plats)
+    {
+        const auto t0 = GetTickCount64();
+        const csx::SeedResult r = csx::seed_host_from_vanilla(savedDir + pl + L"\\" + normalRel,
+                                                              savedDir + pl + L"\\" + hostRel + L"\\", lim);
+        if (r.why == csx::SeedWhy::already_seeded || r.why == csx::SeedWhy::no_source)
+            continue;
+        const bool bad = r.why != csx::SeedWhy::copied && r.why != csx::SeedWhy::host_has_saves;
+        x0::logf(bad ? x0::LogLevel::Warn : x0::LogLevel::Info,
+                 "csave.seed ok=%d why=%s plat=%s files=%d failed=%d candidates=%d bytes=%llu partial=%d "
+                 "reparse_root=%d skipped_reparse=%d marker=%d ms=%llu",
+                 bad ? 0 : 1, csx::seed_why_name(r.why), narrow(pl).c_str(), r.files, r.failed, r.candidates,
+                 static_cast<unsigned long long>(r.bytes), r.partial ? 1 : 0, r.reparse_root ? 1 : 0, r.skipped_reparse,
+                 r.marker ? 1 : 0, static_cast<unsigned long long>(GetTickCount64() - t0));
+    }
+}
+
+csx::Store wanted();
+
 void prepare_store_dirs(csx::Store to)
 {
     if (to == csx::Store::normal)
@@ -280,6 +318,7 @@ void prepare_store_dirs(csx::Store to)
     if (to == csx::Store::coop_host)
     {
         run_legacy_migration(s.coopDir);
+        run_vanilla_seed();
         s2m_vault::cloud_restore_on_boot();
     }
     std::wstring savedDir;
@@ -351,6 +390,10 @@ bool capture(uint64_t cm, uint64_t slm)
     {
         s.migrateChecked = true;
         run_legacy_migration(dir);
+        // Hosting is the default, so the Host store is about to be used: seed it now instead of at the first switch.
+        // Without the host default it waits for the first switch to the Host store.
+        if (x0::fi("hostdefault", 1) == 1 || wanted() == csx::Store::coop_host)
+            run_vanilla_seed();
     }
     return true;
 }

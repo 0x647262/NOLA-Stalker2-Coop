@@ -262,11 +262,32 @@ def _run_generator_captured(cmd):
     )
 
 
-def run_generator_wave(wave_cmds):
+def generator_jobs(jobs=None):
+    """Worker count for one generator wave.
+
+    An explicit `jobs` wins, then the `NOLA_GEN_JOBS` environment variable (so an outer driver that
+    already runs several refreshes in parallel can cap each one), then `min(8, cpu_count)`.
+    """
+    if jobs is None:
+        raw = os.environ.get("NOLA_GEN_JOBS", "").strip()
+        if raw:
+            try:
+                jobs = int(raw)
+            except ValueError:
+                print(
+                    f"WARN: ignoring NOLA_GEN_JOBS={raw!r} (not an integer)",
+                    file=sys.stderr,
+                )
+    if jobs is None:
+        return min(8, os.cpu_count() or 4)
+    return max(1, jobs)
+
+
+def run_generator_wave(wave_cmds, jobs=None):
     failed = []
     if not wave_cmds:
         return failed
-    workers = min(8, os.cpu_count() or 4, len(wave_cmds))
+    workers = min(generator_jobs(jobs), len(wave_cmds))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         futures = [
             (name, ex.submit(_run_generator_captured, cmd)) for name, cmd in wave_cmds
@@ -623,6 +644,12 @@ def main():
         action="store_true",
         help="Warn instead of failing if a mod .cfg.bin fails decode",
     )
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=None,
+        help="Generators to run at once (default: NOLA_GEN_JOBS, else min(8, CPUs))",
+    )
     a = ap.parse_args()
 
     work_dir = os.path.abspath(a.work_dir)
@@ -716,9 +743,9 @@ def main():
         ]
         wave1 = [(n, c) for n, c in cmds if n not in WAVE2_GENERATORS]
         wave2 = [(n, c) for n, c in cmds if n in WAVE2_GENERATORS]
-        failed = run_generator_wave(wave1)
+        failed = run_generator_wave(wave1, a.jobs)
         if not failed:
-            failed.extend(run_generator_wave(wave2))
+            failed.extend(run_generator_wave(wave2, a.jobs))
 
         if failed:
             sys.exit(

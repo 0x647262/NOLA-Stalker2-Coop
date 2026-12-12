@@ -21,6 +21,7 @@
 #include "nola_utf.h"
 #include "s2m_wshot_fx_logic.h"
 #include "s2m_wshot_logic.h"
+#include "s2m_wvoice_logic.h"
 
 #ifndef S2M_CONSOLE_PURE
 #include "s2m_lock.h"
@@ -197,7 +198,7 @@ std::vector<WsEnt> ws_parse(std::string_view s)
         size_t b = e1 + 1, e2 = ok ? run(b, tok) : b;
         ok = ok && e2 > b && e2 < n && s[e2] == ',';
         size_t c = e2 + 1;
-        ok = ok && c + 1 < n && (s[c] == 's' || s[c] == 'v') && s[c + 1] == ',';
+        ok = ok && c + 1 < n && (s[c] == 's' || s[c] == 'v' || s[c] == 'x') && s[c + 1] == ',';
         size_t d = c + 2, e4 = ok ? run(d, tok) : d;
         ok = ok && e4 > d && e4 < n && s[e4] == ',';
         size_t f = e4 + 1, e5 = ok ? run(f, dig) : f;
@@ -501,6 +502,7 @@ struct WsS
         notgt = 0, noev = 0, cap = 0, err = 0, ply = 0, pplay = 0, pnotgt = 0, psnd = 0, pmz = 0, ptr = 0, pw = 0,
         pdir = 0;
     int vok = 0, vfind = 0, vmiss = 0, vnorule = 0, vdup = 0, vlong = 0, vface = 0, vspk = 0, vsw = 0, vswf = 0;
+    int vcut = 0, vnolen = 0, vxrx = 0, vxstop = 0, vnew = 0, vcomp = 0, vown = 0, vownstop = 0;
     int pretry = 0, pfar = 0, pfarfx = 0, fxdup = 0, psil = 0;
     int preok = 0, premiss = 0;
     uint64_t sq = 0; // diagnostic only: partner shot-FX attempt sequence
@@ -533,8 +535,8 @@ struct Ws
     long long seq = 0;
     std::map<uint64_t, WsOw> ow;
     int owN = 0;
-    std::map<std::string, std::string> vl;
-    int vlN = 0;
+    // Per-NPC voice tables are bounded: going over a cap drops only the least recently used entry.
+    wvoice::LruMap<std::string, std::string> vl{300};
     std::vector<VEnt> vlist;
     double vAt = -100, vPoll = -100, flushAt = 0, budAt = 0;
     std::array<double, x0::kMaxClients> last{-1, -1, -1, -1}, rxAt{-100, -100, -100, -100};
@@ -546,27 +548,39 @@ struct Ws
     std::set<std::string> mzNone;
     std::map<std::string, Ref> ev;
     wlogic::MissCache evMiss;
-    std::map<std::string, double> vgap;
+    struct VGap
+    {
+        double t = 0;
+        std::string lf;
+    };
+    wvoice::LruMap<std::string, VGap> vgap{512};
     int errT = 0;
     WsS s;
     bool vInit = false;
-    std::map<std::string, std::optional<std::string>> vm;
-    int vmN = 0;
+    wvoice::LruMap<std::string, std::optional<std::string>> vm{300};
     struct VRec
     {
         std::string p;
         double t = 0;
     };
-    std::map<std::string, VRec> vrec;
-    int vrecN = 0;
+    wvoice::LruMap<std::string, VRec> vrec{300};
+    // Host: the line each NPC's montage is playing, to tell a cut from a natural end.
+    struct VLine
+    {
+        std::string mk, nm, p;
+        double pos = -1, len = -1, blend = 0;
+    };
+    wvoice::LruMap<std::string, VLine> vline{300};
+    // Receiver: the mirrored voice component each NPC is playing, so a host stop can end it.
+    wvoice::LruMap<std::string, wvoice::Playing<Ref>> vcur{128};
+    double vownLog = -100;
     std::map<std::string, std::optional<std::string>> vfix;
     std::optional<double> vfixAt;
     std::unordered_map<std::string, std::string> vfixMap;
     uint64_t vfixEpoch = 0;
     bool vfixBuilt = false;
-    std::map<std::string, std::string> vx;
-    std::map<std::string, std::optional<std::string>> vma;
-    int vmaN = 0;
+    wvoice::LruMap<std::string, std::string> vx{300};
+    wvoice::LruMap<std::string, std::optional<std::string>> vma{500};
     int vsc = -1;
     int vuid = 0;
     double vDlgUntil = -1e9;
@@ -883,32 +897,24 @@ void ws_shot(Ws &W, const Ref &self)
     W.pend[c.nm + ",s," + c.sk] += 1;
 }
 
-void wv_send(Ws &W, const std::string &nm, const std::string &p, const std::string &vx, int &src, double now)
+bool wv_send(Ws &W, const std::string &nm, const std::string &p, const std::string &vx, int &src, double now)
 {
     if (!(wv_safe(p) && ws_safe(nm)))
     {
         W.s.vlong++;
-        return;
+        return false;
     }
-    auto r = W.vrec.find(nm);
-    if (r != W.vrec.end() && r->second.p == p && now - r->second.t < 3)
+    const Ws::VRec *r = W.vrec.find(nm);
+    if (r && r->p == p && now - r->t < 3)
     {
         W.s.vdup++;
-        return;
+        return false;
     }
-    if (r == W.vrec.end())
-    {
-        W.vrecN++;
-        if (W.vrecN > 300)
-        {
-            W.vrec.clear();
-            W.vrecN = 1;
-        }
-    }
-    W.vrec[nm] = Ws::VRec{p, now};
+    W.vrec.put(nm, Ws::VRec{p, now});
     W.pend[nm + ",v," + p] = !vx.empty() ? (double)(unsigned char)vx[0] : 1.0;
     W.s.voice++;
     src++;
+    return true;
 }
 
 std::string wv_fix(Ws &W, const std::string &p, const std::string &sid, double now)
@@ -1095,7 +1101,7 @@ std::optional<std::string> wv_anim(const Ref &mo)
     return std::nullopt;
 }
 
-std::optional<std::string> wv_mont(Ws &W, const VEnt &e, std::string &ap)
+std::optional<std::string> wv_mont(Ws &W, const VEnt &e, std::string &ap, Ref *aiOut = nullptr, Ref *moOut = nullptr)
 {
     for (const Ref *ai : {&e.fa, &e.bi})
     {
@@ -1105,28 +1111,78 @@ std::optional<std::string> wv_mont(Ws &W, const VEnt &e, std::string &ap)
         if (!valid(mo))
             continue;
         std::string mk = addr_s(mo.address()) + ":" + x0::obj_name(mo);
-        auto it = W.vma.find(mk);
         std::optional<std::string> an;
-        if (it == W.vma.end())
+        if (const std::optional<std::string> *hit = W.vma.find(mk))
+            an = *hit;
+        else
         {
             an = wv_anim(mo);
-            W.vmaN++;
-            if (W.vmaN > 500)
-            {
-                W.vma.clear();
-                W.vmaN = 1;
-            }
-            W.vma[mk] = an;
+            W.vma.put(mk, an);
         }
-        else
-            an = it->second;
         if (an)
         {
             ap = *an;
+            if (aiOut)
+                *aiOut = *ai;
+            if (moOut)
+                *moOut = mo;
             return mk;
         }
     }
     return std::nullopt;
+}
+
+double wv_pos(const Ref &ai, const Ref &mo)
+{
+    if (!valid(ai) || !valid(mo))
+        return -1;
+    Call c(ai, L"Montage_GetPosition");
+    c.o(L"Montage", mo);
+    return c.run() ? c.rd() : -1;
+}
+
+// Tracks the line each NPC's montage plays. When it ends well before its length (the NPC was
+// interrupted) the receivers get a stop entry for that line, so a mirrored voice cannot keep
+// talking after the host's NPC fell silent.
+void wv_line(Ws &W, const std::string &key, const std::string &nm, const std::optional<std::string> &cur, const Ref &ai,
+             const Ref &mo, const std::string *curP, bool sent)
+{
+    Ws::VLine *L = W.vline.find(key);
+    if (L && (!cur || *cur != L->mk))
+    {
+        const Ws::VLine v = *L;
+        if (cur && curP && *curP == v.p)
+        {
+        }
+        else if (!(v.len > 0))
+            W.s.vnolen++;
+        else if (wvoice::cut(v.pos, v.len, v.blend))
+        {
+            W.pend[v.nm + ",x," + v.p] = 0.0;
+            W.s.vcut++;
+            LOG(sf("wshot.voice_cut line=%s npc=%s pos=%.1f len=%.1f", wvoice::leaf(v.p).c_str(), v.nm.c_str(), v.pos,
+                   v.len));
+        }
+        W.vline.erase(key);
+        L = nullptr;
+    }
+    if (cur && L)
+    {
+        const double p = wv_pos(ai, mo);
+        if (p >= 0)
+            L->pos = p;
+    }
+    if (cur && curP && sent)
+    {
+        Ws::VLine v;
+        v.mk = *cur;
+        v.nm = nm;
+        v.p = *curP;
+        v.pos = wv_pos(ai, mo);
+        v.len = x0::call_d(mo, L"GetPlayLength", -1);
+        v.blend = x0::call_d(mo, L"GetDefaultBlendOutTime", 0);
+        W.vline.put(key, v);
+    }
 }
 
 void wv_host(Ws &W, double now)
@@ -1151,32 +1207,32 @@ void wv_host(Ws &W, double now)
         if (valid(e.fa) || valid(e.bi))
         {
             std::string ap;
-            std::optional<std::string> cur = wv_mont(W, e, ap);
-            auto was = W.vm.find(key);
-            bool had = was != W.vm.end();
-            std::optional<std::string> wv = had ? was->second : std::nullopt;
-            if (!had)
-            {
-                W.vmN++;
-                if (W.vmN > 300)
-                {
-                    W.vm.clear();
-                    W.vmN = 1;
-                }
-            }
-            W.vm[key] = cur;
+            Ref lai, lmo;
+            std::optional<std::string> cur = wv_mont(W, e, ap, &lai, &lmo);
+            const std::optional<std::string> *was = W.vm.find(key);
+            const bool had = was != nullptr;
+            std::optional<std::string> wv = had ? *was : std::nullopt;
+            W.vm.put(key, cur);
+            std::string lp;
+            bool lhas = false, lsent = false;
             if (had && cur && cur != wv)
             {
                 auto rr = wv_rule(ap);
                 if (rr)
                 {
                     if (!rr->vx.empty())
-                        W.vx[key] = rr->vx;
-                    wv_send(W, e.nm, wv_fix(W, rr->path, rr->sid, now), rr->vx, W.s.vface, now);
+                        W.vx.put(key, rr->vx);
+                    lp = wv_fix(W, rr->path, rr->sid, now);
+                    lhas = true;
+                    lsent = wv_send(W, e.nm, lp, rr->vx, W.s.vface, now);
                 }
                 else
                     W.s.vnorule++;
             }
+            if (WS_FI("wvstop", 0) == 1)
+                wv_line(W, key, e.nm, cur, lai, lmo, lhas ? &lp : nullptr, lsent);
+            else if (!W.vline.empty())
+                W.vline.clear();
         }
         if (valid(e.spk))
         {
@@ -1184,25 +1240,15 @@ void wv_host(Ws &W, double now)
             if (valid(ev))
             {
                 std::string p = strip_class(x0::full_name(ev));
-                auto was = W.vl.find(key);
-                bool had = was != W.vl.end();
-                std::string wp = had ? was->second : std::string();
-                if (!had)
-                {
-                    W.vlN++;
-                    if (W.vlN > 300)
-                    {
-                        W.vl.clear();
-                        W.vlN = 1;
-                    }
-                }
-                W.vl[key] = p;
+                const std::string *was = W.vl.find(key);
+                const bool had = was != nullptr;
+                const std::string wp = had ? *was : std::string();
+                W.vl.put(key, p);
                 if (had && wp != p && p.find("/Weapons/") == std::string::npos &&
                     p.compare(0, PFX().size(), PFX()) == 0)
                 {
-                    auto vx = W.vx.find(key);
-                    wv_send(W, e.nm, strip_dot(p.substr(PFX().size())), vx != W.vx.end() ? vx->second : std::string(),
-                            W.s.vspk, now);
+                    const std::string *vx = W.vx.find(key);
+                    wv_send(W, e.nm, strip_dot(p.substr(PFX().size())), vx ? *vx : std::string(), W.s.vspk, now);
                 }
             }
         }
@@ -2134,12 +2180,19 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
     fx_emit(W, ply, nm, sk, tr, aim, a, w, body, L, R, false, sil);
 }
 
-bool wv_switch(Ws &W, const Ref &G, const Ref &ev, const std::string &vx, const Vec3 &L, const Ref &a)
+// Plays `ev` on a spawned component so the line can be stopped later. An empty `vx` skips the
+// voice switch and plays the event's default voice; `out` receives the component on success.
+bool wv_switch(Ws &W, const Ref &G, const Ref &ev, const std::string &vx, const Vec3 &L, const Ref &a,
+               Ref *out = nullptr)
 {
-    Ref sw = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Voiceover/Voice/Voice-" + vx + ".Voice-" + vx,
+    Ref sw;
+    if (!vx.empty())
+    {
+        sw = ws_asset(W, "/Game/_STALKER2/Audio/WwiseAudio/Switches/Voiceover/Voice/Voice-" + vx + ".Voice-" + vx,
                       false, false, wlogic::kEvMissLiveAge);
-    if (!valid(sw))
-        return false;
+        if (!valid(sw))
+            return false;
+    }
     Rot R;
     rot(a, R);
     Call sp(G, L"SpawnAkComponentAtLocation");
@@ -2152,7 +2205,8 @@ bool wv_switch(Ws &W, const Ref &G, const Ref &ev, const std::string &vx, const 
     Ref c = sp.run() ? sp.ro() : Ref{};
     if (!valid(c))
         return false;
-    Call(c, L"SetSwitch").o(L"SwitchValue", sw).run();
+    if (valid(sw))
+        Call(c, L"SetSwitch").o(L"SwitchValue", sw).run();
     W.vuid = W.vuid % 1000000 + 1;
     struct
     {
@@ -2164,17 +2218,74 @@ bool wv_switch(Ws &W, const Ref &G, const Ref &ev, const std::string &vx, const 
     } li{-1, 146000000 + W.vuid, 0, 0, c.address()};
     Call pe(c, L"PostAkEventAndWaitForEnd");
     pe.o(L"AkEvent", ev).raw(L"LatentInfo", &li, (int)sizeof li);
-    if (!pe.run())
+    if (!pe.run() || pe.ri() == 0)
         return false;
-    return pe.ri() != 0;
+    if (out)
+        *out = c;
+    return true;
+}
+
+// True when the receiver's own copy of the NPC has a voice montage running.
+bool wv_own(Ws &W, const Ref &a, const Ref &body)
+{
+    VEnt e;
+    Ref bi = ocall(valid(body) ? body : pref(a, "Mesh"), L"GetAnimInstance");
+    if (valid(bi))
+    {
+        e.bi = bi;
+        Ref fa = ocall(pref(bi, "FaceData.FaceMeshComponent"), L"GetAnimInstance");
+        if (valid(fa))
+            e.fa = fa;
+    }
+    std::string ap;
+    if (wv_mont(W, e, ap))
+        return true;
+    Ref fa2 = ocall(ocall(a, L"GetAnimatedFaceMeshComponent"), L"GetAnimInstance");
+    if (!valid(fa2) || (valid(e.fa) && fa2.address() == e.fa.address()))
+        return false;
+    VEnt f;
+    f.fa = fa2;
+    return wv_mont(W, f, ap).has_value();
+}
+
+// Ends the voice component an NPC is playing, if it still exists; an auto-destroyed component that
+// already finished is only forgotten.
+bool wv_stop_cur(Ws &W, const std::string &nm, int &stat)
+{
+    return wvoice::stop_current(
+        W.vcur, nm, [](const Ref &c) { return valid(c); },
+        [&](const Ref &c) {
+            if (x0::call0(c, L"Stop"))
+                stat++;
+        });
+}
+
+// Host stop entry: ends the NPC's mirrored line only when it is the line the host cut.
+void wv_stop_rx(Ws &W, const WsEnt &e)
+{
+    W.s.vxrx++;
+    if (WS_FI("wvoice", 0) < 1 || WS_FI("wvstop", 0) != 1)
+        return;
+    const std::string lf = wvoice::leaf(e.pl);
+    const int before = W.s.vxstop;
+    wvoice::stop_if_leaf(
+        W.vcur, e.nm, lf, [](const Ref &c) { return valid(c); },
+        [&](const Ref &c) {
+            if (x0::call0(c, L"Stop"))
+                W.s.vxstop++;
+        });
+    if (W.s.vxstop > before)
+        LOG(sf("wshot.voice_stop line=%s npc=%s", lf.c_str(), e.nm.c_str()));
 }
 
 void wv_play(Ws &W, const WsEnt &e, double now)
 {
     if (WS_FI("wvoice", 0) < 1)
         return;
-    auto g = W.vgap.find(e.nm);
-    if (now - (g != W.vgap.end() ? g->second : -100) < 1.5)
+    const bool stopOn = WS_FI("wvstop", 0) == 1, ownOn = WS_FI("wvown", 0) == 1;
+    const std::string lf = wvoice::leaf(e.pl);
+    const Ws::VGap *g = W.vgap.find(e.nm);
+    if (wvoice::gap_cap(g != nullptr, g ? now - g->t : 0.0, stopOn, !g || g->lf == lf))
     {
         W.s.cap++;
         return;
@@ -2202,6 +2313,16 @@ void wv_play(Ws &W, const WsEnt &e, double now)
     }
     if (!x0::call_b(a, L"IsAlive", true))
         return;
+    if (ownOn && wvoice::own_mute(ownOn, wv_own(W, a, body)))
+    {
+        W.s.vown++;
+        if (now - W.vownLog >= 10)
+        {
+            W.vownLog = now;
+            LOG(sf("wshot.voice_own_mute line=%s npc=%s", lf.c_str(), e.nm.c_str()));
+        }
+        return;
+    }
     std::string pl = (!e.pl.empty() && e.pl[0] == '/') ? e.pl : (PFX() + e.pl);
     if (!has_dot_leaf(pl))
         pl = pl + "." + last_seg(pl);
@@ -2211,7 +2332,9 @@ void wv_play(Ws &W, const WsEnt &e, double now)
         W.s.noev++;
         return;
     }
-    W.vgap[e.nm] = now;
+    W.vgap.put(e.nm, Ws::VGap{now, lf});
+    if (stopOn)
+        wv_stop_cur(W, e.nm, W.s.vnew);
     Vec3 q;
     loc(a, q);
     Vec3 L{q.x, q.y, q.z + (valid(body) ? 160 : 70)};
@@ -2223,12 +2346,13 @@ void wv_play(Ws &W, const WsEnt &e, double now)
     }
     Ref G = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
     bool hasVx = e.n >= 48 && e.n <= 90;
+    Ref pc;
     if (WS_FI("wvsw", 0) == 1 && hasVx)
     {
         bool r = false;
         try
         {
-            r = wv_switch(W, G, ev, std::string(1, (char)(int)e.n), L, a);
+            r = wv_switch(W, G, ev, std::string(1, (char)(int)e.n), L, a, &pc);
         }
         catch (const std::exception &ex)
         {
@@ -2238,9 +2362,33 @@ void wv_play(Ws &W, const WsEnt &e, double now)
         {
             W.s.vsw++;
             W.s.vplay++;
+            if (stopOn && valid(pc))
+                W.vcur.put(e.nm, wvoice::Playing<Ref>{pc, lf, now});
             return;
         }
         W.s.vswf++;
+    }
+    // A line with no usable voice switch still has to be stoppable: spawn the component with the
+    // event's default voice instead of the fire-and-forget post.
+    if (stopOn)
+    {
+        bool r = false;
+        pc = Ref{};
+        try
+        {
+            r = wv_switch(W, G, ev, std::string(), L, a, &pc);
+        }
+        catch (const std::exception &ex)
+        {
+            ws_err(W, "voice_comp", what(ex));
+        }
+        if (r && valid(pc))
+        {
+            W.s.vcomp++;
+            W.s.vplay++;
+            W.vcur.put(e.nm, wvoice::Playing<Ref>{pc, lf, now});
+            return;
+        }
     }
     Rot R;
     rot(a, R);
@@ -2253,10 +2401,41 @@ void wv_play(Ws &W, const WsEnt &e, double now)
     W.s.vplay++;
 }
 
+// Receiver upkeep: forgets finished or stale components and, with the local-speech rule on, ends
+// a mirrored line whose NPC copy has started speaking by itself.
+void wv_client_tick(Ws &W, double now)
+{
+    if (WS_FI("wvoice", 0) < 1)
+    {
+        W.vcur.clear();
+        return;
+    }
+    const bool ownOn = WS_FI("wvown", 0) == 1;
+    W.vcur.prune([&](const std::string &nm, wvoice::Playing<Ref> &p) {
+        if (!valid(p.h) || now - p.t > wvoice::kCurTtl)
+            return true;
+        if (!ownOn)
+            return false;
+        Ref a, w, body;
+        if (!(target_i(nm, a, w, body) && wv_own(W, a, body)))
+            return false;
+        if (x0::call0(p.h, L"Stop"))
+            W.s.vownstop++;
+        LOG(sf("wshot.voice_own_stop line=%s npc=%s", p.lf.c_str(), nm.c_str()));
+        return true;
+    });
+}
+
 void ws_play(Ws &W, const WsEnt &e, double now, int v)
 {
     bool ply = is_ply(e.nm);
     int lvl = (int)(ply ? WS_FI("wsply", 2) : WS_FI("wsfx", 0));
+    if (e.k == "x")
+    {
+        if (!ply && lvl >= 1)
+            wv_stop_rx(W, e);
+        return;
+    }
     if (lvl < 1)
         return;
     if (e.k == "v")
@@ -2400,6 +2579,17 @@ void ws_tick_i()
             ws_err(W, "voice", what(ex));
         }
     }
+    else if (!x0::is_host() && !W.vcur.empty())
+    {
+        try
+        {
+            wv_client_tick(W, now);
+        }
+        catch (const std::exception &ex)
+        {
+            ws_err(W, "voice_tick", what(ex));
+        }
+    }
     // Out-queue liveness stays on this cadence; sending itself is frame-rate.
     ws_prune(W, now);
     try
@@ -2431,13 +2621,19 @@ void ws_tick_i()
         {
             if (s.hook + s.voice + s.sent + s.err + s.vnpc > 0)
                 LOG(sf("wshot.stat10_host hook=%d npc=%d mine=%d no_self=%d far=%d v_npc=%d v_lines=%d v_face=%d "
-                       "v_spk=%d v_comps=%d v_ok=%d v_find=%d v_miss=%d v_norule=%d v_dup=%d v_long=%d sent=%d err=%d",
+                       "v_spk=%d v_comps=%d v_ok=%d v_find=%d v_miss=%d v_norule=%d v_dup=%d v_long=%d v_cut=%d "
+                       "v_nolen=%d sent=%d err=%d",
                        s.hook, s.npc, s.mine, s.noself, s.far, s.vnpc, s.voice, s.vface, s.vspk, W.vsc, s.vok, s.vfind,
-                       s.vmiss, s.vnorule, s.vdup, s.vlong, s.sent, s.err));
+                       s.vmiss, s.vnorule, s.vdup, s.vlong, s.vcut, s.vnolen, s.sent, s.err));
         }
         else if (s.rx + s.err > 0)
+        {
             LOG(sf("wshot.stat10_client rx=%d shots=%d voices=%d v_sw=%d v_swf=%d no_tgt=%d no_ev=%d cap=%d err=%d",
                    s.rx, s.play, s.vplay, s.vsw, s.vswf, s.notgt, s.noev, s.cap, s.err));
+            if (s.vxrx + s.vxstop + s.vnew + s.vcomp + s.vown + s.vownstop > 0)
+                LOG(sf("wshot.stat10_voice_stop stop_rx=%d stopped=%d replaced=%d comp=%d own_muted=%d own_stopped=%d",
+                       s.vxrx, s.vxstop, s.vnew, s.vcomp, s.vown, s.vownstop));
+        }
         if (s.preok + s.premiss > 0)
             LOG(sf("wshot.stat10_preload ok=%d miss=%d q=%d rooted=%d", s.preok, s.premiss, (int)W.preloadQ.size(),
                    (int)g_rooted.size()));

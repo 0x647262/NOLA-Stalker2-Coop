@@ -1,0 +1,6 @@
+native	E07_PsyEmitter
+ground	BP_StaticItemContainer_C	SM_mar	405569	547157	502	30
+ground	BP_StaticItemContainer_C	SM_que_emitter_01	492067	512052	1128	30
+listen	Rostok_L_OnPlayerGetItemEvent_PsyEmitter	E07_PsyEmitter	1
+listen	Skadovsk_Hub_OnPlayerGetItemEvent_Sultansk_Hub_PDADeadBody	Sultansk_Hub_PDADeadBody	1
+ground	BP_StaticItemContainer_C	SM_cha_bpa_01	492310	512430	1090	30

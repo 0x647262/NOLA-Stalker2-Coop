@@ -1,0 +1,27 @@
+CMD role host
+CMD pawn 1
+CMD t 5
+CMD pos 0 0 0
+CMD views 2
+CMD vpeer 0 up 1
+CMD vpeer 1 up 1
+CMD vpart 1 QN c,1,ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA
+CMD run 5
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qpick_load ok=1 rows=6 file=s2u_qpick.tsv
+LOG quest.qn_pickup act=hold sid=ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA seq=1 item=- count=0 pid=2
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+LOG quest.qn_pickup act=release sid=ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA seq=1 wait_s=3.1 pid=2
+STUB aa XEndQuestNodeBySID ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA
+LOG quest.qn_end ok=1 sid=ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA seq=1 pid=2
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+LOG quest.qimirror act=base_ready native=0 items=566
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;

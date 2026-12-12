@@ -1,6 +1,7 @@
 #pragma once
 #include "nola_fs.h"
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cwctype>
 #include <filesystem>
@@ -394,6 +395,275 @@ inline MigrateResult migrate_legacy_flat_to_host(const std::wstring &legacyRoot)
 
     std::error_code checkEc;
     r.ok = (r.failed == 0) && fs::is_regular_file(hostIdx, checkEc);
+    return r;
+}
+
+// One-time copy of the normal save folder into an empty Host store, so a first co-op session lists the player's
+// existing campaigns. Runs synchronously on the game thread, so it is bounded: a file/byte cap checked before any
+// byte is copied, and a wall-clock deadline during the copy, shared by every platform and kept below the hang
+// watchdog's first stage. The campaign index goes last, and only when every other file arrived, so the game never
+// lists a campaign whose slots are missing. The files an incomplete copy created are removed again, so the Host store
+// is either a full copy or as it was. A marker file ends further attempts after a copy, a cap, or a deadline that ran
+// out part-way; a failed file copy (a locked slot) or a deadline spent before any copy leaves no marker, so the next
+// boot tries again.
+struct SeedLimits
+{
+    int max_files = 512;
+    uint64_t max_bytes = 768ULL << 20;
+    double max_seconds = 4.0;
+    // When set, the copy stops at this point instead of max_seconds after its own start.
+    std::chrono::steady_clock::time_point deadline{};
+};
+
+enum class SeedWhy : uint8_t
+{
+    copied,
+    already_seeded,
+    host_has_saves,
+    no_source,
+    over_cap,
+    time_budget,
+    copy_failed,
+    dir_failed
+};
+
+inline const char *seed_why_name(SeedWhy w)
+{
+    switch (w)
+    {
+    case SeedWhy::copied:
+        return "copied";
+    case SeedWhy::already_seeded:
+        return "already_seeded";
+    case SeedWhy::host_has_saves:
+        return "host_has_saves";
+    case SeedWhy::no_source:
+        return "no_source";
+    case SeedWhy::over_cap:
+        return "over_cap";
+    case SeedWhy::time_budget:
+        return "time_budget";
+    case SeedWhy::copy_failed:
+        return "copy_failed";
+    case SeedWhy::dir_failed:
+        return "dir_failed";
+    }
+    return "?";
+}
+
+struct SeedResult
+{
+    SeedWhy why = SeedWhy::no_source;
+    int files = 0;      // files copied
+    int failed = 0;     // files that could not be copied
+    int candidates = 0; // files found in the source
+    int skipped_reparse = 0;
+    uint64_t bytes = 0;   // bytes of the files found in the source
+    bool partial = false; // the Host store was left without the campaign index
+    bool reparse_root = false;
+    bool marker = false; // the marker file was written by this call
+};
+
+inline constexpr wchar_t kSeedMarker[] = L"nola_seeded.txt";
+
+inline bool is_reparse_point(const std::filesystem::path &p)
+{
+    const DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
+// "Has saves" means the campaign index or a slot file exists; the pre-created, empty Data\ folder or a NolaMeta-only
+// store does not count.
+inline bool host_has_saves(const std::filesystem::path &host)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (fs::is_regular_file(host / L"CampaignsSave.sav", ec))
+        return true;
+    for (auto it = fs::directory_iterator(host / L"Data", ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+    {
+        std::error_code fec;
+        if (it->is_regular_file(fec) && same_ci(it->path().extension().wstring(), L".sav"))
+            return true;
+    }
+    return false;
+}
+
+struct SeedFile
+{
+    std::filesystem::path src, dst;
+    uint64_t size = 0;
+};
+
+// Collects regular files below `dir` (mirrored under `dstDir`). Reparse points (junctions, symlinks) found below the
+// source root are skipped: the root itself may be one.
+inline void seed_collect(const std::filesystem::path &dir, const std::filesystem::path &dstDir,
+                         std::vector<SeedFile> &out, SeedResult &r)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+    {
+        const fs::path p = it->path();
+        const std::wstring name = p.filename().wstring();
+        if (is_reparse_point(p))
+        {
+            ++r.skipped_reparse;
+            continue;
+        }
+        std::error_code sec;
+        if (it->is_directory(sec))
+        {
+            seed_collect(p, dstDir / name, out, r);
+            continue;
+        }
+        if (!it->is_regular_file(sec) || (name.size() >= 4 && same_ci(name.substr(name.size() - 4), L".tmp")))
+            continue;
+        const uint64_t sz = static_cast<uint64_t>(it->file_size(sec));
+        if (!sec)
+            out.push_back({p, dstDir / name, sz});
+    }
+}
+
+inline SeedResult seed_host_from_vanilla(const std::wstring &normalRoot, const std::wstring &hostRoot,
+                                         const SeedLimits &lim = {})
+{
+    namespace fs = std::filesystem;
+    SeedResult r;
+    std::error_code ec;
+    const fs::path src(normalRoot), host(hostRoot);
+    auto write_marker = [&]() {
+        fs::create_directories(host, ec);
+        std::string txt = "seeded=1\nwhy=" + std::string(seed_why_name(r.why)) + "\nfiles=" + std::to_string(r.files) +
+                          "\nfailed=" + std::to_string(r.failed) + "\nbytes=" + std::to_string(r.bytes) +
+                          "\npartial=" + (r.partial ? "1" : "0") + "\n";
+        r.marker = nola::fs::write_atomic(host / kSeedMarker, std::string_view(txt));
+    };
+
+    if (fs::exists(host / kSeedMarker, ec))
+    {
+        r.why = SeedWhy::already_seeded;
+        return r;
+    }
+    if (host_has_saves(host))
+    {
+        r.why = SeedWhy::host_has_saves;
+        write_marker();
+        return r;
+    }
+    const fs::path srcIdx = src / L"CampaignsSave.sav";
+    if (!fs::is_regular_file(srcIdx, ec))
+    {
+        r.why = SeedWhy::no_source;
+        return r;
+    }
+    r.reparse_root = is_reparse_point(src);
+
+    std::vector<SeedFile> slots, top;
+    for (auto it = fs::directory_iterator(src, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+    {
+        const fs::path p = it->path();
+        const std::wstring name = p.filename().wstring();
+        if (is_reparse_point(p))
+        {
+            ++r.skipped_reparse;
+            continue;
+        }
+        std::error_code sec;
+        if (it->is_directory(sec))
+        {
+            // Only the slot and thumbnail folders hold campaign data; editor backups and scratch folders stay behind.
+            if (same_ci(name, L"Data") || same_ci(name, L"Thumbnails"))
+                seed_collect(p, host / name, slots, r);
+        }
+        else if (it->is_regular_file(sec) && !same_ci(name, L"CampaignsSave.sav") &&
+                 !(name.size() >= 4 && same_ci(name.substr(name.size() - 4), L".tmp")))
+        {
+            const uint64_t sz = static_cast<uint64_t>(it->file_size(sec));
+            if (!sec)
+                top.push_back({p, host / name, sz});
+        }
+    }
+    uint64_t srcIdxSize = static_cast<uint64_t>(fs::file_size(srcIdx, ec));
+    r.candidates = static_cast<int>(slots.size() + top.size() + 1);
+    r.bytes = srcIdxSize;
+    for (const auto &f : slots)
+        r.bytes += f.size;
+    for (const auto &f : top)
+        r.bytes += f.size;
+
+    if (r.candidates > lim.max_files || r.bytes > lim.max_bytes)
+    {
+        r.why = SeedWhy::over_cap;
+        r.partial = true;
+        write_marker();
+        return r;
+    }
+    fs::create_directories(host / L"Data", ec);
+    if (ec)
+    {
+        r.why = SeedWhy::dir_failed;
+        return r;
+    }
+
+    const auto deadline =
+        lim.deadline != std::chrono::steady_clock::time_point{}
+            ? lim.deadline
+            : std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                                     std::chrono::duration<double>(lim.max_seconds));
+    bool timedOut = false;
+    std::vector<fs::path> made;
+    for (const auto *batch : {&slots, &top})
+    {
+        for (const auto &f : *batch)
+        {
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                timedOut = true;
+                break;
+            }
+            // Only a file this call created may be removed again; one that already existed is left alone.
+            std::error_code xec;
+            const bool existed = fs::exists(f.dst, xec);
+            if (copy_file_non_destructive(f.src, f.dst))
+            {
+                ++r.files;
+                if (!existed)
+                    made.push_back(f.dst);
+            }
+            else
+                ++r.failed;
+        }
+        if (timedOut)
+            break;
+    }
+    if (!timedOut && r.failed == 0)
+    {
+        if (copy_file_non_destructive(srcIdx, host / L"CampaignsSave.sav"))
+        {
+            ++r.files;
+            r.why = SeedWhy::copied;
+        }
+        else
+        {
+            ++r.failed;
+        }
+    }
+    if (r.why != SeedWhy::copied)
+    {
+        // Without the index the copied slots are orphans that would also make the store look seeded: remove them.
+        r.partial = true;
+        r.why = timedOut ? SeedWhy::time_budget : SeedWhy::copy_failed;
+        const bool attempted = r.files > 0 || r.failed > 0;
+        for (const auto &p : made)
+            fs::remove(p, ec);
+        r.files = 0;
+        // A failed copy, or a deadline already spent before this store got a turn, is tried again next boot; a
+        // copy that ran out of time part-way is not, so a save set too big for the deadline does not stall every boot.
+        if (r.why == SeedWhy::copy_failed || !attempted)
+            return r;
+    }
+    write_marker();
     return r;
 }
 } // namespace csx

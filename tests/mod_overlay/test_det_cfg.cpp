@@ -123,6 +123,28 @@ void pathCases()
           "path: AnomalyPrototypes does not match");
     check(!is_item_proto_cfg_path("Stalker2/Content/GameLite/GameData/ItemPrototypes/Readme.txt"),
           "path: non-cfg entries do not match");
+
+    check(is_item_proto_cfg_path(
+              "Stalker2/Content/GameLite/ModGameData/ProjectItemizationReborn_Main/ItemPrototypes/Det.cfg"),
+          "path: ModGameData/<Plugin>/ItemPrototypes/*.cfg matches");
+    check(is_item_proto_cfg_path("Stalker2/Content/GameLite/ModGameData/SomePlugin/ItemPrototypes.cfg"),
+          "path: ModGameData/<Plugin>/ItemPrototypes.cfg matches");
+    check(is_item_proto_cfg_path("Stalker2/Mods/Plug/Content/GameLite/ModGameData/Plug/ItemPrototypes/A.cfg"),
+          "path: Mods/<Plugin>/Content/.../ModGameData/<Plugin>/ItemPrototypes/*.cfg matches");
+    check(!is_item_proto_cfg_path("Stalker2/Content/GameLite/ModGameData/ItemPrototypes/A.cfg"),
+          "path: ModGameData with no plugin directory does not match");
+    check(!is_item_proto_cfg_path("Stalker2/Content/GameLite/ModGameData/Plug/ItemPrototypesX/A.cfg"),
+          "path: ModGameData sibling of ItemPrototypes does not match");
+    check(!is_item_proto_cfg_path("Stalker2/Content/GameLite/ModGameData/Plug/ItemGeneratorPrototypes/A.cfg"),
+          "path: ModGameData other prototype tables do not match");
+    check(!is_item_proto_cfg_path("Stalker2/Content/GameLite/ModGameData/Plug/Sub/ItemPrototypes/A.cfg"),
+          "path: ItemPrototypes nested below the plugin directory does not match");
+
+    check(det_cfg_pass("Stalker2/Content/GameLite/GameData/ItemPrototypes/A.cfg") == 0, "pass: GameData is pass 0");
+    check(det_cfg_pass("Stalker2/Content/GameLite/ModGameData/Plug/ItemPrototypes/A.cfg") == 1,
+          "pass: ModGameData/<Plugin> is pass 1");
+    check(det_cfg_pass("Stalker2\\Mods\\Plug\\Content\\GameLite\\ModGameData\\Plug\\ItemPrototypes.cfg") == 1,
+          "pass: backslashes and the Mods/<Plugin> mount are pass 1");
 }
 
 void precedenceCases()
@@ -145,6 +167,45 @@ void precedenceCases()
                        "struct.end\n");
     e = find(acc, "Echo");
     check(e && e->showRad == 650.0 && e->workRad == 9000.0, "mount order: last writer wins per field");
+
+    // The game loads every GameData file before any ModGameData file, so a plugin value survives a
+    // GameData pak that mounts later, and a plugin pak that mounts earlier still loses to nothing.
+    std::vector<DetCfgOv> passAcc;
+    det_cfg_apply(passAcc,
+                  "Gilka : struct.begin {bpatch}\n"
+                  "   ShowArtifactRadius = 800.0\n"
+                  "   DetectorWorkRadius = 7000.0\n"
+                  "struct.end\n",
+                  1);
+    det_cfg_apply(passAcc,
+                  "Gilka : struct.begin {bpatch}\n"
+                  "   ShowArtifactRadius = 300.0\n"
+                  "struct.end\n",
+                  0);
+    const DetCfgOv *g = find(passAcc, "Gilka");
+    check(g && g->showRad == 800.0 && g->workRad == 7000.0,
+          "pass order: a later-mounting GameData pak does not override a ModGameData value");
+    det_cfg_apply(passAcc,
+                  "Gilka : struct.begin {bpatch}\n"
+                  "   DetectorWorkRadius = 6000.0\n"
+                  "struct.end\n",
+                  1);
+    g = find(passAcc, "Gilka");
+    check(g && g->showRad == 800.0 && g->workRad == 6000.0, "pass order: within ModGameData the later pak wins");
+
+    std::vector<DetCfgOv> lowFirst;
+    det_cfg_apply(lowFirst,
+                  "Gilka : struct.begin {bpatch}\n"
+                  "   ShowArtifactRadius = 300.0\n"
+                  "struct.end\n",
+                  0);
+    det_cfg_apply(lowFirst,
+                  "Gilka : struct.begin {bpatch}\n"
+                  "   ShowArtifactRadius = 800.0\n"
+                  "struct.end\n",
+                  1);
+    g = find(lowFirst, "Gilka");
+    check(g && g->showRad == 800.0 && g->showPass == 1, "pass order: ModGameData overrides an earlier GameData value");
 }
 } // namespace
 

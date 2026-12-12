@@ -1545,7 +1545,8 @@ auto parse_nl(std::string_view s) -> void
             it->second.dispName = look_name(it->second.look);
             if (UObject *b = it->second.body.get())
             {
-                if (it->second.dispName.empty())
+                if (it->second.dispName.empty() ||
+                    s2n_cli::fixed_row_keeps_look(C.natfixed != 0, it->second.h.fl, it->second.how, true))
                     K.nameByActor.erase(reinterpret_cast<uintptr_t>(b));
                 else
                     K.nameByActor[reinterpret_cast<uintptr_t>(b)] = it->second.dispName;
@@ -2284,7 +2285,8 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
     e.copyActorGen = e.actorGen;
     K.own.insert(reinterpret_cast<uintptr_t>(a));
     e.dispName = look_name(e.look);
-    if (!e.dispName.empty())
+    // A fixed row (vendor, unique NPC) that keeps its native look also keeps its native, localised name.
+    if (!e.dispName.empty() && !s2n_cli::fixed_row_keeps_look(C.natfixed != 0, e.h.fl, how, !e.look.empty()))
         K.nameByActor[reinterpret_cast<uintptr_t>(a)] = e.dispName;
     else
         K.nameByActor.erase(reinterpret_cast<uintptr_t>(a));
@@ -2294,6 +2296,9 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
     e.how = how;
     e.st = LIVE;
     e.takeAt = now;
+    // A new body starts without the old one's snap back-off.
+    e.teleFails = 0;
+    e.teleAt = -100;
     e.deathAudio.reset();
     e.shown = false;
     e.lookDone = 0;
@@ -3456,24 +3461,17 @@ auto is_vend_addr_api(uint64_t a) -> bool;
 // costly part and is asked for every hidden NPC on every maintenance pass.
 // The answer belongs to the actor object, so it is cached per actor (the
 // WRef rejects a recycled slot) and probed once.
-struct VendCompProbe
-{
-    WRef r;
-    bool comp = false;
-};
-std::unordered_map<uintptr_t, VendCompProbe> g_vendComp;
+s2n_cli::ProbeCache<WRef> g_vendComp;
 auto vend_component(UObject *o) -> bool
 {
-    const uintptr_t k = reinterpret_cast<uintptr_t>(o);
-    auto it = g_vendComp.find(k);
-    if (it != g_vendComp.end() && it->second.r.get() == o)
-        return it->second.comp;
-    if (g_vendComp.size() >= 4096)
-        g_vendComp.clear();
-    VendCompProbe &p = g_vendComp[k];
-    p.r.set(o);
-    p.comp = prop_obj(o, STR("TradeComponent")) || prop_obj(o, STR("VendorComponent"));
-    return p.comp;
+    return g_vendComp.get(
+        reinterpret_cast<uintptr_t>(o), [o](const WRef &r) { return r.get() == o; },
+        [o] {
+            WRef r;
+            r.set(o);
+            return r;
+        },
+        [o] { return prop_obj(o, STR("TradeComponent")) || prop_obj(o, STR("VendorComponent")); });
 }
 auto vend_identity(UObject *o, int32_t uid) -> bool
 {
@@ -4430,6 +4428,15 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             K.deadMask.erase(dm);
         }
     }
+    if (e.gaveUp &&
+        s2n_cli::giveup_expired(C.natgiveup > 0 ? C.natgiveup + s2nmc::tele_jitter(e.h.uid) : 0.0, e.gaveAt, now))
+    {
+        e.gaveUp = false;
+        e.lostN = 0;
+        e.gaveAt = -100;
+        if (C.natlog)
+            logl("npc.giveup_end uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm);
+    }
     if (!C.natspawn || K.pending || busy || e.gaveUp)
         return;
     if (!(e.h.fl & 1) && now < K.tpSettleUntil)
@@ -4877,7 +4884,7 @@ auto show_if_ready(Ent &e, UObject *a, double now) -> void
         e.hHid = false;
         vis_log(e, "shown again: the host unhid the NPC");
     }
-    if ((C.natfixed && (e.h.fl & 256)) || e.h.mut())
+    if (s2n_cli::fixed_row_keeps_look(C.natfixed != 0, e.h.fl, e.how, !e.look.empty()) || e.h.mut())
     {
         if (!e.shown && (e.h.fl & 1))
         {
@@ -6410,6 +6417,8 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
         return;
     }
     e.err = err;
+    if (err <= C.natsnap)
+        e.teleFails = 0;
     if (err > 150)
         rm_off(e, a, now, false);
     bool inCov = !mut && cover_tick(e, a, err, std::fabs(z - (e.h.zg + e.hh)), now);
@@ -6419,9 +6428,13 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     {
         if (e.snapSince < 0)
             e.snapSince = now;
-        if (!e.shown || err > 2.5 * C.natsnap || now - e.snapSince >= C.natsnapt)
+        const double wait = s2nmc::tele_wait(e.teleFails);
+        if ((!e.shown || err > 2.5 * C.natsnap || now - e.snapSince >= C.natsnapt) &&
+            now - e.teleAt >= (wait > 0.0 ? wait + s2nmc::tele_jitter(e.h.uid) : 0.0))
         {
             teleport(a, hx, hy, e.h.zg + e.hh, e.h.yaw);
+            e.teleAt = now;
+            ++e.teleFails;
             e.kHasLast = false;
             ++K.tele;
             ++K.snapNow;
@@ -6835,6 +6848,59 @@ auto tk_client_probe(UObject *me, double now) -> void
     tk_probe_disarm("client");
 }
 
+// A copy's prompt name. The game rewrites the prompt's NameText from the prototype's NameTextKey on every frame
+// (empty for a copy, so it shows an error string), so the host's name is written again on each frame while the
+// copy is the interaction target. Called every frame and from the client tick.
+auto name_prompt(UObject *me, double now) -> void
+{
+    if (K.nameByActor.empty())
+    {
+        K.ivTgt = nullptr;
+        K.ivName.clear();
+        return;
+    }
+    UObject *itgt = c_obj(me, STR("GetInteractionTarget"));
+    auto nit = itgt ? K.nameByActor.find(reinterpret_cast<uintptr_t>(itgt)) : K.nameByActor.end();
+    if (nit == K.nameByActor.end() || nit->second.empty())
+    {
+        K.ivTgt = nullptr;
+        K.ivName.clear();
+        return;
+    }
+    // The widget list only changes when the HUD is rebuilt, and a rescan is a full object scan: rescan when every
+    // cached instance is gone (at most once a second) and otherwise every 15 s.
+    bool anyLive = false;
+    for (const WRef &w : K.ivList)
+        if (w.get())
+        {
+            anyLive = true;
+            break;
+        }
+    if ((!anyLive && now - K.ivScanAt >= 1.0) || now - K.ivScanAt >= 15.0)
+    {
+        K.ivScanAt = now;
+        K.ivList.clear();
+        for (const x0::Ref &r : x0::all_of(L"InteractView"))
+        {
+            WRef w;
+            w.set(r.get());
+            if (w.raw)
+                K.ivList.push_back(w);
+        }
+    }
+    for (const WRef &w : K.ivList)
+    {
+        UObject *iv = w.get();
+        if (!iv)
+            continue;
+        if (UObject *tb = prop_obj(iv, STR("NameText")))
+            x0::text_set(x0::Ref::of(tb), nit->second);
+    }
+    K.ivTgt = itgt;
+    K.ivName = nit->second;
+    K.ivNameAt = now;
+}
+
 auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA, uint64_t pupA, uint64_t tgtA,
                 int busy, int via) -> bool
 {
@@ -6928,7 +6994,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
         K.nameByActor.clear();
         K.hasLastMe = false;
         K.tpSettleUntil = -100;
-        K.ivRef.reset();
+        K.ivList.clear();
         K.ivTgt = nullptr;
         K.ivName.clear();
         K.idxAt = now - 0.65;
@@ -6974,39 +7040,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             K.hasLastMe = true;
         }
     }
-    if (!K.nameByActor.empty())
-    {
-        UObject *itgt = c_obj(me, STR("GetInteractionTarget"));
-        auto nit = itgt ? K.nameByActor.find(reinterpret_cast<uintptr_t>(itgt)) : K.nameByActor.end();
-        if (nit != K.nameByActor.end() && !nit->second.empty())
-        {
-            UObject *iv = K.ivRef.get();
-            if (!iv && now - K.ivScanAt >= 0.25)
-            {
-                K.ivScanAt = now;
-                if (x0::Ref r = x0::first_of(L"InteractView"))
-                {
-                    K.ivRef.set(r.get());
-                    iv = K.ivRef.get();
-                }
-            }
-            if (iv && (itgt != K.ivTgt || nit->second != K.ivName || now - K.ivNameAt >= 0.1))
-            {
-                if (UObject *tb = prop_obj(iv, STR("NameText")))
-                {
-                    x0::text_set(x0::Ref::of(tb), nit->second);
-                    K.ivTgt = itgt;
-                    K.ivName = nit->second;
-                    K.ivNameAt = now;
-                }
-            }
-        }
-        else
-        {
-            K.ivTgt = nullptr;
-            K.ivName.clear();
-        }
-    }
+    name_prompt(me, now);
     if (!K.stLogged)
     {
         K.stLogged = true;
@@ -7444,6 +7478,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                     if (give)
                     {
                         e.gaveUp = true;
+                        e.gaveAt = now;
                         ++g_lsGive;
                     }
                     if (C.natlog && (e.lostN <= C.natlostmax || g_lsLog < 40))
@@ -9471,8 +9506,21 @@ auto is_vend_addr_api(uint64_t a) -> bool
         return true;
     for (const auto &[k, e] : K.E)
     {
-        if (e.body.raw == p && (e.vend || (e.h.fl & 512) != 0))
+        // body.get() rejects a recycled slot that now holds another actor.
+        if (e.body.raw == p && e.body.get() == p && (e.vend || (e.h.fl & 512) != 0))
             return true;
+    }
+    return false;
+}
+auto vend_released_api(uint64_t a) -> bool
+{
+    if (!a)
+        return false;
+    auto *p = reinterpret_cast<UObject *>(static_cast<uintptr_t>(a));
+    for (const auto &[k, e] : K.E)
+    {
+        if (e.body.raw == p && e.body.get() == p)
+            return e.vl.released;
     }
     return false;
 }
@@ -9670,6 +9718,9 @@ void apply_config(const Config &cfg)
     C.natmbh = cfg.natmbh ? 1 : 0;
     C.natqgsafe = cfg.natqgsafe ? 1 : 0;
     C.natlostfix = cfg.natlostfix ? 1 : 0;
+    C.natfixlook = cfg.natfixlook ? 1 : 0;
+    C.natfdq = cfg.natfdq ? 1 : 0;
+    C.natgiveup = cfg.natgiveup > 0 ? cfg.natgiveup : 0.0;
     C.nateqfix = cfg.nateqfix ? 1 : 0;
     C.natkinmv = cfg.natkinmv ? 1 : 0;
     C.nateqsync = cfg.nateqsync ? 1 : 0;
@@ -9748,6 +9799,17 @@ bool own(uint64_t a)
 bool own_non_vendor_spawn(uint64_t a)
 {
     return own_non_vendor_spawn_api(a);
+}
+void prompt_name_frame()
+{
+    if (K.nameByActor.empty())
+        return;
+    if (UObject *me = K.me.get(static_cast<uint64_t>(K.meAddr)))
+        name_prompt(me, now_s());
+}
+bool vend_released(uint64_t a)
+{
+    return vend_released_api(a);
 }
 bool is_vend_addr(uint64_t a)
 {

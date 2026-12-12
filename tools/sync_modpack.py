@@ -164,8 +164,8 @@ def inspect_paks_for_delta_inputs(
 
     quest_hits: list[str] = []
     relation_hits: list[str] = []
-    for rel_low, full_path, size in entries:
-        if using_default_repak and size <= 500:
+    for rel_low, full_path, _size in entries:
+        if using_default_repak and not mod_overlay.pak_has_entries(full_path):
             continue
         pak_entries = list_pak_fn(full_path)
         if any(_entry_in_subtable(ep, "QuestNodePrototypes") for ep in pak_entries):
@@ -251,8 +251,8 @@ def quest_input_sha16(
     """
     h = hashlib.sha256()
     h.update(f"pak_schema={gen_pak.PAK_SCHEMA}\n".encode())
-    for rel_low, full, size in refresh_gamedata.iter_mod_paks(mods_dir):
-        if skip_tiny and size <= 500:
+    for rel_low, full, _size in refresh_gamedata.iter_mod_paks(mods_dir):
+        if skip_tiny and not mod_overlay.pak_has_entries(full):
             continue
         for ep in sorted(list_pak_fn(full)):
             low = ep.replace("\\", "/").lower()

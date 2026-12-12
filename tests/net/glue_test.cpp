@@ -225,6 +225,9 @@ void ui_session_begin()
 void coop_session_begin()
 {
 }
+void log_add_peer_secret(std::string_view)
+{
+}
 } // namespace x0
 
 namespace s2r

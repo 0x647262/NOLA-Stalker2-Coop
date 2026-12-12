@@ -135,6 +135,9 @@ struct WorldAux
     uint64_t ixtap_n = 0;
     uint64_t ixtap_door_n = 0;
     double ixtap_last = -1e9;
+    // Time of the last tap on something that is not a door this world has read (an NPC, a container, an
+    // unknown actor): a door changing right after it may be the effect of that tap.
+    double ixtap_unmatched = -1e9;
     bool ixtap_nomatch_logged = false;
     std::optional<std::string> ien_wkey;
     std::optional<std::string> ien_level;
@@ -1691,10 +1694,13 @@ void World::door_leaf(Ref o, const std::string &k, double y, double now, bool fa
         ns.open = false;
         ns.has_y0 = true;
         ns.y0_open = false;
+        ns.name = last_segment(env_.full_name(o));
         D.seen[k] = ns;
         return;
     }
     DoorSeen &s = sit->second;
+    if (s.name.empty())
+        s.name = last_segment(env_.full_name(o));
     if (now < s.quiet_until)
         return;
     // Closed-baseline side uses the tight `doorang` band so a slightly ajar door reads open; an open baseline keeps
@@ -1828,7 +1834,10 @@ void World::door_leaf(Ref o, const std::string &k, double y, double now, bool fa
     // Until a tap has matched a door by name, any tap opens the old window: a door changing within it goes out at
     // once, so a client's own doors still sync promptly when tap names never match.
     const bool tap_window = aux.ixtap_door_n == 0 && aux.ixtap_n > 0 && now - aux.ixtap_last <= kDoorTapWindow;
-    if (tapped || tap_window)
+    // A tap that named no door we know may still have caused this one (a switch, a lever, an NPC): flush for
+    // it too, but only inside that tap's own window.
+    const bool unmatched_tap = now - aux.ixtap_unmatched <= kDoorTapWindow;
+    if (tapped || tap_window || unmatched_tap)
         env_.flush_out();
 }
 
@@ -3148,6 +3157,16 @@ void World::note_ixtap(double now, const std::string &actor)
     aux.ien_activeUntil = std::max(aux.ien_activeUntil, now + 4.0);
     ++aux.ixtap_n;
     aux.ixtap_last = now;
+    bool known_door = false;
+    if (!actor.empty())
+        for (const auto &kv : door_.seen)
+            if (kv.second.name == actor)
+            {
+                known_door = true;
+                break;
+            }
+    if (!known_door)
+        aux.ixtap_unmatched = now;
     for (auto it = aux.ixtap_at.begin(); it != aux.ixtap_at.end();)
         it = now - it->second > 2 * kDoorTapWindow ? aux.ixtap_at.erase(it) : std::next(it);
     if (!actor.empty())

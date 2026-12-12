@@ -2208,6 +2208,93 @@ static void t_dead_audio()
     CHECK(!b.due(100.0, true, true, true) && b.due(103.0, true, true, true), "dead audio: stops again after a reset");
 }
 
+static void t_recovery()
+{
+    // Snap teleport back-off: the first retry is immediate, then it doubles up to a minute.
+    const double want[13] = {0, 0, 2, 4, 8, 16, 32, 60, 60, 60, 60, 60, 60};
+    for (int f = 0; f <= 12; ++f)
+        CHECK(s2nmc::tele_wait(f) == want[f], "tele_wait(%d) = %.0f, want %.0f", f, s2nmc::tele_wait(f), want[f]);
+    CHECK(s2nmc::tele_wait(-3) == 0.0 && s2nmc::tele_wait(1000) == 60.0, "tele_wait: out-of-range fail counts clamp");
+    bool jitterOk = true;
+    for (int uid = -50; uid < 200; ++uid)
+        jitterOk = jitterOk && s2nmc::tele_jitter(uid) >= 0.0 && s2nmc::tele_jitter(uid) < 1.0;
+    CHECK(jitterOk, "tele_jitter stays under a second");
+    CHECK(s2nmc::tele_jitter(8) == s2nmc::tele_jitter(0) && s2nmc::tele_jitter(1) != s2nmc::tele_jitter(2),
+          "tele_jitter spreads uids");
+
+    // A given-up copy is retried after natgiveup seconds, never when it is 0.
+    CHECK(!s2n_cli::giveup_expired(30.0, 100.0, 129.9), "giveup: still given up before the wait");
+    CHECK(s2n_cli::giveup_expired(30.0, 100.0, 130.0), "giveup: retried after the wait");
+    CHECK(!s2n_cli::giveup_expired(0.0, 100.0, 1e9), "giveup: natgiveup=0 keeps it given up");
+
+    // Fixed rows keep their native look; a spawned fallback copy that was sent a look wears it.
+    using namespace s2n_cli;
+    CHECK(fixed_row_keeps_look(true, 256u | 1u, CopyHow::kAdoptSoft, true), "fixed row: adopted native keeps its look");
+    CHECK(fixed_row_keeps_look(true, 256u, CopyHow::kAdoptHidden, false), "fixed row: adopted hidden keeps its look");
+    CHECK(!fixed_row_keeps_look(true, 256u | 1u, CopyHow::kSpawned, true),
+          "fixed row: a spawned copy applies the look");
+    CHECK(fixed_row_keeps_look(true, 256u | 1u, CopyHow::kSpawned, false),
+          "fixed row: a spawned copy with no look takes the fixed path");
+    CHECK(!fixed_row_keeps_look(true, 1u, CopyHow::kAdoptSoft, true), "fixed row: a non-fixed row is not fixed");
+    CHECK(!fixed_row_keeps_look(false, 256u, CopyHow::kAdoptSoft, true), "fixed row: natfixed off disables it");
+
+    // Dead quest NPCs are listed only with the quest option, and the option does not widen anything else.
+    s2nmc::FreshDead off, on;
+    on.questOk = true;
+    for (s2nmc::FreshDead *f : {&off, &on})
+    {
+        f->all = true;
+        f->begin(1.0, 0);
+    }
+    CHECK(!off.dead_ok(7, 2.0, true), "quest dead: not listed by default");
+    CHECK(on.dead_ok(7, 2.0, true), "quest dead: listed with the option");
+    CHECK(!on.dead_ok(7, 2.0, true), "quest dead: listed once");
+    CHECK(off.dead_ok(8, 2.0, false), "quest dead: a plain dead NPC is unaffected");
+}
+
+static void t_probe_cache()
+{
+    // A per-actor answer is probed once per actor object; a recycled slot at the same address is probed again.
+    s2n_cli::ProbeCache<int> c;
+    int gen = 1; // generation of the object currently at address 0x10
+    int probes = 0;
+    bool answer = true;
+    auto ask = [&](uintptr_t key) {
+        return c.get(
+            key, [&](int stamp) { return stamp == gen; }, [&] { return gen; },
+            [&] {
+                ++probes;
+                return answer;
+            });
+    };
+    CHECK(ask(0x10) && probes == 1, "probe cache: the first ask probes");
+    answer = false;
+    CHECK(ask(0x10) && probes == 1, "probe cache: the second ask is answered from the cache");
+    CHECK(!ask(0x20) && probes == 2, "probe cache: another actor is probed on its own");
+    ++gen; // the slot at 0x10 is recycled for another actor
+    CHECK(!ask(0x10) && probes == 3, "probe cache: a recycled slot is probed again, not answered from the old actor");
+    CHECK(!ask(0x10) && probes == 3, "probe cache: and then cached again");
+    // At the cap the table starts over: older answers are probed again, the table never grows past it.
+    s2n_cli::ProbeCache<int> big;
+    int n = 0;
+    for (uintptr_t k = 1; k <= s2n_cli::ProbeCache<int>::kCap + 5; ++k)
+        big.get(
+            k, [](int) { return true; }, [] { return 0; },
+            [&] {
+                ++n;
+                return false;
+            });
+    CHECK(big.m.size() <= s2n_cli::ProbeCache<int>::kCap, "probe cache: bounded (%zu)", big.m.size());
+    const int before = n;
+    big.get(
+        1, [](int) { return true; }, [] { return 0; },
+        [&] {
+            ++n;
+            return false;
+        });
+    CHECK(n == before + 1, "probe cache: an actor from before the reset is probed again");
+}
+
 static void t_kin_lunge()
 {
     using namespace s2n_cli;
@@ -2348,6 +2435,8 @@ int main()
     t_secat();
     t_vend_latch();
     t_dead_audio();
+    t_recovery();
+    t_probe_cache();
     t_kin_lunge();
     t_drift_top();
     t_corpse_remake_gates();

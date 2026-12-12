@@ -1,0 +1,10 @@
+# A pickup node with no item known to the host waits only the settle time, and the stale-listener check keeps working
+role host
+pawn 1
+t 5
+pos 0 0 0
+views 2
+vpeer 0 up 1
+vpeer 1 up 1
+vpart 1 QN c,1,ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA
+run 5

@@ -404,11 +404,12 @@ using s2m_lock::detail::UseSnap;
 using x0::Ref;
 using x0::Vec3;
 
-Ref mk(int idx, uint64_t addr)
+Ref mk(int idx, uint64_t addr, int serial = 1, uint64_t name = 0)
 {
     Ref r;
     r.idx = idx;
-    r.serial = 1;
+    r.serial = serial;
+    r.name = name;
     r.raw = reinterpret_cast<void *>(static_cast<uintptr_t>(addr));
     return r;
 }
@@ -421,6 +422,8 @@ struct FNpc
     bool alive = true, active = true, compok = true, own = false, local = false;
     long long guid = 0;
     int idx = 0;
+    int serial = 1;
+    uint64_t name = 0;
 };
 
 struct FUse
@@ -555,7 +558,7 @@ struct FakeWorld : s2m_lock::detail::World
         {
             FNpc &n = kv.second;
             NpcSnap s;
-            s.ref = mk(n.idx, n.addr);
+            s.ref = mk(n.idx, n.addr, n.serial, n.name);
             s.comp = mk(n.idx + 5000, n.addr + 1);
             s.addr = n.addr;
             s.alive = n.alive;
@@ -1528,6 +1531,84 @@ int run_self_tests()
         g_peer_set = false;
     }
 
+    // A mercenary the nat layer promoted out of vendor mode (the vendor table still pairs it) is an ordinary NPC:
+    // a dialogue with it never flips to the vendor flow, while the same actor still flips before the promotion.
+    {
+        struct MercEnv : PopEnv
+        {
+            bool released = false;
+            bool pawns_listed = true;
+            void pawns(s2m_pop::PawnClass, std::vector<s2m_pop::Id> &out) override
+            {
+                if (pawns_listed)
+                    out.push_back(7);
+            }
+            bool valid(s2m_pop::Id p) override
+            {
+                return p == 7;
+            }
+            bool alive(s2m_pop::Id p) override
+            {
+                return p == 7;
+            }
+            bool loc(s2m_pop::Id p, s2m_pop::V3 &at) override
+            {
+                at = {150, 100, 0};
+                return p == 7;
+            }
+            bool natVendorReleased(s2m_pop::Id) override
+            {
+                return released;
+            }
+        };
+        struct MercWorld : FakeWorld
+        {
+            bool interacted_vendor() override
+            {
+                return s2m_pop::isVendor(7);
+            }
+        };
+        auto run = [&](bool released) {
+            g_host = false;
+            g_ms += 100000;
+            g_flags.clear();
+            g_flags["lead"] = x0::Val::I(1);
+            g_flags["dsync"] = x0::Val::I(1);
+            g_flags["vendone"] = x0::Val::I(1);
+            g_ds_set = false;
+            g_lo_set = false;
+            g_mcnet = false;
+            g_peer_set = true;
+            g_peer = "h,5,1000,dlg,1000,2000,0";
+            MercEnv env;
+            env.released = released;
+            s2m_pop::init(&env);
+            medic_rows();
+            g_out.clear();
+            MercWorld w;
+            w.view_on = true;
+            w.vis = 0;
+            w.has_q = true;
+            w.q = Vec3{150, 100, 0};
+            s2m_lock::detail::Engine eng(w);
+            s2m_lock::detail::bind(&eng);
+            for (int i = 0; i < 6; ++i)
+            {
+                g_ms += 600;
+                eng.ld_tick();
+            }
+            const bool flipped = eng.in_vendor() && logged("mode=vend why=late_vendor");
+            const int vis = w.vis;
+            s2m_pop::init(&popEnv);
+            return std::pair<bool, int>(flipped, vis);
+        };
+        const auto before = run(false);
+        chk(before.first && before.second == 0, "late_vendor_a_merc_on_its_table_row_flips_before_the_promotion");
+        const auto after = run(true);
+        chk(!after.first && after.second == 1, "late_vendor_a_promoted_merc_never_opens_in_vendor_mode");
+        g_peer_set = false;
+    }
+
     // Blocking NPC interaction while a peer talks: a restore the engine refuses is retried, never forgotten; a
     // refused block is never recorded; vendors (by identity, one lookup per pass) are never left blocked.
     {
@@ -1634,6 +1715,51 @@ int run_self_tests()
             g_ms += 1000;
             eng.ld_blk_tick();
             chk(!w.npcs["n2"].active, "blk_pending_skips_another_actor_at_the_same_address");
+        }
+        {
+            // The weak serial is allocated lazily: a serial of 0 on either side still names the same actor, while a
+            // different serial or name is another one.
+            struct Case
+            {
+                const char *what;
+                int serial0, serial1;
+                uint64_t name0, name1;
+                bool restored;
+            };
+            const Case cases[] = {
+                {"blk_pending_serial_allocated_later_still_restores", 0, 1, 7, 7, true},
+                {"blk_pending_serial_dropped_later_still_restores", 1, 0, 7, 7, true},
+                {"blk_pending_same_serial_restores", 3, 3, 7, 7, true},
+                {"blk_pending_other_serial_is_another_actor", 1, 2, 7, 7, false},
+                {"blk_pending_other_name_is_another_actor", 0, 0, 7, 8, false},
+            };
+            for (const Case &c : cases)
+            {
+                g_peer_set = true;
+                FakeWorld w;
+                w.paddr = 2000;
+                w.ppos = {1000, 2000, 100};
+                w.npcs["n1"] = mk_npc("n1", 0x50000, 1180);
+                w.npcs["n1"].serial = c.serial0;
+                w.npcs["n1"].name = c.name0;
+                s2m_lock::detail::Engine eng(w);
+                s2m_lock::detail::bind(&eng);
+                eng.ld_blk_tick();
+                g_peer_set = false;
+                w.refuse_on = 1;
+                g_ms += 1000;
+                eng.ld_blk_tick();
+                chk(logged("pending=1"), (std::string(c.what) + "_setup").c_str());
+                w.npcs["n1"].serial = c.serial1;
+                w.npcs["n1"].name = c.name1;
+                w.refuse_on = 0;
+                for (int i = 0; i < 2; ++i)
+                {
+                    g_ms += 1000;
+                    eng.ld_blk_tick();
+                }
+                chk(w.npcs["n1"].active == c.restored, c.what);
+            }
         }
         {
             // The pending cap holds.

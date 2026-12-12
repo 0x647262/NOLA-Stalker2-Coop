@@ -1,0 +1,37 @@
+CMD role host
+CMD pawn 1
+CMD peer up 1 0
+CMD t 100
+CMD pos 0 0 0
+CMD run 2
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD ticks 250 0.1
+LOG quest.qimirror act=base_ready native=0 items=566
+CMD part QD c,-,0;Rostok_L_OnPlayerGetItemEvent_PsyEmitter:30
+CMD run 3
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qpick_load ok=1 rows=6 file=s2u_qpick.tsv
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:v,1;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=0 roll=0 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0
+CMD inv E07_PsyEmitter 1
+CMD part QD c,-,0;Rostok_L_OnPlayerGetItemEvent_PsyEmitter:30
+CMD run 3
+LOG quest.qdiv act=detect sid=Rostok_L_OnPlayerGetItemEvent_PsyEmitter quest=Rostok_L age_s=30
+STUB aa XEndQuestNodeBySID Rostok_L_OnPlayerGetItemEvent_PsyEmitter
+LOG quest.qdiv act=repair ok=1 sid=Rostok_L_OnPlayerGetItemEvent_PsyEmitter quest=Rostok_L age_s=30
+OUT #QD:h,-,0,-,1;#B:0,0,c6553f1001234#QI:v,1;
+LOG quest.qdiv_stat state=repaired interval_s=30 rep=1 roll=0 peer=1
+OUT #QD:h,-,0,-,1;#B:0,0,c6553f1001234#QI:v,1;
+OUT #QD:h,-,0,-,1;#B:0,0,c6553f1001234#QI:v,1;
+CMD status
+STATUS quest: seq=0 got=0 sent=0 log=0 qi.seq=0 qi.out=0 trig.qn=0 out=0 qdiv rn=0 rep=1 roll=0 qpick skip=0 qcatch ok=0 miss=0 defer=0 own=0 qbranch nos=2990 respostas=1840 rec=0 ok=0 sub=0 hold=0 force=0 rel=0 ref=0 mir=0 err=0 defer=0 dup=0 held=0

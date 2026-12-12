@@ -1,0 +1,16 @@
+# A pickup node the host has not collected is not a divergence to fix: no qdiv is detected until the host holds the item
+role host
+flag qsync 1
+pawn 1
+peer up 1 0
+t 100
+pos 0 0 0
+run 2
+ticks 250 0.1
+part QD c,-,0;Rostok_L_OnPlayerGetItemEvent_PsyEmitter:30
+run 3
+status
+inv E07_PsyEmitter 1
+part QD c,-,0;Rostok_L_OnPlayerGetItemEvent_PsyEmitter:30
+run 3
+status

@@ -14,6 +14,7 @@
 #include "s2m_items_a4_logic.h"
 #include "s2m_items_cl_logic.h"
 #include "s2m_items_ground_logic.h"
+#include "s2m_quest_pickup.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -282,6 +283,9 @@ struct Taken
     uint64_t gen = 0;
     uint64_t epoch = 0;     // host: bumped on every taken.txt reload; mirrored on #X as g=<epoch>
     uint64_t peerEpoch = 0; // client: last host epoch seen on #X (0 = none yet)
+    // Keys added by a live take of this session, with the epoch (host: `epoch`, client: `peerEpoch`) they were
+    // added in. A key loaded from taken.txt, or synced as part of the ledger, has no entry.
+    std::unordered_map<std::string, uint64_t> born;
     bool mineLoaded = false;
     std::set<std::string> mine;
     std::optional<std::string> cid;
@@ -384,6 +388,8 @@ struct Ground
     long long unblockN = 0;
     s2m_items::ground::SpTable spots; // static loot spawn points, loaded on first use
     bool spotsLoaded = false;
+    s2m_quest_pickup::Table qpick; // quest pickups only the host collects, loaded on first use
+    bool qpickLoaded = false;
 };
 struct ContRow
 {
@@ -677,7 +683,15 @@ struct ClE
     double x = 0, y = 0, z = 0, d2 = 0;
     bool hasD2 = false;
     bool sw = false, off = false;
+    // A recount has read this corpse's inventory and found it empty: only then does an empty list mean
+    // "empty" rather than "not read yet" to a client that sees it at version 1.
+    bool emptyRead = false;
     std::vector<std::string> acks; // host: last accepted client take ids (<=4), mirrored on CL as 9th field
+};
+struct ClXe
+{
+    uint64_t ad = 0;
+    std::string nm;
 };
 struct ClZ
 {
@@ -784,9 +798,10 @@ struct Cl
     int swN = 0;
     std::optional<double> swAt;
     std::set<std::string> natNo;
-    std::set<std::string> xe; // emptied local native corpses (host list is empty), at most 256
-    // When the host list of a not yet emptied corpse first read empty: a first count the host could not
-    // read is also empty, and the host recounts only every clrc seconds.
+    // Emptied local native corpses (host list is empty) with the emptied actor, at most 256. A different
+    // actor under the same hid (a remade corpse) is emptied again.
+    std::map<std::string, ClXe> xe;
+    // When the host list of a not yet emptied corpse first read empty, to hold the empty list for a moment.
     std::unordered_map<std::string, double> xeSince;
     double denyLog = -1e9;
     int err = 0;
@@ -1048,7 +1063,13 @@ bool wq(const std::string &s);
 std::string join(const std::vector<std::string> &v, const char *sep);
 long long g0(const Counts &c, const std::string &k);
 void takenLoad();
-bool takenAdd(const std::string &key);
+// `live` marks a key added by a take happening now (not loaded or synced as ledger history).
+bool takenAdd(const std::string &key, bool live = false);
+// True when the key was added live in the epoch the ledger is in now.
+bool takenFresh(const std::string &key);
+// Quest pickups only the host collects (see s2m_quest_pickup.h); both are false without the table.
+bool questNativeInv(const std::string &sid);
+bool questHostGround(double x, double y, double z, const std::string &cls, const std::string &mesh);
 bool dropHas(Obj o);
 bool dropSeen(Obj o);
 std::string dKey(Obj o);

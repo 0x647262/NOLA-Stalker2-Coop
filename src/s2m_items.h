@@ -412,6 +412,8 @@ std::string outCLH();
 
 const std::vector<std::string> &lootSids();
 bool isQuestItem(const std::string &sid);
+// A static item the host has to collect itself as part of a quest (see s2m_quest_pickup.h).
+bool hostQuestGround(Obj actor);
 bool qshareOn();
 Counts invSnap(Obj pawn, long long *money = nullptr);
 bool natPawnCounts(Counts &out);

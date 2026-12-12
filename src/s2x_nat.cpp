@@ -30,6 +30,10 @@ extern "C" bool s2n_nat_is_vend_addr(uint64_t a)
 {
     return s2nat::is_vend_addr(a);
 }
+extern "C" bool s2n_nat_vend_released(uint64_t a)
+{
+    return s2nat::vend_released(a);
+}
 extern "C" bool s2n_nat_is_listed_addr(uint64_t a)
 {
     return s2nat::listed_addr(a);
@@ -355,6 +359,9 @@ void tick100()
         cfg.natmbh = NAT_FI("natmbh", 1) == 1 ? 1 : 0;
         cfg.natqgsafe = NAT_FI("natqgsafe", 1) == 1 ? 1 : 0;
         cfg.natlostfix = NAT_FI("natlostfix", 1) == 1 ? 1 : 0;
+        cfg.natfixlook = NAT_FI("natfixlook", 1) == 1 ? 1 : 0;
+        cfg.natfdq = NAT_FI("natfdq", 0) == 1 ? 1 : 0;
+        cfg.natgiveup = NAT_FD("natgiveup", 30.0);
         cfg.nateqfix = NAT_FI("nateqfix", 1) == 1 ? 1 : 0;
         cfg.natkinmv = NAT_FI("natkinmv", 1) == 1 ? 1 : 0;
         cfg.nateqsync = NAT_FI("nateqsync", 1) == 1 ? 1 : 0;
@@ -538,6 +545,7 @@ void init()
     });
     every(Mod::x0, "natCl", Rate::t50, [] { tick100(); }, ord::t100_natCl);
     every(Mod::x0, "natFeed", Rate::frame, [] { nat_feed_tick(); });
+    every(Mod::x0, "natName", Rate::frame, [] { s2nat::prompt_name_frame(); });
     auto &h = s2m_quest::hooks();
     h.qi_npcadd = [](std::string_view sid) { return s2nat::qi_npcadd(std::string(sid)); };
     h.qr_npc = [](std::string_view sid) -> std::optional<std::string> {

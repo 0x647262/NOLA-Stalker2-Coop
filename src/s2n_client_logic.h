@@ -6,9 +6,37 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace s2n_cli
 {
+// A per-actor answer that is costly to look up, probed once per actor object. An entry is reused only while
+// `fresh(stamp)` still says the stamped object is the one asked about (a recycled slot at the same address
+// is probed again), and the table starts over once it holds `kCap` actors.
+template <class Stamp> struct ProbeCache
+{
+    struct Ent
+    {
+        Stamp stamp{};
+        bool value = false;
+    };
+    static constexpr size_t kCap = 4096;
+    std::unordered_map<uintptr_t, Ent> m;
+
+    template <class Fresh, class Mk, class Probe> bool get(uintptr_t key, Fresh fresh, Mk mk, Probe probe)
+    {
+        auto it = m.find(key);
+        if (it != m.end() && fresh(it->second.stamp))
+            return it->second.value;
+        if (m.size() >= kCap)
+            m.clear();
+        Ent &e = m[key];
+        e.stamp = mk();
+        e.value = probe();
+        return e.value;
+    }
+};
+
 // Self-verifying guard for native AActor spawn-ready bit filtering.
 // Fails open automatically if the live local pawn disagrees with the bit offset,
 // if the reflected bHidden canary is missing, or if 3 consecutive scans (>= 8 pawns) skip every actor.
@@ -374,6 +402,13 @@ inline VendSpawnAction vend_spawn_policy(bool natvendnpc, bool natfixcreate, boo
     return copyFallbackOk ? VendSpawnAction::kSpawnFallbackCopy : VendSpawnAction::kGiveUp;
 }
 
+// A copy the client gave up on (repeated losses) is tried again after
+// `giveupS` seconds; 0 keeps it given up for good.
+inline bool giveup_expired(double giveupS, double gaveAt, double now) noexcept
+{
+    return giveupS > 0.0 && now - gaveAt >= giveupS;
+}
+
 // How a copy owns its actor. A soft adoption leaves the native actor to its own
 // AI, so none of the drive, kinematic or kill paths apply to it.
 namespace CopyHow
@@ -384,6 +419,13 @@ constexpr int kSpawned = 2;
 constexpr int kAdoptSoft = 3;
 constexpr int kAdoptFull = 4;
 } // namespace CopyHow
+
+// A fixed (vendor / unique) host row keeps its native look: only a spawned
+// fallback copy that was sent a look is dressed from it.
+constexpr bool fixed_row_keeps_look(bool natfixed, uint32_t hostFl, int how, bool hasLook) noexcept
+{
+    return natfixed && (hostFl & 256u) != 0 && (how != CopyHow::kSpawned || !hasLook);
+}
 
 constexpr auto copy_how_name(int how) -> const char *
 {

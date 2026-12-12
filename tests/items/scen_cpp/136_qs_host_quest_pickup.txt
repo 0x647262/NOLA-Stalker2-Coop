@@ -1,0 +1,35 @@
+# A guest takes a quest item the host has to collect itself: the host neither shares it into its own inventory nor hides or saves the ground item; an ordinary quest item is still shared
+nodes 2
+@all flag ground 1
+@all flag taken 1
+@all flag locks 1
+@all flag loot 1
+@all flag itake 1
+@all flag qshare 1
+@all flag contall 1
+@all res s2u_qpick.tsv native\tE07_PsyEmitter ground\tBP_StaticItemContainer_C\tSM_que_emitter_01\t492067\t512052\t1128\t30
+@all me 5000 100 0
+@all item it1 BP_ItemContainer_C 5200 300 10
+@all item emit BP_StaticItemContainer_C 492067 512052 1128 SM_que_emitter_01
+run 1
+@c1 open emit
+run 0.5
+@c1 pick emit
+@c1 myinv E07_PsyEmitter 1
+@c1 open -
+run 3
+mark c1-took-emitter
+@h myqi
+@c1 myqi
+@h hidden emit
+@h status
+@c1 open it1
+run 0.5
+@c1 pick it1
+@c1 myinv EchoE01 1
+@c1 open -
+run 3
+mark c1-took-ordinary
+@h myqi
+@h hidden it1
+x1 h

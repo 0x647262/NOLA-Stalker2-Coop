@@ -24,6 +24,8 @@ For the settings without 🔗, each PC uses its own file. Most of them only matt
 
 For this to work, `hostcfg` must stay on (see "Don't change" below).
 
+If you change a 🔗 setting on a joiner (in `flags.txt` or the console), the log warns and the console marks it `[host-controlled]`: the host's value replaces yours while you are connected.
+
 ## Connecting
 
 NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `steam_appid.txt`) or Epic Online Services (`EOSSDK-Win64-Shipping.dll`) and falls back cleanly to IP/LAN (the old `net` flag has been removed). On Steam, you can also spin up cross-store EOS on demand (`nola peer eos host`, `nola peer code`, or `nola peer join <6-char-code>`). Direct IP connect (`nola join <ip[:port]>`, `nola peer scan`, or `netpeer`) stays available alongside Steam and EOS at all times, and `nola peer reconnect` captures your current session, resets the transport, and re-hosts or re-joins cleanly.
@@ -74,6 +76,8 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `sleepmode` 🔗 | `1` | How the other player goes to sleep. `1` = at once. `2` = they must lie down in a bed themselves (they get a short time to do it). | Not an on/off switch. Only `1` and `2` mean something. |
 | `wshot` | `1` | The host sends NPC gunshots to the joiners. | Joiners do not get those shots. |
 | `wvoice` | `1` | NPC voice lines are sent to the joiners and played there. | Joiners do not hear those voices. |
+| `wvstop` | `1` | When the host's NPC is cut off mid-line, the joiner's copy of that voice line stops too. | The relayed line plays to its end. |
+| `wvown` | `0` | When `1`, a relayed voice line is muted or stopped if your own copy of that NPC is already speaking. | `0` (default): relayed lines always play. |
 | `wsfx` | `1` | Joiners: the relayed NPC shots and voices are played on your PC, with the gun sound and a muzzle flash. `2` also adds the bullet trace. | You do not hear or see them. |
 | `padetbeep` | `1` | Plays Wwise audio when a remote player's artifact detector beeps. | You do not hear other players' artifact detector beeps. |
 | `padetanombeep` | `1` | Plays Wwise audio when a remote player's anomaly detector beeps. | You do not hear other players' anomaly detector beeps. |
@@ -141,6 +145,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `lsgate`, `lshold` | `1` | ⚠️ **Don't change.** A joiner waits on the loading screen until the host's world is ready. | The joiner no longer waits for the host's world, and joining can go wrong. |
 | `lshostskip` | `0` | Host only: when `1`, the host's own "press any button" loading screen is skipped automatically on a host load while a peer is connected. Default `0`: the host presses a key itself. | `0` (default) = after a host load with a peer connected, the host has to press a key to leave the loading screen, and joiners wait on theirs until it does (up to 120 s, `lsholdwait`). |
 | `uitut` | `1` | NOLA's session messages (someone joined, someone left, connection lost) show in the game's tutorial-style box. | The messages stop using that box. |
+| `csaveseed` | `1` | The first time co-op opens an empty Host save folder, NOLA copies your normal campaigns into it once. Your normal saves are never changed. | The co-op Host save list starts empty. |
 
 ## Menu, language and performance
 

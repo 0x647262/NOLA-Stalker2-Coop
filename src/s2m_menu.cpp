@@ -32,6 +32,7 @@
 #include <Unreal/UObjectGlobals.hpp>
 
 #include "s2m_csave.h"
+#include "s2x_log_secret.h"
 #include "s2m_loadscreen_logic.h"
 #include "s2m_lockbehind_api.h"
 #include "s2m_lshold_api.h"
@@ -1524,6 +1525,9 @@ Scan scan_now(const std::string &forced)
     auto t = s2r::disc::targets({c.peer_port}, extra, x0::fi("nolabcast", 1) == 1);
     int64_t w = x0::fi("nolascan", 1500);
     r.hosts = s2r::disc::run(t, (int)(w < 200 ? 200 : w > 10000 ? 10000 : w), &r.err);
+    // Machine names come from whoever answered on the LAN: register them before anything logs the scan result.
+    for (const auto &h : r.hosts)
+        x0::log_add_lan_secret(h.name);
     if (!forced.empty() && !s2r::disc::parse_addr(forced, ip, port))
     {
         auto low = [](std::string s) {

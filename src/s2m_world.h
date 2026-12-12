@@ -407,6 +407,8 @@ class World
         // State changes nobody tapped: a door that keeps doing this on its own is quest- or sensor-driven.
         double untapped_first = 0;
         int untapped_n = 0;
+        // Object name of the door actor, matched against tap names (empty until the first read).
+        std::string name;
     };
     struct NearDoor
     {

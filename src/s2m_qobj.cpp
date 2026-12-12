@@ -113,7 +113,7 @@ const qobj::Row *row_of(const Ref &a)
 
 bool tap_gate()
 {
-    if (x0::fi("qhostonly", 1) != 1 || !x0::coop() || !x0::is_client() || !table())
+    if (x0::fi("qhostonly", 1) != 1 || !x0::coop() || !x0::is_client())
         return false;
     Ref p = x0::first_of(L"BP_Stalker2Character_C");
     if (!p)
@@ -121,12 +121,15 @@ bool tap_gate()
     Ref a = x0::call_o(p, L"GetInteractedActor");
     if (!a)
         return false;
-    const qobj::Row *r = row_of(a);
-    if (!qobj::block(true, true, r, r && s2m_solo_quest_muted(r->quest.c_str())))
+    // A static quest pickup only the host collects: its native pickup fires the quest node.
+    const bool hostPickup = s2m_items_host_quest_ground(a);
+    const qobj::Row *r = !hostPickup && table() ? row_of(a) : nullptr;
+    if (!hostPickup && !qobj::block(true, true, r, r && s2m_solo_quest_muted(r->quest.c_str())))
         return false;
     double now = x0::now();
     bool warn = qobj::warn_due(g.gate, now, x0::fd("qhostonlygap", 3));
-    x0::logf("qobj.block act=client_interact quest=%s actor=%s", lf_q(r->quest).c_str(), lf_q(x0::obj_name(a)).c_str());
+    x0::logf("qobj.block act=client_interact quest=%s actor=%s", hostPickup ? "host_pickup" : lf_q(r->quest).c_str(),
+             lf_q(x0::obj_name(a)).c_str());
     if (warn)
         x0::ui_msg("qhostonly", nola_text::tx(nola_text::T::qhostonly_block), x0::fd("qhostonlygap", 3));
     return true;

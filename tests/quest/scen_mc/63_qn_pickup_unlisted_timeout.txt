@@ -1,0 +1,11 @@
+# An unlisted pickup whose item the host never gets fires after 30 s as it did before the hold
+role host
+pawn 1
+t 5
+pos 0 0 0
+views 2
+vpeer 0 up 1
+vpeer 1 up 1
+vpart 1 QN c,1,E01_MQ01_OnPlayerGetItemEvent_EchoE01
+run 20
+run 12

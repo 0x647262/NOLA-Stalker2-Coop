@@ -1,5 +1,6 @@
 """s2u_qspeaker.tsv generator: mission speakers appear with their quest, vendors are flagged as traders."""
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,9 @@ VARIANT = "0E0E0E0E0E0E0E0E0E0E0E0E0E0E0E05"
 TRADER = "0B0B0B0B0B0B0B0B0B0B0B0B0B0B0B02"
 UNPLACED = "0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C03"
 HUBONLY = "0D0D0D0D0D0D0D0D0D0D0D0D0D0D0D04"
+FOREIGN = "0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F06"
+MIXED = "10101010101010101010101010101007"
+SIBLING = "11111111111111111111111111111108"
 
 
 def node(sid, quest, members, forced="false", comment="false"):
@@ -71,6 +75,16 @@ QUESTS = "".join(
         # nothing own, nothing for the base: whatever the prototype journals
         node("E08_SQ05_SetDialog", "E08_SQ05", [VARIANT]),
         journal("E08_SQ05_SetJournal", "E08_SQ05", "E08_SQ06"),
+        # a side quest whose prototype only writes a main quest's journal must not hold its speaker for that main quest
+        node("E09_SQ07_SetDialog", "E09_SQ07", [FOREIGN]),
+        journal("E09_SQ07_SetJournal", "E09_SQ07", "E09_MQ03"),
+        # ...but a journal of its own that it also writes still counts
+        node("E10_SQ01_OWL_SetDialog", "E10_SQ01_OWL", [MIXED]),
+        journal("E10_SQ01_OWL_SetJournal_A", "E10_SQ01_OWL", "E10_MQ01"),
+        journal("E10_SQ01_OWL_SetJournal_B", "E10_SQ01_OWL", "E10_SQ01_mat"),
+        # a main quest prototype may take another main quest journal
+        node("E11_MQ04_Q_SetDialog", "E11_MQ04_Q", [SIBLING]),
+        journal("E11_MQ04_Q_SetJournal", "E11_MQ04_Q", "E11_MQ05"),
     ]
 )
 
@@ -170,6 +184,18 @@ def main():
             "a quest with no own or base journal takes the journals its prototype writes",
         )
         check(
+            jr.get((FOREIGN, "E09_SQ07")) == "E09_SQ07",
+            "a side quest that only writes a main quest journal is not mapped to that journal",
+        )
+        check(
+            jr.get((MIXED, "E10_SQ01_OWL")) == "E10_SQ01_mat",
+            "a main quest journal is dropped from the fallback while the prototype's own journal stays",
+        )
+        check(
+            jr.get((SIBLING, "E11_MQ04_Q")) == "E11_MQ05",
+            "a main quest prototype may take another main quest journal",
+        )
+        check(
             by.get((TRADER, "E05_SQ03"), ("",))[0] == "1",
             "a vendor speaker is flagged as a trader",
         )
@@ -200,6 +226,12 @@ def main():
         out.write_text(out.read_text(encoding="utf-8") + "x\n", encoding="utf-8")
         c = run(gd, out, "--check")
         check(c.returncode != 0, "--check fails when the table is stale")
+        check(
+            "journal fallback: 3 quests take other journals" in r.stdout
+            and "other: E10_SQ01_OWL -> E10_SQ01_mat" in r.stdout
+            and "open: E09_SQ07 (prototype writes E09_MQ03)" in r.stdout,
+            "the generator lists the quests that rely on the fallback and those it left open",
+        )
 
     check(DATA.is_file(), "data/s2u_qspeaker.tsv exists")
     if DATA.is_file():
@@ -226,6 +258,14 @@ def main():
         check(
             sum(1 for r in real if r[1] != r[6]) > 100,
             "many speaker quests differ from the journal quest the host log names them by",
+        )
+        check(
+            not [
+                r
+                for r in real
+                if re.search(r"(^|_)MQ\d", r[6]) and not re.search(r"(^|_)MQ\d", r[1])
+            ],
+            "no side quest speaker is held for a main quest journal",
         )
         check(
             ("0027C2C14F2D5F7D31FF7F9AC15B82CA", "E05_SQ03", "1")

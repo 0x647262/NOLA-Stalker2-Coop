@@ -1,11 +1,16 @@
 #include "s2x_log_sink.h"
 
 #include <Windows.h>
+#include <algorithm>
 #include <cassert>
+#include <ctime>
 #include <cstdio>
 #include <filesystem>
+#include <atomic>
 #include <fstream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -328,11 +333,17 @@ static void test_dual_pipe_scrub_and_reports(const fs::path &root)
 
     std::vector<std::string> mirrored;
     std::wstring report1, report2;
+    std::mutex evMu;
+    std::vector<nola::log::ReportEvent> events;
     {
         nola::log::AsyncLogSink sink;
         nola::log::SinkCallbacks cbs;
         cbs.ue4ss_out = [&](nola::LogLevel, const std::string &line) { mirrored.push_back(line); };
         cbs.async_enabled = []() { return true; };
+        cbs.on_report = [&](const nola::log::ReportEvent &ev) {
+            std::lock_guard<std::mutex> lk(evMu);
+            events.push_back(ev);
+        };
         sink.set_callbacks(std::move(cbs));
         sink.add_secret("StalkerBob");
 
@@ -356,20 +367,45 @@ static void test_dual_pipe_scrub_and_reports(const fs::path &root)
         assert(mirrored[0].find("<user>") != std::string::npos);
         assert(mirrored[0].find("<pub_ip>:7777") != std::string::npos);
 
-        // 2. Register late secret and request phase-2 report with short 0.05s timer (re-trigger coalesces)
+        // 2. The first report file lands as soon as the lines queued before the request are on disk, carrying them
+        // (including the request marker); the same path is rewritten once the delay passes.
         sink.add_secret("LateSecretPersona");
-        sink.request_report("# Report\nuser=Al ip=203.0.113.77\n", 0.25);
-        sink.request_report("# Report Updated\nuser=Jxy ip=203.0.113.88\n", 0.05);
-        for (int i = 0; i < 60 && sink.last_report_wpath().empty(); ++i)
+        sink.enqueue(nola::LogLevel::Warn, "[NOLA:host] [WARN] log.report_queued trigger=test");
+        sink.request_report("# Report\nuser=Al ip=203.0.113.77\n", 1.5);
+        for (int i = 0; i < 200 && sink.last_report_wpath().empty(); ++i)
             Sleep(25);
         report1 = sink.last_report_wpath();
         assert(!report1.empty() && fs::exists(report1));
+        assert(sink.pending_reports() == 1);
         std::string r1 = read_all(report1);
-        assert(r1.find("# Report Updated") != std::string::npos);
+        assert(r1.find("# Report") != std::string::npos);
+        assert(r1.find("log.report_queued trigger=test") != std::string::npos);
         assert(r1.find("user=<name> ip=<pub_ip>") != std::string::npos);
-        assert(r1.find("203.0.113.88") == std::string::npos);
+        assert(r1.find("203.0.113.77") == std::string::npos);
         assert(r1.find("LateSecretPersona") == std::string::npos);
         assert(r1.find("Alice Smith") == std::string::npos);
+        assert(r1.find("after.press") == std::string::npos);
+
+        sink.enqueue(nola::LogLevel::Info, "[NOLA:host] after.press k=1");
+        for (int i = 0; i < 400 && sink.pending_reports() != 0; ++i)
+            Sleep(25);
+        assert(sink.pending_reports() == 0);
+        assert(sink.last_report_wpath() == report1);
+        std::string r1b = read_all(report1);
+        assert(r1b.find("after.press k=1") != std::string::npos);
+        assert(r1b.find("log.report_queued trigger=test") != std::string::npos);
+        assert(r1b.find("user=<name> ip=<pub_ip>") != std::string::npos);
+        int repsNow = 0;
+        for (auto &ent : fs::directory_iterator(dir))
+            repsNow += ent.path().filename().wstring().rfind(L"nola_report_", 0) == 0 ? 1 : 0;
+        assert(repsNow == 1);
+        {
+            std::lock_guard<std::mutex> lk(evMu);
+            assert(events.size() == 2);
+            assert(events[0].first && !events[0].last && events[0].ok && events[0].newly_saved);
+            assert(!events[1].first && events[1].last && events[1].ok && !events[1].newly_saved);
+            assert(events[0].path == report1 && events[1].path == report1);
+        }
 
         // 3. Pre-create 21 older report files to test 20-report pruning + stop_and_flush finalization of pending report
         for (int i = 1; i <= 21; ++i)
@@ -396,6 +432,11 @@ static void test_dual_pipe_scrub_and_reports(const fs::path &root)
         sink.stop_and_flush("shutdown_with_pending_report");
         report2 = sink.last_report_wpath();
         assert(!report2.empty() && report2 != report1 && fs::exists(report2));
+        assert(sink.pending_reports() == 0);
+        {
+            std::lock_guard<std::mutex> lk(evMu);
+            assert(events.back().path == report2 && events.back().ok && events.back().last && events.back().shutdown);
+        }
         std::string r2 = read_all(report2);
         assert(r2.find("# Shutdown Report") != std::string::npos);
         assert(r2.find("peer=<pub_ip>") != std::string::npos);
@@ -412,6 +453,289 @@ static void test_dual_pipe_scrub_and_reports(const fs::path &root)
     }
 }
 
+static int count_reports(const fs::path &dir)
+{
+    int n = 0;
+    for (auto &ent : fs::directory_iterator(dir))
+    {
+        auto nm = ent.path().filename().wstring();
+        if (nm.rfind(L"nola_report_", 0) == 0 && ent.path().extension() == L".txt" && ent.is_regular_file())
+            ++n;
+    }
+    return n;
+}
+
+static void reset_log_env(const fs::path &dir)
+{
+    SetEnvironmentVariableW(L"NOLA_LOG_DIR", dir.c_str());
+    SetEnvironmentVariableW(L"NOLA_LOG_ACTIVE_PATH", nullptr);
+    SetEnvironmentVariableW(L"NOLA_LOG_ID", nullptr);
+}
+
+// The first file must not wait for the queue to run dry: a producer keeps the queue full while the request is made.
+static void test_report_first_file_while_queue_refills(const fs::path &root)
+{
+    fs::path dir = root / L"report_busy";
+    fs::create_directories(dir);
+    reset_log_env(dir);
+
+    nola::log::AsyncLogSink sink;
+    nola::log::SinkCallbacks cbs;
+    cbs.async_enabled = []() { return true; };
+    cbs.on_sent = [](uint64_t, uint64_t) { Sleep(10); }; // slow disk: each 256-line batch takes >= 10 ms
+    sink.set_callbacks(std::move(cbs));
+    nola::log::LogConfig cfg;
+    assert(sink.start(cfg));
+
+    sink.enqueue(nola::LogLevel::Info, "[NOLA:host] pre.press marker=early");
+    std::atomic<bool> stop{false};
+    std::thread producer([&] {
+        unsigned n = 0;
+        while (!stop.load())
+            sink.enqueue(nola::LogLevel::Info, "[NOLA:host] filler n=" + std::to_string(++n));
+    });
+    Sleep(150);
+    // Warn lines survive the soft cap, so the marker is queued however full the queue is.
+    sink.enqueue(nola::LogLevel::Warn, "[NOLA:host] [WARN] log.report_queued trigger=busy");
+    assert(sink.request_report("# Busy Report\n", 60.0));
+    for (int i = 0; i < 200 && sink.last_report_wpath().empty(); ++i)
+        Sleep(25);
+    const std::wstring path = sink.last_report_wpath();
+    stop.store(true);
+    producer.join();
+    assert(!path.empty() && fs::exists(path));
+    std::string body = read_all(path);
+    assert(body.find("# Busy Report") != std::string::npos);
+    assert(body.find("pre.press marker=early") != std::string::npos);
+    assert(body.find("log.report_queued trigger=busy") != std::string::npos);
+    assert(sink.pending_reports() == 1); // the 60 s rewrite is still waiting
+
+    // Shutdown rewrites the same file with what was logged since, with no worker thread left to do it.
+    sink.enqueue(nola::LogLevel::Info, "[NOLA:host] late.line k=9");
+    sink.stop_and_flush("test");
+    assert(sink.pending_reports() == 0);
+    assert(sink.last_report_wpath() == path);
+    assert(read_all(path).find("late.line k=9") != std::string::npos);
+    assert(count_reports(dir) == 1);
+    assert(!sink.request_report("# After stop\n", 0.0));
+}
+
+// Only the first failure and the first success are news; a rewrite that fails once the file exists is not.
+static void test_report_failure_events(const fs::path &root)
+{
+    {
+        fs::path dir = root / L"report_fail_first";
+        fs::create_directories(dir);
+        reset_log_env(dir);
+        // A directory squatting on the minted name makes the write fail.
+        const auto now = static_cast<long long>(std::time(nullptr));
+        for (long long e = now - 2; e <= now + 4; ++e)
+            fs::create_directories(dir / (L"nola_report_" + std::to_wstring(e) + L".txt"));
+
+        std::mutex mu;
+        std::vector<nola::log::ReportEvent> events;
+        nola::log::AsyncLogSink sink;
+        nola::log::SinkCallbacks cbs;
+        cbs.async_enabled = []() { return true; };
+        cbs.on_report = [&](const nola::log::ReportEvent &ev) {
+            std::lock_guard<std::mutex> lk(mu);
+            events.push_back(ev);
+        };
+        sink.set_callbacks(std::move(cbs));
+        assert(sink.start());
+        assert(sink.request_report("# Fail\n", 0.0));
+        for (int i = 0; i < 200 && sink.pending_reports() != 0; ++i)
+            Sleep(25);
+        sink.stop_and_flush("test");
+        std::lock_guard<std::mutex> lk(mu);
+        assert(events.size() == 1);
+        assert(events[0].first && events[0].last && !events[0].ok && !events[0].newly_saved);
+        assert(sink.last_report_wpath().empty());
+    }
+    {
+        fs::path dir = root / L"report_fail_rewrite";
+        fs::create_directories(dir);
+        reset_log_env(dir);
+        std::mutex mu;
+        std::vector<nola::log::ReportEvent> events;
+        nola::log::AsyncLogSink sink;
+        nola::log::SinkCallbacks cbs;
+        cbs.async_enabled = []() { return true; };
+        cbs.on_report = [&](const nola::log::ReportEvent &ev) {
+            std::lock_guard<std::mutex> lk(mu);
+            events.push_back(ev);
+        };
+        sink.set_callbacks(std::move(cbs));
+        assert(sink.start());
+        assert(sink.request_report("# Rewrite\n", 60.0));
+        for (int i = 0; i < 200 && sink.last_report_wpath().empty(); ++i)
+            Sleep(25);
+        const std::wstring path = sink.last_report_wpath();
+        assert(!path.empty());
+        // Break the target between the two passes.
+        std::error_code ec;
+        fs::remove(path, ec);
+        fs::create_directories(path);
+        sink.stop_and_flush("test");
+        std::lock_guard<std::mutex> lk(mu);
+        assert(events.size() == 2);
+        assert(events[0].first && events[0].ok && events[0].newly_saved);
+        assert(!events[1].first && events[1].last && !events[1].ok && !events[1].newly_saved);
+    }
+}
+
+// Many presses in a row: every press gets its own file, and pruning keeps the folder at the report limit.
+static void test_report_burst_stays_bounded(const fs::path &root)
+{
+    fs::path dir = root / L"report_burst";
+    fs::create_directories(dir);
+    reset_log_env(dir);
+    std::mutex mu;
+    std::vector<std::wstring> paths;
+    nola::log::AsyncLogSink sink;
+    nola::log::SinkCallbacks cbs;
+    cbs.async_enabled = []() { return true; };
+    cbs.on_report = [&](const nola::log::ReportEvent &ev) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (ev.ok)
+            paths.push_back(ev.path);
+    };
+    sink.set_callbacks(std::move(cbs));
+    assert(sink.start());
+    for (int i = 0; i < 30; ++i)
+    {
+        assert(sink.request_report("# Burst " + std::to_string(i) + "\n", 0.0));
+        for (int w = 0; w < 400 && sink.pending_reports() != 0; ++w)
+            Sleep(5);
+        assert(sink.pending_reports() == 0);
+    }
+    sink.stop_and_flush("test");
+    std::sort(paths.begin(), paths.end());
+    assert(paths.size() == 30);
+    assert(std::adjacent_find(paths.begin(), paths.end()) == paths.end());
+    assert(count_reports(dir) == nola::log::AsyncLogSink::kKeepReports);
+}
+
+// Presses that arrive before the earlier one has produced its first file replace it instead of piling up.
+static void test_report_coalesces_before_first_file(const fs::path &root)
+{
+    fs::path dir = root / L"report_coalesce";
+    fs::create_directories(dir);
+    reset_log_env(dir);
+    nola::log::AsyncLogSink sink;
+    nola::log::SinkCallbacks cbs;
+    cbs.async_enabled = []() { return true; };
+    std::atomic<bool> hold{true};
+    cbs.ue4ss_out = [&](nola::LogLevel, const std::string &) {
+        while (hold.load())
+            Sleep(1);
+    };
+    sink.set_callbacks(std::move(cbs));
+    assert(sink.start());
+    // The worker blocks inside the mirror callback, so the requests below land before any report pass can run.
+    sink.enqueue(nola::LogLevel::Warn, "[NOLA:host] [WARN] stuck.line k=1");
+    Sleep(100);
+    assert(sink.request_report("# First\n", 60.0));
+    assert(sink.request_report("# Second\n", 60.0));
+    assert(sink.pending_reports() == 1);
+    hold.store(false);
+    for (int i = 0; i < 200 && sink.last_report_wpath().empty(); ++i)
+        Sleep(25);
+    const std::wstring path = sink.last_report_wpath();
+    assert(!path.empty());
+    std::string body = read_all(path);
+    assert(body.find("# Second") != std::string::npos);
+    assert(body.find("# First") == std::string::npos);
+    sink.stop_and_flush("test");
+    assert(count_reports(dir) == 1);
+}
+
+// Redaction table tiers: reserved trusted names, a bounded LAN tier, stop-words, bare peer hosts.
+static void test_secret_tiers(const fs::path &root)
+{
+    using nola::log::SecretTable;
+    using nola::log::SecretTier;
+
+    assert(SecretTable::peer_host_name("my-ddns.example.net:7779") == "my-ddns.example.net");
+    assert(SecretTable::peer_host_name("  Friend.DynDNS.org ") == "friend.dyndns.org");
+    assert(SecretTable::peer_host_name("[box.example.org]:7779") == "box.example.org");
+    assert(SecretTable::peer_host_name("192.168.1.5:7779").empty());
+    assert(SecretTable::peer_host_name("203.0.113.9").empty());
+    assert(SecretTable::peer_host_name("[::1]:7779").empty());
+    assert(SecretTable::peer_host_name("fe80::1a2b:3c4d").empty());
+    assert(SecretTable::peer_host_name("localhost:7779").empty());
+    assert(SecretTable::peer_host_name("lan").empty()); // too short to register
+
+    fs::path dir = root / L"secrets";
+    fs::create_directories(dir);
+    reset_log_env(dir);
+    nola::log::AsyncLogSink sink;
+    nola::log::SinkCallbacks cbs;
+    cbs.async_enabled = []() { return true; };
+    sink.set_callbacks(std::move(cbs));
+    assert(sink.start());
+
+    // LAN names (discovery replies) in a scan list and a wire-mismatch line.
+    sink.add_secret("DESKTOP-TEST99", SecretTier::Lan);
+    // Configured DDNS peer, registered as host:port.
+    sink.add_peer_secret("my-ddns.example.net:7779");
+    sink.add_peer_secret("192.168.1.5:7779");
+    // Generic words from the LAN would blank ordinary log text.
+    sink.add_secret("Server", SecretTier::Lan);
+    sink.add_secret("Client", SecretTier::Lan);
+    sink.add_secret("host", SecretTier::Lan);
+
+    sink.enqueue(nola::LogLevel::Info,
+                 "[NOLA:client] menu.scan port=7779 hosts=1 list=\"DESKTOP-TEST99@192.168.1.5:7779(1/5,37ms)\" "
+                 "err=none");
+    sink.enqueue(nola::LogLevel::Warn,
+                 "[NOLA:client] [WARN] menu.wire_mismatch via=lan local=aa peer=bb host=\"DESKTOP-TEST99\"");
+    sink.enqueue(nola::LogLevel::Info, "[NOLA:client] net.session act=start mode=client peer=my-ddns.example.net:7779");
+    sink.enqueue(nola::LogLevel::Info, "[NOLA:client] net.retarget from=My-DDNS.example.net to=other-box.example.org");
+    sink.enqueue(nola::LogLevel::Info, "[NOLA:client] net.role msg=\"the server asks the client about the host\"");
+    sink.flush("test");
+    std::string body = read_all(sink.active_wpath());
+    assert(body.find("DESKTOP-TEST99") == std::string::npos);
+    assert(body.find("list=\"<name>@<lan_ip>:7779(1/5,37ms)\"") != std::string::npos);
+    assert(body.find("my-ddns.example.net") == std::string::npos);
+    assert(body.find("My-DDNS") == std::string::npos);
+    assert(body.find("from=<name> to=other-box.example.org") != std::string::npos);
+    assert(body.find("msg=\"the server asks the client about the host\"") != std::string::npos);
+
+    // A hostile LAN registering a thousand names cannot starve names that arrive later in the trusted tier, and
+    // cannot grow the LAN tier past its bound (the oldest names fall out).
+    for (int i = 0; i < 1000; ++i)
+        sink.add_secret("lanbox-" + std::to_string(1000 + i), SecretTier::Lan);
+    sink.add_secret("LateSteamPersona");
+    sink.add_peer_secret("later-ddns.example.net:7779");
+    sink.enqueue(nola::LogLevel::Info, "[NOLA:client] steam.peer name=LateSteamPersona via=later-ddns.example.net");
+    sink.enqueue(nola::LogLevel::Info, "[NOLA:client] menu.scan list=lanbox-1999,lanbox-1000");
+    sink.flush("test");
+    body = read_all(sink.active_wpath());
+    assert(body.find("LateSteamPersona") == std::string::npos);
+    assert(body.find("later-ddns.example.net") == std::string::npos);
+    assert(body.find("lanbox-1999") == std::string::npos);
+    assert(body.find("lanbox-1000") != std::string::npos);
+    sink.stop_and_flush("test");
+
+    // A name first seen on the LAN and later configured as a trusted name stays redacted and moves tiers.
+    fs::path dir2 = root / L"secrets_move";
+    fs::create_directories(dir2);
+    reset_log_env(dir2);
+    nola::log::AsyncLogSink sink2;
+    nola::log::SinkCallbacks cbs2;
+    cbs2.async_enabled = []() { return true; };
+    sink2.set_callbacks(std::move(cbs2));
+    assert(sink2.start());
+    sink2.add_secret("SharedBox01", SecretTier::Lan);
+    sink2.add_secret("SharedBox01");
+    for (int i = 0; i < 200; ++i)
+        sink2.add_secret("floodname-" + std::to_string(1000 + i), SecretTier::Lan);
+    sink2.enqueue(nola::LogLevel::Info, "[NOLA:client] menu.join name=SharedBox01");
+    sink2.stop_and_flush("test");
+    assert(read_all(sink2.active_wpath()).find("SharedBox01") == std::string::npos);
+}
+
 int main()
 {
     fs::path tmp = fs::temp_directory_path() / L"nola_log_test_tmp";
@@ -425,6 +749,11 @@ int main()
     test_fallback_dir(tmp);
     test_pii_scrubber_corpus();
     test_dual_pipe_scrub_and_reports(tmp);
+    test_report_first_file_while_queue_refills(tmp);
+    test_report_failure_events(tmp);
+    test_report_burst_stays_bounded(tmp);
+    test_report_coalesces_before_first_file(tmp);
+    test_secret_tiers(tmp);
 
     SetEnvironmentVariableW(L"NOLA_LOG_DIR", nullptr);
     SetEnvironmentVariableW(L"NOLA_LOG_ACTIVE_PATH", nullptr);

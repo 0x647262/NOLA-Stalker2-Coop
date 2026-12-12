@@ -10,10 +10,13 @@
 // the same anchor: a take binds to the item the other peer rolled at the same
 // spawn point, whatever its mesh and wherever it settled within a metre.
 
+#include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -93,20 +96,20 @@ struct SpRow
 class SpTable
 {
   public:
-    // Rows are `sid kind x y z gen`, tab separated; malformed lines are skipped.
-    void parse(const std::string &text)
+    // Rows are `sid kind x y z gen`, tab separated; malformed lines are skipped. Parsed in place: the only
+    // allocations are the row vector, one string per row and the grid.
+    void parse(std::string_view text)
     {
         rows_.clear();
         grid_.clear();
-        size_t at = 0;
-        while (at < text.size())
+        rows_.reserve((size_t)std::count(text.begin(), text.end(), '\n') + 1);
+        while (!text.empty())
         {
-            size_t end = text.find('\n', at);
-            if (end == std::string::npos)
-                end = text.size();
-            addLine(text, at, end);
-            at = end + 1;
+            const size_t end = text.find('\n');
+            addLine(text.substr(0, end));
+            text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
         }
+        grid_.reserve(rows_.size());
         for (size_t i = 0; i < rows_.size(); ++i)
             grid_[cellKey(cell(rows_[i].x), cell(rows_[i].y))].push_back((int)i);
     }
@@ -160,34 +163,36 @@ class SpTable
     {
         return ((uint64_t)(uint32_t)cx << 32) | (uint32_t)cy;
     }
-    void addLine(const std::string &t, size_t b, size_t e)
+    void addLine(std::string_view line)
     {
-        if (e > b && t[e - 1] == '\r')
-            --e;
-        std::vector<std::string> f;
-        for (size_t from = b; f.size() < 5;)
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+        std::string_view f[5];
+        for (std::string_view &field : f)
         {
-            const size_t tab = t.find('\t', from);
-            if (tab == std::string::npos || tab >= e)
+            const size_t tab = line.find('\t');
+            field = line.substr(0, tab);
+            if (tab == std::string_view::npos)
             {
-                f.push_back(t.substr(from, e - from));
+                // The last field of a short line: fewer than five fields is malformed.
+                if (&field != &f[4])
+                    return;
                 break;
             }
-            f.push_back(t.substr(from, tab - from));
-            from = tab + 1;
+            line.remove_prefix(tab + 1);
         }
-        if (f.size() < 5 || f[0].size() != 32 || f[1].size() != 1 || (f[1][0] != 'P' && f[1][0] != 'D'))
+        if (f[0].size() != 32 || f[1].size() != 1 || (f[1][0] != 'P' && f[1][0] != 'D'))
             return;
         double v[3];
         for (int i = 0; i < 3; ++i)
         {
-            char *end = nullptr;
-            v[i] = std::strtod(f[(size_t)i + 2].c_str(), &end);
-            if (end == f[(size_t)i + 2].c_str() || *end != '\0')
+            const std::string_view n = f[(size_t)i + 2];
+            const auto r = std::from_chars(n.data(), n.data() + n.size(), v[i]);
+            if (r.ec != std::errc() || r.ptr != n.data() + n.size() || !std::isfinite(v[i]))
                 return;
         }
         SpRow r;
-        r.sid = f[0];
+        r.sid.assign(f[0]);
         r.kind = f[1][0];
         r.x = v[0];
         r.y = v[1];

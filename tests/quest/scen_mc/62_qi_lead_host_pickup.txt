@@ -1,0 +1,16 @@
+# With a lead, a guest's copy of an item the host has to collect itself neither reaches the host nor counts as sent to the others
+role host
+flag qitem 1
+flag lead 1
+flag qimirror 0
+pawn 1
+t 5
+views 3
+vpeer 0 up 1
+vpeer 1 up 1
+vpeer 2 up 1
+run 3
+vpart 1 QI 1,E07_PsyEmitter,1
+run 3
+vpart 1 QI 2,ANCQ01_VadaHvorostPDA,1
+run 3

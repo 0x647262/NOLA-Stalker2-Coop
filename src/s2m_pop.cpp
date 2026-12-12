@@ -469,6 +469,7 @@ const std::unordered_map<Id, VEnt> &vendSet()
         V3 q;
         if (!g_env->loc(p, q))
             continue;
+        const size_t before = edges.size();
         scanRows(q, r, [&](size_t i) {
             const VRow &v = g_rows[i];
             double dx = q.x - v.x, dy = q.y - v.y, dz = q.z - v.z;
@@ -478,6 +479,9 @@ const std::unordered_map<Id, VEnt> &vendSet()
             double d2 = h2 + 4.0 * dz * dz;
             edges.push_back({d2, i, p});
         });
+        // The released-copy lookup scans the copy list, so it only runs for a pawn that stands at a vendor row.
+        if (edges.size() > before && g_env->natVendorReleased(p))
+            edges.resize(before);
     }
     std::sort(edges.begin(), edges.end(), [](const Edge &a, const Edge &b) {
         if (a.d2 != b.d2)
@@ -1764,16 +1768,12 @@ bool isVendor(Id p, double *distCm)
         return false;
     size_t row;
     double d;
-    if (!vendOf(p, q, row, d))
-    {
-        if (!g_env->isDynamicVendor(p))
-            return false;
-        if (distCm)
-            *distCm = 0.0;
-        return true;
-    }
+    const bool tabled = vendOf(p, q, row, d);
+    // The released-copy lookup scans the copy list, so it only runs once the pawn would count as a vendor.
+    if ((!tabled && !g_env->isDynamicVendor(p)) || g_env->natVendorReleased(p))
+        return false;
     if (distCm)
-        *distCm = d;
+        *distCm = tabled ? d : 0.0;
     return true;
 }
 

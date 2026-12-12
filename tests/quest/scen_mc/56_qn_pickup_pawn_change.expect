@@ -1,0 +1,32 @@
+CMD role host
+CMD pawn 1
+CMD t 5
+CMD pos 0 0 0
+CMD views 2
+CMD vpeer 0 up 1
+CMD vpeer 1 up 1
+CMD vpart 1 QN c,1,Rostok_L_OnPlayerGetItemEvent_PsyEmitter
+CMD run 2
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qpick_load ok=1 rows=6 file=s2u_qpick.tsv
+LOG quest.qn_pickup act=hold sid=Rostok_L_OnPlayerGetItemEvent_PsyEmitter seq=1 item=E07_PsyEmitter count=1 pid=2
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD pawn 2
+CMD inv E07_PsyEmitter 1
+CMD run 8
+LOG quest.qmload act=new_pawn load=1 wait_s=8 restore=0
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234

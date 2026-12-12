@@ -13,7 +13,9 @@
 #include "s2x_fr.h"
 #include "s2x_hot_reg.h"
 #include "s2x_log_sink.h"
+#include "s2x_log_secret.h"
 #include "s2x_modbus.h"
+#include "s2m_text.h"
 #include "nola_watchdog.h"
 #include "s2r_x0.h"
 #include "s2r_steam.h"
@@ -38,6 +40,7 @@ bool g_sinkOn = false;
 std::atomic<bool> g_logAsync{true};
 std::atomic<bool> g_logUe4ssAll{false};
 nola::log::AsyncLogSink g_nolaLogSink;
+constexpr double kReportDelayS = 20.0;
 
 void send_to_ue4ss(x0::LogLevel lvl, const std::string &line)
 {
@@ -132,6 +135,32 @@ void sink_init()
     };
     cbs.on_drop = []() { nola::threads::stats().log_drop.fetch_add(1, std::memory_order_relaxed); };
     cbs.role_fn = []() { return x0::role(); };
+    cbs.on_report = [](const nola::log::ReportEvent &ev) {
+        if (ev.shutdown)
+            return;
+        // Only the first successful write and the first failure are worth a toast: a rewrite that fails after the
+        // file already exists must not tell the player the report is missing.
+        const bool saved = ev.newly_saved;
+        const bool failed = ev.first && !ev.ok;
+        if (!saved && !failed)
+            return;
+        // The report lands in ue4ss\logs or, when that is not writable, in the NOLA folder's logs: show the file with
+        // its two parent folders so the player can find it either way.
+        std::wstring shown = ev.path;
+        size_t cut = shown.size();
+        for (int parts = 0; parts < 3 && cut != std::wstring::npos && cut > 0; ++parts)
+            cut = shown.find_last_of(L"\\/", cut - 1);
+        if (cut != std::wstring::npos && cut + 1 < shown.size())
+            shown = shown.substr(cut + 1);
+        const std::string name = nola::utf::w2u(shown);
+        x0::post([saved, name] {
+            const std::string msg =
+                saved ? nola_text::fmt(nola_text::T::report_saved,
+                                       {{"name", name}, {"secs", std::to_string(static_cast<int>(kReportDelayS))}})
+                      : nola_text::tx(nola_text::T::report_failed);
+            x0::ui_msg("nola_report", msg, 10.0);
+        });
+    };
     g_nolaLogSink.set_callbacks(std::move(cbs));
 
     nola::log::LogConfig cfg;
@@ -378,6 +407,16 @@ void log_add_secret(std::string_view secret)
     in::g_nolaLogSink.add_secret(secret);
 }
 
+void log_add_peer_secret(std::string_view addr)
+{
+    in::g_nolaLogSink.add_peer_secret(addr);
+}
+
+void log_add_lan_secret(std::string_view name)
+{
+    in::g_nolaLogSink.add_secret(name, nola::log::SecretTier::Lan);
+}
+
 bool log_request_report(const std::string &header, double after_s)
 {
     return in::g_nolaLogSink.request_report(header, after_s);
@@ -438,8 +477,10 @@ void dll_unreal_init()
             [] {
                 std::string hdr = "# NOLA Support Report\nrole=" + role() + " session=" + log_session_id() + "\n" +
                                   in::status_text("") + "\n";
-                if (log_request_report(hdr, 20.0))
-                    log("log.report_queued trigger=hotkey delay_s=20");
+                // Logged first so the marker is already queued when the immediate pass runs.
+                log("log.report_queued trigger=hotkey delay_s=20");
+                if (!log_request_report(hdr, in::kReportDelayS))
+                    log(LogLevel::Warn, "log.report_failed why=sink_stopped");
             },
             {VK_CONTROL});
     x0::hot::cb(Unreal::Hook::RegisterEngineTickPreCallback(

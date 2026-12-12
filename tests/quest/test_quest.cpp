@@ -62,6 +62,8 @@ struct World
     bool aa = true, aaFail = false, dk = true, rk = true, mp = true, loadOk = true;
     std::string lead = "none";
     bool hostDlg = false, deny = false, settled = true, dead = false, keyd = false, invOpen = false, joinp = false;
+    bool worldHeld = false;
+    uint64_t epoch = 0;        // the local world epoch; 0 = none
     bool vaultRestore = false; // vault.restore is applying/just applied items
     int pakSchema = 2;         // NOLA pak schema; 2 (modern paks) unless a scenario sets 1 for the fold dedupe
     std::string busy;
@@ -212,6 +214,14 @@ struct FakeEnv final : Env
     int view_pid(int v) override
     {
         return host() ? v + 1 : (v == 0 ? 0 : -1);
+    }
+    bool world_held() override
+    {
+        return Wd.worldHeld;
+    }
+    uint64_t localEpoch() override
+    {
+        return Wd.epoch;
     }
     bool look_ok() override
     {
@@ -1193,6 +1203,10 @@ int main(int argc, char **argv)
                     emit("VOUT " + std::to_string(v) + " QD=" + out_qd_v(v) + " S=" + out_s_v(v));
             }
         }
+        else if (c == "epoch")
+            Wd.epoch = std::strtoull(a[0].c_str(), nullptr, 10);
+        else if (c == "worldheld")
+            Wd.worldHeld = a[0] != "0";
         else if (c == "peer")
         {
             Wd.peerState = a[0] == "up" ? 1 : a[0] == "silent" ? 2 : 0;

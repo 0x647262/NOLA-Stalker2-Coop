@@ -380,6 +380,51 @@ static void t_role(const std::wstring &dir)
     flags_poll(42, true);
 }
 
+// A client editing a host-controlled option (flags.txt, console, or a stale file at join) gets a
+// warning; the host and non-host-controlled options stay quiet.
+static void t_hc_local(const std::wstring &dir)
+{
+    std::wstring fp = dir + L"flags.txt";
+    check(is_host(), "hc_local test starts as host");
+    write_text(fp, "beacon=1\ncjoin=0\n", false);
+    g_log.clear();
+    flags_poll(70, true);
+    check(fi("cjoin", -1) == 0 && !has_log("flags.hc_local"), "hc_local: a host edit of an hc option does not warn");
+    fset("cjoin", Val::I(1), "console");
+    check(!has_log("flags.hc_local"), "hc_local: a host console set does not warn");
+    write_text(fp, "beacon=1\ncjoin=0\n", false);
+    flags_poll(71, true);
+
+    g_log.clear();
+    check(set_session_role("client", "hc test"), "hc_local: switch to client");
+    check(has_log("flags.hc_local key=cjoin ") && has_log("role_client"),
+          "hc_local: joining as a client with an edited hc option warns");
+    check(!has_log("flags.hc_local key=beacon"), "hc_local: a non-hc option never warns");
+
+    g_log.clear();
+    write_text(fp, "beacon=1\ncjoin=1\n", false);
+    flags_poll(72, true);
+    check(has_log("flags.hc_local key=cjoin ") && has_log("why=file") && has_log("adopted=0"),
+          "hc_local: a client flags.txt edit of an hc option warns");
+    g_log.clear();
+    flags_poll(73, true);
+    check(!has_log("flags.hc_local"), "hc_local: an unchanged file does not warn again");
+
+    g_log.clear();
+    fset("cjoin", Val::I(0), "console");
+    check(has_log("flags.hc_local key=cjoin ") && has_log("why=console"),
+          "hc_local: a client console set of an hc option warns");
+    g_log.clear();
+    fset("cjoin", Val::I(1), "hostcfg");
+    fset("beacon", Val::I(0), "console");
+    check(!has_log("flags.hc_local"), "hc_local: internal sets and non-hc console sets do not warn");
+
+    set_session_role("", "hc test end");
+    fset("beacon", Val::I(1), "test");
+    write_text(fp, "beacon=1\nnatnpc=1\n", false);
+    flags_poll(74, true);
+}
+
 // Removes rows a test registered, so later ticks and rearm_all() cannot revive them.
 static void drop_rows_from(size_t base)
 {
@@ -4188,6 +4233,7 @@ int main(int argc, char **argv)
     t_flags_unknown_key();
     t_flags_private();
     t_role(dir);
+    t_hc_local(dir);
     t_log();
     t_diag();
     t_hash();

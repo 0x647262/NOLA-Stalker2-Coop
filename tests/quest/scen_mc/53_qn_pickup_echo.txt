@@ -1,0 +1,13 @@
+# The host's own listener firing while the guest's event is held cancels it: nothing is ended a second time
+role host
+pawn 1
+t 5
+pos 0 0 0
+views 2
+vpeer 0 up 1
+vpeer 1 up 1
+vpart 1 QN c,1,Rostok_L_OnPlayerGetItemEvent_PsyEmitter
+run 2
+inv E07_PsyEmitter 1
+s2q E Rostok_L_OnPlayerGetItemEvent_PsyEmitter
+run 8

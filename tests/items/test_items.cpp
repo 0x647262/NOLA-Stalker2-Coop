@@ -1445,6 +1445,8 @@ void cmd(Fake &F, const std::string &l, const std::vector<std::string> &w, const
         a.name = w[1];
         a.cls = w[2];
         a.pos = {num(w[3]), num(w[4]), num(w[5])};
+        if (w.size() > 6)
+            a.mesh = w[6];
         a.cont = true;
         F.acts.push_back(a);
         F.byName[a.name] = (int)F.acts.size() - 1;
@@ -8312,6 +8314,138 @@ int groundSpawnPoint()
         check(!w.acts[(size_t)drop].hid, "ground spot: a saved key never retires a crate drop by its spawn point");
     }
     {
+        // A crate drop binds for a key taken live in the current epoch, not for one synced as ledger history.
+        GroundWorld w;
+        w.isHost = false;
+        w.files["s2u_lootsp.tsv"] = row(7, 'D', 5200, 300, 10);
+        w.parts["X"] = "=camp|g=5";
+        w.step(1);
+        w.parts.clear();
+        w.parts["GT"] = "1;5200,300,10;" + cls + ";SM_ammo_545";
+        w.step(2);
+        w.parts.clear();
+        int drop = w.item(5200, "SM_ammo_762", cls);
+        put(w, drop, 5240, 300, 10);
+        for (double at : {4.0, 6.0, 8.0})
+            w.step(at);
+        check(w.acts[(size_t)drop].hid, "ground spot: a crate drop binds to a key taken live in this epoch");
+    }
+    {
+        GroundWorld w;
+        w.isHost = false;
+        w.files["s2u_lootsp.tsv"] = row(7, 'D', 5200, 300, 10);
+        w.parts["X"] = "=camp|g=5|item@5200,300,10;" + cls + ";SM_ammo_545";
+        w.step(1);
+        w.parts.clear();
+        int drop = w.item(5200, "SM_ammo_762", cls);
+        put(w, drop, 5240, 300, 10);
+        for (double at : {4.0, 6.0, 8.0})
+            w.step(at);
+        check(!w.acts[(size_t)drop].hid, "ground spot: a key synced as ledger history never binds a crate drop");
+    }
+    {
+        // A new epoch makes the live key history: the crate drop of the new world is left alone.
+        GroundWorld w;
+        w.isHost = false;
+        w.files["s2u_lootsp.tsv"] = row(7, 'D', 5200, 300, 10);
+        w.parts["X"] = "=camp|g=5";
+        w.step(1);
+        w.parts.clear();
+        w.parts["GT"] = "1;5200,300,10;" + cls + ";SM_ammo_545";
+        w.step(2);
+        w.parts.clear();
+        w.parts["X"] = "=camp|g=6|item@5200,300,10;" + cls + ";SM_ammo_545";
+        w.step(3);
+        w.parts.clear();
+        int drop = w.item(5200, "SM_ammo_762", cls);
+        put(w, drop, 5240, 300, 10);
+        for (double at : {5.0, 7.0, 9.0})
+            w.step(at);
+        check(!w.acts[(size_t)drop].hid, "ground spot: a key of an earlier epoch never binds a crate drop");
+    }
+    {
+        using namespace s2m_items::detail;
+        // Host: a live key is fresh until the ledger reloads; a reload keeps the key but not its freshness.
+        GroundWorld w;
+        w.step(1);
+        const std::string live = "item@5200,300,10;" + cls + ";SM_ammo_545";
+        const std::string synced = "item@5300,300,10;" + cls + ";SM_ammo_545";
+        takenAdd(live, true);
+        takenAdd(synced);
+        check(takenFresh(live) && !takenFresh(synced), "taken epoch: only a live key is fresh");
+        takenLoad();
+        check(takenHas(live) && !takenFresh(live), "taken epoch: a reloaded ledger keeps the key as history");
+        takenAdd(live + "x", true);
+        check(takenFresh(live + "x"), "taken epoch: a key added after the reload is fresh in the new epoch");
+    }
+    {
+        // A quest pickup the host collects itself: a guest's take never hides, saves or relays it on the host.
+        const std::string qp = "ground\t" + cls + "\tSM_mar\t405569\t547157\t502\t30\n";
+        const std::string take = "1;405569,547157,502;" + cls + ";SM_mar";
+        for (bool host : {true, false})
+        {
+            GroundWorld w;
+            w.isHost = host;
+            w.files["s2u_qpick.tsv"] = qp;
+            int rifle = w.item(5200, "SM_mar", cls);
+            put(w, rifle, 405569, 547157, 502);
+            w.parts["G"] = take;
+            w.step(1);
+            w.parts.clear();
+            w.step(70);
+            check(w.acts[(size_t)rifle].hid != host,
+                  host ? "quest pickup: the host keeps the item a guest took"
+                       : "quest pickup: a guest still hides the item another player took");
+            check(!host || w.files["taken.txt"].find("item@") == std::string::npos,
+                  "quest pickup: nothing is saved to taken.txt for a skipped take");
+        }
+        GroundWorld w;
+        w.files["s2u_qpick.tsv"] = qp;
+        int rifle = w.item(5200, "SM_mar", cls);
+        put(w, rifle, 405569 + 31, 547157, 502);
+        w.parts["G"] = "1;405600,547157,502;" + cls + ";SM_mar";
+        w.step(1);
+        w.parts.clear();
+        check(w.acts[(size_t)rifle].hid, "quest pickup: a take of the same mesh 31 cm away is ordinary loot");
+        GroundWorld w2;
+        w2.files["s2u_qpick.tsv"] = qp;
+        w2.files["taken.txt"] = "item@405569,547157,502;" + cls + ";SM_mar\n";
+        w2.acts[0].pos = {405500, 547100, 500};
+        int kept = w2.item(5200, "SM_mar", cls);
+        put(w2, kept, 405569, 547157, 502);
+        for (double at : {1.0, 3.0, 5.0})
+            w2.step(at);
+        check(!w2.acts[(size_t)kept].hid, "quest pickup: a saved key for it never hides it on the host");
+    }
+    {
+        using namespace s2m_quest_pickup;
+        Table t;
+        const int rows = parse("# note\nnative\tE07_PsyEmitter\r\nground\tC\tM\t1\t2\t3\t30\nground\tC\tM\t1\t2\n"
+                               "ground\tC\tM\t1\t2\t3\tx\nlisten\tN\tI\t2\nlisten\tNb\tI\t0\nbogus\tX\nnative",
+                               t);
+        check(rows == 3 && native_inv(t, "E07_PsyEmitter") && !native_inv(t, "Other"),
+              "quest pickup table: valid rows are read, malformed ones skipped");
+        check(host_ground(t, 1, 2, 33, "C", "M") && !host_ground(t, 1, 2, 33.1, "C", "M") &&
+                  !host_ground(t, 1, 2, 3, "C", "N") && !host_ground(t, 1, 2, 3, "D", "M"),
+              "quest pickup table: a ground row matches its class, mesh and radius");
+        const Listen *l = listen(t, "N");
+        check(l && l->item == "I" && l->count == 2 && !listen(t, "Nb"),
+              "quest pickup table: a listen row carries the item and count");
+        check(parse("", t) == 0 && t.empty(), "quest pickup table: empty text reads nothing");
+    }
+    {
+        using namespace s2m_items::ground;
+        const std::string sid1(32, '1'), sid2(32, '2'), sid3(32, '3');
+        SpTable t;
+        t.parse(sid1 + "\tP\t10\t20\t30\tg\r\n" + sid2 + "\tD\t5\t6\t7" + "\n" + sid3 + "\tP\tnan\t1\t1\n" + sid3 +
+                "\tP\t1\t2");
+        check(t.size() == 2 && t.row(0).sid == sid1 && t.row(1).sid == sid2 && t.row(1).z == 7,
+              "ground spot: a table parses CRLF and a last line without a newline, and rejects non-finite or short "
+              "rows");
+        t.parse("");
+        check(t.size() == 0 && t.resolve(0, 0, 0) == -1, "ground spot: an empty table resolves nothing");
+    }
+    {
         using namespace s2m_items::ground;
         SpTable t;
         t.parse("junk\n" + row(1, 'P', 5200, 300, 10) + sid(2) + "\tX\t1\t2\t3\tg\n" + sid(3) + "\tD\t10\t20\n" +
@@ -8497,6 +8631,137 @@ static int corpseMarkRefresh()
         w.step(2.0);
         check(std::fabs(S().cl->lt - 2.4) < 1e-9 && std::fabs(S().cl->ht - 4.0) < 1e-9,
               "corpse mark: cllight and clheavy set the tick periods, clamped");
+    }
+    {
+        // Version 1 is the host's first count, which may not have been a read: an empty list at version 1
+        // empties nothing however long it stays, and version 2 (a recount happened) does.
+        MarkWorld w;
+        client(w);
+        int bi = w.body("h5", 5100, 2802);
+        w.parts["CL"] = "h5,5100,100,0,2802,1,0,-";
+        for (double t : {1.0, 1.2, 8.0, 20.0, 40.0})
+            w.step(t);
+        check(w.markCalls == 0 && w.acts[(size_t)bi].inv.count("Bread") == 1,
+              "corpse mark: an empty list at host version 1 never empties the corpse");
+        w.parts["CL"] = "h5,5100,100,0,2802,2,0,-";
+        w.step(41.0);
+        w.step(48.0);
+        check(w.markCalls == 1 && !w.acts[(size_t)bi].inv.count("Bread"),
+              "corpse mark: the same empty list at a later host version empties it");
+    }
+    {
+        // A corpse the NAT layer replaces is a new actor: the empty twin is emptied again.
+        MarkWorld w;
+        client(w);
+        int bi = w.body("h6", 5100, 2803);
+        w.parts["CL"] = "h6,5100,100,0,2803,3,0,-";
+        w.step(1.0);
+        w.step(1.2);
+        w.step(7.5);
+        check(w.markCalls == 1 && S().cl->xe.count("h6") == 1, "corpse remake: the first twin is emptied");
+        int bj = w.body("h6b", 5100, 2803);
+        w.natB["h6"] = {w.acts[(size_t)bj].name, 3};
+        w.acts[(size_t)bi].live = false;
+        s2m_items_corpse_remade(w.addr(w.objOf(bi)));
+        check(S().cl->xe.count("h6") == 0, "corpse remake: the old actor's emptied mark is dropped");
+        w.step(7.8);
+        w.step(8.1);
+        check(w.markCalls == 2 && !w.acts[(size_t)bj].inv.count("Bread") && !w.acts[(size_t)bj].inv.count("A919D"),
+              "corpse remake: the replacement twin is emptied without waiting again");
+    }
+    {
+        // Without a remake notice, a different actor under the same hid is emptied too.
+        MarkWorld w;
+        client(w);
+        int bi = w.body("h7", 5100, 2804);
+        w.parts["CL"] = "h7,5100,100,0,2804,3,0,-";
+        w.step(1.0);
+        w.step(1.2);
+        w.step(7.5);
+        int bj = w.body("h7b", 5100, 2804);
+        w.natB["h7"] = {w.acts[(size_t)bj].name, 3};
+        w.acts[(size_t)bi].live = false;
+        w.step(7.8);
+        w.step(8.1);
+        check(w.markCalls == 2 && !w.acts[(size_t)bj].inv.count("Bread"),
+              "corpse remake: a new actor under an emptied hid is emptied");
+    }
+    {
+        // The host publishes an unreadable corpse as empty at version 1 and never turns a known list into an
+        // empty one by failing to read it. A recount that reads the corpse empty confirms it with version 2, one
+        // corpse per body pass, so a crowd of corpses is confirmed one by one.
+        MarkWorld w;
+        w.isHost = true;
+        w.remOn = true;
+        w.remX = 5000;
+        w.remY = 100;
+        for (const char *k : {"cloot", "cllog"})
+            w.fl[k] = FlagV{true, 1, ""};
+        const int ui = w.body("u1", 5300, 2811);
+        const int ki = w.body("k1", 5400, 2812);
+        w.acts[(size_t)ki].inv = {{"Bread", 2}};
+        std::vector<std::string> crowd;
+        for (int i = 0; i < 14; ++i)
+        {
+            const std::string hid = "c" + std::to_string(i);
+            const int ci_ = w.body(hid, 5500 + 10 * i, 2820 + i);
+            w.acts[(size_t)ci_].inv.clear();
+            crowd.push_back(hid);
+        }
+        auto row = [&](const std::string &hid) {
+            std::vector<std::string> f;
+            std::string out = outCl(), key = "BP_AI_Human_C_" + hid + ",";
+            size_t p = out.find(key);
+            if (p == std::string::npos)
+                return f;
+            std::stringstream ss(out.substr(p + key.size(), out.find(';', p) - p - key.size()));
+            for (std::string x; std::getline(ss, x, ',');)
+                f.push_back(x);
+            return f; // x, y, z, uid, version, open, list
+        };
+        auto ver = [&](const std::string &hid) {
+            auto f = row(hid);
+            return f.size() > 6 ? std::atoll(f[4].c_str()) : -1LL;
+        };
+        auto list = [&](const std::string &hid) {
+            auto f = row(hid);
+            return f.size() > 6 ? f[6] : std::string("?");
+        };
+        // The host lists the twelve corpses nearest to the peer.
+        std::vector<std::string> shown = {"u1", "k1"};
+        for (int i = 0; i < 10; ++i)
+            shown.push_back(crowd[(size_t)i]);
+        w.acts[(size_t)ui].inv.clear();
+        w.unread.insert(w.objOf(ui));
+        double t = 1.0;
+        for (; t < 5.9; t += 0.5)
+            w.step(t);
+        bool allFirst = true;
+        for (const auto &h : shown)
+            allFirst = allFirst && ver(h) == 1;
+        check(allFirst, "corpse recount: every corpse is first published at version 1");
+        w.unread.insert(w.objOf(ki));
+        for (; t < 8.1; t += 0.5)
+            w.step(t);
+        int confirmed = 0;
+        for (const auto &h : crowd)
+            confirmed += ver(h) > 1 ? 1 : 0;
+        check(confirmed >= 1 && confirmed <= 4,
+              "corpse recount: a pass confirms one empty corpse, not the whole crowd at once");
+        for (; t < 30.0; t += 0.5)
+            w.step(t);
+        confirmed = 0;
+        for (const auto &h : shown)
+            confirmed += ver(h) > 1 ? 1 : 0;
+        check(confirmed == 10, "corpse recount: later passes confirm the rest of the readable corpses");
+        check(ver("u1") == 1 && list("u1") == "-", "corpse recount: an unreadable empty corpse stays at version 1");
+        check(ver("k1") == 1 && list("k1") == "Bread*2",
+              "corpse recount: a corpse that turns unreadable keeps its last list and version");
+        w.unread.clear();
+        for (; t < 40.0; t += 0.5)
+            w.step(t);
+        check(ver("u1") == 2 && list("u1") == "-" && ver("k1") == 1 && list("k1") == "Bread*2",
+              "corpse recount: once readable and empty it is confirmed, a readable unchanged list is not bumped");
     }
     std::printf("corpse mark: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;

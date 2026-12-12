@@ -96,6 +96,9 @@ struct Cfg
     int natvend = 1;
     int natkept = 2;
     int natfixed = 1;
+    int natfixlook = 1;
+    int natfdq = 0;
+    double natgiveup = 30;
     double natre = 80;
     double natrate = 3;
     double natkeep = 1.0;
@@ -782,6 +785,10 @@ struct Ent
     double turnAt = -100, turnTry = -100, yawHoldAt = -1;
     bool turnOk = false;
     bool gaveUp = false, farLost = false;
+    double gaveAt = -100;
+    // Consecutive snap teleports that did not bring the copy back, and the last one.
+    int teleFails = 0;
+    double teleAt = -100;
     double lx = 0, ly = 0, lz = 0;
     int hgtLog = 0;
     int deadRm = 0;
@@ -2384,7 +2391,8 @@ struct CliSt
     double lastMeX = 0, lastMeY = 0;
     bool hasLastMe = false;
     double tpSettleUntil = -100;
-    WRef ivRef;
+    // Every live prompt widget instance (the game keeps more than one HUD tree).
+    std::vector<WRef> ivList;
     UObject *ivTgt = nullptr;
     std::string ivName;
     double ivNameAt = -100, ivScanAt = -100;

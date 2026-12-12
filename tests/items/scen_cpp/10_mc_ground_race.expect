@@ -12,6 +12,7 @@ c1 MCOUT #GC:BP_ItemContainer_C@520,30,1|||
 c2 MCOUT #GC:BP_ItemContainer_C@520,30,1|||
 c3 MCOUT |||
 c1 LOG items.ground_take act=local key=1;5200,300,10;BP_ItemContainer_C;?
+h LOG items.qpick_load ok=0 why=missing file=s2u_qpick.tsv
 h LOG items.taken_add key=item@5200,300,10;BP_ItemContainer_C;? total=1
 h STUB hide it1 1
 h STUB inter it1 0

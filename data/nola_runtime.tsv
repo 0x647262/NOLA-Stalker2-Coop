@@ -38,6 +38,7 @@ file	s2u_qevent.tsv	a	s2m_quest_host.cpp data			quest event table
 file	s2u_qcatch.tsv	a	s2m_quest_client.cpp data			quest catch-up table
 file	s2u_qbranch.tsv	a	s2m_quest_host.cpp data			quest branch table
 file	s2u_qdrop.tsv	a	s2m_quest_host.cpp data			quest drop table
+file	s2u_qpick.tsv	a	s2m_items_inv.cpp s2m_quest_host.cpp data			quest pickups only the host collects (qhostpick); without it a guest's take of a scripted quest item is saved and shared as before
 file	s2c_skip.txt	a	s2m_quest_client.cpp data			client quest skip list
 file	flags.txt	b	s2x_flags.cpp flags_poll			user config overrides in %LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt
 file	taken.txt	b	s2m_items_inv.cpp			shared taken list

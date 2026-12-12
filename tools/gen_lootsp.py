@@ -28,22 +28,61 @@ PACK = "ESpawnType::PackOfItems"
 DESTRUCT = "ESpawnType::DestructibleObject"
 
 
-def parse_row(
-    lines: list[str],
-) -> tuple[str, float, float, float, str] | None:
-    """Return (kind, x, y, z, gen) for a loot spawn point row, else None."""
+Fields = tuple[dict[str, str], "set[str] | None"]
+
+
+def parse_fields(lines: list[str]) -> Fields:
+    """Return the block's own scalar fields and its item generator SIDs.
+
+    Only keys directly in the block count as fields, so a value nested in a sub-struct can never
+    shadow them. Generator SIDs are the `PrototypeSID` values below `ItemGeneratorSettings`; the
+    set is None when the block does not mention `ItemGeneratorSettings` at all.
+    """
     f: dict[str, str] = {}
-    gens: set[str] = set()
+    gens: set[str] | None = None
+    path: list[str] = []
     for raw in lines:
-        key, eq, val = raw.partition("=")
-        key, val = key.strip(), val.strip()
+        s = raw.strip()
+        if s.startswith("struct.end"):
+            if path:
+                path.pop()
+            continue
+        head, eq, val = s.partition("=")
+        if ": struct.begin" in head or ":struct.begin" in head:
+            name = head.split(":", 1)[0].strip()
+            path.append(name)
+            if len(path) == 1 and name == "ItemGeneratorSettings" and gens is None:
+                gens = set()
+            continue
         if not eq:
             continue
-        if key == "PrototypeSID":
-            # ItemGeneratorSettings[*].ItemGenerators[*].PrototypeSID
-            gens.add(val)
-        else:
+        key, val = head.strip(), val.strip()
+        if not path:
+            if key == "ItemGeneratorSettings" and gens is None:
+                gens = set()
             f.setdefault(key, val)
+        elif key == "PrototypeSID" and path[0] == "ItemGeneratorSettings":
+            gens = (gens or set()) | {val}
+    return f, gens
+
+
+def merge_fields(into: Fields | None, over: Fields) -> Fields:
+    """Apply a later source's block over an earlier one: its fields win, the rest stay.
+
+    A later ItemGeneratorSettings list replaces the earlier list as a whole; the game data overrides whole lists.
+    """
+    if into is None:
+        return over
+    f, gens = into
+    f = {**f, **over[0]}
+    return f, (over[1] if over[1] is not None else gens)
+
+
+def resolve_row(
+    fields: Fields,
+) -> tuple[str, float, float, float, str] | None:
+    """Return (kind, x, y, z, gen) for a merged loot spawn point, else None."""
+    f, gens = fields
     stype = f.get("SpawnType", "")
     if stype not in (PACK, DESTRUCT):
         return None
@@ -60,25 +99,28 @@ def parse_row(
     if stype == PACK:
         pack = f.get("PackOfItemsPrototypeSID", "")
         return ("P", x, y, z, pack) if pack else None
-    stash = f.get("StashPrototypeSID", "")
-    gens.add(stash)
-    gens -= {"", "Empty"}
-    return ("D", x, y, z, ",".join(sorted(gens))) if gens else None
+    drops = set(gens or ())
+    drops.add(f.get("StashPrototypeSID", ""))
+    drops -= {"", "Empty"}
+    return ("D", x, y, z, ",".join(sorted(drops))) if drops else None
 
 
 def build(gd: str) -> list[tuple[str, str, float, float, float, str]]:
-    # Later sources (DLC game data) override earlier rows with the same SID. A later block that yields no
-    # row is not taken as a removal: it can be a partial override that only touches other fields.
-    by_sid: dict[str, tuple[str, float, float, float, str]] = {}
+    # Sources are read base first, then DLC game data. A block repeating a SID overrides only the
+    # fields it sets (a partial block leaves the rest as it was), and a row is only judged once all
+    # sources are merged, so a later DisableLoot or SpawnOnStart=false removes it.
+    merged: dict[str, Fields] = {}
     for key, _attrs, lines in s2cfg.iter_top_blocks(
         s2cfg.cfg_sources(gd, "SpawnActorPrototypes")
     ):
-        if not s2cfg.HEX32_RE.match(key):
-            continue
-        r = parse_row(lines)
+        if s2cfg.HEX32_RE.match(key):
+            merged[key] = merge_fields(merged.get(key), parse_fields(lines))
+    rows = []
+    for sid, fields in sorted(merged.items()):
+        r = resolve_row(fields)
         if r is not None:
-            by_sid[key] = r
-    return [(sid, *r) for sid, r in sorted(by_sid.items())]
+            rows.append((sid, *r))
+    return rows
 
 
 def render(rows: list[tuple[str, str, float, float, float, str]]) -> str:

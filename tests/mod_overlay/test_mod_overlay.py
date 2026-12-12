@@ -3334,5 +3334,232 @@ class TestRunClangTidy(unittest.TestCase):
         self.assertIn(["git", "diff", "--name-only", "HEAD"], seen_cmds)
 
 
+def make_pak_fixture(path, entries=1, total=423, version=11, encrypted=False):
+    """Write a minimal UE pak: padding, an index (mount point + entry count), then the footer."""
+    mount = b"../../../\x00"
+    index = struct.pack("<i", len(mount)) + mount + struct.pack("<I", entries)
+    footer_len = 221
+    pad = total - len(index) - footer_len
+    assert pad >= 0
+    idx_off = pad
+    footer = (
+        b"\x00" * 16
+        + bytes([1 if encrypted else 0])
+        + b"\xe1\x12\x6f\x5a"
+        + struct.pack("<Iqq", version, idx_off, len(index))
+        + b"\x00" * 20
+        + b"\x00" * 160
+    )
+    assert len(footer) == footer_len
+    with open(path, "wb") as fh:
+        fh.write(b"\x00" * pad + index + footer)
+    assert os.path.getsize(path) == total
+
+
+class TestTinyPaks(unittest.TestCase):
+    def test_small_pak_with_entries_is_recognised(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "BetterLadder_P.pak")
+            make_pak_fixture(p, entries=1, total=423)
+            self.assertEqual(os.path.getsize(p), 423)
+            self.assertTrue(mo.pak_has_entries(p))
+
+    def test_stubs_and_non_paks_are_not_populated(self):
+        with tempfile.TemporaryDirectory() as td:
+            empty = os.path.join(td, "empty_P.pak")
+            make_pak_fixture(empty, entries=0, total=423)
+            garbage = os.path.join(td, "garbage_P.pak")
+            with open(garbage, "wb") as fh:
+                fh.write(b"y" * 5000)
+            zero = os.path.join(td, "zero_P.pak")
+            open(zero, "wb").close()
+            truncated = os.path.join(td, "trunc_P.pak")
+            make_pak_fixture(truncated, entries=3, total=423)
+            with open(truncated, "r+b") as fh:
+                fh.truncate(150)
+            for p in (empty, garbage, zero, truncated, os.path.join(td, "missing.pak")):
+                self.assertFalse(mo.pak_has_entries(p), p)
+
+    def test_older_footer_layouts_and_encrypted_index(self):
+        with tempfile.TemporaryDirectory() as td:
+            enc = os.path.join(td, "enc_P.pak")
+            make_pak_fixture(enc, entries=0, total=423, encrypted=True)
+            self.assertTrue(mo.pak_has_entries(enc))
+            bad_ver = os.path.join(td, "ver_P.pak")
+            make_pak_fixture(bad_ver, entries=2, total=423, version=900)
+            self.assertFalse(mo.pak_has_entries(bad_ver))
+
+    def _fake_repak(self, calls):
+        def run(cmd, **_kw):
+            calls.append(cmd[1:3])
+            return subprocess.CompletedProcess(cmd, 0, "Stalker2/Content/x.txt\n", "")
+
+        return run
+
+    def test_in_pak_meta_listing_reaches_a_423_byte_pak_but_not_a_stub(self):
+        with tempfile.TemporaryDirectory() as td:
+            small = os.path.join(td, "BetterLadder_P.pak")
+            make_pak_fixture(small, entries=1, total=423)
+            stub = os.path.join(td, "stub_P.pak")
+            make_pak_fixture(stub, entries=0, total=423)
+            calls = []
+            with mock.patch.object(mo.subprocess, "run", self._fake_repak(calls)):
+                mo.discover_inpak_mod_meta(td, repak="repak")
+            listed = [c[1] for c in calls if c[0] == "list"]
+            self.assertEqual(listed, [small])
+
+    def test_delta_input_scan_and_digest_reach_a_423_byte_pak(self):
+        with tempfile.TemporaryDirectory() as td:
+            small = os.path.join(td, "polt_P.pak")
+            make_pak_fixture(small, entries=1, total=423)
+            stub = os.path.join(td, "stub_P.pak")
+            make_pak_fixture(stub, entries=0, total=423)
+            calls = []
+            with mock.patch.object(sm.subprocess, "run", self._fake_repak(calls)):
+                sm.inspect_paks_for_delta_inputs(td, repak="repak")
+            self.assertEqual([c[1] for c in calls if c[0] == "list"], [small])
+            seen = []
+            sm.quest_input_sha16(
+                td,
+                td,
+                lambda full: seen.append(full) or [],
+                lambda *_a: b"",
+                skip_tiny=True,
+            )
+            self.assertEqual(seen, [small])
+
+
+class TestGeneratorJobs(unittest.TestCase):
+    def test_explicit_value_beats_env_and_default(self):
+        with mock.patch.dict(os.environ, {"NOLA_GEN_JOBS": "3"}):
+            self.assertEqual(rg.generator_jobs(2), 2)
+            self.assertEqual(rg.generator_jobs(0), 1)
+            self.assertEqual(rg.generator_jobs(), 3)
+
+    def test_default_and_bad_env_fall_back_to_cpu_cap(self):
+        want = min(8, os.cpu_count() or 4)
+        with mock.patch.dict(os.environ, {"NOLA_GEN_JOBS": ""}):
+            self.assertEqual(rg.generator_jobs(), want)
+        with (
+            mock.patch.dict(os.environ, {"NOLA_GEN_JOBS": "lots"}),
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(rg.generator_jobs(), want)
+        self.assertIn("NOLA_GEN_JOBS", err.getvalue())
+
+    def test_wave_pool_follows_the_cap(self):
+        sizes = []
+        real = rg.concurrent.futures.ThreadPoolExecutor
+
+        def spy(max_workers=None, **kw):
+            sizes.append(max_workers)
+            return real(max_workers=max_workers, **kw)
+
+        cmds = [(f"g{i}", ["x"]) for i in range(6)]
+        ok = subprocess.CompletedProcess(["x"], 0, "", "")
+        with (
+            mock.patch.dict(os.environ, {"NOLA_GEN_JOBS": "2"}),
+            mock.patch.object(rg.concurrent.futures, "ThreadPoolExecutor", spy),
+            mock.patch.object(rg, "_run_generator_captured", return_value=ok),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(rg.run_generator_wave(cmds), [])
+            self.assertEqual(rg.run_generator_wave(cmds, 5), [])
+            self.assertEqual(rg.run_generator_wave(cmds[:1], 5), [])
+        self.assertEqual(sizes, [2, 5, 1])
+
+
+_WT_PS1 = os.path.join(TOOLS, "wt.ps1")
+_WT_HARNESS = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:WT_PS1, [ref]$null, [ref]$null)
+foreach ($name in 'Sync-SccacheBaseDirs', 'Initialize-LocalNinjaDeps') {
+    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$script:stops = 0
+$stop = { param($exe) $script:stops++ }
+$state = Join-Path $env:WT_TMP 'sccache'
+$bdFile = Join-Path $state 'basedirs.txt'
+$out = [ordered]@{}
+
+# Stale shared base dirs on disk, variable inherited: one restart, then none.
+New-Item -ItemType Directory -Force $state | Out-Null
+Set-Content $bdFile 'C:\a;C:\b'
+$env:SCCACHE_BASEDIRS = 'C:\a;C:\b'
+Sync-SccacheBaseDirs 'sccache.exe' $state $stop
+$out.first_stops = $script:stops
+$out.var_cleared = ($null -eq $env:SCCACHE_BASEDIRS)
+Sync-SccacheBaseDirs 'sccache.exe' $state $stop
+Sync-SccacheBaseDirs 'sccache.exe' $state $stop
+$out.after_three = $script:stops
+
+# A 0-byte state file must neither throw nor restart.
+$script:stops = 0
+Set-Content $bdFile $null
+$out.zero_bytes = (Get-Item $bdFile).Length
+Sync-SccacheBaseDirs 'sccache.exe' $state $stop
+$out.zero_stops = $script:stops
+
+# Missing state file: no restart.
+Remove-Item $bdFile
+Sync-SccacheBaseDirs 'sccache.exe' $state $stop
+$out.missing_stops = $script:stops
+
+# Deps log: a pre-existing one is dropped once; the sentinel keeps the next one.
+$bd = Join-Path $env:WT_TMP 'OutFastA'
+New-Item -ItemType Directory -Force $bd | Out-Null
+Set-Content (Join-Path $bd '.ninja_deps') 'old'
+Initialize-LocalNinjaDeps $bd
+$out.old_deps_removed = -not (Test-Path (Join-Path $bd '.ninja_deps'))
+Set-Content (Join-Path $bd '.ninja_deps') 'fresh'
+Initialize-LocalNinjaDeps $bd
+$out.fresh_deps_kept = (Test-Path (Join-Path $bd '.ninja_deps'))
+
+# First build in a new tree: no directory yet; sentinel is created, then build two keeps the log.
+$nd = Join-Path $env:WT_TMP 'OutFastB'
+Initialize-LocalNinjaDeps $nd
+$out.sentinel_on_first = (Test-Path (Join-Path $nd '.deps_local'))
+Set-Content (Join-Path $nd '.ninja_deps') 'valid'
+Initialize-LocalNinjaDeps $nd
+$out.second_build_kept = (Test-Path (Join-Path $nd '.ninja_deps'))
+$out | ConvertTo-Json -Compress
+"""
+
+
+@unittest.skipUnless(shutil.which("powershell"), "needs Windows PowerShell")
+class TestWorktreeBuildScript(unittest.TestCase):
+    def test_sccache_state_and_deps_helpers(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            env = dict(os.environ, WT_PS1=_WT_PS1, WT_TMP=td)
+            r = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    _WT_HARNESS,
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual(got["first_stops"], 1)
+        self.assertTrue(got["var_cleared"])
+        self.assertEqual(got["after_three"], 1)
+        self.assertEqual(got["zero_bytes"], 0)
+        self.assertEqual(got["zero_stops"], 0)
+        self.assertEqual(got["missing_stops"], 0)
+        self.assertTrue(got["old_deps_removed"])
+        self.assertTrue(got["fresh_deps_kept"])
+        self.assertTrue(got["sentinel_on_first"])
+        self.assertTrue(got["second_build_kept"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

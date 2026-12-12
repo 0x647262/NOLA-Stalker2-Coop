@@ -2709,6 +2709,26 @@ int run_throttle_selftest(const std::string &datadir)
         step(r, 8);
         check(r.any_since("world.door_state key=60,0,0 open=0") && r.env.flushes == f1,
               "once a tap has matched a door, a door nobody tapped changes without an urgent flush");
+        // A tap on something that is no door (a switch, an NPC) still opens its own window for any door.
+        r.exec("time 20");
+        r.exec("ixtap SomeNpc");
+        const int f2 = r.env.flushes;
+        r.exec("setyaw D2 90");
+        step(r, 20.5);
+        check(r.any_since("world.door_state key=60,0,0 open=1") && r.env.flushes == f2 + 1,
+              "after a door tap matched, a door changing inside the window of a tap on a non-door flushes at once");
+        r.exec("setyaw D2 0");
+        step(r, 26);
+        check(r.any_since("world.door_state key=60,0,0 open=0") && r.env.flushes == f2 + 1,
+              "the non-door tap no longer flushes door changes after its window");
+        // A tap on a door we know is not unmatched, so it does not open the window for the other door.
+        r.exec("time 40");
+        r.exec("ixtap D1");
+        const int f3 = r.env.flushes;
+        r.exec("setyaw D2 90");
+        step(r, 40.5);
+        check(r.any_since("world.door_state key=60,0,0 open=1") && r.env.flushes == f3,
+              "a tap on a known door does not flush another door");
     }
     {
         // Tap names that never match a door: the global window stays, a client's own door still goes out at once

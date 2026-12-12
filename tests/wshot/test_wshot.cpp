@@ -1,8 +1,11 @@
 // Offline checks for the pure shooting-audio decision logic: frame-rate flush
 // gating, the bounded per-epoch preload queue and the per-frame idle gate.
 #include "../../src/s2m_wshot_logic.h"
+#include "../../src/s2m_wvoice_logic.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -327,6 +330,168 @@ void test_preload_paths()
     check(sil_flash_small("H") && sil_flash_small("P"), "pistol and sidearm families use the small flash");
     check(!sil_flash_small("A") && !sil_flash_small("S"), "rifles and shotguns use the medium flash");
 }
+
+// Receiver model: the same per-NPC table and rules the voice code uses, with a counter in place of
+// the engine component so a stop is visible.
+struct Rx
+{
+    wvoice::LruMap<std::string, wvoice::Playing<int>> cur{16};
+    std::map<int, bool> alive;
+    std::vector<int> stopped;
+    int next = 1;
+
+    void play(const std::string &nm, const std::string &path, bool stopOn)
+    {
+        if (stopOn)
+            wvoice::stop_current(cur, nm, [&](int h) { return alive[h]; }, [&](int h) { stopped.push_back(h); });
+        const int h = next++;
+        alive[h] = true;
+        cur.put(nm, wvoice::Playing<int>{h, wvoice::leaf(path), 0.0});
+    }
+    bool stop(const std::string &nm, const std::string &path)
+    {
+        return wvoice::stop_if_leaf(
+            cur, nm, wvoice::leaf(path), [&](int h) { return alive[h]; }, [&](int h) { stopped.push_back(h); });
+    }
+};
+
+void test_voice_stop()
+{
+    check(wvoice::leaf("Voiceover/Bandit/VO_Hello") == "VO_Hello", "the leaf token is the last path segment");
+    check(wvoice::leaf("/Game/Voice/VO_Hello.VO_Hello") == "VO_Hello", "the leaf token drops the asset suffix");
+    check(wvoice::leaf("VO_Solo") == "VO_Solo" && wvoice::leaf("") == "", "a bare name and an empty path are safe");
+
+    // A stop for the line that is playing ends it.
+    {
+        Rx rx;
+        rx.play("Npc", "Voiceover/B/VO_A", true);
+        check(rx.stop("Npc", "Voiceover/B/VO_A"), "a stop for the playing line is issued");
+        check(rx.stopped == std::vector<int>{1} && rx.cur.empty(), "the stopped line is forgotten");
+        check(!rx.stop("Npc", "Voiceover/B/VO_A"), "a second stop for the same line is a no-op");
+    }
+
+    // One batch carries the new line B's start and the stop for the replaced line A. The map flushes in
+    // key order, so the start (`,v,`) is handled before the stop (`,x,`).
+    {
+        std::map<std::string, double> batch;
+        batch["Npc,x,Voiceover/B/VO_A"] = 0;
+        batch["Npc,v,Voiceover/B/VO_B"] = 65;
+        Rx rx;
+        rx.play("Npc", "Voiceover/B/VO_A", true);
+        for (auto &[key, n] : batch)
+        {
+            (void)n;
+            const size_t c1 = key.find(','), c2 = key.find(',', c1 + 1);
+            const std::string nm = key.substr(0, c1), kind = key.substr(c1 + 1, c2 - c1 - 1), pl = key.substr(c2 + 1);
+            if (kind == "v")
+                rx.play(nm, pl, true);
+            else
+                rx.stop(nm, pl);
+        }
+        const auto *cur = rx.cur.peek("Npc");
+        check(cur && cur->lf == "VO_B" && rx.alive[cur->h],
+              "a stop for line A in the same batch leaves line B playing");
+        check(rx.stopped == std::vector<int>{1}, "only the replaced line A was stopped");
+    }
+
+    // A stop whose line has already finished and been auto-destroyed never reaches the engine.
+    {
+        Rx rx;
+        rx.play("Npc", "Voiceover/B/VO_A", true);
+        rx.alive[1] = false;
+        check(!rx.stop("Npc", "Voiceover/B/VO_A"), "stopping a finished component is a no-op");
+        check(rx.stopped.empty() && rx.cur.empty(), "a finished component is forgotten without a stop call");
+    }
+
+    // A new line replaces the old one only when stop handling is on.
+    {
+        Rx rx;
+        rx.play("Npc", "Voiceover/B/VO_A", false);
+        rx.play("Npc", "Voiceover/B/VO_B", false);
+        check(rx.stopped.empty(), "without stop handling a new line leaves the old one alone");
+        Rx on;
+        on.play("Npc", "Voiceover/B/VO_A", true);
+        on.play("Npc", "Voiceover/B/VO_B", true);
+        check(on.stopped == std::vector<int>{1}, "with stop handling a new line ends the old one");
+    }
+
+    // Other NPCs are never touched by a stop.
+    {
+        Rx rx;
+        rx.play("NpcA", "Voiceover/B/VO_X", true);
+        rx.play("NpcB", "Voiceover/B/VO_X", true);
+        rx.stop("NpcA", "Voiceover/B/VO_X");
+        check(rx.cur.peek("NpcB") && !rx.cur.peek("NpcA") && rx.stopped == std::vector<int>{1},
+              "a stop only ends the named NPC's line");
+    }
+}
+
+void test_voice_gap_cut_own()
+{
+    check(wvoice::gap_cap(true, 1.0, false, true) && wvoice::gap_cap(true, 1.0, false, false),
+          "without stop handling any line inside the gap is dropped");
+    check(wvoice::gap_cap(true, 1.0, true, true), "the same line repeated inside the gap is dropped");
+    check(!wvoice::gap_cap(true, 1.0, true, false), "a different line inside the gap passes with stop handling");
+    check(!wvoice::gap_cap(true, 1.6, false, true) && !wvoice::gap_cap(false, 0.0, false, true),
+          "a line past the gap or the first line passes");
+
+    check(wvoice::cut(1.0, 4.0, 0.2), "a montage that stopped at 1 s of 4 s was cut");
+    check(!wvoice::cut(3.7, 4.0, 0.2), "a montage near its length ended naturally");
+    check(!wvoice::cut(3.5, 4.0, 0.2), "the blend-out and two polls count as the natural end");
+    check(!wvoice::cut(1.0, 0.0, 0.2) && !wvoice::cut(-1.0, 4.0, 0.2), "unknown length or position is never a cut");
+
+    check(wvoice::own_mute(true, true) && !wvoice::own_mute(true, false) && !wvoice::own_mute(false, true),
+          "a mirrored line is muted only when the rule is on and the local copy speaks");
+}
+
+void test_voice_bounds()
+{
+    wvoice::LruMap<std::string, int> m(4);
+    for (int i = 0; i < 10; ++i)
+        m.put("k" + std::to_string(i), i);
+    check(m.size() == 4, "the table never grows past its cap");
+    check(!m.empty() && m.peek("k9") && m.peek("k6") && !m.peek("k5") && !m.peek("k0"),
+          "going over the cap drops the oldest entries and keeps the newest");
+
+    // Reading an entry keeps it alive; the untouched oldest one goes first.
+    wvoice::LruMap<std::string, int> r(3);
+    r.put("a", 1);
+    r.put("b", 2);
+    r.put("c", 3);
+    r.find("a");
+    r.put("d", 4);
+    check(r.peek("a") && !r.peek("b") && r.peek("c") && r.peek("d"), "a recently read entry outlives an idle one");
+
+    // Overwriting refreshes instead of duplicating.
+    r.put("a", 10);
+    check(r.size() == 3 && *r.peek("a") == 10, "overwriting an entry keeps one copy");
+    r.put("e", 5);
+    check(r.peek("a") && !r.peek("c"), "an overwritten entry counts as recently used");
+
+    // A busy NPC cannot wipe the others: the table never empties on overflow.
+    wvoice::LruMap<std::string, int> busy(5);
+    for (int i = 0; i < 5; ++i)
+        busy.put("npc" + std::to_string(i), i);
+    size_t low = busy.size();
+    for (int i = 0; i < 100; ++i)
+    {
+        busy.put("extra" + std::to_string(i), i);
+        low = std::min(low, busy.size());
+    }
+    check(low == 5, "overflow evicts one entry at a time, never the whole table");
+
+    int dropped = 0;
+    r.prune([&](const std::string &, int &v) {
+        if (v == 10)
+        {
+            ++dropped;
+            return true;
+        }
+        return false;
+    });
+    check(dropped == 1 && !r.peek("a") && r.size() == 2, "prune removes only the selected entries");
+    check(r.erase("d") && !r.erase("d") && r.size() == 1, "erase removes an entry once");
+}
 } // namespace
 
 int main()
@@ -339,6 +504,9 @@ int main()
     test_preload_limits();
     test_idle_skip();
     test_preload_paths();
+    test_voice_stop();
+    test_voice_gap_cut_own();
+    test_voice_bounds();
     std::printf("wshot: %d ok, %d failed\n", g_ok, g_fail);
     return g_fail ? 1 : 0;
 }

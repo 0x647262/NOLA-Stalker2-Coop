@@ -1,0 +1,14 @@
+# A guest's pickup event waits for the host's own pickup: nothing fires while the host lacks the item, and it fires 3 s after arrival and 1 s after the item shows up
+role host
+pawn 1
+t 5
+pos 0 0 0
+views 2
+vpeer 0 up 1
+vpeer 1 up 1
+vpart 1 QN c,1,Rostok_L_OnPlayerGetItemEvent_PsyEmitter
+run 4
+inv E07_PsyEmitter 1
+run 1
+run 1
+run 2

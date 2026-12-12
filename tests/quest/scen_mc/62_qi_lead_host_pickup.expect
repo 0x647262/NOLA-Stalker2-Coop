@@ -1,0 +1,33 @@
+CMD role host
+CMD pawn 1
+CMD t 5
+CMD views 3
+CMD vpeer 0 up 1
+CMD vpeer 1 up 1
+CMD vpeer 2 up 1
+CMD run 3
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD vpart 1 QI 1,E07_PsyEmitter,1
+CMD run 3
+LOG quest.qpick_load ok=1 rows=6 file=s2u_qpick.tsv
+LOG quest.qi_copy act=skip why=host_quest_pickup sid=E07_PsyEmitter seq=1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+LOG quest.qi_copy act=base_ready items=566
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+CMD vpart 1 QI 2,ANCQ01_VadaHvorostPDA,1
+CMD run 3
+STUB createItem ANCQ01_VadaHvorostPDA 1
+LOG quest.qi_copy act=rx sid=ANCQ01_VadaHvorostPDA n=1 seq=2 pid=2 ok=1 have=0 after=1 req=1 need=1 via=peer_copy
+LOG quest.qi_fwd mode=lead sid=ANCQ01_VadaHvorostPDA n=1 pid=2 seq=1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:1,ANCQ01_VadaHvorostPDA,1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:1,ANCQ01_VadaHvorostPDA,1
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234#QI:1,ANCQ01_VadaHvorostPDA,1

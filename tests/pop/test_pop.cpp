@@ -20,6 +20,7 @@ struct P
     long long uid = 0, proto = 0;
     std::string story, mesh;
     bool nat = false, listed = false, own = false, natstory = false, natNonVendSpawn = false, dynVend = false;
+    bool released = false;
 };
 
 struct Fake : Env
@@ -176,6 +177,10 @@ struct Fake : Env
     bool natVendorUid(long long u) override
     {
         return vendorUid.count(u) != 0;
+    }
+    bool natVendorReleased(Id p) override
+    {
+        return ps[p].released;
     }
     bool natStory(Id p) override
     {
@@ -1722,6 +1727,55 @@ int main(int argc, char **argv)
         f.ps[5] = replacement;
         f.t = 10.5;
         check(isVendor(5), "vendSet invalidates cached set when a cached vendor pawn becomes invalid");
+    }
+
+    // A vendor the nat layer promoted out of vendor mode (a mercenary that went to a fight) is an ordinary NPC
+    // again: it is no longer a vendor for the lock or the population code, even standing on its old booth, and
+    // the vendor next to it is unaffected.
+    for (int vendone : {1, 0})
+    {
+        const std::string rows = "k1\tk2\tk3\tt\tv\n"
+                                 "sn\t\t\ti\t2\n"
+                                 "srows\ti1\ti1\ti\t10000\n"
+                                 "srows\ti1\ti2\ti\t10000\n"
+                                 "srows\ti1\ti3\ti\t100\n"
+                                 "srows\ti1\ti4\ts\tmerc\n"
+                                 "srows\ti1\ti5\ts\tMercA\n"
+                                 "srows\ti2\ti1\ti\t20000\n"
+                                 "srows\ti2\ti2\ti\t20000\n"
+                                 "srows\ti2\ti3\ti\t100\n"
+                                 "srows\ti2\ti4\ts\ttrader\n"
+                                 "srows\ti2\ti5\ts\tTraderB\n";
+        Fake f;
+        f.flags["vendone"] = vendone;
+        f.flags["vendr"] = 1500;
+        f.files["s2u_vendor.tsv"] = rows;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player";
+        f.ps[1].at = {0, 0, 0};
+        P merc;
+        merc.at = {10050, 10000, 100};
+        merc.name = "Merc";
+        merc.nat = true;
+        f.ps[3] = merc;
+        P trader;
+        trader.at = {20050, 20000, 100};
+        trader.name = "Trader";
+        trader.nat = true;
+        f.ps[4] = trader;
+        init(&f);
+        f.t = 10.0;
+        check(isVendor(3) && isVendor(4), "promoted vendor: both are vendors before the promotion");
+        f.ps[3].released = true;
+        f.t = 20.0; // past the cached vendor set
+        std::vector<Id> ids;
+        vendorIds(ids);
+        check(!isVendor(3), "promoted vendor: a released merc is no longer a vendor");
+        check(isVendor(4), "promoted vendor: the other vendor is unaffected");
+        check(vendone != 1 || (ids.size() == 1 && ids[0] == 4), "promoted vendor: vendorIds omits the released merc");
+        f.ps[3].dynVend = true;
+        f.t = 30.0;
+        check(!isVendor(3), "promoted vendor: a trade component does not bring a released merc back");
     }
 
     // An env callback that re-enters isVendor/vendSet while the set is being rebuilt must terminate, get the

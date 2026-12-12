@@ -21,6 +21,7 @@ import hashlib
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -512,6 +513,48 @@ def iter_non_nola_paks(mods_dir):
     return paks
 
 
+_PAK_MAGIC = b"\xe1\x12\x6f\x5a"
+_PAK_FOOTER_SCAN = 512
+_PAK_INDEX_HEAD = 2048
+
+
+def pak_has_entries(pak_path):
+    """True when `pak_path` is an UE pak whose index lists at least one entry.
+
+    Reads the footer magic, version and index location, then the entry count at the head of the
+    index (mount point string, then a u32 count), so a tiny but real pak (a one-file fix) passes
+    while a stub, a truncated download or a non-pak file does not. An encrypted index cannot be
+    read here, so it counts as populated.
+    """
+    try:
+        size = os.path.getsize(pak_path)
+        with open(pak_path, "rb") as fh:
+            fh.seek(max(0, size - _PAK_FOOTER_SCAN))
+            tail = fh.read(_PAK_FOOTER_SCAN)
+            at = tail.rfind(_PAK_MAGIC)
+            if at < 0 or at + 24 > len(tail):
+                return False
+            version, idx_off, idx_size = struct.unpack_from("<Iqq", tail, at + 4)
+            if not 1 <= version <= 64 or idx_size <= 0 or idx_off < 0:
+                return False
+            if idx_off + idx_size > size:
+                return False
+            if version >= 4 and at > 0 and tail[at - 1] == 1:
+                return True
+            fh.seek(idx_off)
+            head = fh.read(min(idx_size, _PAK_INDEX_HEAD))
+    except OSError:
+        return False
+    if len(head) < 4:
+        return False
+    (n,) = struct.unpack_from("<i", head, 0)
+    str_len = -2 * n if n < 0 else n
+    if n == 0 or str_len + 8 > len(head):
+        return False
+    (count,) = struct.unpack_from("<I", head, 4 + str_len)
+    return count > 0
+
+
 def _repak_mount_point(repak, pak_path):
     r = subprocess.run(
         [repak, "info", pak_path], capture_output=True, text=True, check=False
@@ -544,7 +587,7 @@ def discover_inpak_mod_meta(
     if list_pak_fn is None:
 
         def list_pak_fn(pak_path):
-            if os.path.getsize(pak_path) <= 500:
+            if not pak_has_entries(pak_path):
                 return []
             r = subprocess.run(
                 [ensure_repak(), "list", pak_path],
@@ -599,7 +642,7 @@ def collect_mod_cfgs(mods_dir, repak, work_dir, skip_bad_bin=False):
         sz = os.path.getsize(pak)
         pname = os.path.basename(pak)
         pak_manifest.append((pname, sz, sha256_file(pak)))
-        if sz <= 500:
+        if not pak_has_entries(pak):
             continue
         u_dir = os.path.join(
             work_dir, f"mod_{idx:03d}_{re.sub(r'[^A-Za-z0-9_.-]', '_', pname)}"

@@ -53,6 +53,7 @@ extern "C"
 #pragma comment(linker, "/alternatename:s2n_nat_is_own=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_own_non_vendor_spawn=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_vend_addr=s2m_pop_false_addr")
+#pragma comment(linker, "/alternatename:s2n_nat_vend_released=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_listed_addr=s2m_pop_false_addr")
 #pragma comment(linker, "/alternatename:s2n_nat_is_listed_uid=s2m_pop_false_uid")
 #pragma comment(linker, "/alternatename:s2n_nat_is_vend_uid=s2m_pop_false_uid")
@@ -283,6 +284,11 @@ class XEnv : public Env
     bool natVendorUid(long long uid) override
     {
         return s2n_nat_is_vend_uid((int32_t)uid);
+    }
+    bool natVendorReleased(Id p) override
+    {
+        x0::Ref r = ref(p);
+        return r.valid() && s2n_nat_vend_released(r.address());
     }
     bool natStory(Id p) override
     {

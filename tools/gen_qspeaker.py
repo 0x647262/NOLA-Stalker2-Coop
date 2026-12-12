@@ -7,7 +7,9 @@ data/s2u_vendor.tsv's source data, so the runtime never delays a talk that leads
 `x`/`y` are the speaker's spawn position (0 when the guid is not a placed NPC), used to find the actor at runtime.
 `journal` is what the host quest log knows the quest as: the `JournalQuestSID` its `SetJournal` nodes write (a quest
 prototype often differs from its journal quest, e.g. `E05_MQ01_P` journals as `E05_MQ01`), else the quest SID with the
-`_P`/`_OWL`/`_Cn` variant suffixes stripped. A comma lists several journal quests.
+`_P`/`_OWL`/`_Cn` variant suffixes stripped. A comma lists several journal quests. A prototype that only writes the
+journal of someone else's main quest is not mapped to it (the speaker would stay held for that whole main quest); it
+falls back to the stripped quest SID, which the quest log does not know, so the speaker is not held.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ BASE_TOPIC = re.compile(
 )
 SKIP_QUEST = re.compile(r"_(Audio|VFX)$")
 VARIANT_SUFFIX = re.compile(r"(_P|_OWL|_C\d+)+$", re.IGNORECASE)
+MAIN_QUEST = re.compile(r"(^|_)MQ\d", re.IGNORECASE)
 
 
 def parse_nodes(paths):
@@ -101,23 +104,45 @@ def journal_map(nodes):
     return out
 
 
-def journal_of(quest, jmap, known):
-    """Journal quest SIDs for a quest prototype (see module docstring).
+def journal_pick(quest, jmap, known):
+    """(journal quest SIDs, how) for a quest prototype; `how` says which rule decided.
 
-    The quest's own journal wins, then its base quest when some node writes that journal, and only then whatever
-    other journals the prototype writes: a variant that merely touches a bigger quest must not hold its speaker for
-    that whole quest.
+    `own`: the prototype writes the journal of the quest itself or of its base quest. `base`: some other node writes
+    the base quest's journal. `other`: whatever other journals the prototype writes. `open`: nothing usable, the
+    stripped base SID is returned and the speaker is not held. The quest's own journal wins, then its base quest, and
+    only then other journals: a variant that merely touches a bigger quest must not hold its speaker for that whole
+    quest, so a main-quest journal is never taken from a prototype outside the main quest family.
     """
     base = VARIANT_SUFFIX.sub("", quest)
     own = jmap.get(quest, set())
     for want in (quest, base):
         if want in own:
-            return [want]
+            return [want], "own"
     if base in known:
-        return [base]
-    if own:
-        return sorted(own)
-    return [base]
+        return [base], "base"
+    others = sorted(
+        j for j in own if not (MAIN_QUEST.search(j) and not MAIN_QUEST.search(quest))
+    )
+    if others:
+        return others, "other"
+    return [base], "open"
+
+
+def journal_of(quest, jmap, known):
+    """Journal quest SIDs for a quest prototype (see `journal_pick`)."""
+    return journal_pick(quest, jmap, known)[0]
+
+
+def fallback_quests(rows, jmap, known):
+    """Quest SIDs whose journal comes from `other` journals, and those left `open` although the prototype writes one."""
+    other, dropped = [], []
+    for q in sorted({r[1] for r in rows}):
+        _j, how = journal_pick(q, jmap, known)
+        if how == "other":
+            other.append(q)
+        elif how == "open" and jmap.get(q):
+            dropped.append(q)
+    return other, dropped
 
 
 def spawn_info(paths, wanted):
@@ -169,7 +194,7 @@ def build(gd):
         if st != "Obj":
             x = y = 0
         rows.append((g, q, trader, x, y, proto, ",".join(journal_of(q, jmap, known))))
-    return rows, len(wanted), len(spawn), known
+    return rows, len(wanted), len(spawn), known, jmap
 
 
 def coverage(rows, known):
@@ -200,7 +225,7 @@ def main(argv=None):
         sys.exit(
             f"GameData path not found: {gd} (pass --gamedata <path> or set NOLA_GAMEDATA_DIR)"
         )
-    rows, nguid, nspawn, known = build(gd)
+    rows, nguid, nspawn, known, jmap = build(gd)
     if s2cfg.write_or_check(a.out, render(rows), a.check):
         sys.exit(1)
     traders = len({r[0] for r in rows if r[2]})
@@ -212,6 +237,15 @@ def main(argv=None):
     print(
         f"journal coverage: {hr}/{nr} rows, {hg}/{ng} non-trader speakers map to a journal quest the quest log can name"
     )
+    other, dropped = fallback_quests(rows, jmap, known)
+    print(
+        f"journal fallback: {len(other)} quests take other journals their prototype writes, "
+        f"{len(dropped)} left unmapped because they only write another main quest's journal"
+    )
+    for q in other:
+        print(f"  other: {q} -> {','.join(journal_of(q, jmap, known))}")
+    for q in dropped:
+        print(f"  open: {q} (prototype writes {','.join(sorted(jmap[q]))})")
 
 
 if __name__ == "__main__":

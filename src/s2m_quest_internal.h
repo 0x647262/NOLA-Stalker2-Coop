@@ -3,6 +3,7 @@
 #pragma once
 
 #include "s2m_quest.h"
+#include "s2m_quest_pickup.h"
 #include "s2m_dlgview.h"
 #include "s2m_evstream.h"
 #include "s2m_text.h"
@@ -206,9 +207,18 @@ struct TrigPend
     size_t qn0 = 0;
     double next = 0;
 };
+// A guest's pickup event held until the host's inventory has the item, so the host's own pickup listener fires first.
+struct TrigPickup
+{
+    std::string seq, item;
+    int count = 0, view = 0, pid = -1, session = -1, rearm = -1;
+    double first = 0, ready = -1;
+};
 struct Trig
 {
     std::vector<TrigRt> rt;
+    std::map<std::string, TrigPickup> pickups;
+    Id pickupPawn = 0;
     std::vector<TrigPend> pend;
     bool rowsLoaded = false;
     bool indexBuilt = false;
@@ -597,6 +607,8 @@ struct EvDiag
 
 struct State
 {
+    s2m_quest_pickup::Table qpick; // quest pickups only the host collects (s2u_qpick.tsv), loaded on first use
+    int qpickLoaded = 0;
     Qi qi;
     Ha ha;
     std::optional<Trig> trig;

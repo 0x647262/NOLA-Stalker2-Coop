@@ -201,6 +201,14 @@ struct MqSeen
     std::string sid;
 };
 MqSeen g_mq;
+
+// The same actor as the one remembered: the weak serial is allocated lazily, so a serial of 0 on either side
+// matches any serial, while the slot, address and name must agree.
+bool same_actor(const x0::Ref &a, const x0::Ref &b)
+{
+    return a.raw == b.raw && a.idx == b.idx && a.name == b.name &&
+           (a.serial == 0 || b.serial == 0 || a.serial == b.serial);
+}
 } // namespace
 
 struct Engine::Impl
@@ -1250,7 +1258,7 @@ struct Engine::Impl
                 if (h != here.end())
                 {
                     const NpcSnap &s = h->second;
-                    if (!s.ref.same(it->second.ref) || !s.alive || !s.comp_ok)
+                    if (!same_actor(s.ref, it->second.ref) || !s.alive || !s.comp_ok)
                         done = true; // another actor reuses the address, or the NPC is gone for good
                     else if (s.active || W.set_active(s.comp, true))
                     {

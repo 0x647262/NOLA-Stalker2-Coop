@@ -124,6 +124,62 @@ struct SecretTable
         return out;
     }
 
+    /// Generic words that a LAN peer can use as a machine name: registering them would blank ordinary log text, and a
+    /// PC genuinely named like this is simply left unredacted. Input is already normalized (lower-case).
+    static bool is_stop_word(std::string_view norm)
+    {
+        static constexpr std::string_view kStop[] = {"host",  "client", "server",  "localhost", "player", "admin",
+                                                     "guest", "user",   "desktop", "laptop",    "none",   "unknown"};
+        for (auto w : kStop)
+        {
+            if (norm == w)
+                return true;
+        }
+        return false;
+    }
+
+    /// Reduce a peer address (`name`, `name:port`, `[name]:port`) to the bare host name worth redacting. IP literals
+    /// (the IPv4/IPv6 steps of the scrubber already handle those) and loopback names yield an empty string.
+    static std::string peer_host_name(std::string_view addr)
+    {
+        while (!addr.empty() && (addr.front() == ' ' || addr.front() == '\t'))
+            addr.remove_prefix(1);
+        while (!addr.empty() &&
+               (addr.back() == ' ' || addr.back() == '\t' || addr.back() == '\r' || addr.back() == '\n'))
+            addr.remove_suffix(1);
+        if (addr.empty())
+            return {};
+        if (addr.front() == '[')
+        {
+            const size_t close = addr.find(']');
+            if (close == std::string_view::npos)
+                return {};
+            addr = addr.substr(1, close - 1);
+        }
+        const size_t colon = addr.find(':');
+        if (colon != std::string_view::npos)
+        {
+            if (addr.find(':', colon + 1) != std::string_view::npos)
+                return {};
+            addr = addr.substr(0, colon);
+        }
+        bool numeric = !addr.empty();
+        for (char c : addr)
+        {
+            if (!((c >= '0' && c <= '9') || c == '.'))
+            {
+                numeric = false;
+                break;
+            }
+        }
+        if (numeric)
+            return {};
+        std::string out = normalize_secret(addr);
+        if (out == "localhost")
+            return {};
+        return out;
+    }
+
     void rebuild(const std::vector<std::string> &raw)
     {
         entries.clear();
@@ -1203,6 +1259,28 @@ struct LogConfig
     bool respect_env_override = true;
 };
 
+/// Outcome of one support-report write. `first` marks the first attempt for a request (the immediate file), `last`
+/// the final one (the delayed rewrite, or the shutdown flush); a request whose delay already elapsed is written once
+/// as first+last. `newly_saved` is true for the first successful write of the request; `shutdown` marks writes made by
+/// stop_and_flush, where nothing can be shown to the player any more.
+struct ReportEvent
+{
+    std::wstring path;
+    bool ok = false;
+    bool first = false;
+    bool last = false;
+    bool newly_saved = false;
+    bool shutdown = false;
+};
+
+/// Which part of the redaction table a name is kept in. Trusted names (OS account, Steam/EOS personas, configured
+/// peers) are reserved; LAN names come from the network and live in a small bounded tier that cannot crowd them out.
+enum class SecretTier : uint8_t
+{
+    Trusted,
+    Lan
+};
+
 struct SinkCallbacks
 {
     std::function<void(nola::LogLevel, const std::string &)> ue4ss_out;
@@ -1212,6 +1290,7 @@ struct SinkCallbacks
     std::function<void(uint64_t count, uint64_t max_us)> on_sent;
     std::function<void()> on_drop;
     std::function<std::string()> role_fn;
+    std::function<void(const ReportEvent &)> on_report;
 };
 
 /// Batched async persistent UTF-8 session log writer (`nola-<epoch>-<log_id>.log` + `nola.log` hardlink) with optional
@@ -1221,6 +1300,10 @@ class AsyncLogSink
   public:
     static constexpr size_t kSoftCap = 8192;
     static constexpr size_t kWarnHardCap = 16384;
+    static constexpr size_t kMaxTrustedSecrets = 512;
+    static constexpr size_t kMaxLanSecrets = 64;
+    static constexpr size_t kMaxPendingReports = 8;
+    static constexpr int kKeepReports = 20;
 
     struct Item
     {
@@ -1228,6 +1311,25 @@ class AsyncLogSink
         SYSTEMTIME ts{};
         std::string line;
         bool force_ue4ss = false;
+    };
+
+    /// One support-report request. The fixed path is minted at request time; the worker writes it once the lines
+    /// queued before the request are on disk, then again when `due` passes.
+    struct ReportJob
+    {
+        std::string header;
+        std::wstring path;
+        uint64_t need = 0; // lines pushed before the request; the first file waits until all are written
+        std::chrono::steady_clock::time_point due{};
+        bool firstDone = false; // first file handed to the worker
+        bool saved = false;     // some write of this request succeeded
+        unsigned attempts = 0;
+    };
+
+    struct ReportRun
+    {
+        ReportJob job;
+        bool last = false;
     };
 
     ~AsyncLogSink()
@@ -1251,24 +1353,57 @@ class AsyncLogSink
         return scrubOn_.load(std::memory_order_relaxed);
     }
 
-    /// Register a runtime PII secret (OS username/hostname, Steam/EOS persona). Lock-light; never blocks on sendMu_.
-    void add_secret(std::string_view raw)
+    /// Register a runtime PII secret (OS username/hostname, Steam/EOS persona, configured peer). Lock-light; never
+    /// blocks on sendMu_. Trusted names fill their own tier (a full tier drops newcomers); LAN names skip generic
+    /// stop-words and evict the oldest LAN name once their small tier is full.
+    void add_secret(std::string_view raw, SecretTier tier = SecretTier::Trusted)
     {
         std::string norm = SecretTable::normalize_secret(raw);
         if (norm.empty())
             return;
+        if (tier == SecretTier::Lan && SecretTable::is_stop_word(norm))
+            return;
         std::lock_guard<std::mutex> lk(secretMu_);
-        for (const auto &cur : secretsRaw_)
+        for (const auto &cur : trustedSecrets_)
         {
             if (cur == norm)
                 return;
         }
-        secretsRaw_.push_back(std::move(norm));
+        const auto lanIt = std::find(lanSecrets_.begin(), lanSecrets_.end(), norm);
+        if (tier == SecretTier::Lan)
+        {
+            if (lanIt != lanSecrets_.end())
+                return;
+            if (lanSecrets_.size() >= kMaxLanSecrets)
+                lanSecrets_.erase(lanSecrets_.begin());
+            lanSecrets_.push_back(std::move(norm));
+        }
+        else
+        {
+            if (trustedSecrets_.size() >= kMaxTrustedSecrets)
+                return;
+            if (lanIt != lanSecrets_.end())
+                lanSecrets_.erase(lanIt);
+            trustedSecrets_.push_back(std::move(norm));
+        }
         secretGen_.fetch_add(1, std::memory_order_release);
     }
 
-    /// Schedule a scrubbed support report on the single worker thread after `after_s` seconds.
-    /// Lock order invariant: takes ONLY `qMu_` (never `sendMu_`); re-triggering coalesces & resets the timer.
+    /// Register the bare host name of a configured peer address (`name`, `name:port`, `[name]:port`). IP literals
+    /// and loopback are skipped.
+    void add_peer_secret(std::string_view addr)
+    {
+        const std::string host = SecretTable::peer_host_name(addr);
+        if (!host.empty())
+            add_secret(host, SecretTier::Trusted);
+    }
+
+    /// Schedule a scrubbed support report. The first file is written as soon as every line queued before this call
+    /// has been written (so the request marker is in it); the same file is rewritten `after_s` seconds later with
+    /// whatever was logged in between. A request that arrives while an earlier one has not produced its first file
+    /// yet replaces that request; at most kMaxPendingReports reports wait for their rewrite.
+    /// Lock order invariant: takes ONLY `qMu_` (never `sendMu_`, never the filesystem), so the game thread cannot
+    /// stall behind a multi-MB write.
     bool request_report(const std::string &header, double after_s = 20.0)
     {
         if (after_s < 0.0)
@@ -1279,11 +1414,38 @@ class AsyncLogSink
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(after_s));
         {
             std::lock_guard<std::mutex> qlk(qMu_);
-            if (!running_ || stop_)
+            if (!running_ || stop_ || reportDir_.empty())
                 return false;
-            reportHeader_ = header;
-            reportDue_ = std::chrono::steady_clock::now() + delay;
-            reportPending_ = true;
+            const auto due = std::chrono::steady_clock::now() + delay;
+            if (!reports_.empty() && (!reports_.back().firstDone || reports_.size() >= kMaxPendingReports))
+            {
+                ReportJob &j = reports_.back();
+                j.header = header;
+                j.due = due;
+                if (!j.firstDone)
+                    j.need = pushed_;
+            }
+            else
+            {
+                const uint64_t epoch = static_cast<uint64_t>(std::time(nullptr));
+                if (epoch == reportEpoch_)
+                    ++reportSeq_;
+                else
+                {
+                    reportEpoch_ = epoch;
+                    reportSeq_ = 0;
+                }
+                std::wstring name = L"nola_report_" + std::to_wstring(epoch);
+                if (reportSeq_ > 0)
+                    name += L"_" + std::to_wstring(reportSeq_);
+                name += L".txt";
+                ReportJob j;
+                j.header = header;
+                j.path = reportDir_ + name;
+                j.need = pushed_;
+                j.due = due;
+                reports_.push_back(std::move(j));
+            }
         }
         cv_.notify_one();
         return true;
@@ -1295,6 +1457,13 @@ class AsyncLogSink
         return lastReportPath_;
     }
 
+    /// Report requests that have not been finalized yet.
+    size_t pending_reports() const
+    {
+        std::lock_guard<std::mutex> qlk(qMu_);
+        return reports_.size();
+    }
+
     /// Initialize file target (honoring `NOLA_LOG_DIR` & `NOLA_LOG_ACTIVE_PATH` hot-reload env vars) and start worker
     /// thread.
     bool start(const LogConfig &cfg = {})
@@ -1304,14 +1473,17 @@ class AsyncLogSink
             if (running_)
                 return true;
         }
+        std::wstring dir;
         {
             std::lock_guard<std::mutex> slk(sendMu_);
             if (!init_target_locked(cfg))
                 return false;
+            dir = detail::parent_dir_w(activePath_);
         }
         std::lock_guard<std::mutex> qlk(qMu_);
         if (running_)
             return true;
+        reportDir_ = std::move(dir);
         stop_ = false;
         running_ = true;
         th_ = std::thread([this] { worker(); });
@@ -1346,6 +1518,7 @@ class AsyncLogSink
                     return;
                 }
                 q_.push_back({lvl, st, line, force_ue4ss});
+                ++pushed_;
                 const uint32_t sz = static_cast<uint32_t>(q_.size());
                 if (sz > hwm_)
                     hwm_ = sz;
@@ -1399,20 +1572,15 @@ class AsyncLogSink
             joinTh.join();
         std::lock_guard<std::mutex> slk(sendMu_);
         flush_locked(reason);
-        std::string pendingHdr;
-        bool hasPendingReport = false;
+        std::vector<ReportJob> jobs;
         {
             std::lock_guard<std::mutex> qlk(qMu_);
-            if (reportPending_)
-            {
-                pendingHdr = std::move(reportHeader_);
-                reportHeader_.clear();
-                reportPending_ = false;
-                hasPendingReport = true;
-            }
+            jobs.swap(reports_);
         }
-        if (hasPendingReport)
-            write_report_locked(pendingHdr);
+        // Shutdown and hot reload wait on this: only the newest request gets its final file. Older ones already
+        // wrote their first file, which holds everything up to their own key press.
+        if (!jobs.empty())
+            write_report_locked(jobs.back(), true, true);
         if (hFile_ != INVALID_HANDLE_VALUE)
         {
             CloseHandle(hFile_);
@@ -1580,16 +1748,42 @@ class AsyncLogSink
         std::vector<std::string> snap;
         {
             std::lock_guard<std::mutex> lk(secretMu_);
-            snap = secretsRaw_;
+            snap.reserve(trustedSecrets_.size() + lanSecrets_.size());
+            snap.insert(snap.end(), trustedSecrets_.begin(), trustedSecrets_.end());
+            snap.insert(snap.end(), lanSecrets_.begin(), lanSecrets_.end());
         }
         localSecrets_.rebuild(snap);
         localSecretGen_ = gen;
     }
 
-    void write_report_locked(const std::string &header)
+    void write_report_locked(ReportJob &job, bool last, bool shutdown = false)
     {
-        if (activePath_.empty())
+        const bool first = job.attempts++ == 0;
+        auto finish = [&](bool ok) {
+            ReportEvent ev;
+            ev.path = job.path;
+            ev.ok = ok;
+            ev.first = first;
+            ev.last = last;
+            ev.newly_saved = ok && !job.saved;
+            ev.shutdown = shutdown;
+            if (ok)
+                job.saved = true;
+            if (!ok)
+            {
+                const std::string msg = std::string("log.report_failed first=") + (first ? "1" : "0") +
+                                        " last=" + (last ? "1" : "0") + " saved=" + (job.saved ? "1" : "0");
+                emit_direct_meta_locked(nola::LogLevel::Warn, msg.c_str(), true);
+            }
+            if (cbs_.on_report)
+                cbs_.on_report(ev);
+        };
+        if (activePath_.empty() || job.path.empty())
+        {
+            finish(false);
             return;
+        }
+        const std::string &header = job.header;
         if (hFile_ != INVALID_HANDLE_VALUE)
             FlushFileBuffers(hFile_);
 
@@ -1683,26 +1877,11 @@ class AsyncLogSink
         }
         append_scrubbed_block(logBody, report);
 
-        const std::wstring dir = detail::parent_dir_w(activePath_);
-        const uint64_t epoch = static_cast<uint64_t>(std::time(nullptr));
-        std::wstring dst = dir + L"nola_report_" + std::to_wstring(epoch) + L".txt";
-        if (GetFileAttributesW(dst.c_str()) != INVALID_FILE_ATTRIBUTES)
-        {
-            for (int seq = 1; seq <= 99; ++seq)
-            {
-                std::wstring cand =
-                    dir + L"nola_report_" + std::to_wstring(epoch) + L"_" + std::to_wstring(seq) + L".txt";
-                if (GetFileAttributesW(cand.c_str()) == INVALID_FILE_ATTRIBUTES)
-                {
-                    dst = std::move(cand);
-                    break;
-                }
-            }
-        }
+        const std::wstring &dst = job.path;
         if (nola::fs::write_atomic(dst, report))
         {
             lastReportPath_ = dst;
-            detail::prune_old_reports(dir, 20, dst);
+            detail::prune_old_reports(detail::parent_dir_w(dst), kKeepReports, dst);
             const std::string rawDst = nola::utf::w2u(dst);
             std::string escDst;
             escDst.reserve(rawDst.size() + 8);
@@ -1712,9 +1891,27 @@ class AsyncLogSink
                     escDst.push_back('\\');
                 escDst.push_back(ch);
             }
-            const std::string msg = "log.report_saved path=\"" + escDst + "\" bytes=" + std::to_string(report.size());
+            const std::string msg = "log.report_saved path=\"" + escDst + "\" bytes=" + std::to_string(report.size()) +
+                                    " first=" + (first ? "1" : "0") + " last=" + (last ? "1" : "0");
             emit_direct_meta_locked(nola::LogLevel::Info, msg.c_str(), true);
+            finish(true);
         }
+        else
+        {
+            finish(false);
+        }
+    }
+
+    /// True when some request needs the worker: its first file (the caller has already seen an empty queue) or its
+    /// delayed rewrite is due. Caller holds qMu_.
+    bool report_ready_locked(std::chrono::steady_clock::time_point now) const
+    {
+        for (const auto &j : reports_)
+        {
+            if (!j.firstDone || now >= j.due)
+                return true;
+        }
+        return false;
     }
 
     void write_batch_locked(const Item *items, size_t n)
@@ -1801,6 +1998,7 @@ class AsyncLogSink
                     batch.push_back(std::move(q_.front()));
                     q_.pop_front();
                 }
+                popped_ += batch.size();
                 if (cbs_.on_q_depth)
                     cbs_.on_q_depth(0);
             }
@@ -1834,35 +2032,34 @@ class AsyncLogSink
     {
         std::vector<Item> batch;
         batch.reserve(256);
+        std::vector<ReportRun> runs;
         for (;;)
         {
             {
                 std::unique_lock<std::mutex> qlk(qMu_);
                 for (;;)
                 {
-                    if (!q_.empty() || stop_)
+                    const auto now = std::chrono::steady_clock::now();
+                    if (!q_.empty() || stop_ || report_ready_locked(now))
                         break;
-                    if (reportPending_)
-                    {
-                        const auto due = reportDue_;
-                        if (std::chrono::steady_clock::now() >= due)
-                            break;
-                        cv_.wait_until(qlk, due);
-                    }
-                    else
+                    if (reports_.empty())
                     {
                         cv_.wait(qlk);
+                        continue;
                     }
+                    auto wake = reports_.front().due;
+                    for (const auto &j : reports_)
+                        wake = std::min(wake, j.due);
+                    cv_.wait_until(qlk, wake);
                 }
                 if (q_.empty() && stop_)
                     break;
             }
             std::lock_guard<std::mutex> slk(sendMu_);
             batch.clear();
+            runs.clear();
             uint64_t droppedNow = 0;
             uint32_t hwmSnap = 0;
-            bool runReport = false;
-            std::string reportHdr;
             {
                 std::lock_guard<std::mutex> qlk(qMu_);
                 const size_t n = std::min<size_t>(q_.size(), 256);
@@ -1871,6 +2068,7 @@ class AsyncLogSink
                     batch.push_back(std::move(q_.front()));
                     q_.pop_front();
                 }
+                popped_ += n;
                 if (cbs_.on_q_depth)
                     cbs_.on_q_depth(static_cast<uint32_t>(q_.size()));
                 if (pendingDrop_ > 0 && q_.size() < kSoftCap / 2)
@@ -1878,13 +2076,6 @@ class AsyncLogSink
                     droppedNow = pendingDrop_;
                     pendingDrop_ = 0;
                     hwmSnap = hwm_;
-                }
-                if (q_.empty() && reportPending_ && std::chrono::steady_clock::now() >= reportDue_)
-                {
-                    reportHdr = std::move(reportHeader_);
-                    reportHeader_.clear();
-                    reportPending_ = false;
-                    runReport = true;
                 }
             }
             write_batch_locked(batch.data(), batch.size());
@@ -1895,27 +2086,75 @@ class AsyncLogSink
                               (unsigned long long)droppedNow, (unsigned)hwmSnap, kSoftCap);
                 emit_direct_meta_locked(nola::LogLevel::Warn, db);
             }
-            if (runReport)
-                write_report_locked(reportHdr);
+            // Every line queued before a request is on disk once popped_ reaches its mark (pops and the writes that
+            // follow them share one sendMu_ hold), so a request never waits for the queue to run dry.
+            {
+                std::lock_guard<std::mutex> qlk(qMu_);
+                const auto now = std::chrono::steady_clock::now();
+                for (auto it = reports_.begin(); it != reports_.end();)
+                {
+                    if (now >= it->due)
+                    {
+                        runs.push_back({std::move(*it), true});
+                        it = reports_.erase(it);
+                    }
+                    else if (!it->firstDone && popped_ >= it->need)
+                    {
+                        it->firstDone = true;
+                        runs.push_back({*it, false});
+                        ++it;
+                    }
+                    else
+                    {
+                        ++it;
+                    }
+                }
+            }
+            for (auto &r : runs)
+            {
+                write_report_locked(r.job, r.last);
+                if (!r.last)
+                    carry_report_progress(r.job);
+            }
+        }
+    }
+
+    /// A first file was written while the request keeps waiting for its rewrite: hand the attempt count and saved
+    /// flag back to the pending entry. Caller holds sendMu_.
+    void carry_report_progress(const ReportJob &done)
+    {
+        std::lock_guard<std::mutex> qlk(qMu_);
+        for (auto &j : reports_)
+        {
+            if (j.path == done.path)
+            {
+                j.attempts = done.attempts;
+                j.saved = done.saved;
+                return;
+            }
         }
     }
 
     mutable std::mutex sendMu_;
-    std::mutex qMu_;
+    mutable std::mutex qMu_;
     std::condition_variable cv_;
     std::deque<Item> q_;
     bool stop_ = false;
     bool running_ = false;
-    bool reportPending_ = false;
-    std::chrono::steady_clock::time_point reportDue_{};
-    std::string reportHeader_;
+    std::vector<ReportJob> reports_;
+    std::wstring reportDir_;
+    uint64_t pushed_ = 0;
+    uint64_t popped_ = 0;
+    uint64_t reportEpoch_ = 0;
+    unsigned reportSeq_ = 0;
     uint64_t pendingDrop_ = 0;
     uint32_t hwm_ = 0;
     std::thread th_;
 
     std::atomic<bool> scrubOn_{true};
     std::mutex secretMu_;
-    std::vector<std::string> secretsRaw_;
+    std::vector<std::string> trustedSecrets_;
+    std::vector<std::string> lanSecrets_;
     std::atomic<uint64_t> secretGen_{0};
     uint64_t localSecretGen_ = 0;
     SecretTable localSecrets_;

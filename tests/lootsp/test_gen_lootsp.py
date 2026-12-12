@@ -99,6 +99,71 @@ CFG = "".join(
     ]
 )
 
+
+def partial(n, body):
+    return f"{sid(n)} : struct.begin\n{body}struct.end\n"
+
+
+def nested(*lines):
+    return (
+        "   Meta : struct.begin\n"
+        + "".join(f"      {x}\n" for x in lines)
+        + "   struct.end\n"
+    )
+
+
+# base game data for the merge cases; DLC blocks below patch some of them
+BASE = "".join(
+    [
+        row(20, "PackOfItems", extra="   PackOfItemsPrototypeSID = Keep\n"),
+        row(21, "PackOfItems", extra="   PackOfItemsPrototypeSID = Gone\n"),
+        row(22, "DestructibleObject", extra=gens("GenBase")),
+        row(
+            23,
+            "PackOfItems",
+            level="LD_testGD",
+            extra="   PackOfItemsPrototypeSID = Moved\n",
+        ),
+        row(
+            24,
+            "PackOfItems",
+            ons="false",
+            extra="   PackOfItemsPrototypeSID = Woken\n",
+        ),
+        row(25, "DestructibleObject", extra=gens("GenOld")),
+        row(26, "PackOfItems", extra="   PackOfItemsPrototypeSID = Stay\n"),
+        # a value nested in a sub-struct must not stand in for the block's own field
+        row(
+            27,
+            "PackOfItems",
+            ons="false",
+            extra="   PackOfItemsPrototypeSID = Nested\n"
+            + nested("SpawnOnStart = true", "PositionX = 1.0"),
+        ),
+        row(
+            28,
+            "DestructibleObject",
+            extra=nested("PrototypeSID = NotAGenerator")
+            + "   ItemGeneratorSettings =\n",
+        ),
+    ]
+)
+DLC = "".join(
+    [
+        # a partial block that only switches the spawn off removes the whole row
+        partial(20, "   SpawnOnStart = false\n"),
+        partial(21, "   DisableLoot = true\n"),
+        # a partial block that moves a point keeps the generators it does not mention
+        partial(22, "   PositionX = 11.0\n"),
+        # a partial block can also make a row valid
+        partial(23, "   LevelName = WorldMap_WP\n"),
+        partial(24, "   SpawnOnStart = true\n"),
+        # a block that lists item generators replaces the earlier list
+        partial(25, gens("GenNew")),
+        # an unrelated field leaves the row alone
+        partial(26, "   SomethingElse = 1\n"),
+    ]
+)
 fails = []
 
 
@@ -130,9 +195,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="s2lootsp_") as td:
         gd = Path(td) / "GameData"
         gd.mkdir()
-        (gd / "SpawnActorPrototypes.cfg").write_text(CFG, encoding="utf-8")
         out = Path(td) / "out"
         out.mkdir()
+        (gd / "SpawnActorPrototypes.cfg").write_text(CFG + BASE, encoding="utf-8")
+        dlc = Path(td) / "DLCGameData" / "dlc1"
+        dlc.mkdir(parents=True)
+        (dlc / "SpawnActorPrototypes.cfg").write_text(DLC, encoding="utf-8")
         r = run(gd, out)
         check(
             r.returncode == 0,
@@ -168,9 +236,36 @@ def main():
             sid(10) not in by and sid(11) not in by,
             "static items and containers are skipped",
         )
+        check(sid(20) not in by, "a later SpawnOnStart=false removes the row")
+        check(sid(21) not in by, "a later DisableLoot=true removes the row")
         check(
-            len(rows) == 3,
-            f"exactly the three loot spawn points remain (got {len(rows)})",
+            sid(22) in by
+            and by[sid(22)][2] == "11.0"
+            and by[sid(22)][3:] == ["2000.1", "30.0", "GenBase"],
+            "a partial block moves a point and keeps its other fields",
+        )
+        check(
+            sid(23) in by and by[sid(23)][5] == "Moved",
+            "a partial block can move a pack into the world map",
+        )
+        check(
+            sid(24) in by and by[sid(24)][5] == "Woken",
+            "a later SpawnOnStart=true enables the row",
+        )
+        check(
+            sid(25) in by and by[sid(25)][5] == "GenNew",
+            "a block with item generators replaces the earlier list",
+        )
+        check(
+            sid(26) in by and by[sid(26)][5] == "Stay",
+            "an unrelated field leaves the row as it was",
+        )
+        check(sid(27) not in by, "a nested SpawnOnStart does not enable a row")
+        check(sid(28) not in by, "a nested PrototypeSID is not an item generator")
+        want = {1, 5, 7, 22, 23, 24, 25, 26}
+        check(
+            {int(r_[0], 16) for r_ in rows} == want,
+            f"exactly the expected loot spawn points remain (got {len(rows)})",
         )
         c = run(gd, out, "--check")
         check(c.returncode == 0, "--check accepts the file it just wrote")

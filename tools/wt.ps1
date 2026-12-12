@@ -164,6 +164,33 @@ function Ensure-Cache($info) {
     } finally { Remove-Item -Recurse -Force $lock -ErrorAction SilentlyContinue }
 }
 
+# Worktrees keep sccache base directories unshared: a shared SCCACHE_BASEDIRS makes ninja record
+# other worktrees' headers in OutFast\.ninja_deps, which then serves stale struct layouts. Assigning
+# '' deletes the variable ($env: reads back $null), so every comparison goes through the string form.
+function Sync-SccacheBaseDirs([string]$SccacheExe, [string]$StateDir, [scriptblock]$Stop) {
+    Remove-Item Env:SCCACHE_BASEDIRS -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $StateDir | Out-Null
+    $bdFile = Join-Path $StateDir 'basedirs.txt'
+    # Get-Content -Raw returns $null for a 0-byte file, so stringify before Trim().
+    $bdOld = if (Test-Path $bdFile) { "$(Get-Content $bdFile -Raw)".Trim() } else { '' }
+    $bdNew = "$env:SCCACHE_BASEDIRS"
+    if ($bdOld -ne $bdNew) {
+        if ($Stop) { & $Stop $SccacheExe } else { & cmd.exe /c "`"$SccacheExe`" --stop-server >nul 2>&1" }
+        Set-Content $bdFile $bdNew
+    }
+}
+
+# A `.ninja_deps` written while base dirs were shared must go once; the sentinel marks a build
+# directory whose deps log was written locally (created on the first build, so build two keeps it).
+function Initialize-LocalNinjaDeps([string]$BuildDir) {
+    $mark = Join-Path $BuildDir '.deps_local'
+    if (Test-Path $mark) { return }
+    $deps = Join-Path $BuildDir '.ninja_deps'
+    if (Test-Path $deps) { Remove-Item $deps -Force }
+    New-Item -ItemType Directory -Force $BuildDir | Out-Null
+    Set-Content $mark (Get-Date).ToString('s')
+}
+
 function Get-CachedArgs([string]$kd) {
     $a = @()
     Get-ChildItem "$kd\Output\_deps" -Directory -Filter '*-src' -ErrorAction SilentlyContinue | ForEach-Object {
@@ -205,19 +232,13 @@ switch ($Cmd) {
             if ($Sccache -and (Test-Path $Sccache)) {
                 $env:NOLA_SCCACHE = $Sccache.Replace([string][char]92, '/')
                 $env:NOLA_SCCACHE_DIR = $SccacheDir
-                $bases = @($Main) + @(Get-ChildItem $Root -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-                $env:SCCACHE_BASEDIRS = ($bases | Sort-Object -Unique) -join ';'
-                New-Item -ItemType Directory -Force $SccacheDir | Out-Null
-                $bdFile = "$SccacheDir\basedirs.txt"
-                $bdOld = if (Test-Path $bdFile) { (Get-Content $bdFile -Raw).Trim() } else { '' }
-                if ($bdOld -ne $env:SCCACHE_BASEDIRS) {
-                    & cmd.exe /c "`"$Sccache`" --stop-server >nul 2>&1"
-                    Set-Content $bdFile $env:SCCACHE_BASEDIRS
-                }
+                Sync-SccacheBaseDirs $Sccache $SccacheDir $null
             } else {
                 Remove-Item Env:NOLA_SCCACHE -ErrorAction SilentlyContinue
                 Remove-Item Env:NOLA_SCCACHE_DIR -ErrorAction SilentlyContinue
+                Remove-Item Env:SCCACHE_BASEDIRS -ErrorAction SilentlyContinue
             }
+            Initialize-LocalNinjaDeps "$Dir\cppbuild\OutFast"
             if ($FastLinker -and (Test-Path $FastLinker)) {
                 $env:NOLA_LINKER = $FastLinker.Replace([string][char]92, '/')
                 $env:NOLA_FAST_LINK = $FastLink
@@ -251,7 +272,7 @@ switch ($Cmd) {
         if (-not $env:WT_NOCACHE) {
             $info = Get-CacheInfo "$Dir\cppbuild"
             if ($info) {
-                $have = if (Test-Path $marker) { (Get-Content $marker -Raw).Trim() } else { '' }
+                $have = if (Test-Path $marker) { "$(Get-Content $marker -Raw)".Trim() } else { '' }
                 if ($have -eq $info.Key) { $useCache = $true }
                 elseif (-not $have -and -not (Test-Path $libs)) { $useCache = Ensure-Cache $info }
                 if ($useCache) {

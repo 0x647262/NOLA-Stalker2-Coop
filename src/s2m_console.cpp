@@ -1031,7 +1031,7 @@ std::string config_command(std::string_view full)
                     continue;
                 if (!prefix.empty() && k.rfind(prefix, 0) != 0)
                     continue;
-                rows.push_back("  " + k + "=" + e.v.str());
+                rows.push_back("  " + k + "=" + e.v.str() + (e.hc ? " [host-controlled]" : ""));
             }
         }
         std::sort(rows.begin(), rows.end());
@@ -1061,7 +1061,8 @@ std::string config_command(std::string_view full)
                 if (!changed && !adopted)
                     continue;
                 const std::string def = e.has_def ? e.def.str() : "-";
-                rows.push_back("  " + k + "=" + e.v.str() + " (def=" + def + (adopted ? ", hostcfg" : "") + ")");
+                rows.push_back("  " + k + "=" + e.v.str() + " (def=" + def + (adopted ? ", hostcfg" : "") + ")" +
+                               (e.hc ? " [host-controlled]" : ""));
             }
         }
         std::sort(rows.begin(), rows.end());
@@ -1080,10 +1081,13 @@ std::string config_command(std::string_view full)
         if (a.size() <= base + 1)
             return "NOLA config:\n  usage: nola config reset <key>";
         const std::string key = lower(a[base + 1]);
+        bool hostCtl = false;
         {
             std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
-            if (F.m.find(key) == F.m.end())
+            auto hit = F.m.find(key);
+            if (hit == F.m.end())
                 return "NOLA config:\n  key: " + key + "\n  error: unknown option";
+            hostCtl = hit->second.hc;
         }
         if (x0::in::dev_locked(key))
             return "NOLA config:\n  key: " + key + "\n  error: dev-locked in this build";
@@ -1102,6 +1106,8 @@ std::string config_command(std::string_view full)
                           (rmOk ? ("\n  saved: removed from " + file) : ("\n  save error: " + err));
         if (adopted)
             out += "\n  note: hostcfg currently overrides this option";
+        if (hostCtl && x0::is_client())
+            out += "\n  [host-controlled] the host's value replaces this one while connected";
         return out;
     }
     if (sub == "get")
@@ -1110,6 +1116,7 @@ std::string config_command(std::string_view full)
             return "NOLA config:\n  usage: nola config get <key>";
         const std::string key = lower(a[base + 1]);
         std::string valStr, defStr;
+        bool hc = false;
         bool adopted = s2m_session_hc_adopted(key.c_str());
         {
             std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
@@ -1120,8 +1127,10 @@ std::string config_command(std::string_view full)
             adopted = F.ad.count(key) != 0 || adopted;
             defStr = e.has_def ? e.def.str() : "-";
             valStr = e.v.str();
+            hc = e.hc;
         }
-        std::string out = "NOLA config:\n  key: " + key + "\n  value: " + valStr + "\n  default: " + defStr +
+        std::string out = "NOLA config:\n  key: " + key + "\n  value: " + valStr + (hc ? " [host-controlled]" : "") +
+                          "\n  default: " + defStr +
                           "\n  writable: " + (x0::in::dev_locked(key) ? "no (dev-locked)" : "yes") +
                           "\n  adopted: " + (adopted ? "yes" : "no") + "\n  file: " + file;
         return out;
@@ -1146,6 +1155,7 @@ std::string config_command(std::string_view full)
             return "NOLA config:\n  key: " + key +
                    "\n  error: value contains characters flags.txt cannot store (letters, digits, _ . - , :)";
         x0::Val::Kind expectKind = x0::Val::nil;
+        bool hostCtl = false;
         {
             std::lock_guard<std::recursive_mutex> flk(x0::in::g_flags_mu);
             auto it = F.m.find(key);
@@ -1158,6 +1168,7 @@ std::string config_command(std::string_view full)
                 return out;
             }
             expectKind = it->second.has_def ? it->second.def.k : it->second.v.k;
+            hostCtl = it->second.hc;
         }
         if (x0::in::dev_locked(key))
             return "NOLA config:\n  key: " + key + "\n  error: dev-locked in this build";
@@ -1208,6 +1219,8 @@ std::string config_command(std::string_view full)
             out += "\n  save error: " + err;
         if (adopted)
             out += "\n  note: hostcfg currently overrides this option";
+        if (hostCtl && x0::is_client())
+            out += "\n  [host-controlled] the host's value replaces this one while connected";
         const std::string reqLog = x0::redact_flag_val(key, v.str());
         const std::string effLog = x0::redact_flag_val(key, after.str());
         nola::diag::note("C6|cfg|set|" + key, "requested=" + reqLog, x0::now(), [&] {

@@ -1149,7 +1149,7 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                     else if (mod_meta_entry)
                         *mod_meta_out = std::move(text);
                     else if (det_cfg)
-                        overlay::det_cfg_apply(*det_out, text);
+                        overlay::det_cfg_apply(*det_out, text, overlay::det_cfg_pass(full_entry));
                     else
                         found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
                 }
@@ -1218,7 +1218,7 @@ void extract_pak_nola_files(const std::wstring &pak_path, std::vector<PakNolaOve
                 else if (mod_meta_entry)
                     *mod_meta_out = std::move(text);
                 else if (det_cfg)
-                    overlay::det_cfg_apply(*det_out, text);
+                    overlay::det_cfg_apply(*det_out, text, overlay::det_cfg_pass(entry_path));
                 else
                     found.push_back({std::move(mod_name), overlay::ascii_lower(file_out), std::move(text)});
             }

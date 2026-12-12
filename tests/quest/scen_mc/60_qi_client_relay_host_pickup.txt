@@ -1,0 +1,15 @@
+# Without lead or mirror, a guest's relayed quest item is granted to the host unless the host has to collect it itself
+role host
+flag qitem 1
+flag lead 0
+flag qimirror 0
+pawn 1
+t 5
+views 2
+vpeer 0 up 1
+vpeer 1 up 1
+run 3
+vpart 1 QI 1,E07_PsyEmitter,1
+run 2
+vpart 1 QI 2,ANCQ01_VadaHvorostPDA,1
+run 2

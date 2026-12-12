@@ -252,6 +252,12 @@ const HotSessionHandoff &take()
     return empty;
 }
 } // namespace hot::handoff
+void log_add_secret(std::string_view)
+{
+}
+void log_add_peer_secret(std::string_view)
+{
+}
 } // namespace x0
 
 static void pump()

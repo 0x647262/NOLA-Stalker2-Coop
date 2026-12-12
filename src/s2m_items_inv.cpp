@@ -11,6 +11,7 @@
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
 #include "s2m_items_ground_logic.h"
+#include "s2m_quest_pickup.h"
 #include "s2m_digest_logic.h"
 
 #include "s2m_items_internal.h"
@@ -731,6 +732,7 @@ void takenLoad()
     T.loaded = true;
     T.set.clear();
     T.list.clear();
+    T.born.clear();
     ++T.gen;
     S().pt.base.clear();
     S().pt.ix = 0;
@@ -806,12 +808,29 @@ void takenMineAdd(const std::string &key)
     M2.insert(key);
     E().appendText(mineFile(), key + "\n");
 }
-bool takenAdd(const std::string &key)
+// The epoch the ledger is in: the host's own, or the one the host last announced to this client.
+static uint64_t takenEpoch()
+{
+    const Taken &T = S().tk;
+    return HOST() ? T.epoch : T.peerEpoch;
+}
+bool takenFresh(const std::string &key)
+{
+    const Taken &T = S().tk;
+    const uint64_t e = takenEpoch();
+    auto f = T.born.find(key);
+    return e != 0 && f != T.born.end() && f->second == e;
+}
+bool takenAdd(const std::string &key, bool live)
 {
     Taken &T = S().tk;
     if (!T.loaded)
         takenLoad();
-    if (key.empty() || T.set.count(key))
+    if (key.empty())
+        return false;
+    if (live && takenEpoch() != 0)
+        T.born[key] = takenEpoch();
+    if (T.set.count(key))
         return false;
     T.set.insert(key);
     T.list.push_back(key);
@@ -864,6 +883,7 @@ void tkReset(const std::string &why)
     size_t n = st.tk.list.size();
     st.tk.set.clear();
     st.tk.list.clear();
+    st.tk.born.clear();
     ++st.tk.gen;
     st.tk.loaded = true;
     st.tk.peerEpoch = 0;
@@ -1051,6 +1071,32 @@ const s2m_items::ground::SpTable *gSpots()
     }
     return G.spots.size() > 0 ? &G.spots : nullptr;
 }
+// Quest pickups only the host collects (s2u_qpick.tsv).
+const s2m_quest_pickup::Table &qpickTable()
+{
+    Ground &G = S().ground;
+    if (!G.qpickLoaded)
+    {
+        G.qpickLoaded = true;
+        std::string text;
+        if (tabText("s2u_qpick.tsv", text))
+        {
+            const int rows = s2m_quest_pickup::parse(text, G.qpick);
+            LOG("items.qpick_load ok=1 file=s2u_qpick.tsv rows=" + std::to_string(rows));
+        }
+        else
+            LOGW("items.qpick_load ok=0 why=missing file=s2u_qpick.tsv");
+    }
+    return G.qpick;
+}
+bool questNativeInv(const std::string &sid)
+{
+    return F("qhostpick", 1) == 1 && s2m_quest_pickup::native_inv(qpickTable(), sid);
+}
+bool questHostGround(double x, double y, double z, const std::string &cls, const std::string &mesh)
+{
+    return F("qhostpick", 1) == 1 && s2m_quest_pickup::host_ground(qpickTable(), x, y, z, cls, mesh);
+}
 // First time a taken key found no same-mesh actor, so the grace window of the
 // cross-mesh match runs from the key and not from every sweep pass.
 std::unordered_map<std::string, double> &gXmeshFirst()
@@ -1067,6 +1113,8 @@ struct GSweepIndex
     // key only looks at the actors of its own spawn point.
     std::unordered_map<int, std::vector<GSweepActor>> spotBySp;
     std::unordered_map<std::string, int> spOfLocal;
+    // The spawn point table of this sweep, looked up once (null when the table is off or empty).
+    const s2m_items::ground::SpTable *spots = nullptr;
     std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, Ground::Copy>>>
         goneByClsMesh;
 
@@ -1284,7 +1332,10 @@ GMatch gPickSpot(const std::vector<GSweepActor> &actors, const s2m_items::ground
         m.otherMesh = a.mesh;
     return m;
 }
-GMatch gFindSweep(double x, double y, double z, const std::string &cls, const std::string &mesh, GSweepIndex &idx)
+// `fresh`: the key was taken in the current epoch (see takenFresh), so a crate drop at its spawn point is
+// the drop that take was about.
+GMatch gFindSweep(double x, double y, double z, const std::string &cls, const std::string &mesh, GSweepIndex &idx,
+                  bool fresh)
 {
     std::string key = gKey(x, y, z, cls, mesh);
     if (key.empty())
@@ -1382,13 +1433,13 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
         }
     }
     GMatch best = gPickBest(copies, at, key);
-    const auto *spots = allow50 ? gSpots() : nullptr;
+    const auto *spots = allow50 ? idx.spots : nullptr;
     const int ksp = spots ? spots->resolve(x, y, z) : -1;
     if (gExactFirst(best, spots, ksp))
         return best;
-    // Saved keys skip destructible drop rows: a crate broken again in a later session drops new items
-    // that no earlier take is about.
-    if (ksp >= 0 && spots->row(ksp).kind != 'D')
+    // Keys of an earlier epoch skip destructible drop rows: a crate broken again after a reload drops new items
+    // that no earlier take is about. A key taken in this epoch binds them.
+    if (ksp >= 0 && (spots->row(ksp).kind != 'D' || fresh))
     {
         auto si = idx.spotBySp.find(ksp);
         if (si != idx.spotBySp.end())
@@ -1895,7 +1946,7 @@ void groundTick()
                     continue;
                 }
                 if (FON("taken"))
-                    takenAdd("item@" + body);
+                    takenAdd("item@" + body, true);
             }
     }
     Obj a = interacted(pw);
@@ -1959,7 +2010,7 @@ void groundTick()
             if (MC() && HOST())
                 mcGOwnTake(0, cc.x, cc.y, cc.z, cc.cls, mesh, e);
             if (FON("taken") && HOST())
-                takenAdd(sf("item@%.0f,%.0f,%.0f;%s;%s", cc.x, cc.y, cc.z, cc.cls.c_str(), mesh.c_str()));
+                takenAdd(sf("item@%.0f,%.0f,%.0f;%s;%s", cc.x, cc.y, cc.z, cc.cls.c_str(), mesh.c_str()), true);
         }
         else if (now - c.t > 3)
             it = G.cand.erase(it);
@@ -2021,6 +2072,12 @@ void groundTick()
         if (!gParse(ent.substr(sc + 1), xyz, cls, mesh))
             continue;
         const std::string tkey = "item@" + xyz[0] + "," + xyz[1] + "," + xyz[2] + ";" + cls + ";" + mesh;
+        // A scripted quest pickup stays with the host's own pickup: nothing is owned, relayed, hidden or saved.
+        if (HOST() && questHostGround(numOr(xyz[0], 0), numOr(xyz[1], 0), numOr(xyz[2], 0), cls, mesh))
+        {
+            LOG("items.ground_take ok=0 why=host_quest_pickup key=" + lf_q(ent));
+            continue;
+        }
         if (MC() && HOST() && !mcGOwnTake(gi.pid, numOr(xyz[0], 0), numOr(xyz[1], 0), numOr(xyz[2], 0), cls, mesh, ent))
             continue;
         if (FON("taken") && HOST())
@@ -2051,7 +2108,7 @@ void groundTick()
         p.nextT = 0;
         G.pend.push_back(p);
         if (FON("taken") && HOST())
-            takenAdd(tkey);
+            takenAdd(tkey, true);
     }
     for (auto it = G.seen.begin(); it != G.seen.end();)
         if (now - it->second > 60)
@@ -2129,6 +2186,9 @@ void groundTick()
                 sk.x = numOr(xyz[0], 0);
                 sk.y = numOr(xyz[1], 0);
                 sk.z = numOr(xyz[2], 0);
+                // An older guest pickup may have left a key for a quest pickup the host collects itself.
+                if (HOST() && questHostGround(sk.x, sk.y, sk.z, cls, mesh))
+                    continue;
                 sk.cls = std::move(cls);
                 sk.mesh = std::move(mesh);
                 G.sweepKeys.push_back(std::move(sk));
@@ -2156,10 +2216,12 @@ void groundTick()
                 activeKeys.push_back(&sk);
             }
             const bool xmeshSweep = gXmeshOn();
-            const bool spotSweep = gSpots() != nullptr;
+            const s2m_items::ground::SpTable *spots = gSpots();
+            const bool spotSweep = spots != nullptr;
             if (!activeKeys.empty())
             {
                 GSweepIndex idx;
+                idx.spots = spots;
                 for (const auto &cw : wantedMeshes)
                 {
                     const std::string &cls = cw.first;
@@ -2189,7 +2251,7 @@ void groundTick()
                         GSweepActor actor{o, gLocal(o), q, hid, m};
                         if (statics && spotSweep && !hid)
                         {
-                            actor.sp = gSpots()->resolve(q.x, q.y, q.z);
+                            actor.sp = spots->resolve(q.x, q.y, q.z);
                             if (actor.sp >= 0)
                             {
                                 idx.spotBySp[actor.sp].push_back(actor);
@@ -2214,7 +2276,7 @@ void groundTick()
                 for (const Ground::SweepKey *skp : activeKeys)
                 {
                     const Ground::SweepKey &sk = *skp;
-                    GMatch m = gFindSweep(sk.x, sk.y, sk.z, sk.cls, sk.mesh, idx);
+                    GMatch m = gFindSweep(sk.x, sk.y, sk.z, sk.cls, sk.mesh, idx, takenFresh(sk.raw));
                     if (!m.local.empty())
                     {
                         if (m.o)
@@ -5263,6 +5325,14 @@ std::string outYR()
 bool isQuestItem(const std::string &sid)
 {
     return g_env && qs(sid);
+}
+bool hostQuestGround(Obj actor)
+{
+    if (!g_env || !VAL(actor))
+        return false;
+    const std::string cls = firstTok(E().full(actor));
+    V3 p;
+    return cls == "BP_StaticItemContainer_C" && E().loc(actor, p) && questHostGround(p.x, p.y, p.z, cls, meshOf(actor));
 }
 bool qshareOn()
 {

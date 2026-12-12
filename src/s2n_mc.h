@@ -551,6 +551,22 @@ inline std::string assemble(const std::string &tms, const std::vector<const Chun
     return out;
 }
 
+// Seconds to wait before the next snap teleport of a copy that keeps drifting
+// away after `fails` consecutive teleports: the first retry is immediate, then
+// 2, 4, 8, 16, 32 and at most 60 s.
+inline double tele_wait(int fails)
+{
+    if (fails < 2)
+        return 0.0;
+    return std::min(60.0, static_cast<double>(1 << (std::min(fails, 12) - 1)));
+}
+
+// Per-uid spread so copies that lost sync together do not retry on the same tick.
+inline double tele_jitter(int uid)
+{
+    return static_cast<double>(static_cast<uint32_t>(uid) & 7u) * 0.125;
+}
+
 struct FreshDead
 {
     std::unordered_map<uintptr_t, double> alive;
@@ -558,6 +574,8 @@ struct FreshDead
     double prevAt = -1, aliveT = 10, gap = 2.5, jump2 = 3000.0 * 3000.0;
     int cap = 2, newN = 0, nAlive = 0, nNew = 0, fresh = 0, burst = 4, nAll = 0;
     bool scanOk = false, all = false;
+    // List dead quest NPCs that were never seen alive (default off).
+    bool questOk = false;
     void begin(double now, double moved2)
     {
         scanOk = prevAt >= 0 && now - prevAt <= gap && moved2 <= jump2;
@@ -584,7 +602,7 @@ struct FreshDead
             held.insert(k);
             return true;
         }
-        if (quest)
+        if (quest && !questOk)
             return false;
         if (all)
         {

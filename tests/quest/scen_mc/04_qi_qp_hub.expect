@@ -17,6 +17,7 @@ OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
 CMD vpart 0 QI 1,ANCQ01_VadaHvorostPDA,1
 CMD vpart 1 QI 1,ANCQ01_VadaHvorostPDA,1
 CMD run 2
+LOG quest.qpick_load ok=1 rows=6 file=s2u_qpick.tsv
 STUB createItem ANCQ01_VadaHvorostPDA 1
 LOG quest.qimirror act=give ok=1 delta=1 sid=ANCQ01_VadaHvorostPDA target=1 have=0 seq=1
 LOG quest.qimirror act=noop sid=ANCQ01_VadaHvorostPDA target=1 have=1 seq=1

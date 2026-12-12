@@ -556,6 +556,7 @@ auto fd_begin(double now, UObject *me) -> void
     bool hm = me && loc_of(me, x, y, z);
     double m2 = hm && H.fdHas ? (x - H.fdX) * (x - H.fdX) + (y - H.fdY) * (y - H.fdY) : 1e18;
     H.fd.all = C.natdeadall != 0;
+    H.fd.questOk = C.natfdq != 0;
     H.fd.begin(now, m2);
     H.fdHas = hm;
     H.fdX = x;
@@ -1297,7 +1298,7 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
     if (ascii_out)
     {
         ascii_out->uid = s.uid;
-        ascii_out->fixed = s.fixed;
+        ascii_out->fixed = s.fixed && !C.natfixlook;
         ascii_out->look = &s.look;
     }
     {
@@ -1895,7 +1896,7 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
                 ascii_out->rec = s2nmc::with_qg(ascii_out->rec, s.qg);
                 ++H.nQgRows;
             }
-            ascii_out->fixed = s.fixed;
+            ascii_out->fixed = s.fixed && !C.natfixlook;
             ascii_out->ok = true;
         }
         if (bin_out && bin_out->snap)
@@ -1932,7 +1933,7 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
                 ++H.nQgRows;
             }
             bin_out->snap->npcs.push_back(std::move(st));
-            if (!s.fixed && !s.look.empty() && (s.lookSent < C.natlookn || bin_out->want_look))
+            if ((!s.fixed || C.natfixlook) && !s.look.empty() && (s.lookSent < C.natlookn || bin_out->want_look))
             {
                 bin_out->snap->looks.push_back({s.uid, s.look, 0});
                 if (s.lookSent < C.natlookn)

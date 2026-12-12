@@ -433,6 +433,19 @@ static bool is_priv_locked(const Flags &f, std::string_view k)
     return it != f.m.end() && it->second.priv;
 }
 
+// A client that edits a host-controlled (hc) option only changes its own stored value: the host's
+// value replaces it while connected. Tell the player, once per change, instead of staying silent.
+static void hc_local_warn(std::vector<std::string> *logs, std::string_view key, const FlagEnt &en, const Val &nv,
+                          std::string_view why, bool adopted)
+{
+    if (!logs || !en.hc || !is_client())
+        return;
+    logs->push_back("flags.hc_local key=" + std::string(key) + " val=" + lf_q(redact_val(en.priv, nv.str())) +
+                    " why=" + lf_q(why) + " adopted=" + (adopted ? "1" : "0") + " note=" +
+                    lf_q(adopted ? "host value stays in effect until the host drops it"
+                                 : "host value replaces this one while connected"));
+}
+
 int Flags::apply_text(std::string_view text, std::vector<std::string> *logs, bool all)
 {
     int changed = 0;
@@ -518,6 +531,7 @@ int Flags::apply_text(std::string_view text, std::vector<std::string> *logs, boo
             if (logs && (all || !en.lua_known))
                 logs->push_back("flags.change key=" + l.k + " from=" + lf_q(redact_val(en.priv, cur.str())) +
                                 " to=" + lf_q(redact_val(en.priv, nv.str())) + " src=file");
+            hc_local_warn(logs, l.k, en, nv, "file", adopted || ext_adopted);
             if (adopted)
             {
                 own[l.k] = nv;
@@ -563,6 +577,8 @@ bool Flags::set(std::string_view k, const Val &v, std::vector<std::string> *logs
         if (logs)
             logs->push_back("flags.change key=" + std::string(k) + " from=" + lf_q(redact_val(e.priv, before.str())) +
                             " to=" + lf_q(redact_val(e.priv, v.str())) + " why=" + lf_q(why));
+        if (why == "console")
+            hc_local_warn(logs, k, e, v, why, ad.count(std::string(k)) != 0);
         note = {std::string(k), std::move(before), v};
         cb = g_notify;
         changed = true;
@@ -887,6 +903,10 @@ int flags_role_switch(Flags &f, const std::string &to, std::vector<std::string> 
             e.sync_atomics();
             notes.push_back({k, std::move(before), nd});
         }
+        if (logs && to == "client")
+            for (const auto &[k, e] : f.m)
+                if (e.hc && e.has_def && e.v != e.def && f.ad.count(k) == 0)
+                    hc_local_warn(logs, k, e, e.v, "role_client", false);
         if (logs)
         {
             std::string a, b;
@@ -1058,7 +1078,7 @@ void flush_logs()
     for (auto &l : v)
     {
         // Unknown keys need attention, so they flush at Warn; every other flag diagnostic stays at Info.
-        if (l.starts_with("flags.unknown "))
+        if (l.starts_with("flags.unknown ") || l.starts_with("flags.hc_local "))
             log(LogLevel::Warn, l);
         else
             log(l);

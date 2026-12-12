@@ -17,6 +17,7 @@ extern "C"
     bool s2n_nat_is_own(uint64_t a);
     bool s2n_nat_is_own_non_vendor_spawn(uint64_t a);
     bool s2n_nat_is_vend_addr(uint64_t a);
+    bool s2n_nat_vend_released(uint64_t a);
     bool s2n_nat_is_listed_addr(uint64_t a);
     bool s2n_nat_is_listed_uid(int32_t uid);
     bool s2n_nat_is_vend_uid(int32_t uid);

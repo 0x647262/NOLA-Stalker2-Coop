@@ -1,0 +1,87 @@
+CMD role host
+CMD pawn 1
+CMD t 5
+CMD pos 0 0 0
+CMD views 2
+CMD vpeer 0 up 1
+CMD vpeer 1 up 1
+CMD vpart 1 QN c,1,ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA|c,2,ANCQ02_OnPlayerGetItemEvent_LeshiyPDA|c,3,ANCQ02_OnPlayerGetItemEvent_LeshiyPDA_1|c,4,ANCQ04_OnPlayerGetItemEvent_ANCQ04|c,5,ANCQ06_OnPlayerGetItemEvent_ANCQ04|c,6,ANCQ07_OnPlayerGetItemEvent_RyabinaPDA|c,7,ANCQ08_OnPlayerGetItemEvent_ANCQ08|c,8,ANCQ103_OnPlayerGetItemEvent_SQ103_DeaddropInstructions|c,9,ANCQ103_OnPlayerGetItemEvent_SQ103_MapNote|c,10,ANCQ10_OnPlayerGetItemEvent_ANCQ010|c,11,ANCQ12_OnPlayerGetItemEvent_ANCQ08|c,12,ANCQ13_OnPlayerGetPDA_ANCQ13|c,13,ANCQ15_OnPlayerGetItemEvent_ANCQ15|c,14,ANCQ16_OnPlayerGetItemEvent_ANCQ16|c,15,ANCQ17_OnPlayerGetItemEvent_ANCQ17|c,16,ANCQ18_OnPlayerGetItemEvent_ANCQ18|c,17,ANCQ19_OnPlayerGetItemEvent_ANCQ19|c,18,ANCQ20_OnPlayerGetItemEvent_ANCQ08|c,19,ANCQ21_OnPlayerGetItemEvent_ANCQ21|c,20,ANCQ22_OnPlayerGetItemEvent_ANCQ22|c,21,ANCQ23_OnPlayerGetItemEvent_AtasPDA|c,22,ANCQ24_P_OnPlayerGetItemEvent_ANCQ24_VenyaNotes|c,23,ANCQ25_OnPlayerGetItemEvent_nvgpack_supack_Banzai_UnsentLetter|c,24,ANCQ26_OnPlayerGetItemEvent_nvgpack_supack_ACNQ_26_ScoutmasterFile|c,25,ANCQ26_P_OnPlayerGetItemEvent_nvgpack_supack_ANCQ26_MedulinCCTV_FlashDrive|c,26,ANCQ27_OnPlayerGetItemEvent_nvgpack_ANCQ27_BanditPDA|c,27,ANCQ27_OnPlayerGetItemEvent_nvgpack_supack_KlucPDA|c,28,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Cement_CivilDefCorner_Journal|c,29,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Cement_SniperNest_Journal|c,30,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_CoolingTowers_Sniper_Journal|c,31,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Duga_PDA1|c,32,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Duga_PDA2|c,33,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Duga_PDA3|c,34,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_FairytaleCamp_Page|c,35,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Malachite_ViktoriasDesk_Journal|c,36,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_Energetyk_Page|c,37,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_Ferris_Wheel_Page|c,38,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_JournalistHouse_Page|c,39,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_WhiteHouse_Page|c,40,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_ZustrichCanteen_Page|c,41,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Rostok_ArnieOffice_Journal|c,42,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_SlagHeap_Diggers_Reports|c,43,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_WildIsland_Noontiders_Page|c,44,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Yaniv_Nors_Office_Journal|c,45,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Yaniv_Sniper_Journal|c,46,ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Zaton_Sonya_Journal|c,47,Arch_L_OnPlayerGetItemEvent_FaustPDAVartaFix|c,48,ConcretePlant_GD_OnPlayerGetItemEvent_ConcretePlantNoteCorpsePDA|c,49,ConcretePlant_Hub_OnPlayerGetItemEvent_Note_Cemzavod_Note_Eger_Alensky|c,50,ConcretePlant_Hub_OnPlayerGetItemEvent_Note_Cemzavod_Note_VoroninDecree|c,51,ConcretePlant_Hub_OnPlayerGetItemEvent_Note_Cemzavod_Note_Zulus|c,52,DKEnergetic_Hub_OnPlayerGetItemEvent_Note_Engergetik_Telegraf|c,53,DKEnergetic_Hub_OnPlayerGetItemEvent_Prypat_NoteItem1|c,54,DKEnergetic_Hub_OnPlayerGetItemEvent_Prypat_NoteItem2|c,55,DLC00_Deluxe_OnPlayerGetItemEventFlashdrive_I_1|c,56,DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_Deluxe_Flashdrive_IV|c,57,DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_JournalistPDA|c,58,DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_PreOrder_Flashdrive_I|c,59,DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_PreOrder_Flashdrive_II|c,60,DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_PreOrder_Flashdrive_III|c,61,DLC00_Deluxe_OnPlayerGetItemEvent_Gun_Gabion_AR|c,62,DLC00_Deluxe_OnPlayerGetItemEvent_Gun_Logarithm_SMG|c,63,DLC00_Deluxe_OnPlayerGetItemEvent_Gun_PistolMonolith_HG|c,64,DLC00_Deluxe_OnPlayerGetItemEvent_Gun_RifleMonolith_AR|c,65,DLC00_Deluxe_OnPlayerGetItemEvent_Gun_ShotgunMonolith_SG|c,66,DLC00_Deluxe_OnPlayerGetItemEvent_Gun_Zvirolov_SR
+CMD run 2
+LOG quest.ev_host act=sync view=-1 epoch_old=1 epoch_new=1 save_kh_old=0 save_kh_new=0 log_old=0 log_new=0 rebuilt=0 ack0=0 ack1=0 ack2=0 ack3=0 seed_pending=0
+LOG quest.qev_load ok=1 count=1700 file=s2u_qevent.tsv
+LOG quest.qpick_load ok=1 rows=6 file=s2u_qpick.tsv
+LOG quest.qn_pickup act=hold sid=ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA seq=1 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ02_OnPlayerGetItemEvent_LeshiyPDA seq=2 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ02_OnPlayerGetItemEvent_LeshiyPDA_1 seq=3 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ04_OnPlayerGetItemEvent_ANCQ04 seq=4 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ06_OnPlayerGetItemEvent_ANCQ04 seq=5 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ07_OnPlayerGetItemEvent_RyabinaPDA seq=6 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ08_OnPlayerGetItemEvent_ANCQ08 seq=7 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ103_OnPlayerGetItemEvent_SQ103_DeaddropInstructions seq=8 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ103_OnPlayerGetItemEvent_SQ103_MapNote seq=9 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ10_OnPlayerGetItemEvent_ANCQ010 seq=10 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ12_OnPlayerGetItemEvent_ANCQ08 seq=11 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ13_OnPlayerGetPDA_ANCQ13 seq=12 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ15_OnPlayerGetItemEvent_ANCQ15 seq=13 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ16_OnPlayerGetItemEvent_ANCQ16 seq=14 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ17_OnPlayerGetItemEvent_ANCQ17 seq=15 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ18_OnPlayerGetItemEvent_ANCQ18 seq=16 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ19_OnPlayerGetItemEvent_ANCQ19 seq=17 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ20_OnPlayerGetItemEvent_ANCQ08 seq=18 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ21_OnPlayerGetItemEvent_ANCQ21 seq=19 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ22_OnPlayerGetItemEvent_ANCQ22 seq=20 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ23_OnPlayerGetItemEvent_AtasPDA seq=21 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ24_P_OnPlayerGetItemEvent_ANCQ24_VenyaNotes seq=22 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ25_OnPlayerGetItemEvent_nvgpack_supack_Banzai_UnsentLetter seq=23 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ26_OnPlayerGetItemEvent_nvgpack_supack_ACNQ_26_ScoutmasterFile seq=24 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ26_P_OnPlayerGetItemEvent_nvgpack_supack_ANCQ26_MedulinCCTV_FlashDrive seq=25 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ27_OnPlayerGetItemEvent_nvgpack_ANCQ27_BanditPDA seq=26 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ27_OnPlayerGetItemEvent_nvgpack_supack_KlucPDA seq=27 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Cement_CivilDefCorner_Journal seq=28 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Cement_SniperNest_Journal seq=29 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_CoolingTowers_Sniper_Journal seq=30 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Duga_PDA1 seq=31 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Duga_PDA2 seq=32 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Duga_PDA3 seq=33 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_FairytaleCamp_Page seq=34 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Malachite_ViktoriasDesk_Journal seq=35 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_Energetyk_Page seq=36 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_Ferris_Wheel_Page seq=37 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_JournalistHouse_Page seq=38 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_WhiteHouse_Page seq=39 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Pripyat_ZustrichCanteen_Page seq=40 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Rostok_ArnieOffice_Journal seq=41 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_SlagHeap_Diggers_Reports seq=42 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_WildIsland_Noontiders_Page seq=43 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Yaniv_Nors_Office_Journal seq=44 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Yaniv_Sniper_Journal seq=45 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ANCQ28_OnPlayerGetItemEvent_d1paritypack_ANCQ28_Zaton_Sonya_Journal seq=46 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=Arch_L_OnPlayerGetItemEvent_FaustPDAVartaFix seq=47 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ConcretePlant_GD_OnPlayerGetItemEvent_ConcretePlantNoteCorpsePDA seq=48 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ConcretePlant_Hub_OnPlayerGetItemEvent_Note_Cemzavod_Note_Eger_Alensky seq=49 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ConcretePlant_Hub_OnPlayerGetItemEvent_Note_Cemzavod_Note_VoroninDecree seq=50 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=ConcretePlant_Hub_OnPlayerGetItemEvent_Note_Cemzavod_Note_Zulus seq=51 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DKEnergetic_Hub_OnPlayerGetItemEvent_Note_Engergetik_Telegraf seq=52 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DKEnergetic_Hub_OnPlayerGetItemEvent_Prypat_NoteItem1 seq=53 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DKEnergetic_Hub_OnPlayerGetItemEvent_Prypat_NoteItem2 seq=54 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEventFlashdrive_I_1 seq=55 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_Deluxe_Flashdrive_IV seq=56 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_JournalistPDA seq=57 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_PreOrder_Flashdrive_I seq=58 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_PreOrder_Flashdrive_II seq=59 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_DLC00_PreOrder_Flashdrive_III seq=60 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_Gun_Gabion_AR seq=61 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_Gun_Logarithm_SMG seq=62 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_Gun_PistolMonolith_HG seq=63 item=- count=0 pid=2
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_Gun_RifleMonolith_AR seq=64 item=- count=0 pid=2
+LOG quest.qn_pickup act=drop why=cap sid=ANCQ01_OnPlayerGetItemEvent_ANCQ01_VadaHvorostPDA
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_Gun_ShotgunMonolith_SG seq=65 item=- count=0 pid=2
+LOG quest.qn_pickup act=drop why=cap sid=ANCQ02_OnPlayerGetItemEvent_LeshiyPDA
+LOG quest.qn_pickup act=hold sid=DLC00_Deluxe_OnPlayerGetItemEvent_Gun_Zvirolov_SR seq=66 item=- count=0 pid=2
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+LOG quest.camp_id act=create cid=c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234
+OUT #QD:h,-,0,-,0;#B:0,0,c6553f1001234

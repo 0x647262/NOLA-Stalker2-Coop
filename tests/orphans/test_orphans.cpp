@@ -555,6 +555,13 @@ static int run_console()
         if (v.size() != 2 || !v[0].sil || !v[0].dir || v[1].sil)
             return 10;
     }
+    {
+        auto v =
+            s2m_wshot::pure::ws_parse("4,Bandit1,x,Voiceover/Bandit/VO_Hi,0;5,Bandit1,v,Voiceover/Bandit/VO_Yo,65");
+        if (v.size() != 2 || v[0].k != "x" || v[0].pl != "Voiceover/Bandit/VO_Hi" || v[0].n != 0 || v[1].k != "v" ||
+            v[1].n != 65)
+            return 11;
+    }
     return 0;
 }
 

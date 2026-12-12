@@ -1294,30 +1294,75 @@ struct DetCfgOv
     double showRad = 0.0;
     bool hasWork = false;
     double workRad = 0.0;
+    // Load pass that last wrote each field (0 = `GameData`, 1 = `ModGameData`); a later pass beats an
+    // earlier one whatever the pak mount order.
+    int showPass = 0;
+    int workPass = 0;
 };
 
-// True for `GameData/ItemPrototypes*.cfg` entries at any mount depth.
-// `.../GameData/ItemPrototypes.cfg` and `.../GameData/ItemPrototypes/<file>.cfg` both match.
+namespace detcfg_detail
+{
+// Matches `pat` at a path-segment boundary inside `low`; `must_end` requires it to end the path.
+inline bool at_segment(const std::string &low, std::string_view pat, bool must_end)
+{
+    size_t p = low.find(pat);
+    while (p != std::string::npos)
+    {
+        const bool head_ok = (p == 0 || low[p - 1] == '/');
+        const bool tail_ok = !must_end || (p + pat.size() == low.size());
+        if (head_ok && tail_ok)
+            return true;
+        p = low.find(pat, p + 1);
+    }
+    return false;
+}
+
+// `.../modgamedata/<plugin>/` prefix: returns the offset just past the plugin segment, or npos.
+inline size_t mod_plugin_end(const std::string &low)
+{
+    constexpr std::string_view kMod = "modgamedata/";
+    size_t p = low.find(kMod);
+    while (p != std::string::npos)
+    {
+        if (p == 0 || low[p - 1] == '/')
+        {
+            const size_t b = p + kMod.size();
+            const size_t e = low.find('/', b);
+            if (e != std::string::npos && e > b)
+                return e + 1;
+        }
+        p = low.find(kMod, p + 1);
+    }
+    return std::string::npos;
+}
+} // namespace detcfg_detail
+
+// True for `ItemPrototypes*.cfg` entries at any mount depth, in either load pass:
+// `.../GameData/ItemPrototypes.cfg`, `.../GameData/ItemPrototypes/<file>.cfg`, and the plugin forms
+// `.../ModGameData/<Plugin>/ItemPrototypes.cfg` and `.../ModGameData/<Plugin>/ItemPrototypes/<file>.cfg`.
 inline bool is_item_proto_cfg_path(std::string_view relpath)
 {
     std::string low = normalize_relpath(strip_rel_prefix(relpath));
     if (low.size() <= 4 || low.compare(low.size() - 4, 4, ".cfg") != 0)
         return false;
-    auto at_segment = [&](std::string_view pat, bool must_end) {
-        size_t p = low.find(pat);
-        while (p != std::string::npos)
-        {
-            const bool head_ok = (p == 0 || low[p - 1] == '/');
-            const bool tail_ok = !must_end || (p + pat.size() == low.size());
-            if (head_ok && tail_ok)
-                return true;
-            p = low.find(pat, p + 1);
-        }
-        return false;
-    };
-    if (at_segment(std::string_view("gamedata/itemprototypes.cfg"), true))
+    if (detcfg_detail::at_segment(low, "gamedata/itemprototypes.cfg", true) ||
+        detcfg_detail::at_segment(low, "gamedata/itemprototypes/", false))
         return true;
-    return at_segment(std::string_view("gamedata/itemprototypes/"), false);
+    const size_t m = detcfg_detail::mod_plugin_end(low);
+    if (m == std::string::npos)
+        return false;
+    constexpr std::string_view kFile = "itemprototypes.cfg";
+    constexpr std::string_view kDir = "itemprototypes/";
+    return (low.size() - m == kFile.size() && low.compare(m, kFile.size(), kFile) == 0) ||
+           low.compare(m, kDir.size(), kDir) == 0;
+}
+
+// Load pass of an ItemPrototypes entry: the game reads every `GameData` file before any
+// `ModGameData` file, so a plugin path is pass 1 and everything else is pass 0.
+inline int det_cfg_pass(std::string_view relpath)
+{
+    const std::string low = normalize_relpath(strip_rel_prefix(relpath));
+    return detcfg_detail::mod_plugin_end(low) != std::string::npos ? 1 : 0;
 }
 
 namespace detcfg_detail
@@ -1475,30 +1520,34 @@ inline void parse_det_cfg(std::string_view text, std::vector<DetCfgOv> &out)
         flush();
 }
 
-// Merges one cfg body into the accumulated override list: per field, the last cfg applied wins, so
-// callers feed files in UE5 mount order (non-`_P` paks first, then `_P`, alphabetical within each
-// class) and the result matches the loader's last-write-wins behavior.
-inline void det_cfg_apply(std::vector<DetCfgOv> &acc, std::string_view text)
+// Merges one cfg body into the accumulated override list: per field, the last cfg applied wins within
+// a load pass, so callers feed files in UE5 mount order (non-`_P` paks first, then `_P`, alphabetical
+// within each class) and the result matches the loader's last-write-wins behavior. `pass` comes from
+// `det_cfg_pass`; a `ModGameData` value is never overwritten by a `GameData` one that mounts later.
+inline void det_cfg_apply(std::vector<DetCfgOv> &acc, std::string_view text, int pass = 0)
 {
     std::vector<DetCfgOv> parsed;
     parse_det_cfg(text, parsed);
-    for (const auto &e : parsed)
+    for (auto &e : parsed)
     {
+        e.showPass = e.workPass = pass;
         auto it = std::find_if(acc.begin(), acc.end(), [&](const DetCfgOv &a) { return a.sid == e.sid; });
         if (it == acc.end())
         {
             acc.push_back(e);
             continue;
         }
-        if (e.hasShow)
+        if (e.hasShow && (!it->hasShow || pass >= it->showPass))
         {
             it->hasShow = true;
             it->showRad = e.showRad;
+            it->showPass = pass;
         }
-        if (e.hasWork)
+        if (e.hasWork && (!it->hasWork || pass >= it->workPass))
         {
             it->hasWork = true;
             it->workRad = e.workRad;
+            it->workPass = pass;
         }
     }
 }

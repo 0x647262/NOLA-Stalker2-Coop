@@ -17,6 +17,7 @@ h LOG items.taken_add key=lsl@AB12;c;A012Ax5 total=1
 h LOG items.taken_sync count=1 total=1
 c1 LOG qshare.claim act=ask_host sid=ANCQ01_VadaHvorostPDA n=2 src=cAB12 total=2
 c1 LOG qshare.claim act=ask_host sid=EchoE01 n=1 src=cAB12 total=1
+h LOG items.qpick_load ok=0 why=missing file=s2u_qpick.tsv
 h LOG items.taken_add key=qg@cAB12;ANCQ01_VadaHvorostPDA;2;2;c1.1 total=2
 h LOG qshare.ledger act=add pid=1 sid=ANCQ01_VadaHvorostPDA n=2 src=cAB12 who=c1
 h LOG items.taken_add key=qg@cAB12;EchoE01;1;1;c1.1 total=3
@@ -96,6 +97,7 @@ h LOG loot.ls_loaded count=1 total=1
 h LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
 h LOG qshare.load marks=4 fresh=0 file=qshare_mine.txt
 h LOG qshare.base items=2 mode=native
+h LOG items.qpick_load ok=0 why=missing file=s2u_qpick.tsv
 h MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
 c1 MYQI ANCQ01_VadaHvorostPDA*2 EchoE01*1
 MARK t=quest-used-it
@@ -107,6 +109,7 @@ h LOG loot.ls_loaded count=1 total=1
 h LOG loot.ls_load ok=1 file=s2u_cont.tsv bodies=0
 h LOG qshare.load marks=4 fresh=0 file=qshare_mine.txt
 h LOG qshare.base items=1 mode=native
+h LOG items.qpick_load ok=0 why=missing file=s2u_qpick.tsv
 h MYQI ANCQ01_VadaHvorostPDA*2
 MARK t=c1-level-change
 c1 LOG qshare.pawn_reset act=rebaseline wait_s=8

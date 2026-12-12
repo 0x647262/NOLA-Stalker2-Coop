@@ -107,6 +107,7 @@ void tkXIntake(State &st, Loot &L, double now)
                        (unsigned long long)st.tk.peerEpoch, (unsigned long long)epoch));
                 st.tk.set.clear();
                 st.tk.list.clear();
+                st.tk.born.clear();
                 ++st.tk.gen;
             }
             st.tk.peerEpoch = epoch;
@@ -2882,6 +2883,17 @@ void lootCorpseRemade(uint64_t ad)
         if (FON("cllog"))
             LOG("loot.cl_nat_unbind why=corpse_remake hid=" + hid);
     }
+    // The replacement is a new actor: an emptied native twin at the old address is emptied again.
+    for (auto it = C.xe.begin(); it != C.xe.end();)
+    {
+        if (it->second.ad != ad)
+        {
+            ++it;
+            continue;
+        }
+        C.xeSince[it->first] = -1e9;
+        it = C.xe.erase(it);
+    }
     E().natClOwn(ad, false);
 }
 void clNatStep(Cl &C, const std::string &hid, ClB &B, double now)
@@ -3344,6 +3356,9 @@ void clRecount(Cl &C, const std::string &hid, double now, const char *why)
         return;
     E_.rc = now;
     C.s.rc += 1;
+    // An unreadable inventory counts as empty; keep the last list instead of publishing that.
+    if (!E().invReadable(o))
+        return;
     Counts t, q;
     clCount(o, true, t, q);
     std::string s = clEnc(t);
@@ -3353,8 +3368,18 @@ void clRecount(Cl &C, const std::string &hid, double now, const char *why)
         E_.q = q;
         E_.str = s;
         E_.ver += 1;
+        E_.emptyRead = true;
         if (FON("cllog"))
             LOG(sf("loot.cl_recount why=%s hid=%s ver=%lld list=%s", lf_q(why).c_str(), hid.c_str(), E_.ver,
+                   lf_q(s).c_str()));
+    }
+    else if (s == "-" && !E_.emptyRead)
+    {
+        // The first count of an empty corpse may have been an unreadable one; a read that agrees confirms it.
+        E_.ver += 1;
+        E_.emptyRead = true;
+        if (FON("cllog"))
+            LOG(sf("loot.cl_recount why=%s hid=%s ver=%lld list=%s confirmed=1", lf_q(why).c_str(), hid.c_str(), E_.ver,
                    lf_q(s).c_str()));
     }
 }
@@ -4150,7 +4175,17 @@ void clBodies(Cl &C, Obj lp, double now)
                 C.xeSince.erase(kv.first);
                 continue;
             }
-            if (C.xe.count(kv.first))
+            auto xf = C.xe.find(kv.first);
+            if (xf != C.xe.end())
+            {
+                if (clGet(C, now, xf->second.ad, xf->second.nm))
+                    continue;
+                // The emptied actor is gone; whatever carries the hid now is a new copy.
+                C.xe.erase(xf);
+                C.xeSince[kv.first] = -1e9;
+            }
+            // Version 1 is the host's first count, which may not have been readable: wait for a recount.
+            if (kv.second.ver <= 1)
                 continue;
             const double since = C.xeSince.emplace(kv.first, now).first->second;
             if (n >= 2 || (C.open && *C.open == kv.first) || now - since < xeHold)
@@ -4164,13 +4199,13 @@ void clBodies(Cl &C, Obj lp, double now)
                 continue;
             if (C.xe.size() >= 256)
                 C.xe.erase(C.xe.begin());
-            C.xe.insert(kv.first);
+            C.xe[kv.first] = ClXe{E().addr(o), E().name(o)};
             ++n;
             if (FON("cllog"))
                 LOG("loot.cl_mark_empty hid=" + kv.first + " actor=" + E().name(o));
         }
         for (auto it = C.xe.begin(); it != C.xe.end();)
-            it = w.count(*it) ? std::next(it) : C.xe.erase(it);
+            it = w.count(it->first) ? std::next(it) : C.xe.erase(it);
         for (auto it = C.xeSince.begin(); it != C.xeSince.end();)
             it = w.count(it->first) && !C.xe.count(it->first) ? std::next(it) : C.xeSince.erase(it);
     }

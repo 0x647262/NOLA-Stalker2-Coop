@@ -163,6 +163,7 @@ cpp_travel	i	1			internal	0	0
 cpp_world	i	1			internal	0	0
 crowsretry	i	30			internal	0	0
 csave	i	1			internal	0	0
+csaveseed	i	1			user	0	0
 cscalm	i	15			internal	0	0
 csconfirm	i	5			internal	0	0
 csdelay	i	0			internal	0	0
@@ -491,13 +492,16 @@ nateqsync	i	1			internal	0	0
 natfar	i	1			internal	0	0
 natfardead	f	4500			internal	0	0
 natfd	i	1			internal	0	0
+natfdq	i	0			internal	0	0
 natfixcreate	i	1			internal	0	0
+natfixlook	i	1			internal	0	0
 natfixwait	f	30			internal	0	0
 natfloor	i	1			internal	0	0
 natgait	i	1			internal	0	0
 natgaitcp	i	1			internal	0	0
 natgenmk	i	1			internal	0	0
 natgenmre	i	1			internal	0	0
+natgiveup	f	30			internal	0	0
 nathit	i	1			internal	0	0
 nathotkeep	i	1			internal	0	0
 nathys	f	1.0			internal	0	0
@@ -927,6 +931,7 @@ qholdstall	f	8			internal	0	0
 qhostcopy	i	1			internal	0	0
 qhostonly	i	1			internal	0	0
 qhostonlygap	f	3			internal	0	0
+qhostpick	i	1			internal	1	0
 qhrestart	i	1			internal	0	0
 qhstale	i	1			internal	0	0
 qhzrate	i	1			internal	0	0
@@ -1178,7 +1183,9 @@ wstrspd	f	32000			internal	0	0
 wvface	i	1			internal	0	0
 wvmaxn	i	12			internal	0	0
 wvoice	i	1			internal	0	0
+wvown	i	0			internal	0	0
 wvspk	i	1			internal	0	0
+wvstop	i	1			internal	0	0
 wvsw	i	1			internal	0	0
 wxconfirm	f	5.5			internal	0	0
 wxfollow	i	1			internal	0	0

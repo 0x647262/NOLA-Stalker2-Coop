@@ -1,0 +1,15 @@
+# The host never gets a copy of an item it has to collect itself: a guest's mirrored count is ignored, any other quest item still mirrors
+role host
+flag qimirror 1
+flag lead 1
+pawn 1
+t 5
+views 3
+vpeer 0 up 1
+vpeer 1 up 1
+vpeer 2 up 1
+run 3
+vpart 1 QI 1,E07_PsyEmitter,1
+run 2
+vpart 1 QI 2,ANCQ01_VadaHvorostPDA,1
+run 2

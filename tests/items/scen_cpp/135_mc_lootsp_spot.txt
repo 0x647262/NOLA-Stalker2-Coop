@@ -1,0 +1,27 @@
+# Three peers each rolled another item at the same static loot spawn point: one peer's pickup retires the others' rolls through the spawn point table, whatever the mesh
+nodes 3
+@all flag ground 1
+@all flag taken 1
+@all flag locks 1
+@all flag loot 1
+@all flag itake 1
+@all flag mcitems 1
+@all flag mcgclaim 1
+@all flag contall 1
+@all me 5000 100 0
+@all res s2u_lootsp.tsv 00000000000000000000000000000001\tP\t5200.0\t300.0\t10.0\tgroup 00000000000000000000000000000002\tP\t9000.0\t300.0\t10.0\tgroup
+@h item hroll BP_StaticItemContainer_C 5200 300 10 SM_ammo_762
+@h item hfar BP_StaticItemContainer_C 9000 300 10 SM_ammo_762
+@c1 item c1roll BP_StaticItemContainer_C 5203 300 10 SM_ammo_545
+@c2 item c2roll BP_StaticItemContainer_C 5196 300 10 SM_bandage
+run 1
+@c1 open c1roll
+run 0.5
+@c1 pick c1roll
+@c1 open -
+run 4
+mark c1-took
+@h hidden hroll
+@h hidden hfar
+@c2 hidden c2roll
+@c1 hidden c1roll

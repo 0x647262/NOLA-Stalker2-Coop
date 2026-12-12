@@ -190,6 +190,12 @@ void qgClaim(const std::string &k, int pid)
     if (Q.seenC.size() > 256)
         Q.seenC.erase(Q.seenC.begin());
     Q.seenC.insert(k);
+    // A guest's copy of an item only the host collects is never shared; the host's own claim still is.
+    if (pid != 0 && questNativeInv(sid))
+    {
+        LOG(sf("qshare.claim ok=0 why=host_quest_pickup pid=%d sid=%s src=%s", pid, sid.c_str(), lf_q(src).c_str()));
+        return;
+    }
     qgScan();
     std::string lk = src + ";" + sid;
     auto f = Q.led.find(lk);
@@ -286,6 +292,9 @@ void qgApply(Counts &inv, const std::optional<std::string> &win)
         std::string kind, src, sid, who;
         long long n = 0, tot = 0;
         if (!qgParse(k, kind, src, sid, n, tot, who))
+            continue;
+        // The host's copy of a guest's quest pickup would skip the native pickup the quest waits for.
+        if (HOST() && questNativeInv(sid))
             continue;
         std::string lk = src + ";" + sid;
         if (Q.mine.count("c|" + lk) || Q.mine.count("o|" + k))
