@@ -149,7 +149,7 @@ int main()
         check(s2x_modbus::set_player_state("TestMod", "st_1", "100"), "set_player_state in same ring");
         check(s2x_modbus::set_player_state("TestMod", "st_1", ""), "delete_player_state in same ring");
 
-        // TX emits strictly ascending seqs and stays identical across consecutive ticks (no tx_cursor_ rotation)
+        // TX emits the same ring every tick while the whole ring fits one tick (no rotation), with zero # chars
         std::string tx1 = xmProd();
         std::string tx2 = xmProd();
         check(!tx1.empty() && tx1 == tx2 && tx1.find('#') == std::string::npos,
@@ -312,6 +312,58 @@ int main()
         api->unsubscribe_events(subAll);
         xmConsV("E|2|ApiMod|ping|aGk", snap, 0);
         check(hits == 1, "unsubscribe_events stops delivery");
+    }
+
+    // 5. A view-session change re-admits the peer's seq 1 while its imported player KV survives
+    {
+        s2x_modbus::reset_session_for_test();
+        x0_stub::state().role = "host";
+        x0_stub::state().now_s = 400.0;
+        auto xmConsV = g_tagViewCbs["XM"];
+        x0::Snap snap{};
+        xmConsV("P|1|TestMod|hp|MTAw;P|2|TestMod|k2|MQ", snap, 0);
+        std::string got;
+        check(s2x_modbus::get_player_state(1, "TestMod", "hp", got) && got == "100", "view 0 P frame sets peer KV");
+
+        x0_stub::fire_view_session(0, x0::Peer{});
+        check(s2x_modbus::get_player_state(1, "TestMod", "k2", got) && got == "1",
+              "view-session change keeps the peer's imported player KV");
+
+        g_dispatched.clear();
+        xmConsV("P|1|TestMod|hp|MjA", snap, 0);
+        check(s2x_modbus::get_player_state(1, "TestMod", "hp", got) && got == "20" && g_dispatched.size() == 1,
+              "view-session change re-admits seq 1 from the same peer");
+    }
+
+    // 6. TX ring bigger than one 750 B tick: every live entry gets airtime within a few ticks
+    {
+        s2x_modbus::reset_session_for_test();
+        x0_stub::state().role = "host";
+        x0_stub::state().now_s = 450.0;
+        auto xmProd = g_ownTags["XM"];
+        const std::string p100(100, 'z');
+        for (int i = 0; i < 8; ++i)
+            check(s2x_modbus::emit_event("RotMod", "e" + std::to_string(i), p100), "RotMod event queued");
+
+        std::map<uint64_t, int> seqHits;
+        for (int tick = 0; tick < 4; ++tick)
+        {
+            const std::string wire = xmProd();
+            check(!wire.empty() && wire.size() <= 750, "XM tick stays within 750 B");
+            size_t pos = 0;
+            while (pos < wire.size())
+            {
+                const size_t sc = wire.find(';', pos);
+                const std::string rec = wire.substr(pos, sc == std::string::npos ? std::string::npos : sc - pos);
+                const size_t b1 = rec.find('|');
+                const size_t b2 = rec.find('|', b1 + 1);
+                ++seqHits[std::stoull(rec.substr(b1 + 1, b2 - b1 - 1))];
+                if (sc == std::string::npos)
+                    break;
+                pos = sc + 1;
+            }
+        }
+        check(seqHits.size() == 8, "TX rotation delivers all 8 live entries within 4 ticks");
     }
 
     std::printf("modbus selftest: %d pass, %d fail\n", g_pass, g_fail);

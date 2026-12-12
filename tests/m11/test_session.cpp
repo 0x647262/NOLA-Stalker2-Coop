@@ -2672,6 +2672,60 @@ static void tDigestSettle()
     CHECK(s.update(true, 22.0));
 }
 
+static void tSleepClockSkew()
+{
+    // The peer's OS clock runs 180 s behind ours: its sleep stamps are 180 s old on arrival. The measured skew
+    // (wall_skew_ms = local - peer) must come out before the stale check.
+    Fake f;
+    defaults(f);
+    f.isHost = true;
+    f.wall = 1700000000000LL;
+    Session s(f);
+    run(f, s, 3);
+    s.clockPing();
+    run(f, s, 0.1);
+    const std::string ck = s.outClock();
+    CHECK(ck.compare(0, 4, "#CK:") == 0);
+    if (ck.compare(0, 4, "#CK:") != 0)
+        return;
+    std::vector<std::string> p;
+    size_t at = 4;
+    for (;;)
+    {
+        const size_t q = ck.find(',', at);
+        p.push_back(ck.substr(at, q == std::string::npos ? std::string::npos : q - at));
+        if (q == std::string::npos)
+            break;
+        at = q + 1;
+    }
+    CHECK(p.size() == 3);
+    if (p.size() != 3)
+        return;
+    const long long t0 = std::atoll(p[1].c_str()), w0 = std::atoll(p[2].c_str());
+    f.t += 0.1;
+    f.wall = w0 + 100;
+    const long long t3 = (long long)std::llround(f.t * 1000.0);
+    const long long w3 = f.wall;
+    // Remote wall = local - 180000 ms; symmetric 25 ms legs keep rtt = 50 ms and the wall RTT consistent.
+    f.x1["CR"] = p[0] + "," + std::to_string(t0 + 25) + "," + std::to_string(t3 - 25) + "," +
+                 std::to_string(w0 - 180000 + 25) + "," + std::to_string(w3 - 180000 - 25);
+    s.tick100();
+    CHECK(s.clockState().find("valid=1") != std::string::npos);
+    CHECK(s.clockState().find("wall_skew_ms=180000") != std::string::npos);
+    f.x1.erase("CR");
+
+    // Stamped 180 s behind us: 0 s after the skew comes out, so the request is taken.
+    f.x1["SL"] = peerSl(4, 'S', 0, f.unix_ - 180, 0, 0, '-');
+    run(f, s, 1);
+    CHECK(f.has("session.sleep_req ok=1 act=start_sleep mode=1 seq=4"));
+    CHECK(!f.has("session.sleep_skip why=stale seq=4"));
+
+    // 310 s raw, 130 s once the skew is removed: genuinely old, still skipped.
+    f.x1["SL"] = peerSl(5, 'S', 0, f.unix_ - 180 - 130, 0, 0, '-');
+    run(f, s, 1);
+    CHECK(f.has("session.sleep_skip why=stale seq=5"));
+}
+
 int main()
 {
     tDigestCodec();
@@ -2707,6 +2761,7 @@ int main()
     tSleepFollowerNative();
     tSleepTie();
     tSleepFollowerCancelAndExpire();
+    tSleepClockSkew();
     tBeds();
     tHostcfg();
     tHostcfgWatchdog();

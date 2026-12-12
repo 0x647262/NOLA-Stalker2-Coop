@@ -536,27 +536,30 @@ class Bus
         const double nowS = x0::now();
         std::lock_guard<std::mutex> lk(mu_);
         prune_tx_locked(nowS);
-        if (tx_ring_.empty())
+        const size_t n = tx_ring_.size();
+        if (n == 0)
             return {};
-        size_t start = tx_ring_.size();
+        // Oldest-first round robin: resume at the first entry at or after the cursor and wrap past the ring end, so
+        // every live entry gets wire airtime within a bounded number of ticks.
+        const auto first = std::lower_bound(tx_ring_.begin(), tx_ring_.end(), tx_cursor_seq_,
+                                            [](const TxItem &item, uint64_t seq) { return item.seq < seq; });
+        const size_t start = first == tx_ring_.end() ? 0 : static_cast<size_t>(first - tx_ring_.begin());
+        std::string out;
         size_t bytes = 0;
-        for (size_t i = tx_ring_.size(); i > 0; --i)
+        size_t sent = 0;
+        for (; sent < n; ++sent)
         {
-            const size_t wlen = tx_ring_[i - 1].wire.size();
-            const size_t add = (start == tx_ring_.size()) ? wlen : (1 + wlen);
+            const TxItem &item = tx_ring_[(start + sent) % n];
+            const size_t add = sent == 0 ? item.wire.size() : 1 + item.wire.size();
             if (bytes + add > kTxWireCap)
                 break;
-            bytes += add;
-            start = i - 1;
-        }
-        std::string out;
-        out.reserve(bytes);
-        for (size_t i = start; i < tx_ring_.size(); ++i)
-        {
-            if (!out.empty())
+            if (sent != 0)
                 out.push_back(';');
-            out.append(tx_ring_[i].wire);
+            out.append(item.wire);
+            bytes += add;
         }
+        if (sent < n)
+            tx_cursor_seq_ = tx_ring_[(start + sent) % n].seq;
         return out;
     }
 
@@ -697,6 +700,7 @@ class Bus
     {
         std::lock_guard<std::mutex> lk(mu_);
         tx_ring_.clear();
+        tx_cursor_seq_ = 0;
         rx_peers_.clear();
         rx_state_seq_.clear();
         tx_buckets_.clear();
@@ -712,6 +716,16 @@ class Bus
         }
     }
 
+    void reset_peer_rx(int view)
+    {
+        const int pid = x0::is_host() ? view + 1 : x0::view_pid(view);
+        if (pid < 0)
+            return;
+        std::lock_guard<std::mutex> lk(mu_);
+        rx_peers_.erase(pid);
+        clear_state_seq_prefix_locked("P:" + std::to_string(pid) + ":");
+    }
+
     void clear_for_shutdown()
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -725,6 +739,7 @@ class Bus
         world_kv_.clear();
         player_kv_.clear();
         tx_ring_.clear();
+        tx_cursor_seq_ = 0;
         rx_peers_.clear();
         rx_state_seq_.clear();
         tx_buckets_.clear();
@@ -813,6 +828,7 @@ class Bus
     std::unordered_map<std::string, TokenBucket> rx_buckets_;
     std::deque<ModEvent> rx_events_;
     uint64_t tx_seq_ = 0;
+    uint64_t tx_cursor_seq_ = 0; // seq of the next TX entry to emit once the ring no longer fits one tick
     std::function<void(int, int, std::string_view)> host_rx_cb_;
 };
 
@@ -986,6 +1002,7 @@ void init()
     x0::on_tag_view(x0::Mod::x0, "XM",
                     [](std::string_view val, const x0::Snap &, int view) { bus().on_rx(view, val); });
     x0::on_role(x0::Mod::x0, [](const std::string &, const std::string &) { bus().on_role_change(); });
+    x0::on_view_session(x0::Mod::x0, [](int view, const x0::Peer &) { bus().reset_peer_rx(view); });
 }
 
 void reset_session_for_test()

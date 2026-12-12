@@ -2179,7 +2179,13 @@ void Session::slInV(double now, int v, const std::string &sg)
     rk = key;
     if (rst != 'S' && rst != 'W')
         return;
+    // rts is the sender's OS wall clock. ck.wallSkewLocalMs is local minus sender (clockAnswer: rawSkew = -delta with
+    // delta = sender - local), so subtracting it maps the stamp onto our clock. Without a fresh sync the raw age
+    // stands.
     long long age = env_.unixTime() - atoll(rts.c_str());
+    const Ck &ck = ck_[v];
+    if (ck.valid && now - ck.at <= 120.0)
+        age -= std::llround(static_cast<double>(ck.wallSkewLocalMs) / 1000.0);
     if (age > F("sleepmaxage", 120))
     {
         log(fmt("session.sleep_skip why=stale seq=%s age_s=%lld", rseq.c_str(), age));

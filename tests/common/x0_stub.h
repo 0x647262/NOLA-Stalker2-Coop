@@ -49,6 +49,7 @@ struct State
     std::vector<LogEntry> logs;
     std::vector<std::function<void()>> posted;
     std::map<std::string, std::string> tables;
+    std::vector<std::function<void(int, const x0::Peer &)>> view_session_cbs;
 
     void reset()
     {
@@ -70,6 +71,7 @@ struct State
         logs.clear();
         posted.clear();
         tables.clear();
+        view_session_cbs.clear();
     }
 };
 
@@ -106,6 +108,13 @@ inline void pump_posted()
     for (auto &fn : q)
         if (fn)
             fn();
+}
+
+inline void fire_view_session(int view, const x0::Peer &p)
+{
+    for (auto &cb : state().view_session_cbs)
+        if (cb)
+            cb(view, p);
 }
 } // namespace x0_stub
 
@@ -172,6 +181,26 @@ void on_role(Mod, RoleCb cb)
 {
     if (cb)
         x0_stub::state().role_cbs.push_back(std::move(cb));
+}
+
+void on_view_session(Mod, std::function<void(int view, const Peer &p)> c)
+{
+    if (c)
+        x0_stub::state().view_session_cbs.push_back(std::move(c));
+}
+bool peer_in_world(int)
+{
+    return true;
+}
+bool peer_loading(int)
+{
+    return false;
+}
+void set_local_in_world(bool)
+{
+}
+void mark_npc_bin_dirty()
+{
 }
 
 const std::wstring &bridge_dir()

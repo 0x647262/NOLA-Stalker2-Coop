@@ -2114,6 +2114,30 @@ int main()
         check(lastBuild().find(" base=-") != std::string::npos,
               "cdc-id: a legacy slot-GUID base never matches a reused ring slot");
 
+        // Identical base (same content digest as the target): a zero-literal copy-all delta that decodes exactly.
+        clearLogs();
+        std::string pkgSame;
+        check(G.sxBuilder("wid5", cidNew, pkgSame) && pkgSame.rfind("NOLA_CDC1", 0) == 0,
+              "cdc-same: an identical base still gets a package");
+        check(lastBuild().find(" same_cid=1 ") != std::string::npos &&
+                  lastBuild().find(" lit_b=0 ") != std::string::npos,
+              "cdc-same: an identical content digest short-circuits to zero literals");
+        const std::span<const uint8_t> samePkg(reinterpret_cast<const uint8_t *>(pkgSame.data()), pkgSame.size());
+        std::span<const uint8_t> sameFields;
+        const bool sameUnpacked = pkgSame.size() > 9 && ::nola::tlv::unpack_frame(samePkg.subspan(9), sameFields);
+        std::span<const uint8_t> sameDelta;
+        ::nola::tlv::Reader sameReader(sameFields);
+        uint16_t sameTag = 0;
+        std::span<const uint8_t> sameVal;
+        while (sameReader.next(sameTag, sameVal))
+            if (sameTag == s2m_vault::meta::kPkgDeltas)
+                sameDelta = sameVal;
+        std::vector<uint8_t> sameRaw;
+        std::string sameErr;
+        const bool sameDecoded = nola::cdc::decode_delta(sameDelta, rawNew, cidNew, nullptr, sameRaw, &sameErr);
+        check(sameUnpacked && !sameDelta.empty() && sameDelta.size() < 256 && sameDecoded && sameRaw == rawNew,
+              "cdc-same: the zero-literal delta is a few hundred bytes and rebuilds the target byte-for-byte");
+
         // Client side: the disk cache is the previous raw save; its digest identifies the base.
         G.isHost = false;
         G.isClient = true;

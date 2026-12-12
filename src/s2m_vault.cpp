@@ -3762,6 +3762,27 @@ meta::EnvEnvelope host_snapshot_envelope(const std::string &hguid, const meta::E
     return env;
 }
 
+// Delta for a base whose content digest equals the target's: one copy-all op over the whole base and no literals,
+// so neither the chunk scan nor the codec runs. Same TLV layout as nola::cdc::encode_delta.
+std::vector<uint8_t> encode_identical_delta(const nola::cdc::WorldIndex &target, const nola::cdc::WorldIndex &base)
+{
+    std::vector<uint8_t> ops;
+    ops.reserve(16u);
+    ::nola::tlv::detail::append_u64(ops, target.rawHash64);
+    ::nola::tlv::detail::append_u32(ops, static_cast<uint32_t>(target.raw.size()));
+    ::nola::tlv::detail::append_u32(ops, 0u);
+
+    ::nola::tlv::Writer w;
+    w.write_str(nola::cdc::kTagBaseHguid, base.contentId);
+    w.write_u32(nola::cdc::kTagRawLen, static_cast<uint32_t>(target.raw.size()));
+    w.write_u64(nola::cdc::kTagRawHash, target.rawHash64);
+    w.write_u32(nola::cdc::kTagLitLen, 0u);
+    w.write_u8(nola::cdc::kTagLitsCompressed, 0);
+    w.write_span(nola::cdc::kTagOps, ops);
+    w.write_span(nola::cdc::kTagCompLits, std::span<const uint8_t>());
+    return ::nola::tlv::pack_frame(w.bytes());
+}
+
 bool host_build_sx_pkg(const std::string &, const std::string &base_hguid, std::string &out_buf)
 {
     out_buf.clear();
@@ -3844,7 +3865,15 @@ bool host_build_sx_pkg(const std::string &, const std::string &base_hguid, std::
     nola::cdc::Codec cdcCodec{c.enc, c.dec};
     std::vector<uint8_t> deltaFrame;
     nola::cdc::DeltaStats st;
-    if (!nola::cdc::encode_delta(target, hasBase ? &base : nullptr, &cdcCodec, deltaFrame, &st, &err))
+    const bool sameCid = hasTarget && hasBase && !target.contentId.empty() &&
+                         ieq_ascii(target.contentId, base.contentId) && target.raw.size() == base.raw.size();
+    if (sameCid)
+    {
+        deltaFrame = encode_identical_delta(target, base);
+        st.totalChunks = target.chunks.size();
+        st.hitChunks = target.chunks.size();
+    }
+    else if (!nola::cdc::encode_delta(target, hasBase ? &base : nullptr, &cdcCodec, deltaFrame, &st, &err))
         return false;
 
     const meta::EnvPlayer *extraHost = cachedHost.has_value() ? &*cachedHost : nullptr;
@@ -3872,9 +3901,9 @@ bool host_build_sx_pkg(const std::string &, const std::string &base_hguid, std::
     std::vector<uint8_t> packed = ::nola::tlv::pack_frame(w.bytes());
     out_buf.assign("NOLA_CDC1", 9);
     out_buf.append(reinterpret_cast<const char *>(packed.data()), packed.size());
-    x0::logf("vault.cdc_build save=%s base=%s chunks=%zu hits=%zu lit_b=%zu enc_b=%zu wire_b=%zu",
-             sub8(target.hguid).c_str(), hasBase ? sub8(base.contentId).c_str() : "-", st.totalChunks, st.hitChunks,
-             st.literalBytes, st.encodedLiteralBytes, out_buf.size());
+    x0::logf("vault.cdc_build save=%s base=%s same_cid=%d chunks=%zu hits=%zu lit_b=%zu enc_b=%zu wire_b=%zu",
+             sub8(target.hguid).c_str(), hasBase ? sub8(base.contentId).c_str() : "-", sameCid ? 1 : 0, st.totalChunks,
+             st.hitChunks, st.literalBytes, st.encodedLiteralBytes, out_buf.size());
     return true;
 }
 
