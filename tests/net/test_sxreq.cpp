@@ -1860,9 +1860,9 @@ int main()
                   out_json.find("#A:1") != std::string::npos && out_json.find("#B:2") != std::string::npos,
               "T15a: LaneDeltaTx includes prior unacked slots so cumulative ACK never drops A after B");
 
-        // T15 empty-snapshot sentinel: an emptied snapshot only reaches the peer as a non-empty sentinel. The assembler erases a tag
-        // whose payload is empty, so '#AR:' / '#CL:' never show up as "now empty"; '-' is carried through verbatim
-        // on both lanes and the later omission still tombstones it.
+        // T15 empty-snapshot sentinel: an emptied snapshot only reaches the peer as a non-empty sentinel. The assembler
+        // erases a tag whose payload is empty, so '#AR:' / '#CL:' never show up as "now empty"; '-' is carried through
+        // verbatim on both lanes and the later omission still tombstones it.
         for (int lane = 1; lane <= 2; ++lane)
         {
             const std::string tag = lane == 1 ? "AR" : "CL";
@@ -1890,13 +1890,14 @@ int main()
             const bool erased = ren.find("#" + tag + ":") == std::string::npos;
             step(full, 4.0);
             const bool s4 = step("-", 5.0);
-            const bool has_dash = ren.find("#" + tag + ":-") != std::string::npos &&
-                                  ren.find(full) == std::string::npos;
+            const bool has_dash =
+                ren.find("#" + tag + ":-") != std::string::npos && ren.find(full) == std::string::npos;
             const bool s5 = step("", 6.0);
             const bool gone = ren.find("#" + tag + ":") == std::string::npos;
             check(s1 && has_full && s2 && erased && s4 && has_dash && s5 && gone,
-                  lane == 1 ? "T15 empty snapshot: lane 1 carries '#AR:-' through the assembler; omission tombstones it"
-                            : "T15 empty snapshot: lane 2 carries '#CL:-' through the assembler; omission tombstones it");
+                  lane == 1
+                      ? "T15 empty snapshot: lane 1 carries '#AR:-' through the assembler; omission tombstones it"
+                      : "T15 empty snapshot: lane 2 carries '#CL:-' through the assembler; omission tombstones it");
         }
 
         // The host's lane splitter keeps '#CL:-' and a following '#CLX:' as two lane-2 tags, and an empty

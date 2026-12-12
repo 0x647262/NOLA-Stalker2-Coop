@@ -81,9 +81,11 @@ cfollowstep	i	3			dev	0	0
 choice	i	1			internal	1	0
 cine	i	1			internal	1	0
 cinedlg	i	1			internal	0	0
+cinedlgoff	f	1.0			internal	0	0
 cinefollow	i	25			internal	0	0
 cinefreeze	i	1			internal	0	0
 cinegod	i	1			internal	0	0
+cinehide	i	1			internal	0	0
 cinehold	i	6			internal	0	0
 cineinput	i	0			internal	0	0
 cinejump	i	3000			internal	0	0
@@ -95,6 +97,7 @@ cjdelay	f	0.7			internal	0	0
 cjoff	i	150			internal	0	0
 cjoin	i	1			internal	1	0
 cjoinm	i	1500			internal	0	0
+cjrearm	f	4			internal	0	0
 cjscenehold	f	30			internal	0	0
 clammo	i	2			internal	0	0
 clcopy	i	1			internal	0	0
@@ -210,7 +213,11 @@ dobjr	i	2500			internal	0	0
 dobjrot	f	10			internal	0	0
 dobjsec	f	1.0			internal	0	0
 dobjstat	i	1			internal	0	0
+doorang	f	8			internal	0	0
+doorfast	i	1			internal	0	0
 doorfix	i	1			internal	0	0
+doorfr	i	1500			internal	0	0
+doorfsec	f	0.1			internal	0	0
 doorhold	i	6			internal	0	0
 doorr	i	4500			internal	0	0
 doorre	i	1			internal	0	0
@@ -268,7 +275,12 @@ ftrad	i	10000			internal	0	0
 ftsettle	i	3			internal	0	0
 ftwait	i	45			internal	0	0
 fwarsafe	i	1			user	0	0
+gatherdlg	i	1			internal	1	0
+gatherdlgo	f	10			internal	0	0
+gatherdlgr	i	1500			internal	0	0
+gathermax	f	30			internal	0	0
 gndstill	i	1			internal	0	0
+gndxmesh	i	1			internal	0	0
 god	i	1			internal	0	0
 godlayers	s	none			internal	0	0
 godown	i	1			internal	0	0
@@ -1057,6 +1069,8 @@ sxworn	i	1			internal	0	0
 syncback	i	0			internal	0	0
 syncbackwt	i	1			internal	0	0
 syncgap	i	30			internal	0	0
+syncslew	f	900			internal	0	0
+syncslewgap	f	3			internal	0	0
 syncthresh	i	600		300	internal	0	0
 synctime	i	0		1	internal	0	0
 synctimetest	i	0			dev	0	0
@@ -1118,6 +1132,7 @@ velwrite	i	0			internal	0	0
 vendmir	i	1			internal	1	0
 vendone	i	1			internal	1	0
 vendr	i	4000			internal	0	0
+vendsvc	s	medic			internal	0	0
 vendtr	i	1500			internal	0	0
 vendtrade	i	1			internal	0	0
 wirechk	i	1			internal	0	0
@@ -1151,6 +1166,7 @@ wvmaxn	i	12			internal	0	0
 wvoice	i	1			internal	0	0
 wvspk	i	1			internal	0	0
 wvsw	i	1			internal	0	0
+wxconfirm	f	5.5			internal	0	0
 wxfollow	i	1			internal	0	0
 wxinstant	i	1			internal	0	0
 wxlock	i	1			internal	0	0

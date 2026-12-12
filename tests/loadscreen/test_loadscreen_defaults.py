@@ -32,8 +32,14 @@ def default(key):
 
 # The host must press a key itself on a host load with a peer connected.
 check(default("lshostskip") == "0", "lshostskip defaults to 0 (host presses a key)")
-check(default("lsskip") == "1", "lsskip defaults to 1 (joiner skips the press-any-button screen)")
-check(default("lsgate") == "1" and default("lshold") == "1", "lsgate/lshold default to 1 (joiner waits for the host world)")
+check(
+    default("lsskip") == "1",
+    "lsskip defaults to 1 (joiner skips the press-any-button screen)",
+)
+check(
+    default("lsgate") == "1" and default("lshold") == "1",
+    "lsgate/lshold default to 1 (joiner waits for the host world)",
+)
 
 print(f"{fails} failed")
 sys.exit(1 if fails else 0)

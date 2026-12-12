@@ -92,6 +92,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `qdrop` 🔗 | `1` | Drop a quest item by holding **D** on it in the inventory (enabled for both host and clients). | You cannot drop quest items. |
 | `cine` 🔗 | `1` | The host's cutscenes and scenes are announced to everyone. Friendly fire is also paused during a cutscene. | Joiners are not told about the host's scenes. |
 | `cjoin` 🔗 | `1` | Before a story scene starts, a player who is far away is moved next to the other player (far means more than about 15 m). | Players who are far apart stay where they are when the scene starts. |
+| `gatherdlg` 🔗 | `1` | Before the host starts a conversation for a mission already in the journal by pressing the talk key, the host waits until every player in the world is within about 15 m. A toast in the top-right corner shows who is missing and how far away they are. Pressing the talk key again after 10 s starts the conversation anyway, and the wait ends by itself after 30 s. Traders (including traders who also host a mission conversation) are never held, and other players are never held. | The host starts a mission conversation at once, wherever the others are. |
 | `ftfollow` 🔗 | `1` | When one player uses a guide's fast travel, the other is taken along. **Not tested in game yet**, see [Features](FEATURES.md). | Each player fast travels on their own. |
 
 ## Your character
@@ -184,6 +185,20 @@ These are `internal`-scope entries in `data/flags.tsv`, the table whose defaults
 | `tgtbones` | `1` | Logs proxy-puppet head, hand and thigh socket deltas every `10 s`. |
 | `tgtchan` | `1` | Applies per-channel collision responses to hit-proxy meshes; `0` = the collision profile name is only resolved and logged, never applied. |
 | `tgthbprof` | *(empty)* | Explicit fallback collision profile for a hit proxy when no live human NPC mesh can be read. |
+| `gatherdlgr` | `1500` | Distance in cm a player may be from the host before a mission conversation waits for them (`gatherdlg`). |
+| `gatherdlgo` | `10` | Seconds a mission conversation is held before a second press of the talk key starts it anyway. |
+| `gathermax` | `30` | Seconds after which the wait for a missing player ends by itself and the next press starts the conversation. |
+| `vendsvc` | `medic` | Comma-separated vendor kinds (`medic`, `technician`, `bartender`, `trader`) whose dialogue a joiner keeps. For every other vendor kind a joiner's dialogue jumps straight to the trade or upgrade window (`vendtrade`). The medic's free heal needs the dialogue answers to stay visible. |
+| `cinehide` | `1` | During the host's own dialogue, joiners' characters are hidden (on the host, and on the other joiners' screens) and placed beside the host when the scene ends. `0` = they stay visible where they are. |
+| `cinedlgoff` | `1.0` | Seconds the host's dialogue signal stays on after the dialogue widget or quest dialogue ends, so a brief gap between lines does not end the scene. |
+| `cjrearm` | `4` | Seconds the host's scene signal must stay off before a new scene pulls joiners in again (`cjoin`). |
+| `syncslew` | `900` | Largest time-of-day correction in game seconds applied in one step when a joiner's clock drifts from the host's; `0` = correct in a single jump. |
+| `syncslewgap` | `3` | Seconds between time-of-day correction steps (`syncslew`). |
+| `wxconfirm` | `5.5` | Seconds a smooth weather switch has to take effect before the weather is forced (minimum 2). |
+| `doorang` | `8` | Degrees a door must turn away from its closed pose to count as open. |
+| `doorfast` | `1` | Re-reads nearby closed doors between full door scans so an opening is sent sooner; closings still wait for the full scan. |
+| `doorfr` | `1500` | Radius in cm for the fast door re-read (`doorfast`). |
+| `doorfsec` | `0.1` | Seconds between fast door re-reads (`doorfast`). |
 | `clsid` | `Nola_LootBody` | Class used when a client spawns its local loot body (`Nola_RemoteTarget` is the automatic fallback when that prototype is missing). |
 
 Retired keys such as `ionly1` and `ssremove` no longer exist and are skipped silently if they are still in `flags.txt`. The two historically replaced keys (`net`, `hostcoopsave`) log `flags.deprecated key=<k> action=ignored` once per session.
