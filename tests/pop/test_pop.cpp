@@ -41,6 +41,7 @@ struct Fake : Env
     bool traceRan = true, traceHit = true;
     double traceZ = 0;
     std::set<long long> listedUid;
+    std::set<long long> vendorUid;
     std::map<Id, long long> inr;
     bool inertOk = true;
     int inOff = 0;
@@ -161,6 +162,10 @@ struct Fake : Env
     bool natListedUid(long long u) override
     {
         return listedUid.count(u) != 0;
+    }
+    bool natVendorUid(long long u) override
+    {
+        return vendorUid.count(u) != 0;
     }
     bool natStory(Id p) override
     {
@@ -611,6 +616,38 @@ int main(int argc, char **argv)
         check(common, "an untagged mutant is still common and blocked");
         check(has(f, "pop.inert cat=story uid=703 actor=Quest_Mutant cls=BP_AI_Burer_C choice=1843DCC1"),
               "the story mutant classifies as story, not common");
+    }
+
+    {
+        // A host-flagged vendor that lost its table row to a nearer NPC (a
+        // bartender 4.1 m from the anchor) is neither hidden nor inerted; once
+        // the flag arrives after a hide it is shown again with collision.
+        Fake f;
+        f.flags["alifeoff"] = 1;
+        f.ps[1] = P();
+        f.ps[1].at = {0, 0, 0};
+        f.ps[1].name = "BP_Player";
+        P ed;
+        ed.at = {300000, 0, 0};
+        ed.name = "Bartender_Ed";
+        ed.uid = 670;
+        P late;
+        late.at = {310000, 0, 0};
+        late.name = "Vendor_Late";
+        late.uid = 671;
+        f.ps[2] = ed;
+        f.ps[3] = late;
+        f.vendorUid.insert(670);
+        init(&f);
+        tick1000();
+        tick1000();
+        check(!f.ps[2].hidden && f.ps[2].coll && !f.inr.count(2), "a host-flagged vendor is never hidden or inerted");
+        check(f.ps[3].hidden && !f.ps[3].coll, "an unflagged far NPC is hidden");
+        f.vendorUid.insert(671);
+        for (int i = 0; i < 12; ++i)
+            tick1000();
+        check(!f.ps[3].hidden && f.ps[3].coll && !f.inr.count(3),
+              "a vendor flagged after the hide is shown again with collision");
     }
 
     {
@@ -1508,12 +1545,11 @@ int main(int argc, char **argv)
                                    "srows\ti1\ti3\ti\t100\n"
                                    "srows\ti1\ti4\ts\ttrader\n"
                                    "srows\ti1\ti5\ts\tTraderAlpha\n";
-        const std::string twoRows = oneRow +
-                                    "srows\ti2\ti1\ti\t20000\n"
-                                    "srows\ti2\ti2\ti\t20000\n"
-                                    "srows\ti2\ti3\ti\t100\n"
-                                    "srows\ti2\ti4\ts\ttechnician\n"
-                                    "srows\ti2\ti5\ts\tTechBeta\n";
+        const std::string twoRows = oneRow + "srows\ti2\ti1\ti\t20000\n"
+                                             "srows\ti2\ti2\ti\t20000\n"
+                                             "srows\ti2\ti3\ti\t100\n"
+                                             "srows\ti2\ti4\ts\ttechnician\n"
+                                             "srows\ti2\ti5\ts\tTechBeta\n";
         auto reenterLogs = [](const Fake &fk) {
             int c = 0;
             for (auto &l : fk.logs)

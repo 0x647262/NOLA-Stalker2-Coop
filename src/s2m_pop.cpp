@@ -1120,6 +1120,18 @@ void alifeTick()
             keep = true;
             A.kept++;
         }
+        // A vendor the host flags is kept wherever it stands: one vendor per table
+        // row lets a second NPC near the same counter (a bartender a few metres
+        // from the anchor) lose the row and be hidden and inerted.
+        if (!keep && isHumanCached(o))
+        {
+            long long vu = 0;
+            if (g_env->guid(o, vu) && vu > 0 && g_env->natVendorUid(vu))
+            {
+                keep = true;
+                A.kept++;
+            }
+        }
         if (keep && A.hid.count(o))
         {
             hidDrop(o);

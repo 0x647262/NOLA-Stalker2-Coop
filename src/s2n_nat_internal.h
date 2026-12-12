@@ -671,6 +671,7 @@ struct Ent
     bool vend = false, catchUp = false, lostDead = false, hHid = false, qgAd = false;
     bool vSit = false, vSeat = false;
     s2n_cli::VendHandState vHand{};
+    s2n_cli::VendLatch vl{};
     double fixedFirstAt = -1.0;
     int vendTries = 0;
     float hpMax = 0.f;
@@ -737,10 +738,7 @@ struct Ent
     double gbAt = -100, rs = 0, abAt = -100, awAt = -100;
     float mwsW = -1;
     WRef aiB, aiW;
-    struct KSmp
-    {
-        double t, x, y, zg, yaw, vx, vy;
-    };
+    using KSmp = s2n_cli::KinSmp;
     KSmp ks[16];
     int kn = 0;
     bool kOn = false;
@@ -780,6 +778,8 @@ struct Ent
     double lx = 0, ly = 0, lz = 0;
     int hgtLog = 0;
     int deadRm = 0;
+    double deadChkAt = -100;
+    int deadChkN = 0;
     double aliveAt = -1;
     int32_t lastUid = 0;
     uint32_t actorGen = 0;
@@ -824,6 +824,7 @@ auto ws_host_reenter(int32_t uid) -> void;
 auto wpn_host(UObject *o, int32_t uid, double now, std::string &mm) -> void;
 auto wpn_rx(const std::string &e, double now) -> void;
 auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -> int;
+auto wpn_confirm(UObject *a, int32_t luid, int32_t huid, int how, double now) -> int;
 auto wpn_ensure_item(int32_t luid, int32_t huid, double now) -> bool;
 auto wpn_strip_on_death(UObject *a, int32_t luid, int32_t huid, double now) -> bool;
 struct LkSlot
@@ -1434,7 +1435,6 @@ auto wr_f_seh(uint8_t *p, float v) -> bool;
 auto wr_u8_seh(uint8_t *p, int v) -> bool;
 auto wr_v3_seh(uint8_t *p, double x, double y, double z) -> bool;
 auto yaw_of(UObject *a) -> double;
-constexpr auto copy_how_name(int how) -> const char *;
 constexpr auto root_motion_mode_name(int m) -> const char *;
 
 using Clock = std::chrono::steady_clock;
@@ -1464,31 +1464,8 @@ constexpr auto root_motion_mode_name(int m) -> const char *
     }
 }
 
-namespace CopyHow
-{
-constexpr int kNone = 0;
-constexpr int kAdoptHidden = 1;
-constexpr int kSpawned = 2;
-constexpr int kAdoptSoft = 3;
-constexpr int kAdoptFull = 4;
-} // namespace CopyHow
-
-constexpr auto copy_how_name(int how) -> const char *
-{
-    switch (how)
-    {
-    case CopyHow::kAdoptHidden:
-        return "adopt_hidden";
-    case CopyHow::kSpawned:
-        return "spawned";
-    case CopyHow::kAdoptSoft:
-        return "adopt_soft";
-    case CopyHow::kAdoptFull:
-        return "adopt_full";
-    default:
-        return "none";
-    }
-}
+namespace CopyHow = s2n_cli::CopyHow;
+using s2n_cli::copy_how_name;
 
 struct FastFn
 {
@@ -2231,6 +2208,9 @@ struct Pend
     int ci = -1;
     bool isCopy = false;
     bool isVendNpc = false;
+    // Native corpse the swap gate refused because it lies away from the host
+    // death spot; hidden once the dead copy actually exists.
+    WRef refusedNative;
     std::unordered_set<UObject *> before;
 };
 
@@ -2308,9 +2288,10 @@ struct CliSt
     int orders = 0, tele = 0, takes = 0, adopt = 0, spawns = 0, copySpawn = 0, spawnFail = 0, kills = 0, removed = 0,
         errs = 0, errN = 0, ordFail = 0, looksApplied = 0;
     double errSum = 0, errMax = 0;
+    s2n_cli::DriftTop drift;
     int hMov[41] = {}, hStill[41] = {};
     long long hidRel = 0;
-    int staleDead = 0, hideSweep = 0, hideSweepMiss = 0, unhideSweep = 0;
+    int staleDead = 0, hideSweep = 0, hideSweepMiss = 0, unhideSweep = 0, vendPromoted = 0, refusedHidden = 0;
     std::unordered_map<int32_t, WRef> hidLocal;
     double mvSum = 0, stSum = 0;
     int mvN = 0, stN = 0, gaitN[6] = {}, keepOrd = 0;

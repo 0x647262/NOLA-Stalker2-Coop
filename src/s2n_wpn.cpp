@@ -15,17 +15,40 @@ int g_wsHRead = 0, g_wsHChg = 0, g_wsHSent = 0, g_wsHBad = 0;
 int g_wsRx = 0, g_wsTry = 0, g_wsMade = 0, g_wsMadeFail = 0, g_wsOk = 0, g_wsFail = 0, g_wsSkip = 0, g_wsOff = 0,
     g_wsGive = 0;
 double g_wsLogAt = -100;
-constexpr double kWsGap = 5.0, kWsCheck = 4.0, kWsGiveFor = 60.0;
+constexpr double kWsGiveFor = 60.0;
 constexpr int kWsMaxFail = 3;
 
 std::unordered_map<int32_t, WsHost> g_wsHost;
 std::unordered_map<int32_t, WsCli> g_wsCli;
 int g_wsArmOn = 1;
 int g_wsNativeDead = 0;
-constexpr double kWsCreate = 10.0;
 int g_wsArmN = 0, g_wsArmOk = 0, g_wsArmNoGate = 0, g_wsArmStale = 0, g_wsArmNoFlag = 0, g_wsArmHid = 0,
     g_wsArmNoAi = 0, g_wsArmLines = 0;
 std::unordered_map<int32_t, double> g_wsArmAt;
+
+namespace
+{
+// Per-uid weapon-sync state that the shared WsCli record does not carry.
+struct WsAux
+{
+    void *body = nullptr; // identity only, never dereferenced
+    double first = 0;     // when this body was first seen by the sync
+    double seen = 0;
+    double stageAt = 0, retryAt = 0;
+    int eq = -1;         // slot of the last equip request
+    bool staged = false; // item created, equip still to run
+    bool diag = false, heldLog = false;
+    std::string madeSid; // SID the created item was made for
+};
+std::unordered_map<int32_t, WsAux> g_wsAux;
+struct ArmSeen
+{
+    void *body = nullptr;
+    double first = 0;
+};
+std::unordered_map<int32_t, ArmSeen> g_wsArmSeen;
+int g_wsDiagLines = 0, g_wsHoldLines = 0;
+} // namespace
 
 auto ws_mem(const uint8_t *p, const uint8_t *b, size_t n) -> bool
 {
@@ -132,6 +155,16 @@ auto ws_create(int32_t luid, const std::string &sid) -> bool
     c.str(STR("PrototypeID"), u2w(sid)).i(STR("ObjUID"), luid).i(STR("Count"), 1).fl(STR("Durability"), 1.f);
     return c.run();
 }
+// Wanted-item count in the copy's inventory, -1 when the engine call fails.
+auto ws_item_count(UObject *a, const std::string &sid) -> int
+{
+    UObject *m = mediator();
+    if (!m || !a || sid.empty())
+        return -1;
+    Call c(m, STR("GetItemsCountInInventory"));
+    c.ob(STR("Obj"), a).str(STR("ItemName"), u2w(sid));
+    return c.run() ? (int)c.ri() : -1;
+}
 auto ws_log(double now) -> void
 {
     if (now - g_wsLogAt < 10)
@@ -155,6 +188,10 @@ auto ws_log(double now) -> void
     }
     for (auto it = g_wsArmAt.begin(); it != g_wsArmAt.end();)
         it = now - it->second > 120 ? g_wsArmAt.erase(it) : std::next(it);
+    for (auto it = g_wsArmSeen.begin(); it != g_wsArmSeen.end();)
+        it = now - it->second.first > 120 && !g_wsArmAt.contains(it->first) ? g_wsArmSeen.erase(it) : std::next(it);
+    for (auto it = g_wsAux.begin(); it != g_wsAux.end();)
+        it = now - it->second.seen > 120 ? g_wsAux.erase(it) : std::next(it);
     if (C.natlog && g_wsArmN)
     {
         char b[400];
@@ -204,7 +241,18 @@ auto ws_arm(UObject *a, int32_t huid, int hostEq, double now) -> void
     if (g_gtid == 0 || GetCurrentThreadId() != g_gtid)
         return;
     auto ci = g_wsCli.find(huid);
-    if (ci != g_wsCli.end() && (ci->second.pend || now - ci->second.at < 2.0))
+    // A body that was just taken has no hands mesh yet, so its first sighting
+    // only starts the settle window; the probe runs after the equip attempt.
+    ArmSeen &seen = g_wsArmSeen[huid];
+    if (seen.body != static_cast<void *>(a))
+    {
+        seen.body = a;
+        seen.first = now;
+        return;
+    }
+    const bool pend = ci != g_wsCli.end() && ci->second.pend;
+    const double eqAt = ci != g_wsCli.end() ? ci->second.at : -100.0;
+    if (!s2nwpn::arm_due(true, pend, eqAt, seen.first, now))
         return;
     double &at = g_wsArmAt[huid];
     if (now - at < 3.0)
@@ -334,9 +382,17 @@ auto wpn_rx(const std::string &e, double now) -> void
     w.seen = now;
     ++g_wsRx;
 }
-auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -> int
+// wpn_apply result: the native equip was issued.
+constexpr int kEquipped = 1;
+// wpn_apply result: the sequence owns this copy (item created or awaited, equip
+// not issued yet), so the caller must not also write the main-hand slot.
+constexpr int kStaged = 2;
+// One step of the create -> equip -> confirm sequence for a copy. A copy gets
+// its weapon item created first and the native equip runs on a later tick, so
+// the item is registered when the equip asks for it; the pending equip is
+// settled by whichever call next observes the hand.
+auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -> int
 {
-    ws_arm(a, huid, hostEq, now);
     if (!g_wsOn || !a || huid == 0)
         return 0;
     ws_log(now);
@@ -344,14 +400,19 @@ auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -
     if (it == g_wsCli.end())
         return 0;
     WsCli &w = it->second;
+    WsAux &ax = g_wsAux[huid];
+    ax.seen = now;
     w.seen = now;
+    // A holster or an empty SID drops the sync state but keeps the created
+    // item: it stays in the inventory, and creating it again would stack a
+    // second copy every time the host idle montage reads unarmed.
     if (hostEq == 0 || w.want.empty())
     {
         w.tried.clear();
         w.fails = 0;
         w.pend = false;
-        w.made = false;
         w.gave = false;
+        ax.staged = false;
         return 0;
     }
     if (w.body != a)
@@ -363,16 +424,19 @@ auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -
         w.made = false;
         w.gave = false;
         w.at = -100;
+        ax.staged = false;
     }
     if (w.tried != w.want)
     {
         w.tried = w.want;
         w.fails = 0;
         w.pend = false;
-        w.made = false;
         w.gave = false;
         w.at = -100;
     }
+    // The created item belongs to one SID; a changed SID needs its own item.
+    if (w.made && ax.madeSid != w.want)
+        w.made = false;
     if (hostEq < 1 || hostEq > 3)
     {
         ++g_wsSkip;
@@ -385,6 +449,7 @@ auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -
         ++g_wsOff;
         return 0;
     }
+    ax.eq = hostEq;
     std::string cur;
     int n = ws_hand(a, cur);
     if (n < 0)
@@ -392,31 +457,31 @@ auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -
         ++g_wsSkip;
         return 0;
     }
+    const s2nwpn::Settle settled = s2nwpn::sync_settle(cur == w.want, w.pend, w.at, now);
     if (cur == w.want)
     {
-        if (w.pend)
-        {
+        if (settled == s2nwpn::Settle::Ok)
             ++g_wsOk;
-            w.pend = false;
-        }
+        w.pend = false;
         w.fails = 0;
         w.nativeFails = 0;
+        ax.staged = false;
         return 0;
     }
-    if (w.pend && now - w.at >= kWsCheck)
+    if (settled == s2nwpn::Settle::Timeout)
     {
         w.pend = false;
         ++g_wsFail;
         ++w.fails;
     }
     // L3: on a churning NPC the copy body is re-taken every ~3 s, which is
-    // shorter than kWsCheck, so a pending native equip is never verified and
+    // shorter than the confirm window, so a pending native equip is never verified and
     // nothing else gets a chance to run. Client totals: c_try=25,
     // c_made=19, c_ok=3, and every npc.wpn_nofx was how=spawned with
     // copy_eq=0. XsEquip answers 1 for these pooled copies yet the main-hand
     // slot and the weapon mesh component stay empty; after two unconfirmed
     // equips stop trusting it and let ChangeMainHandWeapon own this uid.
-    if (!w.pend && !w.nativeDead && cur != w.want && w.nativeFails >= 2 && now - w.at >= kWsCheck)
+    if (!w.pend && !w.nativeDead && cur != w.want && w.nativeFails >= 2 && now - w.at >= s2nwpn::kSyncCheck)
     {
         w.nativeDead = true;
         ++g_wsNativeDead;
@@ -439,7 +504,7 @@ auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -
              w.want + " hand=" + (cur.empty() ? std::string("-") : cur) + " fails=" + std::to_string(w.fails));
         return 0;
     }
-    if (w.pend || now - w.at < kWsGap)
+    if (w.pend || now - w.at < s2nwpn::kSyncGap)
         return 0;
     if (w.nativeDead)
     {
@@ -463,20 +528,56 @@ auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -
         ++g_wsSkip;
         return 0;
     }
-    w.at = now;
-    ++g_wsTry;
-    // L3: a Nola_NpcCopy taken from the pool has no weapon item, so create it
-    // before the first native equip instead of only after a failed attempt
-    // (it used to be created late: 19 of 25 attempts, and none settled).
-    if (!w.made)
+    // A Nola_NpcCopy taken from the pool has no weapon item: create it on one
+    // tick and equip on a later one, once the inventory has registered it.
+    s2nwpn::IssueIn in;
+    in.made = w.made;
+    in.madeAt = w.madeAt;
+    in.at = w.at;
+    in.drawn = !cur.empty();
+    in.now = now;
+    if (s2nwpn::issue_needs_count(in))
+        in.itemN = ws_item_count(a, w.want);
+    switch (s2nwpn::sync_issue(in))
     {
+    case s2nwpn::Issue::Gap:
+        return 0;
+    case s2nwpn::Issue::WaitItem:
+        return kStaged;
+    case s2nwpn::Issue::Create:
         w.made = true;
         w.madeAt = now;
+        ax.madeSid = w.want;
         if (ws_create(luid, w.want))
             ++g_wsMade;
         else
             ++g_wsMadeFail;
+        ax.staged = true;
+        ax.stageAt = now;
+        ax.retryAt = now + s2nwpn::kSyncSplit;
+        return kStaged;
+    case s2nwpn::Issue::KeepDrawn:
+        ++g_wsSkip;
+        if (!ax.staged)
+            ax.stageAt = now;
+        ax.staged = true;
+        ax.retryAt = now + s2nwpn::kStageRetry;
+        if (!ax.heldLog && C.natlog && g_wsHoldLines < 40)
+        {
+            ax.heldLog = true;
+            ++g_wsHoldLines;
+            char b[300];
+            snprintf(b, sizeof b, "wpn.equip_hold uid=%d want=%s hand=%s want_n=%d reason=item_unconfirmed", huid,
+                     w.want.c_str(), cur.c_str(), in.itemN);
+            logl(b);
+        }
+        return kStaged;
+    case s2nwpn::Issue::Equip:
+        break;
     }
+    ax.staged = false;
+    w.at = now;
+    ++g_wsTry;
     std::wstring ws = u2w(w.want);
     int r = ws_equip_raw(core, (uint32_t)hostEq, ws.c_str());
     if (r == 0)
@@ -490,7 +591,70 @@ auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -
         return 0;
     }
     w.pend = true;
-    return 1;
+    return kEquipped;
+}
+auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -> int
+{
+    const int r = wpn_step(a, luid, huid, hostEq, now);
+    // The arm probe runs after the equip attempt: a body that has just been
+    // taken has no hands mesh component yet and would always report none.
+    ws_arm(a, huid, hostEq, now);
+    return r;
+}
+// One diagnostic per copy body, about a second after the sync first saw it:
+// whether the wanted item exists in the inventory, what the main hand holds,
+// and whether the hands mesh component is there.
+auto ws_diag(UObject *a, int32_t luid, int32_t huid, int how, WsCli &w, WsAux &ax, double now) -> void
+{
+    ax.diag = true;
+    if (!C.natlog || g_wsDiagLines >= 80 || w.want.empty())
+        return;
+    ++g_wsDiagLines;
+    std::string cur;
+    ws_hand(a, cur);
+    const int wantN = ws_item_count(a, w.want);
+    const int handN = cur.empty() ? -1 : ws_item_count(a, cur);
+    char b[420];
+    snprintf(b, sizeof b,
+             "wpn.spawn_diag uid=%d luid=%d how=%s age_s=%.1f want=%s hand=%s main_eq=%d want_n=%d hand_n=%d made=%d "
+             "pend=%d hands_mesh=%d",
+             huid, luid, s2n_cli::copy_how_name(how), now - ax.first, w.want.c_str(), cur.empty() ? "-" : cur.c_str(),
+             c_u8(a, STR("GetMainHandEquipType"), -1), wantN, handN, w.made ? 1 : 0, w.pend ? 1 : 0,
+             c_obj(a, STR("GetWeaponInHandsMeshComponent")) ? 1 : 0);
+    logl(b);
+}
+// Per-tick driver for the copy's weapon sync: logs the spawn diagnostic, and
+// re-enters the sequence while an equip is awaiting confirmation or the staged
+// equip is waiting for its created item, so the pending equip settles into c_ok
+// or c_fail without waiting for the slot gate to ask again. Returns 1 when it
+// issued the native equip.
+auto wpn_confirm(UObject *a, int32_t luid, int32_t huid, int how, double now) -> int
+{
+    if (!g_wsOn || !a || huid == 0)
+        return 0;
+    auto it = g_wsCli.find(huid);
+    if (it == g_wsCli.end() || it->second.want.empty())
+        return 0;
+    WsCli &w = it->second;
+    WsAux &ax = g_wsAux[huid];
+    ax.seen = now;
+    if (ax.body != static_cast<void *>(a))
+    {
+        ax.body = a;
+        ax.first = now;
+        ax.diag = false;
+        ax.heldLog = false;
+    }
+    if (!ax.diag && now - ax.first >= 1.0 && g_gtid != 0 && GetCurrentThreadId() == g_gtid)
+        ws_diag(a, luid, huid, how, w, ax, now);
+    if (ax.staged && now - ax.stageAt > s2nwpn::kStageMax)
+        ax.staged = false;
+    const bool staged = ax.staged && now >= ax.retryAt;
+    if (!w.pend && !staged)
+        return 0;
+    if (ax.eq < 1 || ax.eq > 3)
+        return 0;
+    return wpn_step(a, luid, huid, ax.eq, now) == kEquipped ? 1 : 0;
 }
 // L3: (re)create the wanted item for the engine equip path (ChangeMainHandWeapon
 // equips out of the copy's inventory, which a spawned copy does not have).
@@ -502,10 +666,11 @@ auto wpn_ensure_item(int32_t luid, int32_t huid, double now) -> bool
     if (it == g_wsCli.end() || it->second.want.empty())
         return false;
     WsCli &w = it->second;
-    if (w.made && now - w.madeAt < kWsCreate)
+    if (w.made && now - w.madeAt < s2nwpn::kSyncRecreate)
         return true;
     w.made = true;
     w.madeAt = now;
+    g_wsAux[huid].madeSid = w.want;
     if (ws_create(luid, w.want))
     {
         ++g_wsMade;
@@ -531,6 +696,7 @@ auto wpn_strip_on_death(UObject *a, int32_t luid, int32_t huid, double now) -> b
     gate.spawned = true;
     gate.age = 1.0; // the caller already applied the fresh-copy window
     gate.equipped = it != g_wsCli.end() && (!it->second.want.empty() || it->second.body != nullptr || it->second.made);
+    g_wsAux.erase(huid);
     if (!s2nwpn::strip_needed(gate))
     {
         if (it != g_wsCli.end())

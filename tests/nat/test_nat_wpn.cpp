@@ -2,6 +2,7 @@
 #include "../../src/s2n_wref_logic.h"
 
 #include <cstdio>
+#include <string>
 #include <unordered_map>
 
 static int g_fail = 0;
@@ -72,7 +73,9 @@ struct EqCaller
     int copy;
     int acts = 0;
     double lastActAt = -1.0;
-    explicit EqCaller(int c) : copy(c) {}
+    explicit EqCaller(int c) : copy(c)
+    {
+    }
     void tick(int host, double now)
     {
         const bool changed = host != eqSeen;
@@ -302,8 +305,220 @@ static void t_wref_zero_serial()
     CHECK(!slot_ok(7, bumped), "a changed non-zero serial is rejected");
 }
 
+// Drives the create -> equip -> confirm sequence with the production decision
+// helpers against a copy that registers a created item after regDelay seconds
+// and whose native equip empties the hand when the item is not there yet.
+struct SyncSim
+{
+    // copy state the sync reads
+    bool made = false, pend = false;
+    double madeAt = -100.0, at = -100.0;
+    std::string hand;
+    // engine behaviour
+    double regDelay = 0.05;
+    bool equipLands = true;
+    // observations
+    int ok = 0, fail = 0, created = 0, equips = 0, stripped = 0;
+    double firstEquipAt = -1.0, createdAt = -1.0, okAt = -1.0, failAt = -1.0;
+    std::string want = "rifle";
+
+    int itemN(double now) const
+    {
+        return made && now - madeAt >= regDelay ? 1 : 0;
+    }
+    // One sync call at game time `now`, as wpn_step does.
+    void tick(double now, bool countKnown = true)
+    {
+        const bool match = hand == want;
+        const s2nwpn::Settle st = s2nwpn::sync_settle(match, pend, at, now);
+        if (match)
+        {
+            if (st == s2nwpn::Settle::Ok)
+            {
+                ++ok;
+                okAt = now;
+            }
+            pend = false;
+            return;
+        }
+        if (st == s2nwpn::Settle::Timeout)
+        {
+            pend = false;
+            ++fail;
+            failAt = now;
+        }
+        if (pend || now - at < s2nwpn::kSyncGap)
+            return;
+        s2nwpn::IssueIn in;
+        in.made = made;
+        in.madeAt = madeAt;
+        in.at = at;
+        in.drawn = !hand.empty();
+        in.now = now;
+        if (countKnown && s2nwpn::issue_needs_count(in))
+            in.itemN = itemN(now);
+        switch (s2nwpn::sync_issue(in))
+        {
+        case s2nwpn::Issue::Gap:
+        case s2nwpn::Issue::WaitItem:
+        case s2nwpn::Issue::KeepDrawn:
+            return;
+        case s2nwpn::Issue::Create:
+            made = true;
+            madeAt = now;
+            ++created;
+            if (createdAt < 0)
+                createdAt = now;
+            return;
+        case s2nwpn::Issue::Equip:
+            break;
+        }
+        at = now;
+        ++equips;
+        if (firstEquipAt < 0)
+            firstEquipAt = now;
+        if (itemN(now) > 0)
+        {
+            if (equipLands)
+                hand = want;
+        }
+        else
+        {
+            if (!hand.empty())
+                ++stripped;
+            hand.clear();
+        }
+        pend = true;
+    }
+};
+
+// A fresh copy gets its item on one tick and the equip on a later one, and the
+// confirm tick settles the pending equip into ok without any other trigger.
+static void t_create_then_equip_then_confirm()
+{
+    SyncSim s;
+    s.tick(10.0);
+    CHECK(s.created == 1 && s.equips == 0, "the first tick only creates the item");
+    s.tick(10.0);
+    CHECK(s.equips == 0, "a repeat call in the same tick does not equip");
+    s.tick(10.05);
+    CHECK(s.equips == 0, "the equip waits out the split window");
+    s.tick(10.12);
+    CHECK(s.equips == 1 && s.firstEquipAt >= 10.1 && s.firstEquipAt > s.createdAt, "the equip runs on a later tick");
+    CHECK(s.hand == "rifle" && s.pend && s.ok == 0, "the equip is pending until a tick confirms it");
+    s.tick(10.17);
+    CHECK(s.ok == 1 && !s.pend && s.fail == 0, "the confirm tick settles the pending equip");
+    s.tick(10.2);
+    s.tick(11.0);
+    CHECK(s.ok == 1 && s.created == 1 && s.equips == 1, "a settled copy is neither re-created nor re-equipped");
+}
+
+// An equip the engine accepts but that never reaches the hand fails after the
+// confirm window, and the next attempt waits out the gap without a new item.
+static void t_unconfirmed_equip_times_out_then_retries()
+{
+    SyncSim s;
+    s.equipLands = false;
+    s.hand = "";
+    double t = 20.0;
+    s.tick(t);
+    t += 0.1;
+    s.tick(t);
+    CHECK(s.equips == 1 && s.pend, "the equip was issued");
+    const double issued = s.at;
+    for (; t < issued + s2nwpn::kSyncCheck - 0.01; t += 0.25)
+        s.tick(t);
+    CHECK(s.fail == 0 && s.pend, "the equip is still pending inside the confirm window");
+    s.tick(issued + s2nwpn::kSyncCheck);
+    CHECK(s.fail == 1 && s.ok == 0, "an equip that never lands counts as one failure");
+    CHECK(s.equips == 1, "the retry waits for the gap after the failed attempt");
+    s.tick(issued + s2nwpn::kSyncGap + 0.01);
+    CHECK(s.equips == 2 && s.created == 1, "the retry equips again without creating a second item");
+}
+
+// An equip issued before the item registers empties the hand. A drawn weapon
+// is therefore kept while the inventory reports the item absent; an unreadable
+// count equips as before.
+static void t_drawn_weapon_kept_until_item_confirmed()
+{
+    s2nwpn::IssueIn in;
+    in.made = true;
+    in.madeAt = 10.0;
+    in.at = -100.0;
+    in.drawn = true;
+    in.now = 10.5;
+    in.itemN = 0;
+    CHECK(s2nwpn::sync_issue(in) == s2nwpn::Issue::KeepDrawn, "a drawn weapon is kept while the item is absent");
+    in.itemN = -1;
+    CHECK(s2nwpn::sync_issue(in) == s2nwpn::Issue::Equip, "an unreadable count does not hold the drawn weapon");
+    in.itemN = 1;
+    CHECK(s2nwpn::sync_issue(in) == s2nwpn::Issue::Equip, "a confirmed item replaces the drawn weapon");
+    in.drawn = false;
+    in.itemN = -1;
+    CHECK(s2nwpn::sync_issue(in) == s2nwpn::Issue::Equip, "an empty hand has nothing to lose");
+
+    SyncSim s;
+    s.hand = "other_gun";
+    s.regDelay = 0.3;
+    for (double t = 5.0; t < 5.29; t += 0.05)
+        s.tick(t);
+    CHECK(s.stripped == 0 && s.hand == "other_gun", "the drawn weapon survives while the item registers");
+    for (double t = 5.3; t < 6.0; t += 0.05)
+        s.tick(t);
+    CHECK(s.hand == "rifle" && s.stripped == 0 && s.ok == 1, "the confirmed item then replaces it without a strip");
+
+    SyncSim blind;
+    blind.hand = "other_gun";
+    for (double t = 5.0; t < 9.0; t += 0.05)
+        blind.tick(t, false);
+    CHECK(blind.hand == "rifle" && blind.equips == 1 && blind.ok == 1,
+          "without a readable inventory the drawn weapon is replaced once the item exists");
+}
+
+// A created item that never shows up is created once more after the recreate
+// window, never earlier and never while the count is unknown.
+static void t_missing_item_recreated_once_per_window()
+{
+    s2nwpn::IssueIn in;
+    in.made = true;
+    in.madeAt = 10.0;
+    in.drawn = true;
+    in.itemN = 0;
+    in.now = 10.0 + s2nwpn::kSyncRecreate - 0.1;
+    CHECK(s2nwpn::sync_issue(in) == s2nwpn::Issue::KeepDrawn, "no second item inside the recreate window");
+    in.now = 10.0 + s2nwpn::kSyncRecreate;
+    CHECK(s2nwpn::sync_issue(in) == s2nwpn::Issue::Create, "a missing item is created again after the window");
+    in.itemN = -1;
+    CHECK(s2nwpn::sync_issue(in) != s2nwpn::Issue::Create, "an unknown count never stacks another item");
+    CHECK(s2nwpn::issue_needs_count(in), "a created item past the split asks the inventory");
+    in.now = 10.0 + s2nwpn::kSyncSplit - 0.01;
+    CHECK(!s2nwpn::issue_needs_count(in), "no inventory query inside the split window");
+    in.now = 10.0 + s2nwpn::kSyncSplit;
+    in.at = in.now - 1.0;
+    CHECK(!s2nwpn::issue_needs_count(in), "no inventory query while an attempt is cooling");
+}
+
+// The hands-mesh probe never runs on the tick a body is first seen, nor while
+// an equip is pending, and waits a settle window after an attempt.
+static void t_arm_probe_waits_for_the_equip()
+{
+    CHECK(!s2nwpn::arm_due(false, false, -100.0, 0.0, 50.0), "an untracked body is never probed");
+    CHECK(!s2nwpn::arm_due(true, false, -100.0, 50.0, 50.0), "no probe on the first tick of a body");
+    CHECK(!s2nwpn::arm_due(true, false, -100.0, 50.0, 51.9), "no probe inside the settle window");
+    CHECK(s2nwpn::arm_due(true, false, -100.0, 50.0, 52.0),
+          "a body that never needed an equip is probed after settling");
+    CHECK(!s2nwpn::arm_due(true, true, 50.0, 40.0, 60.0), "a pending equip is not probed");
+    CHECK(!s2nwpn::arm_due(true, false, 60.0, 40.0, 61.0), "the probe waits a settle window after the attempt");
+    CHECK(s2nwpn::arm_due(true, false, 60.0, 40.0, 62.0), "the probe runs after the attempt has settled");
+}
+
 int main()
 {
+    t_create_then_equip_then_confirm();
+    t_unconfirmed_equip_times_out_then_retries();
+    t_drawn_weapon_kept_until_item_confirmed();
+    t_missing_item_recreated_once_per_window();
+    t_arm_probe_waits_for_the_equip();
     t_oscillation_never_acts();
     t_idle_pulse_never_toggles();
     t_sustained_unarmed_holsters();

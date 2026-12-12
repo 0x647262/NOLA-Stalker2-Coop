@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
+#include <string>
 #include <string_view>
 
 namespace s2n_cli
@@ -371,4 +373,309 @@ inline VendSpawnAction vend_spawn_policy(bool natvendnpc, bool natfixcreate, boo
         return VendSpawnAction::kSpawnProto;
     return copyFallbackOk ? VendSpawnAction::kSpawnFallbackCopy : VendSpawnAction::kGiveUp;
 }
+
+// How a copy owns its actor. A soft adoption leaves the native actor to its own
+// AI, so none of the drive, kinematic or kill paths apply to it.
+namespace CopyHow
+{
+constexpr int kNone = 0;
+constexpr int kAdoptHidden = 1;
+constexpr int kSpawned = 2;
+constexpr int kAdoptSoft = 3;
+constexpr int kAdoptFull = 4;
+} // namespace CopyHow
+
+constexpr auto copy_how_name(int how) -> const char *
+{
+    switch (how)
+    {
+    case CopyHow::kAdoptHidden:
+        return "adopt_hidden";
+    case CopyHow::kSpawned:
+        return "spawned";
+    case CopyHow::kAdoptSoft:
+        return "adopt_soft";
+    case CopyHow::kAdoptFull:
+        return "adopt_full";
+    default:
+        return "none";
+    }
+}
+
+// True when the copy is driven by the native layer (orders, kinematics, kill
+// paths): not a soft adoption and not vendor-latched.
+constexpr bool npc_driven(int how, bool vend) noexcept
+{
+    return how != CopyHow::kAdoptSoft && !vend;
+}
+
+// An NPC is a vendor by identity, wherever it stands: a taken/listed vendor
+// actor, vendor table proximity, the host's vendor flag for its uid, or a
+// trade/vendor component. Local population code must never inert one.
+constexpr bool vend_by_identity(bool vendActor, bool nearTable, bool hostFlagForUid, bool tradeComponent) noexcept
+{
+    return vendActor || nearTable || hostFlagForUid || tradeComponent;
+}
+
+// A native that local population code hid is adopted hidden, unless the host
+// says it is a vendor (and not itself hidden): then it is restored and adopted
+// soft, as a vendor.
+constexpr int hidden_native_how(bool hostVendor, bool hostHidden) noexcept
+{
+    return (hostVendor && !hostHidden) ? CopyHow::kAdoptSoft : CopyHow::kAdoptHidden;
+}
+
+// An adopted vendor stays native (no orders, no kinematics) while the host
+// flags it as a vendor. It leaves vendor mode for good (until the identity
+// resets) once the host drops the vendor flag and the NPC is either in a
+// threat state or has walked away from where it was taken, and nobody is
+// trading with it. A vendor that merely loses the flag for a moment while
+// standing still stays a vendor.
+constexpr uint32_t kHostFlThreat = 16u;
+constexpr uint32_t kHostFlVendor = 512u;
+constexpr double kVendPromoteDispCm = 400.0;
+constexpr double kVendLostGraceS = 20.0;
+
+struct VendLatch
+{
+    bool released = false;
+    bool anchored = false;
+    double ax = 0.0, ay = 0.0;
+
+    void reset() noexcept
+    {
+        *this = VendLatch{};
+    }
+
+    void anchor(double x, double y) noexcept
+    {
+        ax = x;
+        ay = y;
+        anchored = true;
+    }
+
+    // Vendor identity at take time: the host flag always latches, proximity to
+    // a vendor table only until the NPC has been promoted out of vendor mode.
+    bool latch(uint32_t hostFl, bool nearVendorTable) const noexcept
+    {
+        return (hostFl & kHostFlVendor) != 0 || (nearVendorTable && !released);
+    }
+
+    // Proximity re-latching of a live entry (never after a promotion).
+    bool relatch_ok() const noexcept
+    {
+        return !released;
+    }
+
+    // Returns true when the entry leaves vendor mode this call. `how` is
+    // promoted from a soft adoption to a full one so kinematics, orders and the
+    // kill paths apply from now on.
+    bool step(bool &vend, int &how, uint32_t hostFl, double hostX, double hostY, bool talking) noexcept
+    {
+        if (!vend || talking || (hostFl & kHostFlVendor) != 0)
+            return false;
+        if (!anchored)
+        {
+            anchor(hostX, hostY);
+            return false;
+        }
+        const bool threat = (hostFl & kHostFlThreat) != 0;
+        if (!threat && std::hypot(hostX - ax, hostY - ay) <= kVendPromoteDispCm)
+            return false;
+        vend = false;
+        released = true;
+        if (how == CopyHow::kAdoptSoft)
+            how = CopyHow::kAdoptFull;
+        return true;
+    }
+};
+
+// A vendor row the host stops sending for a moment is kept (not released and
+// re-taken in a loop) for a grace period: beyond the normal lost timeout, or
+// from the last row when the host explicitly dropped it.
+inline bool vend_lost_hold(bool vend, bool hostDropped, double lostForS, double limitS) noexcept
+{
+    return vend && lostForS <= (hostDropped ? 0.0 : limitS) + kVendLostGraceS;
+}
+
+// Snapshot samples of a copy's host position (receive time stamped), shared by
+// the kinematic mover and its offline test.
+struct KinSmp
+{
+    double t, x, y, zg, yaw, vx, vy;
+};
+
+struct KinTarget
+{
+    double x = 0, y = 0, z = 0, yaw = 0, vx = 0, vy = 0, vz = 0;
+};
+
+inline bool kin_target(const KinSmp *s, int n, double rt, bool mut, double extMs, KinTarget &o) noexcept
+{
+    if (n <= 0)
+        return false;
+    const double vzLim = mut ? 900.0 : 400.0;
+    if (rt <= s[0].t)
+    {
+        o = {s[0].x, s[0].y, s[0].zg, s[0].yaw, s[0].vx, s[0].vy, 0.0};
+        return true;
+    }
+    for (int i = n - 1; i > 0; --i)
+        if (s[i - 1].t <= rt && rt <= s[i].t)
+        {
+            const KinSmp &a = s[i - 1];
+            const KinSmp &b = s[i];
+            const double dt = std::max(0.001, b.t - a.t), k = (rt - a.t) / dt;
+            o.x = a.x + (b.x - a.x) * k;
+            o.y = a.y + (b.y - a.y) * k;
+            o.z = a.zg + (b.zg - a.zg) * k;
+            o.yaw = a.yaw + std::remainder(b.yaw - a.yaw, 360.0) * k;
+            o.vx = (b.x - a.x) / dt;
+            o.vy = (b.y - a.y) / dt;
+            o.vz = std::clamp((b.zg - a.zg) / dt, -vzLim, vzLim);
+            return true;
+        }
+    const KinSmp &b = s[n - 1];
+    const double ex = std::min(rt - b.t, extMs / 1000.0);
+    o = {b.x + b.vx * ex, b.y + b.vy * ex, b.zg, b.yaw, b.vx, b.vy, 0.0};
+    return true;
+}
+
+// Mutant copies lag a lunge: the standing limits (30 ms playout, 100 ms
+// extrapolation, snap at 200 cm) are tuned for walking speeds. When the host
+// moves faster than 1.2x the class sprint speed, or the copy is already more
+// than 150 cm behind, extrapolation grows to 150 ms and the position error is
+// caught up smoothly (rate limited) instead of snapped, until the error is
+// large enough to be a real discontinuity.
+constexpr double kKinFastRatio = 1.2;
+constexpr double kKinLiftErrCm = 150.0;
+constexpr double kKinMutExtMs = 100.0;
+constexpr double kKinMutExtFastMs = 150.0;
+constexpr double kKinLiftSnapCm = 1200.0;
+constexpr double kKinCatchMinCmS = 1200.0;
+constexpr double kKinCatchRatio = 1.5;
+
+struct KinCfg
+{
+    bool mut = false;
+    double hostSp = 0.0; // host speed in cm/s
+    double sprint = 0.0; // class sprint speed in cm/s (0 = unknown)
+    double natkind = 60.0, natkinext = 250.0, natkinsnap = 300.0, natking = 10.0;
+};
+
+struct KinLimits
+{
+    double delayMs = 0.0, extMs = 0.0, snapXY = 0.0, gainXY = 0.0, maxCatchCmS = 0.0;
+    bool lifted = false;
+};
+
+inline bool kin_fast(const KinCfg &c) noexcept
+{
+    return c.mut && c.sprint > 0.0 && c.hostSp > kKinFastRatio * c.sprint;
+}
+
+inline KinLimits kin_limits(const KinCfg &c, double errCm) noexcept
+{
+    KinLimits k;
+    if (!c.mut)
+    {
+        k.delayMs = c.natkind;
+        k.extMs = c.natkinext;
+        k.snapXY = c.natkinsnap;
+        k.gainXY = c.natking;
+        return k;
+    }
+    const bool fast = kin_fast(c);
+    k.lifted = fast || errCm > kKinLiftErrCm;
+    k.delayMs = std::min(c.natkind, 30.0);
+    k.extMs = std::min(c.natkinext, fast ? kKinMutExtFastMs : kKinMutExtMs);
+    k.snapXY = k.lifted ? std::max(c.natkinsnap, kKinLiftSnapCm) : std::min(c.natkinsnap, 200.0);
+    k.gainXY = std::max(c.natking, k.lifted ? 30.0 : 20.0);
+    k.maxCatchCmS = k.lifted ? std::max(kKinCatchMinCmS, kKinCatchRatio * c.hostSp) : 0.0;
+    return k;
+}
+
+struct KinXY
+{
+    double x = 0, y = 0;
+    bool snapped = false;
+};
+
+// One frame of horizontal kinematic motion: advance along the target velocity,
+// then close the remaining error.
+inline KinXY kin_step_xy(double kx, double ky, const KinTarget &t, double dt, const KinCfg &c) noexcept
+{
+    kx += t.vx * dt;
+    ky += t.vy * dt;
+    const double ex = t.x - kx, ey = t.y - ky;
+    const KinLimits L = kin_limits(c, std::hypot(ex, ey));
+    if (std::hypot(ex, ey) > L.snapXY)
+        return {t.x, t.y, true};
+    const double kb = 1.0 - std::exp(-dt * L.gainXY);
+    double sx = ex * kb, sy = ey * kb;
+    if (L.maxCatchCmS > 0.0)
+    {
+        const double cap = L.maxCatchCmS * dt, m = std::hypot(sx, sy);
+        if (m > cap)
+        {
+            sx *= cap / m;
+            sy *= cap / m;
+        }
+    }
+    return {kx + sx, ky + sy, false};
+}
+
+// The worst position errors seen by uid in one stats window, so an outlier in
+// `npc.cli_stats` can be attributed to an actor.
+struct DriftTop
+{
+    static constexpr int kN = 3;
+    struct Row
+    {
+        int32_t uid = 0;
+        double cm = 0.0;
+    } r[kN];
+
+    void reset() noexcept
+    {
+        for (Row &x : r)
+            x = Row{};
+    }
+
+    void note(int32_t uid, double cm) noexcept
+    {
+        int lo = 0;
+        for (int i = 0; i < kN; ++i)
+        {
+            if (r[i].uid == uid)
+            {
+                r[i].cm = std::max(r[i].cm, cm);
+                return;
+            }
+            if (r[i].cm < r[lo].cm)
+                lo = i;
+        }
+        if (cm > r[lo].cm)
+            r[lo] = {uid, cm};
+    }
+
+    // "uid:cm,uid:cm,uid:cm" worst first, "-" when nothing was seen.
+    std::string fmt() const
+    {
+        Row s[kN];
+        std::copy(std::begin(r), std::end(r), std::begin(s));
+        std::sort(std::begin(s), std::end(s), [](const Row &a, const Row &b) { return a.cm > b.cm; });
+        std::string out;
+        for (const Row &x : s)
+        {
+            if (x.cm <= 0.0)
+                break;
+            if (!out.empty())
+                out += ',';
+            out += std::to_string(x.uid) + ':' + std::to_string((long long)std::llround(x.cm));
+        }
+        return out.empty() ? std::string("-") : out;
+    }
+};
+
 } // namespace s2n_cli

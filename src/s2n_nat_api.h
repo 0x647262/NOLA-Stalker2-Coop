@@ -21,6 +21,17 @@ constexpr double kZombieReviveSnapZ = 150.0;
 // Fast movers carry their charge into the ragdoll and the corpse lands metres
 // away from the death spot.
 constexpr double kNoImpulseSpeed = 250.0;
+// body() state reported while the replacement of a remade corpse is on its way.
+// It is distinct from every entry state (0..5), so a loot bind waits for the
+// replacement for a bounded extra time instead of falling back to a proxy.
+constexpr int kBodyRestoring = -1;
+constexpr double kBodyRestoringExtraWaitS = 3.5;
+// A corpse that was remade and whose replacement is not shown yet is
+// restoring.
+inline bool corpse_restoring(bool shown, int deadRm, bool hostAlive)
+{
+    return !shown && deadRm > 0 && !hostAlive;
+}
 // Host-published NPC flag bit: ambient human the host can talk to. Bits 0..8,
 // 10..13, 14, 15, 16..19 and 23 are taken by alive/gait/focus/zombie/hidden.
 constexpr uint32_t kHostTalkable = 1u << 20;
@@ -229,6 +240,8 @@ bool dead(const std::string &hid);
 uint64_t actor(const std::string &nm, uint64_t &weapon, uint64_t &mesh);
 bool listed(int32_t uid);
 bool listed_addr(uint64_t a);
+// The host flags this uid as a vendor (wherever the NPC stands).
+bool vend_uid(int32_t uid);
 // Story/adopted actors keep a nat-side hold after release: the population
 // layer must be able to ask whether an actor is story-owned even when it has
 // left the copy roster (Hermann invisibility came from that gap).
@@ -335,3 +348,10 @@ struct Perf
 Perf perf_snapshot(bool reset_win = false);
 double last_tick_ms(const char *&top_name, double &top_ms);
 } // namespace s2nat
+
+// Loot side of a corpse remake, defined by the items module. `busy`: the
+// corpse is open in the loot UI or has takes in flight, so it must not be
+// replaced. `remade`: the corpse is being replaced; its loot binding is
+// dropped and re-established on the replacement.
+extern "C" bool s2m_items_corpse_busy(uint64_t addr);
+extern "C" void s2m_items_corpse_remade(uint64_t addr);

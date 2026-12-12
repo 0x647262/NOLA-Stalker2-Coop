@@ -108,4 +108,92 @@ inline bool strip_needed(const StripGate &g, double freshAge = 0.25)
         return false;
     return g.equipped;
 }
+
+// Native weapon sync of one copy: create the wanted item, give the engine one
+// tick to register it, equip, then confirm on every tick until the main hand
+// holds the wanted SID or the attempt times out. All time is game seconds.
+inline constexpr double kSyncCheck = 4.0;     // an unconfirmed equip fails after this
+inline constexpr double kSyncGap = 5.0;       // pause between two equip attempts
+inline constexpr double kSyncSplit = 0.1;     // create and equip never share a tick
+inline constexpr double kSyncRecreate = 10.0; // a created item that never shows up is created again
+
+enum class Settle
+{
+    Idle,    // nothing is pending
+    Ok,      // the pending equip landed
+    Timeout, // the pending equip never showed up in the hand
+    Hold,    // still within the confirm window
+};
+
+inline Settle sync_settle(bool handMatches, bool pend, double at, double now)
+{
+    if (handMatches)
+        return pend ? Settle::Ok : Settle::Idle;
+    if (!pend)
+        return Settle::Idle;
+    return now - at >= kSyncCheck ? Settle::Timeout : Settle::Hold;
+}
+
+enum class Issue
+{
+    Gap,       // an attempt ran recently
+    Create,    // the wanted item has not been created for this body yet
+    WaitItem,  // the item was created within the last tick
+    KeepDrawn, // another weapon is drawn and the wanted item is not confirmed in the inventory
+    Equip,
+};
+
+struct IssueIn
+{
+    bool made = false;
+    double madeAt = -100.0;
+    double at = -100.0; // last equip attempt
+    bool drawn = false; // the main hand already holds another weapon
+    int itemN = -1;     // wanted item count in the copy's inventory, -1 when unknown
+    double now = 0.0;
+};
+
+// An equip request for an item the copy does not own empties the hand, so a
+// weapon that is already drawn is kept while the inventory reports the wanted
+// item absent. An unreadable count (-1) equips as before: holding on it would
+// keep the wrong weapon for good on a copy whose inventory cannot be queried.
+inline Issue sync_issue(const IssueIn &in)
+{
+    if (in.now - in.at < kSyncGap)
+        return Issue::Gap;
+    if (!in.made)
+        return Issue::Create;
+    if (in.now - in.madeAt < kSyncSplit)
+        return Issue::WaitItem;
+    if (in.itemN == 0 && in.now - in.madeAt >= kSyncRecreate)
+        return Issue::Create;
+    if (in.drawn && in.itemN == 0)
+        return Issue::KeepDrawn;
+    return Issue::Equip;
+}
+
+// The inventory query is only worth making when the answer can change the
+// outcome: an item that was created at least one tick ago and no recent attempt.
+inline bool issue_needs_count(const IssueIn &in)
+{
+    return in.made && in.now - in.at >= kSyncGap && in.now - in.madeAt >= kSyncSplit;
+}
+
+// How long and how often the per-tick driver re-enters the staged equip while
+// it waits for the created item to register.
+inline constexpr double kStageMax = 3.0;
+inline constexpr double kStageRetry = 0.25;
+
+// A freshly taken copy has no weapon mesh yet, so the arm probe only runs once
+// the body has been observed for a settle window and, when an equip was
+// attempted, that long after the attempt.
+inline constexpr double kArmSettle = 2.0;
+
+inline bool arm_due(bool tracked, bool pend, double equipAt, double firstSeen, double now)
+{
+    if (!tracked || pend)
+        return false;
+    const double since = equipAt > 0.0 ? equipAt : firstSeen;
+    return now - since >= kArmSettle;
+}
 } // namespace s2nwpn

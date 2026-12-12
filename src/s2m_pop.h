@@ -83,6 +83,11 @@ class Env
     }
     virtual bool natListed(Id p) = 0;
     virtual bool natListedUid(long long uid) = 0;
+    // The host flags this uid as a vendor, wherever the NPC stands.
+    virtual bool natVendorUid(long long)
+    {
+        return false;
+    }
     // Quest-owned or recently released story actor. The nat layer tracks the
     // hold after the copy is released, which the listed set no longer covers.
     virtual bool natStory(Id)

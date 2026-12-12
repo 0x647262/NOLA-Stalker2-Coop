@@ -1,7 +1,9 @@
 #include "../../src/s2m_items.h"
 #include "../../src/s2m_inter.h"
 #include "../../src/s2m_items_a4_logic.h"
+#include "../../src/s2m_items_ground_logic.h"
 #include "../../src/s2m_items_internal.h"
+#include "../../src/s2n_nat_api.h"
 
 extern "C" void s2m_items_before_save();
 
@@ -3695,8 +3697,7 @@ static int track8AFixes()
         Obj oa = w.objOf(art);
         w.parts["AL"] = "1";
         w.step(2.0);
-        check(w.acts[art].hid && !w.coll[oa],
-              "empty snapshot: artsync=2 #AL:1 parks the taken place's artifact");
+        check(w.acts[art].hid && !w.coll[oa], "empty snapshot: artsync=2 #AL:1 parks the taken place's artifact");
         w.parts["AL"] = "-";
         w.step(6.0);
         check(!w.acts[art].hid && w.coll[oa] && std::fabs(w.acts[art].pos.z - 120.0) < 1e-3,
@@ -6749,6 +6750,125 @@ static int lootDropArtifactFixes()
               "loot native: first live arm forces search order, later live ticks do not");
     }
 
+    // Remaking a loot-bound corpse drops its list binding; the replacement is bound with the host's inventory and
+    // armed again. The old corpse stays untouched while its loot UI is open.
+    {
+        struct RemakeWorld : public LootWorld
+        {
+            bool createItem(const std::string &sid, long long uid, long long n) override
+            {
+                for (auto &a : acts)
+                    if (a.uid == uid)
+                        a.inv[sid] += n;
+                return true;
+            }
+            int bindCount() const
+            {
+                int c = 0;
+                for (const auto &l : logs)
+                    if (l.find("loot.cl_nat_bind ok=1") != std::string::npos)
+                        ++c;
+                return c;
+            }
+        };
+        RemakeWorld w;
+        w.isHost = false;
+        w.fl["cloot"] = FlagV{true, 1, ""};
+        w.fl["clnat"] = FlagV{true, 1, ""};
+        w.fl["cllog"] = FlagV{true, 1, ""};
+        w.vis = false;
+        auto addBody = [&](const char *nm, long long uid, bool withLoot) {
+            Act body;
+            body.name = nm;
+            body.cls = "BP_AI_Human_C";
+            body.pos = {5100, 100, 0};
+            body.alive = false;
+            body.lb = true;
+            body.uid = uid;
+            if (withLoot)
+                body.inv["A919D"] = 2;
+            w.acts.push_back(body);
+            const int i = (int)w.acts.size() - 1;
+            w.byName[body.name] = i;
+            w.order.push_back(i);
+            return i;
+        };
+        const int b1 = addBody("BP_AI_Human_C_local1", 2798, true);
+        const Obj o1 = w.objOf(b1);
+        w.natBodies["BP_AI_Human_C_host1"] = w.addr(o1);
+        w.parts["CL"] = "BP_AI_Human_C_host1,5100,100,0,2798,1,0,A919D*2";
+        w.step(1.0);
+        w.step(2.0);
+        w.step(3.0);
+        check(w.bindCount() == 1 && w.hasLog("loot.cl_ready"), "loot remake: the first corpse is bound and live");
+        check(!s2m_items_corpse_busy(w.addr(o1)), "loot remake: an idle bound corpse is not busy");
+        w.vis = true;
+        w.ia = b1;
+        check(s2m_items_corpse_busy(w.addr(o1)), "loot remake: a corpse open in the loot UI is busy");
+        w.vis = false;
+        w.ia = -1;
+        check(!s2m_items_corpse_busy(0) && !s2m_items_corpse_busy(w.addr(o1) + 16),
+              "loot remake: unknown addresses are never busy");
+        s2m_items_corpse_remade(w.addr(o1));
+        check(w.hasLog("loot.cl_nat_unbind why=corpse_remake") && w.bindCount() == 1,
+              "loot remake: the binding is dropped, nothing is bound in between");
+        w.step(3.5);
+        check(w.bindCount() == 1, "loot remake: nothing is bound while the replacement does not exist");
+        const int b2 = addBody("BP_AI_Human_C_local2", 2799, false);
+        const Obj o2 = w.objOf(b2);
+        w.natBodies["BP_AI_Human_C_host1"] = w.addr(o2);
+        w.step(4.0);
+        w.step(5.0);
+        w.step(6.0);
+        check(w.bindCount() == 2, "loot remake: the replacement corpse is bound");
+        check(w.acts[b2].inv["A919D"] == 2, "loot remake: the replacement carries the host's inventory");
+        check(w.inter.count(o2) && w.inter[o2] && w.deadCalls[o2] > 0,
+              "loot remake: the replacement offers the dead-body prompt once live");
+        check(s2m_items_corpse_busy(w.addr(o2)) == false, "loot remake: the replacement is idle");
+    }
+
+    // A remade corpse's replacement is on its way (body state "restoring"): the loot bind keeps waiting for it,
+    // for a bounded extra time, before it falls back to a proxy corpse.
+    {
+        struct RestoreWorld : public LootWorld
+        {
+            int stReport = 0;
+            bool natOn() override
+            {
+                return true;
+            }
+            uint64_t natBody(const std::string &, int &st) override
+            {
+                st = stReport;
+                return 0;
+            }
+        };
+        auto spawnedAt = [&](int stReport) {
+            RestoreWorld w;
+            w.isHost = false;
+            w.stReport = stReport;
+            w.fl["cloot"] = FlagV{true, 1, ""};
+            w.fl["clnat"] = FlagV{true, 1, ""};
+            w.vis = false;
+            w.parts["CL"] = "BP_AI_Human_C_host1,5100,100,0,2798,1,0,A919D*2";
+            for (int t = 1; t <= 20; ++t)
+            {
+                const size_t before = g_out.size();
+                w.step((double)t);
+                for (size_t i = before; i < g_out.size(); ++i)
+                    if (g_out[i].find("STUB spawn ") != std::string::npos)
+                        return t;
+            }
+            return -1;
+        };
+        const int plain = spawnedAt(0);
+        const int restoring = spawnedAt(s2nat::kBodyRestoring);
+        check(plain > 0, "loot restoring: without a replacement a proxy corpse is spawned");
+        check(restoring > plain, "loot restoring: a restoring body delays the proxy fallback");
+        // The host row is first seen at t=1; the wait is clnatwait (5 s) plus the restoring extension (3.5 s).
+        check(restoring >= 9 && restoring <= 11, "loot restoring: the wait ends at clnatwait plus the extension");
+    }
+
     const std::string artDrop = "sid\tmesh\tmax_stack\tkind\tbp\n"
                                 "EArtifactChocolate\tSM_EArtifactChocolate\t999\tArtifact\tBP_EArtifactChocolate_C\n"
                                 "Medkit\tSM_Medkit\t999\tConsumable\t\n";
@@ -7816,6 +7936,123 @@ static int dropDeltasFixes()
     return fails - before;
 }
 
+// A static loot spawn point rolls its item per peer: a taken key may bind to the
+// one visible item of another mesh at the same coordinate, but only after the
+// same-mesh item has had time to appear, and never across classes or past the
+// settle radius.
+int groundCrossMesh()
+{
+    int before = fails;
+    const std::string cls = "BP_StaticItemContainer_C";
+    const std::string take = "1;5200,300,10;" + cls + ";SM_ammo_545";
+    auto xmeshLogged = [](size_t mark) {
+        for (size_t i = mark; i < g_out.size(); ++i)
+            if (g_out[i].find("items.ground_got ok=1") != std::string::npos &&
+                g_out[i].find("xmesh=1 actor_mesh=SM_ammo_762") != std::string::npos)
+                return true;
+        return false;
+    };
+    for (bool host : {false, true})
+    {
+        GroundWorld w;
+        w.isHost = host;
+        int other = w.item(5204, "SM_ammo_762", cls);
+        size_t mark = g_out.size();
+        w.parts["G"] = take;
+        w.step(1);
+        w.parts.clear();
+        w.step(5);
+        check(!w.acts[other].hid, "ground xmesh: another mesh waits out the stream-in grace window");
+        w.step(11);
+        check(w.acts[other].hid && xmeshLogged(mark),
+              "ground xmesh: the one other-mesh item at the same coordinate is bound once the grace has passed");
+    }
+    {
+        GroundWorld w;
+        w.fl["gndxmesh"] = FlagV{true, 0, ""};
+        int other = w.item(5204, "SM_ammo_762", cls);
+        w.parts["G"] = take;
+        w.step(1);
+        w.parts.clear();
+        w.step(11);
+        w.step(30);
+        check(!w.acts[other].hid, "ground xmesh: the flag off keeps the exact-mesh rule");
+    }
+    {
+        // The same-mesh item streams in during the grace window: it wins and the other mesh stays visible.
+        GroundWorld w;
+        int other = w.item(5203, "SM_ammo_762", cls);
+        w.parts["G"] = take;
+        w.step(1);
+        w.parts.clear();
+        int exact = w.item(5205, "SM_ammo_545", cls);
+        w.step(4);
+        w.step(12);
+        check(w.acts[exact].hid && !w.acts[other].hid, "ground xmesh: an exact-mesh item that appears first wins");
+    }
+    {
+        GroundWorld w;
+        int far = w.item(5200 + 20.0, "SM_ammo_762", cls);
+        int edge = w.item(5200 + 15.5, "SM_ammo_9x18", cls);
+        int wrongClass = w.item(5200, "SM_ammo_762", "BP_ItemContainer_C");
+        w.parts["G"] = take;
+        w.step(1);
+        w.parts.clear();
+        w.step(11);
+        w.step(40);
+        check(!w.acts[far].hid && !w.acts[edge].hid, "ground xmesh: nothing past the settle radius is bound");
+        check(!w.acts[wrongClass].hid, "ground xmesh: another container class at the coordinate is never bound");
+    }
+    {
+        GroundWorld w;
+        int a = w.item(5201, "SM_ammo_762", cls), b = w.item(5200, "SM_ammo_9x18", cls);
+        w.parts["G"] = take;
+        w.step(1);
+        w.parts.clear();
+        w.step(11);
+        w.step(40);
+        check(!w.acts[a].hid && !w.acts[b].hid, "ground xmesh: two other-mesh items inside the margin stay ambiguous");
+    }
+    {
+        // The nearer other-mesh item wins when the second lies outside the margin.
+        GroundWorld w;
+        int near = w.item(5201, "SM_ammo_762", cls), far = w.item(5210, "SM_ammo_9x18", cls);
+        w.parts["G"] = take;
+        w.step(1);
+        w.parts.clear();
+        w.step(11);
+        check(w.acts[near].hid && !w.acts[far].hid, "ground xmesh: the nearest unambiguous item is the one bound");
+    }
+    {
+        // Reload: a saved taken key retires the other-mesh roll at its coordinate after the grace window.
+        GroundWorld w;
+        w.files["taken.txt"] = "item@5200,300,10;" + cls + ";SM_ammo_545\n";
+        int other = w.item(5204, "SM_ammo_762", cls);
+        w.step(1);
+        w.step(5);
+        check(!w.acts[other].hid, "ground xmesh: a saved key waits out the grace window too");
+        w.step(11);
+        w.step(13);
+        check(w.acts[other].hid, "ground xmesh: a saved key retires the other-mesh roll at its coordinate");
+    }
+    {
+        using namespace s2m_items::ground;
+        std::vector<XCand> c{{5214.9, 300, 10, false, false}};
+        check(xmesh_pick(c, 5200, 300, 10) == 0, "ground xmesh: a candidate at the radius edge is accepted");
+        c[0].x = 5215.1;
+        check(xmesh_pick(c, 5200, 300, 10) == -1, "ground xmesh: a candidate past the radius is refused");
+        c[0].x = 5204;
+        c[0].hidden = true;
+        check(xmesh_pick(c, 5200, 300, 10) == -1, "ground xmesh: a hidden candidate is skipped");
+        c[0].hidden = false;
+        c[0].bound = true;
+        check(xmesh_pick(c, 5200, 300, 10) == -1, "ground xmesh: a candidate standing for another key is skipped");
+        check(!xmesh_due(7.9) && xmesh_due(8.0), "ground xmesh: the grace window is eight seconds");
+    }
+    std::printf("ground xmesh: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 5)
@@ -7823,6 +8060,7 @@ int main(int argc, char **argv)
     int u = unit();
     int r = roleSwitch();
     int g = groundIdentity();
+    int gx = groundCrossMesh();
     int a = a4Logic();
     int r4 = run4Fixes();
     int r31 = lootAndArtifactRegressions();
@@ -7835,5 +8073,5 @@ int main(int argc, char **argv)
     int ci = corpseInteractionFixes();
     int ws = worldStashThrowAndInvWidgets();
     int dd = dropDeltasFixes();
-    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || ws || dd ? 1 : 0;
+    return u || r || g || gx || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || ws || dd ? 1 : 0;
 }

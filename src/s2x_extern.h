@@ -18,6 +18,7 @@ extern "C"
     bool s2n_nat_is_vend_addr(uint64_t a);
     bool s2n_nat_is_listed_addr(uint64_t a);
     bool s2n_nat_is_listed_uid(int32_t uid);
+    bool s2n_nat_is_vend_uid(int32_t uid);
     bool s2n_nat_inert(uint64_t a, long long uid, int on);
     bool s2n_nat_park_twin(uint64_t a, long long uid);
     void s2n_nat_host_view_reset(int view);

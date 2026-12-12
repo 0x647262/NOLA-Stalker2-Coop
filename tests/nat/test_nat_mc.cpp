@@ -11,6 +11,7 @@
 #include <vector>
 #include "../../src/s2n_mc.h"
 #include "../../src/s2n_client_logic.h"
+#include "../../src/s2n_nat_api.h"
 #include "../../src/s2n_nd_logic.h"
 #include "../../src/s2n_visual_logic.h"
 #include "../../src/s2n_offsets.h"
@@ -1986,6 +1987,259 @@ static void t_visual_polish_and_gates()
     }
 }
 
+static void t_vend_latch()
+{
+    using namespace s2n_cli;
+    constexpr uint32_t kAlive = 1;
+    // A stationary vendor whose host flag drops for a moment stays a vendor.
+    {
+        VendLatch l;
+        l.anchor(1000, 2000);
+        bool vend = true;
+        int how = CopyHow::kAdoptSoft;
+        for (int i = 0; i < 50; ++i)
+        {
+            const uint32_t fl = (i % 2) ? (kAlive | kHostFlVendor) : kAlive;
+            CHECK(!l.step(vend, how, fl, 1000.0 + (i % 5), 2000.0, false), "vend latch: transient flag drop %d", i);
+        }
+        CHECK(vend && how == CopyHow::kAdoptSoft && !l.released, "vend latch: stationary vendor stays soft");
+        CHECK(!l.step(vend, how, kAlive, 1000.0 + kVendPromoteDispCm, 2000.0, false), "vend latch: at the limit stays");
+    }
+    // In-threat promotes at once: vendor cleared, soft -> full, no proximity re-latch.
+    {
+        VendLatch l;
+        l.anchor(0, 0);
+        bool vend = true;
+        int how = CopyHow::kAdoptSoft;
+        CHECK(l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false), "vend latch: threat promotes");
+        CHECK(!vend && l.released && how == CopyHow::kAdoptFull, "vend latch: promoted to a driven full adoption");
+        CHECK(npc_driven(how, vend) && !npc_driven(CopyHow::kAdoptSoft, true) &&
+                  !npc_driven(CopyHow::kAdoptSoft, false),
+              "vend latch: driven only after promotion");
+        CHECK(!l.relatch_ok() && !l.latch(kAlive, true), "vend latch: no proximity re-latch for this life");
+        CHECK(l.latch(kAlive | kHostFlVendor, false), "vend latch: the host flag still latches");
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false), "vend latch: promotion happens once");
+    }
+    // Walking away from the post promotes without a threat.
+    {
+        VendLatch l;
+        l.anchor(500, 500);
+        bool vend = true;
+        int how = CopyHow::kAdoptSoft;
+        CHECK(!l.step(vend, how, kAlive, 500 + 399, 500, false), "vend latch: 399 cm is still the post");
+        CHECK(l.step(vend, how, kAlive, 500 + 401, 500, false) && !vend && how == CopyHow::kAdoptFull,
+              "vend latch: > 400 cm promotes");
+    }
+    // The host flag, or an open trade, always wins.
+    {
+        VendLatch l;
+        l.anchor(0, 0);
+        bool vend = true;
+        int how = CopyHow::kAdoptSoft;
+        CHECK(!l.step(vend, how, kAlive | kHostFlVendor | kHostFlThreat, 9000, 0, false), "vend latch: flag wins");
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 9000, 0, true), "vend latch: trading wins");
+        CHECK(vend && how == CopyHow::kAdoptSoft && !l.released, "vend latch: still a vendor");
+    }
+    // Entries that are not vendors, and spawned copies, are not touched / keep their mode.
+    {
+        VendLatch l;
+        bool vend = false;
+        int how = CopyHow::kAdoptSoft;
+        CHECK(!l.step(vend, how, kAlive | kHostFlThreat, 0, 0, false) && how == CopyHow::kAdoptSoft,
+              "vend latch: a non-vendor is not promoted");
+        VendLatch s;
+        s.anchor(0, 0);
+        bool sv = true;
+        int sh = CopyHow::kSpawned;
+        CHECK(s.step(sv, sh, kAlive | kHostFlThreat, 0, 0, false) && !sv && sh == CopyHow::kSpawned,
+              "vend latch: a spawned vendor copy keeps its mode");
+    }
+    // Without an anchor the first step only records one.
+    {
+        VendLatch l;
+        bool vend = true;
+        int how = CopyHow::kAdoptSoft;
+        CHECK(!l.step(vend, how, kAlive, 7000, 7000, false) && l.anchored && l.ax == 7000, "vend latch: lazy anchor");
+        l.reset();
+        CHECK(!l.released && !l.anchored, "vend latch: reset starts a new life");
+    }
+    // Vendor identity beats distance: a bartender standing 4 m from the table is a vendor by host flag or component.
+    CHECK(vend_by_identity(false, false, true, false), "vend identity: host flag without table proximity");
+    CHECK(vend_by_identity(false, false, false, true), "vend identity: trade component");
+    CHECK(vend_by_identity(true, false, false, false) && vend_by_identity(false, true, false, false),
+          "vend identity: taken vendor actor, table proximity");
+    CHECK(!vend_by_identity(false, false, false, false), "vend identity: an ordinary NPC is not a vendor");
+    // A native the population code hid is adopted soft when it is the host's vendor.
+    CHECK(hidden_native_how(true, false) == CopyHow::kAdoptSoft, "hidden vendor native: adopt soft");
+    CHECK(hidden_native_how(true, true) == CopyHow::kAdoptHidden, "hidden vendor native: host hidden stays hidden");
+    CHECK(hidden_native_how(false, false) == CopyHow::kAdoptHidden, "hidden ordinary native: adopt hidden");
+    // A vendor row the host drops for a moment is held, then released.
+    CHECK(vend_lost_hold(true, true, 5.0, 4.0), "vend hold: an explicit drop is held shortly");
+    CHECK(!vend_lost_hold(true, true, kVendLostGraceS + 1.0, 4.0), "vend hold: an explicit drop is not held for ever");
+    CHECK(vend_lost_hold(true, false, 4.0 + kVendLostGraceS - 1.0, 4.0), "vend hold: a timeout gets the grace on top");
+    CHECK(!vend_lost_hold(true, false, 4.0 + kVendLostGraceS + 1.0, 4.0), "vend hold: grace is bounded");
+    CHECK(!vend_lost_hold(false, true, 1.0, 4.0), "vend hold: only vendors are held");
+}
+
+// A lunge: the host runs 20 m/s along x for one second, snapshots at 10 Hz with network delay and jitter.
+static double kin_lunge_err(const s2n_cli::KinCfg &base, unsigned lostMask, int *snaps)
+{
+    constexpr double kV = 2000.0, kLunge0 = 0.5, kLunge1 = 1.5, kLatency = 0.06;
+    auto hostX = [&](double t) { return kV * std::clamp(t - kLunge0, 0.0, kLunge1 - kLunge0); };
+    auto hostVx = [&](double t) { return (t >= kLunge0 && t < kLunge1) ? kV : 0.0; };
+    struct Arr
+    {
+        double recv, host;
+    };
+    std::vector<Arr> arr;
+    for (int i = 0; i <= 30; ++i)
+    {
+        if (i >= 8 && i <= 11 && (lostMask & (1u << (i - 8))))
+            continue;
+        const double jit = ((i * 7) % 5 - 2) * 0.01;
+        arr.push_back({i * 0.1 + kLatency + jit, i * 0.1});
+    }
+    std::sort(arr.begin(), arr.end(), [](const Arr &a, const Arr &b) { return a.recv < b.recv; });
+    std::vector<s2n_cli::KinSmp> ks;
+    double kx = 0, ky = 0, worst = 0;
+    size_t next = 0;
+    constexpr double dt = 1.0 / 60.0;
+    for (double t = 0.0; t < 2.6; t += dt)
+    {
+        while (next < arr.size() && arr[next].recv <= t)
+        {
+            ks.push_back({arr[next].recv, hostX(arr[next].host), 0, 0, 0, hostVx(arr[next].host), 0});
+            if (ks.size() > 16)
+                ks.erase(ks.begin());
+            ++next;
+        }
+        if (ks.empty())
+            continue;
+        s2n_cli::KinCfg c = base;
+        c.hostSp = std::hypot(ks.back().vx, ks.back().vy);
+        const s2n_cli::KinLimits l0 = s2n_cli::kin_limits(c, 0.0);
+        s2n_cli::KinTarget kt;
+        if (!s2n_cli::kin_target(ks.data(), (int)ks.size(), t - l0.delayMs / 1000.0, c.mut, l0.extMs, kt))
+            continue;
+        const s2n_cli::KinXY st = s2n_cli::kin_step_xy(kx, ky, kt, dt, c);
+        kx = st.x;
+        ky = st.y;
+        if (st.snapped && snaps)
+            ++*snaps;
+        if (t >= 0.8)
+            worst = std::max(worst, std::fabs(hostX(t) - kx));
+    }
+    return worst;
+}
+
+static void t_kin_lunge()
+{
+    using namespace s2n_cli;
+    KinCfg m;
+    m.mut = true;
+    m.sprint = 700.0;
+    m.natkind = 60.0;
+    m.natkinext = 250.0;
+    m.natkinsnap = 300.0;
+    m.natking = 10.0;
+    KinCfg lunging = m;
+    lunging.hostSp = 2000.0;
+    CHECK(kin_fast(lunging) && kin_limits(lunging, 0.0).lifted, "kin lunge: a 20 m/s lunge lifts the speed cap");
+    int snaps = 0;
+    const double clean = kin_lunge_err(m, 0u, &snaps);
+    CHECK(clean < 250.0, "kin lunge: 20 m/s lunge stays within 250 cm (%.0f)", clean);
+    CHECK(snaps == 0, "kin lunge: no snap during the lunge (%d)", snaps);
+    const double oneLost = kin_lunge_err(m, 1u << 1, &snaps);
+    CHECK(oneLost < 250.0 && snaps == 0, "kin lunge: one lost snapshot stays within 250 cm (%.0f, snaps=%d)", oneLost,
+          snaps);
+    // Two lost snapshots in a row (a 300 ms hole): the lifted extrapolation carries further than the standing one.
+    KinCfg standing = m;
+    standing.sprint = 1e9;
+    const double holeFast = kin_lunge_err(m, 6u, &snaps);
+    const double holeStanding = kin_lunge_err(standing, 6u, &snaps);
+    CHECK(holeFast < 400.0 && holeFast < holeStanding, "kin lunge: a snapshot hole is bridged further (%.0f vs %.0f)",
+          holeFast, holeStanding);
+
+    // Limits: walking mutants keep the standing limits, humans are untouched.
+    KinCfg w = m;
+    w.hostSp = 300.0;
+    const KinLimits sl = kin_limits(w, 20.0);
+    CHECK(!sl.lifted && sl.delayMs == 30.0 && sl.extMs == 100.0 && sl.snapXY == 200.0 && sl.gainXY == 20.0 &&
+              sl.maxCatchCmS == 0.0,
+          "kin limits: standing mutant limits unchanged");
+    KinCfg f = m;
+    f.hostSp = 700.0 * kKinFastRatio + 1.0;
+    const KinLimits fl = kin_limits(f, 20.0);
+    CHECK(fl.lifted && fl.extMs == kKinMutExtFastMs && fl.snapXY >= kKinLiftSnapCm && fl.maxCatchCmS >= kKinCatchMinCmS,
+          "kin limits: faster than 1.2x sprint lifts the cap");
+    const KinLimits el = kin_limits(w, kKinLiftErrCm + 1.0);
+    CHECK(el.lifted && el.extMs == 100.0, "kin limits: a large error lifts the snap but not the extrapolation");
+    KinCfg h = m;
+    h.mut = false;
+    h.hostSp = 5000.0;
+    const KinLimits hl = kin_limits(h, 500.0);
+    CHECK(!hl.lifted && hl.delayMs == 60.0 && hl.extMs == 250.0 && hl.snapXY == 300.0 && hl.gainXY == 10.0,
+          "kin limits: humans keep the configured limits");
+
+    // Catch-up is smooth below the discontinuity threshold and snaps above it.
+    KinTarget t;
+    t.x = 800.0;
+    const KinXY s1 = kin_step_xy(0, 0, t, 1.0 / 60.0, w);
+    CHECK(!s1.snapped && s1.x > 0 && s1.x <= kKinCatchMinCmS / 60.0 + 1e-9,
+          "kin step: 800 cm error is closed gradually");
+    t.x = kKinLiftSnapCm + 100.0;
+    CHECK(kin_step_xy(0, 0, t, 1.0 / 60.0, w).snapped, "kin step: a real discontinuity still snaps");
+}
+
+static void t_drift_top()
+{
+    s2n_cli::DriftTop d;
+    CHECK(d.fmt() == "-", "drift top: empty");
+    d.note(10, 100);
+    d.note(11, 900);
+    d.note(12, 300);
+    d.note(13, 50);
+    d.note(10, 700);
+    d.note(14, 400);
+    CHECK(d.fmt() == "11:900,10:700,14:400", "drift top: worst three by uid (%s)", d.fmt().c_str());
+    d.reset();
+    CHECK(d.fmt() == "-", "drift top: reset");
+}
+
+static void t_corpse_remake_gates()
+{
+    using namespace s2nmc;
+    CHECK(dead_corpse_far(true, 400.f, 88.f, false, 10.f), "corpse far: beyond tolerance");
+    CHECK(!dead_corpse_far(true, 100.f, 88.f, false, 40.f), "corpse far: inside tolerance");
+    CHECK(dead_corpse_far(true, 100.f, 88.f, false, kDeadFloorDzCm + 1.f), "corpse far: another floor");
+    CHECK(!dead_corpse_far(true, 100.f, 88.f, true, 400.f),
+          "corpse far: hovering mutants are exempt from the floor rule");
+    // Loot ownership alone does not block a remake; an open panel or takes in flight do.
+    CHECK(dead_remake_due(true, true, 0, false, true, false, false), "remake: misplaced corpse, loot idle");
+    CHECK(!dead_remake_due(true, true, 0, true, true, false, false), "remake: blocked while the loot UI is busy");
+    CHECK(!dead_remake_due(true, true, 1, false, true, false, false), "remake: only once");
+    CHECK(!dead_remake_due(true, true, 0, false, true, true, false),
+          "remake: vertical-only offset is not misplacement");
+    CHECK(dead_remake_due(true, true, 0, false, false, false, true), "remake: upright and still");
+    CHECK(!dead_remake_due(true, false, 0, false, true, false, false), "remake: only a truly dead actor");
+    CHECK(!dead_remake_due(false, true, 0, false, true, false, false), "remake: switch off");
+    // Refused swap: the native corpse is hidden only when it is really away and nothing needs it.
+    CHECK(refused_native_hide(true, false, false, false, 0, false, false), "refused native: far corpse is hidden");
+    CHECK(!refused_native_hide(false, false, false, false, 0, false, false), "refused native: unknown position stays");
+    CHECK(!refused_native_hide(true, true, false, false, 0, false, false), "refused native: corpse in place stays");
+    CHECK(!refused_native_hide(true, false, true, false, 0, false, false), "refused native: already hidden by us");
+    CHECK(!refused_native_hide(true, false, false, true, 0, false, false), "refused native: hidden by the game");
+    CHECK(!refused_native_hide(true, false, false, false, 1, false, false), "refused native: after a remake");
+    CHECK(!refused_native_hide(true, false, false, false, 0, true, false), "refused native: open in the loot UI");
+    CHECK(!refused_native_hide(true, false, false, false, 0, false, true), "refused native: bound by the loot system");
+    // A remade corpse is reported as restoring until its replacement shows.
+    CHECK(s2nat::corpse_restoring(false, 1, false), "restoring: remade, replacement not shown");
+    CHECK(!s2nat::corpse_restoring(true, 1, false), "restoring: replacement shown");
+    CHECK(!s2nat::corpse_restoring(false, 0, false), "restoring: never remade");
+    CHECK(!s2nat::corpse_restoring(false, 1, true), "restoring: host alive again");
+    CHECK(s2nat::kBodyRestoring < 0, "restoring: distinct from every entry state (0..5)");
+}
+
 int main()
 {
     t_nd_per_view();
@@ -2013,6 +2267,10 @@ int main()
     t_aggro();
     t_bandwidth();
     t_secat();
+    t_vend_latch();
+    t_kin_lunge();
+    t_drift_top();
+    t_corpse_remake_gates();
     std::printf("END ok=%d fail=%d\n", g_ok, g_fail);
     return g_fail ? 1 : 0;
 }

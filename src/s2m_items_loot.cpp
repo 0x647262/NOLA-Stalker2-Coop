@@ -7,6 +7,7 @@
 #include "nola_parse.h"
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
+#include "s2n_nat_api.h"
 
 #include "s2m_items_internal.h"
 
@@ -2637,6 +2638,7 @@ void clMark(Cl &C, const std::string &hid, Obj o, double now)
 Obj clNative(Cl &C, const std::string &hid, double now, bool &wait)
 {
     wait = false;
+    bool restoring = false;
     if (E().natOn())
     {
         int st = 0;
@@ -2645,6 +2647,10 @@ Obj clNative(Cl &C, const std::string &hid, double now, bool &wait)
             return o;
         if (o)
             wait = true;
+        // A remade corpse's replacement is on its way: wait for it (bounded)
+        // instead of standing up a proxy corpse in its place.
+        if (st == s2nat::kBodyRestoring)
+            restoring = wait = true;
     }
     if (C.tw)
     {
@@ -2659,7 +2665,8 @@ Obj clNative(Cl &C, const std::string &hid, double now, bool &wait)
     if (FON("clcopy") && !C.cp.count(hid))
         wait = true;
     auto R = C.R.find(hid);
-    if (R == C.R.end() || now - R->second.first > F("clnatwait", 5))
+    const double cap = F("clnatwait", 5) + (restoring ? s2nat::kBodyRestoringExtraWaitS : 0.0);
+    if (R == C.R.end() || now - R->second.first > cap)
         wait = false;
     return 0;
 }
@@ -2776,6 +2783,60 @@ bool clRebindNative(Cl &C, const std::string &hid, const ClW &W, double now)
         LOG(sf("loot.cl_nat_rebind hid=%s proxy=%s actor=%s", hid.c_str(), po ? pNm.c_str() : "gone",
                C.B[hid].nm.c_str()));
     return true;
+}
+// True while the corpse at `ad` is open in the loot UI or has takes in flight:
+// replacing it would break the panel or duplicate/drop items.
+bool lootCorpseBusy(uint64_t ad)
+{
+    State &st = S();
+    if (!st.cl || !ad)
+        return false;
+    Cl &C = *st.cl;
+    Obj lp = E().pawn();
+    if (lp)
+        if (auto openAd = clOpenAddr(lp); openAd && *openAd == ad)
+            return true;
+    for (auto &kv : C.B)
+    {
+        if (kv.second.ad != ad)
+            continue;
+        const std::string &hid = kv.first;
+        if (C.open && *C.open == hid)
+            return true;
+        if (C.cnt && C.cnt->hid == hid)
+            return true;
+        for (const ClTk &t : C.T)
+            if (t.hid == hid)
+                return true;
+    }
+    return false;
+}
+// The NAT layer is replacing the corpse at `ad`: drop its loot binding so the
+// replacement is adopted through the normal native bind (which re-applies the
+// host's inventory) once it exists.
+void lootCorpseRemade(uint64_t ad)
+{
+    State &st = S();
+    if (!st.cl || !ad)
+        return;
+    Cl &C = *st.cl;
+    for (auto it = C.B.begin(); it != C.B.end();)
+    {
+        if (!it->second.nat || it->second.ad != ad)
+        {
+            ++it;
+            continue;
+        }
+        const std::string hid = it->first;
+        if (Obj o = clGet(C, NOW(), it->second.ad, it->second.nm))
+            E().setInteraction(o, false);
+        C.tries.erase(hid);
+        it = C.B.erase(it);
+        C.s.drop += 1;
+        if (FON("cllog"))
+            LOG("loot.cl_nat_unbind why=corpse_remake hid=" + hid);
+    }
+    E().natClOwn(ad, false);
 }
 void clNatStep(Cl &C, const std::string &hid, ClB &B, double now)
 {
@@ -4769,3 +4830,13 @@ std::string idropNow(const std::string &sid, long long n)
     return sf("idropnow: dropped %lld of %lld %s", done, n, sid.c_str());
 }
 } // namespace s2m_items
+
+extern "C" bool s2m_items_corpse_busy(uint64_t addr)
+{
+    return s2m_items::detail::lootCorpseBusy(addr);
+}
+
+extern "C" void s2m_items_corpse_remade(uint64_t addr)
+{
+    s2m_items::detail::lootCorpseRemade(addr);
+}

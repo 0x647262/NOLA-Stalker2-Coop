@@ -38,6 +38,10 @@ extern "C" bool s2n_nat_is_listed_uid(int32_t uid)
 {
     return s2nat::listed(uid);
 }
+extern "C" bool s2n_nat_is_vend_uid(int32_t uid)
+{
+    return s2nat::vend_uid(uid);
+}
 extern "C" bool s2n_nat_park_twin(uint64_t a, long long uid)
 {
     return s2nat::park_twin(a, (int32_t)uid);

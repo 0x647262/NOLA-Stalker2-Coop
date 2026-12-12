@@ -10,6 +10,7 @@
 #include "nola_parse.h"
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
+#include "s2m_items_ground_logic.h"
 #include "s2m_digest_logic.h"
 
 #include "s2m_items_internal.h"
@@ -1012,6 +1013,7 @@ struct GMatch
     V3 pos;
     double d = 0;
     bool ambiguous = false;
+    std::string otherMesh; // set when the actor carries another mesh than the taken key
 };
 struct GSweepActor
 {
@@ -1019,10 +1021,24 @@ struct GSweepActor
     std::string local;
     V3 pos;
     bool hid = false;
+    std::string mesh;
 };
+bool gXmeshOn()
+{
+    return F("gndxmesh", 1) == 1;
+}
+// First time a taken key found no same-mesh actor, so the grace window of the
+// cross-mesh match runs from the key and not from every sweep pass.
+std::unordered_map<std::string, double> &gXmeshFirst()
+{
+    static std::unordered_map<std::string, double> first;
+    return first;
+}
 struct GSweepIndex
 {
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<GSweepActor>>> byClsMesh;
+    // Actors whose mesh no taken key asks for: candidates for the cross-mesh match.
+    std::unordered_map<std::string, std::vector<GSweepActor>> otherByCls;
     std::unordered_map<std::string, std::unordered_map<std::string, std::unordered_map<std::string, Ground::Copy>>>
         goneByClsMesh;
 
@@ -1158,6 +1174,26 @@ GMatch gPickScatter50(const std::vector<GMatch> &cand50, const V3 &at)
     m.d = gDist(m.pos, at);
     return m.d <= 50.0 ? m : GMatch{};
 }
+// The one visible, unbound actor of another mesh at the key's coordinate, if any.
+GMatch gPickOtherMesh(const std::vector<GSweepActor> &actors, double x, double y, double z)
+{
+    Ground &G = S().ground;
+    std::vector<s2m_items::ground::XCand> cands;
+    cands.reserve(actors.size());
+    for (const auto &a : actors)
+    {
+        auto u = G.gone.find(a.local);
+        const V3 &q = u != G.gone.end() ? u->second.pos : a.pos;
+        cands.push_back({q.x, q.y, q.z, a.hid || a.o == 0 || u != G.gone.end(), G.usedLocal.count(a.local) != 0});
+    }
+    const int i = s2m_items::ground::xmesh_pick(cands, x, y, z);
+    if (i < 0)
+        return {};
+    GMatch m{actors[(size_t)i].o, actors[(size_t)i].local, actors[(size_t)i].pos};
+    m.d = gDist(m.pos, V3{x, y, z});
+    m.otherMesh = actors[(size_t)i].mesh;
+    return m;
+}
 GMatch gFindSweep(double x, double y, double z, const std::string &cls, const std::string &mesh, GSweepIndex &idx)
 {
     std::string key = gKey(x, y, z, cls, mesh);
@@ -1257,11 +1293,26 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
     }
     GMatch best = gPickBest(copies, at, key);
     if (best.local.empty() && !best.ambiguous && allow50 && copies.empty())
-        return gPickScatter50(cand50, at);
+    {
+        GMatch s50 = gPickScatter50(cand50, at);
+        if (!s50.local.empty())
+            return s50;
+        if (!gXmeshOn())
+            return s50;
+        auto oi = idx.otherByCls.find(cls);
+        if (oi == idx.otherByCls.end())
+            return s50;
+        const double now = NOW();
+        auto &first = gXmeshFirst();
+        const double since = first.emplace(key, now).first->second;
+        if (!s2m_items::ground::xmesh_due(now - since))
+            return s50;
+        return gPickOtherMesh(oi->second, x, y, z);
+    }
     return best;
 }
 GMatch gFind(double x, double y, double z, const std::string &cls, const std::string &mesh,
-             const std::vector<Obj> *pre = nullptr, GFindDiag *diag = nullptr)
+             const std::vector<Obj> *pre = nullptr, GFindDiag *diag = nullptr, bool xmesh = false)
 {
     std::string key = gKey(x, y, z, cls, mesh);
     if (key.empty())
@@ -1272,6 +1323,7 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
     std::vector<GMatch> cand50;
     std::set<std::string> present;
     const bool allow50 = (cls == "BP_StaticItemContainer_C");
+    std::vector<GSweepActor> other;
     std::vector<Obj> owned;
     const std::vector<Obj> *list = pre;
     if (!list)
@@ -1306,6 +1358,13 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
             {
                 V3 mq;
                 rej(true, E().loc(o, mq) ? gDist(mq, at) : -1.0, om);
+            }
+            if (xmesh && allow50)
+            {
+                bool xh = false;
+                V3 xq;
+                if (E().hidden(o, xh) && E().loc(o, xq) && !gPos(xq.x, xq.y, xq.z).empty())
+                    other.push_back(GSweepActor{o, gLocal(o), xq, xh, om});
             }
             continue;
         }
@@ -1379,11 +1438,17 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
     if (diag)
         diag->nAmbig = best.ambiguous ? 1 : 0;
     if (best.local.empty() && !best.ambiguous && allow50 && copies.empty())
-        return gPickScatter50(cand50, at);
+    {
+        GMatch s50 = gPickScatter50(cand50, at);
+        if (!s50.local.empty() || other.empty())
+            return s50;
+        return gPickOtherMesh(other, x, y, z);
+    }
     return best;
 }
 void gClear()
 {
+    gXmeshFirst().clear();
     Ground &G = S().ground;
     G.cand.clear();
     G.out.clear();
@@ -1874,7 +1939,9 @@ void groundTick()
         if (now < p.nextT)
             continue;
         p.nextT = now + 2;
-        GMatch m = gFind(p.x, p.y, p.z, p.cls, p.mesh);
+        // Another mesh is only accepted once the same-mesh item has had time to stream in.
+        const bool xmesh = gXmeshOn() && s2m_items::ground::xmesh_due(now - (p.untilT - 60));
+        GMatch m = gFind(p.x, p.y, p.z, p.cls, p.mesh, nullptr, nullptr, xmesh);
         if (!m.local.empty())
         {
             if (m.o && !gHide(m.o))
@@ -1882,7 +1949,10 @@ void groundTick()
             gRemember(gKey(p.x, p.y, p.z, p.cls, p.mesh), p.cls, p.mesh, m);
             std::string e = p.e;
             G.pend.erase(G.pend.begin() + (long)i);
-            if (m.o)
+            if (m.o && !m.otherMesh.empty())
+                LOG(sf("items.ground_got ok=1 actor=%s dist_cm=%.0f xmesh=1 actor_mesh=%s key=%s",
+                       E().name(m.o).c_str(), m.d, lf_q(m.otherMesh).c_str(), lf_q(e).c_str()));
+            else if (m.o)
                 LOG(sf("items.ground_got ok=1 actor=%s dist_cm=%.0f key=%s", E().name(m.o).c_str(), m.d,
                        lf_q(e).c_str()));
         }
@@ -1953,6 +2023,7 @@ void groundTick()
                 wantedMeshes[sk.cls].insert(sk.mesh);
                 activeKeys.push_back(&sk);
             }
+            const bool xmeshSweep = gXmeshOn();
             if (!activeKeys.empty())
             {
                 GSweepIndex idx;
@@ -1979,8 +2050,12 @@ void groundTick()
                         }
                         std::string m = meshOf(o);
                         if (!meshes.count(m))
+                        {
+                            if (xmeshSweep && cls == "BP_StaticItemContainer_C")
+                                idx.otherByCls[cls].push_back(GSweepActor{o, gLocal(o), q, hid, m});
                             continue;
-                        byMesh[m].push_back(GSweepActor{o, gLocal(o), q, hid});
+                        }
+                        byMesh[m].push_back(GSweepActor{o, gLocal(o), q, hid, m});
                     }
                 }
                 for (const auto &kv : G.gone)

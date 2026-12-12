@@ -20,6 +20,16 @@ extern "C" bool s2n_nat_false_lock()
 #pragma comment(linker, "/alternatename:s2m_lock_in_vendor=s2n_nat_false_lock")
 #pragma comment(linker, "/alternatename:s2m_lock_vend_trade_open=s2n_nat_false_lock")
 
+extern "C" bool s2n_nat_false_corpse(uint64_t)
+{
+    return false;
+}
+extern "C" void s2n_nat_nop_corpse(uint64_t)
+{
+}
+#pragma comment(linker, "/alternatename:s2m_items_corpse_busy=s2n_nat_false_corpse")
+#pragma comment(linker, "/alternatename:s2m_items_corpse_remade=s2n_nat_nop_corpse")
+
 namespace s2nat_impl
 {
 long g_killGun = 0, g_killFall = 0;
@@ -938,6 +948,7 @@ auto reset_identity(int32_t oldKey, Ent &e, int32_t oldUid, const std::string &o
         park_out(e, "identity reset (actor generation changed)", now);
     else if (!e.h.nm.empty())
         release(e, "identity reset (actor generation changed)", now);
+    e.vl.reset();
 
     auto ug = K.byUidGen.find(oldUid);
     const bool newerByUid = ug != K.byUidGen.end() && ug->second > oldGen;
@@ -2272,9 +2283,23 @@ auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UO
     e.crouch = e.aim = false;
     e.killTry = 0;
     e.relMe = e.relPup = e.relTgt = nullptr;
-    e.vend = ((e.h.fl & 512) != 0) || is_vend_inline(a);
+    if (!(e.h.fl & 1))
+        e.vl.reset();
+    {
+        const bool nearTable = (e.h.fl & s2n_cli::kHostFlVendor) == 0 && e.vl.relatch_ok() && is_vend_inline(a);
+        e.vend = e.vl.latch(e.h.fl, nearTable);
+        if (e.vend)
+        {
+            e.vl.anchor(e.h.x, e.h.y);
+            // A vendor the local population code made inert is a vendor again.
+            if (g_in.erase(reinterpret_cast<uintptr_t>(a)))
+                ++g_inDrop;
+        }
+    }
     e.catchUp = false;
     e.lostDead = false;
+    e.deadChkAt = -100;
+    e.deadChkN = 0;
     e.latAt = -1;
     e.ordN = 0;
     if (e.farLost)
@@ -2695,53 +2720,6 @@ auto kin_release(Ent &e) -> void
     }
     e.kmws0 = -1;
 }
-auto kin_target(const Ent &e, double rt, double &x, double &y, double &z, double &yaw, double &vx, double &vy,
-                double &vz) -> bool
-{
-    if (e.kn <= 0)
-        return false;
-    const bool mut = e.h.mut();
-    const double vzLim = mut ? 900.0 : 400.0;
-    const Ent::KSmp *s = e.ks;
-    if (rt <= s[0].t)
-    {
-        x = s[0].x;
-        y = s[0].y;
-        z = s[0].zg;
-        yaw = s[0].yaw;
-        vx = s[0].vx;
-        vy = s[0].vy;
-        vz = 0.0;
-        return true;
-    }
-    for (int i = e.kn - 1; i > 0; --i)
-        if (s[i - 1].t <= rt && rt <= s[i].t)
-        {
-            const Ent::KSmp &a = s[i - 1];
-            const Ent::KSmp &b = s[i];
-            double dt = std::max(0.001, b.t - a.t), k = (rt - a.t) / dt;
-            x = a.x + (b.x - a.x) * k;
-            y = a.y + (b.y - a.y) * k;
-            z = a.zg + (b.zg - a.zg) * k;
-            yaw = a.yaw + std::remainder(b.yaw - a.yaw, 360.0) * k;
-            vx = (b.x - a.x) / dt;
-            vy = (b.y - a.y) / dt;
-            vz = std::clamp((b.zg - a.zg) / dt, -vzLim, vzLim);
-            return true;
-        }
-    const Ent::KSmp &b = s[e.kn - 1];
-    const double extMs = mut ? std::min(C.natkinext, 100.0) : C.natkinext;
-    double ex = std::min(rt - b.t, extMs / 1000.0);
-    x = b.x + b.vx * ex;
-    y = b.y + b.vy * ex;
-    z = b.zg;
-    yaw = b.yaw;
-    vx = b.vx;
-    vy = b.vy;
-    vz = 0.0;
-    return true;
-}
-
 auto host_hid(const Ent &e) -> bool
 {
     return C.npcvis && (e.h.fl & kHostHid) != 0;
@@ -2878,6 +2856,44 @@ auto vend_restore_all(Ent &e, UObject *a) -> void
     vend_seat(e, a, false);
     vend_sit(e, a, false);
     e.vHand.reset();
+}
+// An adopted vendor the host no longer flags as a vendor, and that is either in
+// a threat state or has walked away from its post, is an ordinary NPC again:
+// vendor mode ends for this life and the entry gets the setup a full adoption
+// gets at take (relations, shooter, unkillable, AI), so orders, kinematics and
+// the kill paths drive it from now on.
+auto vend_tick(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *tgt) -> void
+{
+    if (!e.vend)
+        return;
+    const bool trading = e.vHand.talking || (me && K.talkTo == a) || s2m_lock_vend_trade_open() || s2m_lock_in_vendor();
+    const int how0 = e.how;
+    const double disp = e.vl.anchored ? std::hypot(e.h.x - e.vl.ax, e.h.y - e.vl.ay) : 0.0;
+    if (!e.vl.step(e.vend, e.how, e.h.fl, e.h.x, e.h.y, trading))
+        return;
+    vend_restore_all(e, a);
+    e.brain0 = brain_st(a);
+    rel_zero(e, me, pup, tgt);
+    e.sh0 = shooter_off(a);
+    e.uk0 = unkillable(e.luid, true);
+    ai_on(a);
+    if (e.shown && (e.h.fl & 1))
+        interaction_on(a);
+    if (UObject *bai = body_ai(e, a, now))
+        mont_stop_all(bai, nullptr, 0, 0.1f);
+    rm_mode_set(e, a, now, true);
+    rm_off(e, a, now, true);
+    if (e.how == CopyHow::kAdoptFull && how0 != CopyHow::kAdoptFull)
+        ++K.keptFull;
+    e.kHasLast = false;
+    e.ordAt = -100;
+    e.snapSince = -1;
+    ++K.vendPromoted;
+    char b[260];
+    snprintf(b, sizeof b, "npc.vend_promote uid=%d nm=%s from=%s to=%s why=%s disp_cm=%.0f host_fl=%u", e.h.uid,
+             e.h.nm.c_str(), copy_how_name(how0), copy_how_name(e.how),
+             (e.h.fl & s2n_cli::kHostFlThreat) ? "threat" : "moved", disp, e.h.fl);
+    logl(b);
 }
 
 auto release(Ent &e, const char *why, double now) -> void
@@ -3095,7 +3111,13 @@ auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
              e.h.zg, now - e.takeAt);
     logl(mb);
     if (a)
+    {
         nat_track_hidden_dead(a, e.h.uid, e.actorGen);
+        // The loot list is bound to this corpse: release the binding so the
+        // replacement is bound (and its inventory re-synced) when it exists.
+        g_clown.erase(reinterpret_cast<uintptr_t>(a));
+        s2m_items_corpse_remade(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a)));
+    }
     set_hidden(a, true);
     release(e, "deadpos_too_far", now);
     if (how != 2)
@@ -3371,6 +3393,19 @@ auto in_tick() -> void
     for (long &v : g_dsCat)
         v = 0;
 }
+auto is_vend_addr_api(uint64_t a) -> bool;
+// An NPC is a vendor by identity (host flag, taken vendor entry, vendor table
+// proximity, or a trade/vendor component), wherever it stands.
+auto vend_identity(UObject *o, int32_t uid) -> bool
+{
+    const bool actor = is_vend_addr_api(reinterpret_cast<uintptr_t>(o));
+    if (actor)
+        return true;
+    const bool table = is_vend_inline(o);
+    const bool flagged = !table && s2nat::vend_uid(uid);
+    const bool comp = !table && !flagged && (prop_obj(o, STR("TradeComponent")) || prop_obj(o, STR("VendorComponent")));
+    return s2n_cli::vend_by_identity(actor, table, flagged, comp);
+}
 auto inert_api(uintptr_t a, int32_t uid, int on) -> bool
 {
     if (!a)
@@ -3384,7 +3419,7 @@ auto inert_api(uintptr_t a, int32_t uid, int on) -> bool
     if (!g_inOn || !is_real_fast(reinterpret_cast<void *>(a)))
         return false;
     UObject *o = reinterpret_cast<UObject *>(a);
-    if (is_ours(o) || a == g_inMe || a == g_inPup || is_vend_inline(o))
+    if (is_ours(o) || a == g_inMe || a == g_inPup || vend_identity(o, uid))
         return false;
     auto it = g_in.find(a);
     if (it != g_in.end() && it->second.r.get() == o)
@@ -3799,8 +3834,8 @@ auto hot_drop(double now) -> void
     K.hotDead.clear();
 }
 
-auto dead_pose_log(Ent &e, UObject *a, bool *upStillOut = nullptr, double *pelvZOut = nullptr, double *dxyOut = nullptr)
-    -> double
+auto dead_pose_log(Ent &e, UObject *a, bool *upStillOut = nullptr, double *pelvZOut = nullptr, double *dxyOut = nullptr,
+                   double *dzOut = nullptr) -> double
 {
     e.hgtLog = 1;
     double dch = -1;
@@ -3830,6 +3865,8 @@ auto dead_pose_log(Ent &e, UObject *a, bool *upStillOut = nullptr, double *pelvZ
         *pelvZOut = pelvOk ? pz : -1.0;
     if (dxyOut)
         *dxyOut = poseOk ? std::sqrt((cx - e.h.x) * (cx - e.h.x) + (cy - e.h.y) * (cy - e.h.y)) : -1.0;
+    if (dzOut)
+        *dzOut = poseOk ? std::fabs(cz - (e.h.zg + e.hh)) : -1.0;
     UObject *mesh = prop_obj(a, STR("Mesh"));
     bool rag = mesh ? c_bool(mesh, STR("IsAnySimulatingPhysics"), false) : false;
     bool up = !rag && headOk && pelvOk && dz > 0.45 * e.hh;
@@ -3985,15 +4022,39 @@ auto pick_note(Ent &e, int p, UObject *a, float mh, const char *where) -> void
 
 // Dead-corpse swap gate shared by try_body and swap_real: refuses a corpse hidden for this UID by us or by the native
 // side, a corpse still queued for removal, or one away from the NPC's position.
-auto dead_swap_gate(const Ent &e, UObject *a, bool &hiddenByUs, bool &nativeHidden, bool &corpsePosOk) -> bool
+auto dead_swap_gate(const Ent &e, UObject *a, bool &hiddenByUs, bool &nativeHidden, bool &corpsePosOk,
+                    bool *locOkOut = nullptr) -> bool
 {
     double ax = 0, ay = 0, az = 0;
     const bool locOk = loc_of(a, ax, ay, az);
+    if (locOkOut)
+        *locOkOut = locOk;
     const double dx = ax - e.h.x, dy = ay - e.h.y;
     hiddenByUs = nat_hidden_dead(a, e.h.uid, e.actorGen);
     nativeHidden = prop_bool(a, STR("bHidden"), false);
     corpsePosOk = locOk && s2nmc::dead_corpse_ok(true, (float)std::sqrt(dx * dx + dy * dy), (float)e.hh, e.h.mut());
     return s2nmc::allow_dead_swap(e.deadRm, hiddenByUs, nativeHidden, corpsePosOk);
+}
+
+// The swap gate refused this native corpse because it lies away from the host
+// death spot, and the dead copy that replaces it now exists. Hide the native
+// one and turn its interaction off so only one corpse offers "Search". Done
+// only after the copy exists: hiding earlier would leave no corpse at all
+// when the spawn fails. Skipped when the loot system or the local loot UI needs
+// the native corpse.
+auto hide_refused_native(const Ent &e, UObject *o) -> void
+{
+    if (!o || local_garbage(o) || is_ours(o) || alive_of(o) || prop_bool(o, STR("bHidden"), false))
+        return;
+    const uintptr_t ad = reinterpret_cast<uintptr_t>(o);
+    if ((K.talkTo && K.talkTo == o) || g_clown.count(ad) != 0 || s2m_items_corpse_busy(static_cast<uint64_t>(ad)))
+        return;
+    set_hidden(o, true);
+    interaction_off(o);
+    nat_track_hidden_dead(o, e.h.uid, e.actorGen);
+    ++K.refusedHidden;
+    logl("npc.dead_native_hide uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " actor=" + lf_q(w2u(o->GetName())) +
+         " act=hide_far_corpse");
 }
 
 auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *pup, UObject *tgt) -> void
@@ -4018,12 +4079,14 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             vis_log(e, "local_adopted_hidden");
             return;
         }
-        bool vendHere = is_vend_inline(a);
-        if (hv && vendHere)
+        // The host flags this NPC as a vendor: it stays native, whether or not
+        // it stands at a vendor table.
+        if (hv)
         {
             take(e, a, CopyHow::kAdoptSoft, now, me, pup, tgt);
             return;
         }
+        bool vendHere = is_vend_inline(a);
         if (!hv && C.natkept == 1)
         {
             take(e, a, CopyHow::kAdoptSoft, now, me, pup, tgt);
@@ -4032,7 +4095,9 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
         }
         if (!hv && C.natkept >= 2)
         {
-            if (vendHere)
+            // An NPC promoted out of vendor mode in this life stays driven when it
+            // is taken again near a vendor table.
+            if (vendHere && e.vl.relatch_ok())
             {
                 take(e, a, CopyHow::kAdoptSoft, now, me, pup, tgt);
                 ++K.keptSoft;
@@ -4054,6 +4119,7 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
         }
     };
     e.qgAd = false;
+    UObject *refusedNative = nullptr;
     if (e.h.uid || !e.h.qg.empty())
     {
         bool vq = false;
@@ -4069,6 +4135,21 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
             if (!prop_bool(a, STR("bHidden"), true))
             {
                 visible(a);
+                return;
+            }
+            if (s2n_cli::hidden_native_how(hv, host_hid(e)) == CopyHow::kAdoptSoft)
+            {
+                // The host says this NPC is a vendor, but local population code
+                // inerted and hid the native before the row arrived. Restore it
+                // and adopt it as a vendor: hiding it would leave it unusable.
+                if (g_in.erase(reinterpret_cast<uintptr_t>(a)))
+                    ++g_inDrop;
+                set_hidden(a, false, false);
+                interaction_on(a);
+                ai_on(a);
+                logl("npc.vend_unhide uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                     " actor=" + lf_q(w2u(a->GetName())));
+                take(e, a, CopyHow::kAdoptSoft, now, me, pup, tgt);
                 return;
             }
             take(e, a, 1, now, me, pup, tgt);
@@ -4097,11 +4178,16 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
         }
         else if (p == PK_DEAD && !(e.h.fl & 1) && a)
         {
-            bool hiddenByUs = false, nativeHidden = false, corpsePosOk = false;
-            if (!dead_swap_gate(e, a, hiddenByUs, nativeHidden, corpsePosOk))
+            bool hiddenByUs = false, nativeHidden = false, corpsePosOk = false, locOk = false;
+            if (!dead_swap_gate(e, a, hiddenByUs, nativeHidden, corpsePosOk, &locOk))
             {
+                const uint64_t refusedAd = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a));
+                if (s2nmc::refused_native_hide(locOk, corpsePosOk, hiddenByUs, nativeHidden, e.deadRm,
+                                               (K.talkTo && K.talkTo == a) || s2m_items_corpse_busy(refusedAd),
+                                               g_clown.count(static_cast<uintptr_t>(refusedAd)) != 0))
+                    refusedNative = a;
                 // Not adopted: the corpse stays with the native side and control falls through, so a clean dead copy
-                // can spawn below. `a` is not used past this block.
+                // can spawn below. `a` is only carried on (refusedNative) to be hidden once that copy exists.
                 nola::diag::note("NAT|dadopt|" + std::to_string(e.h.uid), "dead_adopt_blocked", now, [&] {
                     return "npc.dead_adopt_block uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
                            " dead_rm=" + std::to_string(e.deadRm) + " hidden_by_us=" + (hiddenByUs ? "1" : "0") +
@@ -4320,6 +4406,8 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
     K.pend.at = now;
     K.pend.ci = cls_by_sid(sid);
     K.pend.isVendNpc = vendSpawnProto;
+    if (refusedNative)
+        K.pend.refusedNative.set(refusedNative);
     K.pend.isCopy = !vendSpawnProto && (ssid == C.natcopysid || ssid == C.nattalksid) && !C.natcopysid.empty();
     K.pend.before = K.idxList;
     bool ok = spawn_sid(ssid, e.h.x, e.h.y, e.h.zg + ((e.h.fl & 1) ? 140.0 : (std::max(e.hh, 30.0) + 50.0)), e.h.yaw);
@@ -4513,6 +4601,8 @@ auto pend_tick(double now, UObject *me, UObject *pup, UObject *tgt, const std::v
             logl(b);
         }
         take(e, best, CopyHow::kSpawned, now, me, pup, tgt);
+        hide_refused_native(e, K.pend.refusedNative.get());
+        K.pend.refusedNative.reset();
         return;
     }
     if (last)
@@ -4808,6 +4898,14 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
         e.wpnChgSince = -1;
     const bool wpnSwapBusy =
         chgWpn && e.eqDead != e.h.eq && (now - e.wpnChgSince < 2.5) && (e.eqChg < 0 || now - e.eqChg < 2.5);
+    // Settle a pending native equip and run the staged equip once its item exists,
+    // between the slot gate's polls.
+    if (e.h.eq >= 1 && e.h.eq <= 3 && !wpnSwapBusy && wpn_confirm(a, e.luid, e.h.uid, e.how, now) > 0)
+    {
+        e.eqChg = now;
+        e.wpnChk = now + 1.5;
+        e.wpnAt = 0;
+    }
     bool eqNew = C.nateqsync && e.h.eq != e.eqSeen;
     const auto eqGateIt = g_eqGate.find(e.h.uid);
     static const s2nwpn::EqGate kNoEqGate{};
@@ -6101,7 +6199,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
 {
     bool soft = e.how == CopyHow::kAdoptSoft;
     bool mut = e.h.mut();
-    bool kin = C.natkin && !soft && !e.vend;
+    bool kin = C.natkin && s2n_cli::npc_driven(e.how, e.vend);
     if (!mut && (e.h.fl & 1))
     {
         bool wantZ = (e.h.fl & kHostZombie) != 0;
@@ -6113,7 +6211,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
                      copy_how_name(e.how) + " zombie=" + (wantZ ? "1" : "0") + " n=" + std::to_string(g_zSyncN));
         }
     }
-    if (!soft && !e.vend)
+    if (s2n_cli::npc_driven(e.how, e.vend))
         rel_zero(e, me, pup, tgt);
     double x, y, z;
     if (!loc_of(a, x, y, z))
@@ -6155,6 +6253,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     K.errSum += err;
     ++K.errN;
     K.errMax = std::max(K.errMax, err);
+    K.drift.note(e.h.uid, err);
     int bk = std::min(40, (int)(err / 25));
     if (moving)
     {
@@ -7121,6 +7220,19 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 }
             }
             const bool expDespawn = K.nnPartial && e.h.uid != 0 && K.despawned.count(e.h.uid) > 0;
+            if (e.vend && e.st == LIVE)
+            {
+                const double lastSeenV = K.nnPartial ? std::max(e.h.arr, e.h.presAt) : e.h.arr;
+                const double limV = K.nnPartial
+                                        ? s2r::bin::tier_lost_timeout(e.h.tier, C.natlost, e.h.sleeping, e.h.settled)
+                                        : C.natlost;
+                const bool dropped = expDespawn || now - lastSeenV <= limV;
+                if (s2n_cli::vend_lost_hold(true, dropped, now - lastSeenV, limV))
+                {
+                    ++it;
+                    continue;
+                }
+            }
             const bool parkable = park_ok(e);
             const bool churn = !parkable && !expDespawn && churn_park_ok(e, now);
             if (parkable || churn)
@@ -7279,9 +7391,10 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 ++it;
                 continue;
             }
-            if (!e.vend && a && is_vend_inline(a))
+            if (!e.vend && a && e.vl.relatch_ok() && is_vend_inline(a))
             {
                 e.vend = true;
+                e.vl.anchor(e.h.x, e.h.y);
                 rm_mode_set(e, a, now, false);
             }
             {
@@ -7541,6 +7654,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         }
                     }
                 }
+                vend_tick(e, a, now, me, pup, tgt);
                 auto td = Clock::now();
                 drive(e, a, now, me, pup, tgt);
                 if (now - e.hhAt >= 1.0 || e.crouch != e.hhCrouch)
@@ -7704,11 +7818,11 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                             interaction_off(a);
                     }
                     const bool skipFake = e.zombFake && (e.h.fl & kHostZombFake) != 0;
-                    if (!skipFake && !e.hgtLog && now - e.killAt >= 3)
+                    if (!skipFake && !e.hgtLog && now - e.killAt >= 3 && now >= e.deadChkAt)
                     {
                         bool upStill = false;
-                        double pelvZ = -1, dxy = -1;
-                        double dch = dead_pose_log(e, a, &upStill, &pelvZ, &dxy);
+                        double pelvZ = -1, dxy = -1, dzf = -1;
+                        double dch = dead_pose_log(e, a, &upStill, &pelvZ, &dxy, &dzf);
                         const bool trulyDead = !alive_of(a) && c_float(a, STR("GetHP"), 1.f) <= 0.f;
                         const double dtol = e.h.mut() ? std::max(300.0, 3.0 * e.hh) : 1.75 * e.hh;
                         // Hovering mutants (BP_AI_E_Poltergeist_C) collapse
@@ -7717,17 +7831,30 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         // a loot-bound corpse (uid=3318: dist_cm=343 and
                         // the replacement still 376 > 300). A vertical-only offset
                         // is not corruption, and a corpse the local player is
-                        // looting must never be remade.
+                        // looting, or has takes in flight on, must never be
+                        // remade. A corpse the loot system merely owns can be: the
+                        // loot binding moves to the replacement.
                         const bool vertOnly = pelvZ < 0 && dxy >= 0 && dxy <= dtol;
                         const bool tooFar =
-                            dch >= 0 && !s2nmc::dead_corpse_ok(true, (float)dch, (float)e.hh, e.h.mut());
+                            dch >= 0 && s2nmc::dead_corpse_far(true, (float)dch, (float)e.hh, e.h.mut(), (float)dzf);
                         const bool looted =
-                            (K.talkTo && K.talkTo == a) || g_clown.count(reinterpret_cast<uintptr_t>(a)) != 0;
-                        if (C.natdeadpos && e.deadRm == 0 && trulyDead && !looted && ((tooFar && !vertOnly) || upStill))
+                            (K.talkTo && K.talkTo == a) ||
+                            s2m_items_corpse_busy(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a)));
+                        if (C.natdeadpos &&
+                            s2nmc::dead_remake_due(true, trulyDead, e.deadRm, looted, tooFar, vertOnly, upStill))
                         {
                             dead_remake(e, a, dch, now);
                             ++it;
                             continue;
+                        }
+                        // A misplaced corpse held back only because the loot UI
+                        // has it open is checked again shortly after.
+                        if (looted && C.natdeadpos && trulyDead && e.deadRm == 0 && e.deadChkN < 20 &&
+                            ((tooFar && !vertOnly) || upStill))
+                        {
+                            e.hgtLog = 0;
+                            e.deadChkAt = now + 3.0;
+                            ++e.deadChkN;
                         }
                         if (C.natlog && (vertOnly || looted) && g_deadHoldLog < 40)
                         {
@@ -7736,7 +7863,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                             snprintf(hb, sizeof hb,
                                      "npc.deadpos_hold uid=%d nm=%s why=%s dist_cm=%.0f dxy_cm=%.0f pelv_z=%.0f "
                                      "tol_cm=%.0f",
-                                     e.h.uid, e.h.nm.c_str(), looted ? "loot_bound" : "vertical_only", dch, dxy, pelvZ,
+                                     e.h.uid, e.h.nm.c_str(), looted ? "loot_busy" : "vertical_only", dch, dxy, pelvZ,
                                      dtol);
                             logl(hb);
                         }
@@ -7889,13 +8016,13 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 }
                 return 1025;
             };
-            char hb[320];
+            char hb[420];
             snprintf(hb, sizeof hb,
                      " mov_n=%d mov_avg_cm=%.0f mov_p50_cm=%d mov_p90_cm=%d still_n=%d still_avg_cm=%.0f "
-                     "still_p90_cm=%d g2=%d g3=%d g4=%d keep=%d look_no_wpn=%d",
+                     "still_p90_cm=%d g2=%d g3=%d g4=%d keep=%d look_no_wpn=%d drift_top=%s",
                      K.mvN, K.mvN ? K.mvSum / K.mvN : -1.0, pct(K.hMov, K.mvN, 0.5), pct(K.hMov, K.mvN, 0.9), K.stN,
                      K.stN ? K.stSum / K.stN : -1.0, pct(K.hStill, K.stN, 0.9), K.gaitN[2], K.gaitN[3], K.gaitN[4],
-                     K.keepOrd, g_lookNoSpecial);
+                     K.keepOrd, g_lookNoSpecial, K.drift.fmt().c_str());
             char b[1100];
             std::string lastErrQ = K.lastErr.empty() ? std::string() : lf_q(K.lastErr);
             snprintf(b, sizeof b,
@@ -8434,6 +8561,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             K.errN = K.ordFail = K.looksApplied = K.noLook = 0;
         K.staleDead = K.hideSweep = K.hideSweepMiss = K.unhideSweep = 0;
         K.errSum = K.errMax = 0;
+        K.drift.reset();
         K.lastErr.clear();
         std::fill(std::begin(K.hMov), std::end(K.hMov), 0);
         std::fill(std::begin(K.hStill), std::end(K.hStill), 0);
@@ -8636,10 +8764,26 @@ auto kin_frame() -> void
             }
         }
         const bool mut = e.h.mut();
-        const double delayMs = mut ? std::min(C.natkind, 30.0) : C.natkind;
-        double tx, ty, tz, tyaw, tvx, tvy, tvz;
-        if (!kin_target(e, now - delayMs / 1000.0, tx, ty, tz, tyaw, tvx, tvy, tvz))
+        s2n_cli::KinCfg kc;
+        kc.mut = mut;
+        kc.natkind = C.natkind;
+        kc.natkinext = C.natkinext;
+        kc.natkinsnap = C.natkinsnap;
+        kc.natking = C.natking;
+        if (mut)
+        {
+            const Ent::KSmp &last = e.ks[e.kn - 1];
+            kc.hostSp = std::hypot(last.vx, last.vy);
+            const int ci = cls_of(a);
+            const double clsSprint = (ci >= 0 && ci < (int)g_cls.size()) ? g_cls[ci].spd.sprint : 0.0;
+            kc.sprint = clsSprint > 0.0 ? clsSprint : C.natsprint;
+        }
+        const s2n_cli::KinLimits kl0 = s2n_cli::kin_limits(kc, 0.0);
+        s2n_cli::KinTarget kt;
+        if (!s2n_cli::kin_target(e.ks, e.kn, now - kl0.delayMs / 1000.0, mut, kl0.extMs, kt))
             continue;
+        double tz = kt.z;
+        const double tyaw = kt.yaw, tvx = kt.vx, tvy = kt.vy, tvz = kt.vz;
         e.kvx = tvx;
         e.kvy = tvy;
         e.kvz = tvz;
@@ -8728,24 +8872,14 @@ auto kin_frame() -> void
                 }
             }
         }
-        e.kx += tvx * dt;
-        e.ky += tvy * dt;
-        double ex = tx - e.kx, ey = ty - e.ky;
-        const double snapXY = mut ? std::min(C.natkinsnap, 200.0) : C.natkinsnap;
-        const double gainXY = mut ? std::max(C.natking, 20.0) : C.natking;
         const double gainZ = mut ? 20.0 : 12.0;
         const double snapZ = mut ? 100.0 : 150.0;
-        if (std::hypot(ex, ey) > snapXY)
         {
-            e.kx = tx;
-            e.ky = ty;
-            ++g_kS;
-        }
-        else
-        {
-            double kb = 1 - std::exp(-dt * gainXY);
-            e.kx += ex * kb;
-            e.ky += ey * kb;
+            const s2n_cli::KinXY st = s2n_cli::kin_step_xy(e.kx, e.ky, kt, dt, kc);
+            e.kx = st.x;
+            e.ky = st.y;
+            if (st.snapped)
+                ++g_kS;
         }
         if (mut)
             e.kz += tvz * dt;
@@ -9619,6 +9753,13 @@ bool listed(int32_t uid)
 {
     return listed_uid(uid) || (uid != 0 && g_storyQg.count(uid) != 0);
 }
+bool vend_uid(int32_t uid)
+{
+    if (!uid)
+        return false;
+    auto it = K.E.find(uid);
+    return it != K.E.end() && (it->second.h.fl & s2n_cli::kHostFlVendor) != 0;
+}
 bool listed_addr(uint64_t a)
 {
     if (listed_addr_api(a))
@@ -9980,9 +10121,24 @@ int cl_swap_tick()
 }
 uint64_t body(const std::string &hid, int &st)
 {
-    Ent *e = shown_by_nm(suffix_of(hid), false);
+    const std::string sx = suffix_of(hid);
+    Ent *e = shown_by_nm(sx, false);
     st = e ? (int)e->st : 0;
-    return e ? reinterpret_cast<uint64_t>(e->body.get()) : 0;
+    if (e)
+        return reinterpret_cast<uint64_t>(e->body.get());
+    if (!sx.empty() && sx != "0")
+    {
+        for (const auto &[k, r] : K.E)
+        {
+            if (r.h.nm == sx)
+            {
+                if (s2nat::corpse_restoring(r.shown, r.deadRm, (r.h.fl & 1) != 0))
+                    st = s2nat::kBodyRestoring;
+                break;
+            }
+        }
+    }
+    return 0;
 }
 void cl_own(uint64_t a, int on)
 {

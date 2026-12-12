@@ -867,6 +867,34 @@ inline bool allow_dead_swap(int deadRm, bool hiddenByUs, bool nativeHidden, bool
     return deadRm <= 0 && !hiddenByUs && !nativeHidden && corpsePosOk;
 }
 
+// A human corpse a whole floor away from the death spot is misplaced even when
+// it lies within the horizontal tolerance.
+constexpr float kDeadFloorDzCm = 150.0f;
+
+inline bool dead_corpse_far(bool on, float distCm, float halfHeightCm, bool mut, float dzCm)
+{
+    return !dead_corpse_ok(on, distCm, halfHeightCm, mut) || (on && !mut && dzCm > kDeadFloorDzCm);
+}
+
+// A dead copy is remade (replaced) when it is misplaced or stands upright, but
+// never while the loot UI has it open or takes are in flight, and never twice.
+// A vertical-only offset (hovering mutants collapse straight down) is not
+// misplacement.
+inline bool dead_remake_due(bool on, bool trulyDead, int deadRm, bool lootBusy, bool tooFar, bool vertOnly,
+                            bool upStill)
+{
+    return on && deadRm == 0 && trulyDead && !lootBusy && ((tooFar && !vertOnly) || upStill);
+}
+
+// A native corpse the swap gate refused is hidden (and its interaction
+// disabled) only when it is really away from the death spot, nothing hid it
+// yet, and neither the local loot UI nor the loot system's binding needs it.
+inline bool refused_native_hide(bool locOk, bool corpsePosOk, bool hiddenByUs, bool nativeHidden, int deadRm,
+                                bool lootBusy, bool lootOwned)
+{
+    return locOk && !corpsePosOk && !hiddenByUs && !nativeHidden && deadRm <= 0 && !lootBusy && !lootOwned;
+}
+
 inline std::string encode_nl_name(std::string_view s)
 {
     static constexpr char kHex[] = "0123456789abcdef";
