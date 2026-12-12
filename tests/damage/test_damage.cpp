@@ -1,6 +1,9 @@
 #include "s2x.h"
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
+#include "s2m_damage_dot_logic.h"
+#include "s2m_hitshield.h"
+#include "s2n_stimm.h"
 #include "s2x_archetype.h"
 #include "s2m_lock.h"
 #include <cmath>
@@ -949,7 +952,8 @@ Iface &iface()
 }
 bool data_tsv(std::string_view name, std::vector<TsvRow> &rows, std::string *err)
 {
-    if (name == "revive_items.tsv" || name == "revive_heal.tsv")
+    if (name == "revive_items.tsv" || name == "revive_heal.tsv" || name == "revive_immune.tsv" ||
+        name == "revive_dot.tsv")
     {
         std::ifstream f(data_dir + "\\" + std::string(name));
         std::string line;
@@ -2438,6 +2442,159 @@ int main(int argc, char **argv)
             tick(NOW + 0.1);
             ck(goRaised && TAGS["GO"]().empty() && !s2m::damage::go_latched() && s2m::damage::go_until() == 0.0,
                "GO: host pawn swap after a game-over clears GO.txt, GO.latched and GO.until");
+        }
+
+        // Downed hitshield: 36-bit clock wraparound, load-before-clock preemption, uid bounds, dd_detour &
+        // dd_apply_seh.
+        {
+            s2m::hitshield::Shield sh;
+            ck(!sh.arm_at(0u, 1000ull), "hitshield: rejects uid=0 in arm");
+            ck(!sh.arm_at(s2m::hitshield::kUidLimit, 1000ull), "hitshield: rejects uid >= 0x8000000 in arm");
+            ck(!sh.blocks_at(0u, 1000ull), "hitshield: rejects uid=0 in blocks");
+            ck(!sh.blocks_at(s2m::hitshield::kUidLimit, 1000ull), "hitshield: rejects uid >= 0x8000000 in blocks");
+            ck(!sh.blocks_at(42u, 1000ull), "hitshield: unarmed returns false");
+
+            // Normal lease + both dd_detour and dd_apply_seh block paths.
+            ck(sh.arm_at(42u, 10000ull), "hitshield: arm valid uid");
+            auto dd_detour_sim = [&](uint32_t entUid, uint64_t nowMs) { return sh.blocks_at(entUid, nowMs); };
+            auto dd_apply_seh_sim = [&](uint32_t entUid, uint64_t nowMs) { return sh.blocks_at(entUid, nowMs); };
+            ck(dd_detour_sim(42u, 10050ull), "hitshield: dd_detour blocks shielded uid within lease");
+            ck(dd_apply_seh_sim(42u, 11499ull), "hitshield: dd_apply_seh blocks shielded uid right before expiry");
+            ck(!dd_detour_sim(43u, 10050ull), "hitshield: other uid not blocked");
+            ck(!dd_apply_seh_sim(42u, 11500ull), "hitshield: expires cleanly at lease boundary");
+            ck(sh.blocked_count() == 2u, "hitshield: blocked counter tracks both hook paths");
+
+            // 36-bit wraparound (near 2^36 ms, ~2.17 years; 32-bit truncation would mis-compare here).
+            sh.reset_for_test();
+            const uint64_t nearWrap = s2m::hitshield::kClockMask - 15ull; // 0xFFFFFFFF0
+            ck(sh.arm_at(77u, nearWrap, 1500), "hitshield: arm across 36-bit wraparound");
+            ck(sh.blocks_at(77u, nearWrap + 5ull), "hitshield: blocks before 36-bit wrap");
+            ck(sh.blocks_at(77u, (nearWrap + 1499ull) & s2m::hitshield::kClockMask),
+               "hitshield: blocks after 36-bit wrap");
+            ck(!sh.blocks_at(77u, (nearWrap + 1500ull) & s2m::hitshield::kClockMask),
+               "hitshield: expires after 36-bit wrap");
+            // Above 32-bit boundary: expire at (1<<32)+500 vs now at (1<<32)+200 must block, while now at 200 must NOT.
+            const uint64_t hi32 = 0x100000000ull;
+            ck(sh.arm_at(77u, hi32 + 100ull, 1000), "hitshield: arm above 32-bit boundary");
+            ck(sh.blocks_at(77u, hi32 + 500ull), "hitshield: blocks at matching 36-bit epoch");
+            ck(!sh.blocks_at(77u, 500ull), "hitshield: 36-bit clock distinguishes epochs 2^32 ms apart");
+
+            // Preemption order proof: blocks_with_clock MUST load state_ BEFORE calling clockFn().
+            // If clockFn() ran first and a thread was preempted while game thread armed a new lease at T+3000,
+            // stale now=T would see rem=(T+4500)-T=4500 > lease+250 and falsely miss!
+            sh.reset_for_test();
+            bool clockRanWhenUnarmed = false;
+            const bool preemptUnarmed = sh.blocks_with_clock(99u, [&]() noexcept {
+                clockRanWhenUnarmed = true;
+                sh.arm_at(99u, 5000ull, 1500);
+                return 2000ull;
+            });
+            ck(!clockRanWhenUnarmed && !preemptUnarmed,
+               "hitshield: load-before-clock fast-paths unarmed without calling clock");
+
+            // Also prove armed state: if clockFn runs AFTER load, re-arming inside clockFn does not affect the
+            // already-loaded state (so rem uses the pre-loaded expire=2500 against now=2000 -> blocked).
+            sh.reset_for_test();
+            sh.arm_at(99u, 1000ull, 1500); // expire = 2500
+            const bool loadedFirst = sh.blocks_with_clock(99u, [&]() noexcept {
+                sh.arm_at(99u, 6000ull, 1500); // expire = 7500; if load happened AFTER clockFn, rem=5500 -> false!
+                return 2000ull;
+            });
+            ck(loadedFirst, "hitshield: state load strictly precedes clock sample under preemption");
+            sh.clear();
+            ck(!sh.blocks_at(99u, 6100ull), "hitshield: clear immediately disarms");
+        }
+
+        // Post-revive immunity gate (s2n_stimm.h + real data/revive_immune.tsv + ty=63 bitmask).
+        {
+            std::vector<x0::TsvRow> rows;
+            std::string err;
+            ck(x0::data_tsv("revive_immune.tsv", rows, &err) && !rows.empty(),
+               "stimm: data/revive_immune.tsv loads via data_tsv");
+
+            s2n_stimm::Gate gate;
+            const size_t nLoaded = gate.load_tsv(rows);
+            ck(nLoaded >= 40 && gate.is_loaded(), "stimm: loads real revive_immune.tsv pairs into 2 KB mask");
+            ck(gate.load_tsv(rows) == 0, "stimm: one-shot immutable load refuses duplicate reload");
+
+            ck(!gate.blocks(2, 6, 1000), "stimm: unarmed gate does not block");
+            ck(gate.arm_for(3000, 1000), "stimm: arms expire release-store");
+            ck(gate.blocks(2, 6, 1500), "stimm: blocks Bullet/Strike during window");
+            ck(gate.blocks(17, 4, 1500), "stimm: blocks Radiation/Radiation during window");
+            ck(gate.blocks(19, 10, 1500), "stimm: blocks Bleeding/Bleeding during window");
+            ck(!gate.blocks(20, 9, 1500), "stimm: excludes Emission");
+            ck(!gate.blocks(44, 0, 1500), "stimm: excludes Water");
+            ck(!gate.blocks(45, 7, 1500), "stimm: excludes Fall");
+            ck(!gate.blocks(46, 6, 1500), "stimm: excludes StealthKill");
+            ck(!gate.blocks(56, 13, 1500), "stimm: excludes Darkness");
+            ck(!gate.blocks(22, 11, 1500), "stimm: excludes Hunger");
+            ck(!gate.blocks(2, 6, 4000), "stimm: stops blocking at exact expire boundary");
+            ck(gate.blocked_count() == 3u && gate.passed_count() == 6u,
+               "stimm: atomic counters track blocked and passed hits");
+
+            // ty=63 high-bit mask + out-of-range rejection.
+            gate.reset_for_test();
+            std::vector<x0::TsvRow> customRows;
+            customRows.push_back({{"255", "63"}, "ii", 'i', "1"});
+            customRows.push_back({{"255", "64"}, "ii", 'i', "1"});
+            customRows.push_back({{"256", "1"}, "ii", 'i', "1"});
+            customRows.push_back({{"5", "10"}, "ii", 'i', "2"});
+            ck(gate.load_tsv(customRows) == 1u, "stimm: accepts (255,63) and rejects ty>=64, src>=256, v>1");
+            gate.arm_until(5000);
+            ck(gate.blocks(255, 63, 4999), "stimm: ty=63 high bit blocks without 32-bit shift truncation");
+            ck(!gate.blocks(255, 64, 4999), "stimm: ty=64 safely rejected in blocks");
+            ck(!gate.blocks(255, 31, 4999), "stimm: ty=63 does not alias ty=31");
+        }
+
+        // Downed DoT table parser + 5 Hz throttle (s2m_damage_dot_logic.h + real data/revive_dot.tsv).
+        {
+            std::vector<x0::TsvRow> rows;
+            std::string err;
+            ck(x0::data_tsv("revive_dot.tsv", rows, &err) && !rows.empty(),
+               "downdot: data/revive_dot.tsv loads via data_tsv");
+            const auto rules = s2m_dot::parse_tsv(rows);
+            ck(rules.size() == 2u && rules[0].id == "bleed" && rules[1].id == "rad",
+               "downdot: parses real bleed and rad rules from revive_dot.tsv");
+            ck(s2m_dot::should_clamp(rules[0], 0.5) && !s2m_dot::should_clamp(rules[0], 0.0),
+               "downdot: bleed rule triggers above from threshold");
+            ck(s2m_dot::should_clamp(rules[1], 30.0) && !s2m_dot::should_clamp(rules[1], 10.0),
+               "downdot: rad rule triggers at/above 25 and leaves 10 untouched");
+
+            // Validation: reject to >= from, to < 0, locale comma, trailing junk.
+            std::vector<x0::TsvRow> badRows;
+            badRows.push_back({{"eq", "get"}, "ss", 's', "GetBleeding"});
+            badRows.push_back({{"eq", "set"}, "ss", 's', "ForceSetBleeding"});
+            badRows.push_back({{"eq", "param"}, "ss", 's', "Bleeding"});
+            badRows.push_back({{"eq", "from"}, "ss", 'f', "10.0"});
+            badRows.push_back({{"eq", "to"}, "ss", 'f', "10.0"});
+            badRows.push_back({{"neg", "get"}, "ss", 's', "GetBleeding"});
+            badRows.push_back({{"neg", "set"}, "ss", 's', "ForceSetBleeding"});
+            badRows.push_back({{"neg", "param"}, "ss", 's', "Bleeding"});
+            badRows.push_back({{"neg", "from"}, "ss", 'f', "5.0"});
+            badRows.push_back({{"neg", "to"}, "ss", 'f', "-1.0"});
+            badRows.push_back({{"loc", "get"}, "ss", 's', "GetRadiation"});
+            badRows.push_back({{"loc", "set"}, "ss", 's', "ForceSetRadiation"});
+            badRows.push_back({{"loc", "param"}, "ss", 's', "Radiation"});
+            badRows.push_back({{"loc", "from"}, "ss", 'f', "10,5"});
+            badRows.push_back({{"loc", "to"}, "ss", 'f', "1.0"});
+            badRows.push_back({{"junk", "get"}, "ss", 's', "GetRadiation"});
+            badRows.push_back({{"junk", "set"}, "ss", 's', "ForceSetRadiation"});
+            badRows.push_back({{"junk", "param"}, "ss", 's', "Radiation"});
+            badRows.push_back({{"junk", "from"}, "ss", 'f', "10.0abc"});
+            badRows.push_back({{"junk", "to"}, "ss", 'f', "0.0"});
+            ck(s2m_dot::parse_tsv(badRows).empty(),
+               "downdot: rejects to>=from, to<0, locale comma, and trailing-junk tokens");
+
+            s2m_dot::DotThrottle thr;
+            ck(!thr.due(10.0, false), "downdot: inactive does not poll");
+            ck(thr.due(10.0, true), "downdot: immediate poll on downed state entry");
+            ck(!thr.due(10.1, true), "downdot: throttled under 200 ms");
+            ck(!thr.due(10.19, true), "downdot: still throttled at 190 ms");
+            ck(thr.due(10.2, true), "downdot: fires again at 200 ms");
+            ck(!thr.due(10.25, false), "downdot: leaving downed resets entry edge");
+            ck(thr.due(10.26, true), "downdot: re-entering downed fires immediately");
+            ck(FL["downdot"].integer() == 1 && FL["lsrad"].integer() == 1,
+               "flags: downdot=1 and lsrad=1 present in data/flags.tsv");
         }
 
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);

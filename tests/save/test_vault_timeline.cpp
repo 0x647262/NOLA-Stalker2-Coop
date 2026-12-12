@@ -1,4 +1,5 @@
 #include "nola_fastcdc.h"
+#include "s2m_loadscreen_logic.h"
 #include "s2m_vault.h"
 #include "s2m_vault_meta.h"
 #include "s2m_oodle.h"
@@ -106,7 +107,19 @@ struct StubEnv
 
     std::mutex logMu;
     std::vector<std::string> logs;
+    std::wstring lastCallFn;
+    float lastCallF = 0.0f;
+    float mockRadiation = 0.0f;
+    int forceSetRadCalls = 0;
+    lsx::DoseGuard mockDose;
+    int reanchorCalls = 0;
 } G;
+
+extern "C" void s2m_loadscreen_reanchor_dose()
+{
+    ++G.reanchorCalls;
+    lsx::dose_reanchor(G.mockDose);
+}
 
 bool raw_read_all(const fs::path &p, std::string &out)
 {
@@ -332,8 +345,10 @@ template <> bool prop<Ref>(const Ref &, const char *, Ref &)
 {
     return false;
 }
-Call::Call(const Ref &, const wchar_t *)
+Call::Call(const Ref &, const wchar_t *fn)
 {
+    G.lastCallFn = fn ? fn : L"";
+    G.lastCallF = 0.0f;
 }
 Call::~Call()
 {
@@ -342,8 +357,10 @@ Call &Call::i(const wchar_t *, int64_t)
 {
     return *this;
 }
-Call &Call::f(const wchar_t *, float)
+Call &Call::f(const wchar_t *arg, float v)
 {
+    if (arg && std::wcscmp(arg, L"Radiation") == 0)
+        G.lastCallF = v;
     return *this;
 }
 Call &Call::v(const wchar_t *, const Vec3 &)
@@ -356,10 +373,20 @@ Call &Call::r(const wchar_t *, const Rot &)
 }
 bool Call::run()
 {
+    if (G.lastCallFn == L"ForceSetRadiation")
+    {
+        G.mockRadiation = G.lastCallF;
+        ++G.forceSetRadCalls;
+        return true;
+    }
+    if (G.lastCallFn == L"GetRadiation")
+        return true;
     return false;
 }
 float Call::rf(const wchar_t *) const
 {
+    if (G.lastCallFn == L"GetRadiation")
+        return G.mockRadiation;
     return 0.0f;
 }
 bool Call::rr(Rot &, const wchar_t *) const
@@ -2661,6 +2688,154 @@ int main()
           "host-lock: a retry under a new seq does not restart the 90 s cap");
 
     G.flagsI["sharedstash"] = 0;
+
+    // -------------------------------------------------------------------------
+    // Wired Vault hydration <-> loadscreen radiation clamp (lsrad) integration
+    // -------------------------------------------------------------------------
+    {
+        reset_env(root);
+        G.flagsI["hostinvsave"] = 1;
+        G.flagsI["sharedstash"] = 0;
+        G.oodleReady = true;
+        G.mockRadiation = 0.0f;
+        G.forceSetRadCalls = 0;
+        G.reanchorCalls = 0;
+        lsx::dose_reset(G.mockDose);
+
+        // 1) Host builds a NOLA_CDC1 envelope capturing mock pawn radiation = 42.0 under the active ckey.
+        const std::string radCid = "campRad42";
+        const std::string radGuid = "CAFEBABE01234567CAFEBABE01234567";
+        const fs::path hostSaveRoot = root / "saved" / "STEAM" / "SaveGamesNOLA" / "Host";
+        G.saveApiDir = (root / "saved").string();
+        fs::create_directories(hostSaveRoot / "Data", ec);
+        fs::create_directories(hostSaveRoot / "NolaMeta", ec);
+        G.modInit();
+        raw_write_atomic(hostSaveRoot / "Data" / (radGuid + ".sav"), "SAVEDATA");
+        raw_write_atomic(root / "bridge" / "quest_log.txt", "1.0\tev_0\r\n");
+        s2m_vault::host_set_timeline(radCid, 1, false);
+        G.mockPawnReady = true;
+        G.mockRadiation = 42.0f;
+        std::vector<uint8_t> rawWorld(64 * 1024, 0x33);
+        s2m_vault::host_on_enqueue_save(radGuid, rawWorld.data(), rawWorld.size());
+        G.mockPawnReady = false;
+        G.mockRadiation = 0.0f;
+        std::string pkg;
+        bool built = false;
+        for (int ms = 0; ms < 500; ms += 5)
+        {
+            if (G.sxBuilder && G.sxBuilder("w", "", pkg))
+            {
+                built = true;
+                break;
+            }
+            if (pkg != "WAIT")
+                break;
+            Sleep(5);
+        }
+        check(built && pkg.rfind("NOLA_CDC1", 0) == 0, "vault-lsrad: host builds envelope carrying ep.radiation=42");
+
+        // 2) Switch to Client: receive CDC world + arm hydration while loading screen is held.
+        G.isHost = false;
+        G.isClient = true;
+        G.mockPawnReady = false;
+        if (G.roleCb)
+            G.roleCb("host", "client");
+        G.reanchorCalls = 0;
+        std::string hg, cidOut, apOut, rwOut, errOut;
+        int hsOut = 0, khOut = 0;
+        bool hasPosOut = false;
+        double hposOut[3] = {};
+        const bool took =
+            s2m_vault::client_take_raw_world(pkg, hg, cidOut, hsOut, khOut, apOut, hasPosOut, hposOut, rwOut, errOut);
+        check(took && hg == radGuid, "vault-lsrad: client decodes envelope into prefetch cache");
+
+        s2m_vault::client_on_host_save_loaded(radGuid, 0, 1);
+        check(s2m_vault::client_hydration_busy(), "vault-lsrad: hydrationBusy armed on host save load");
+
+        // Loadscreen ticks while hydrating: clamping must stay suspended and never latch 0 or wipe 42 -> 0.
+        G.mockRadiation = 0.0f;
+        lsx::DoseOut d0 =
+            lsx::dose_step(G.mockDose, G.nowS, true, true, s2m_vault::client_hydration_busy(), true, G.mockRadiation);
+        check(d0.suspended && !d0.clamp && !G.mockDose.on,
+              "vault-lsrad: suspends clamping while client_hydration_busy() is true");
+        G.nowS += 0.2;
+        lsx::DoseOut dMid =
+            lsx::dose_step(G.mockDose, G.nowS, true, true, s2m_vault::client_hydration_busy(), true, 42.0f);
+        check(dMid.suspended && !dMid.clamp && !G.mockDose.on,
+              "vault-lsrad: does not clamp radiation rise to 0 during active hydration");
+
+        // Pawn spawns -> real s2m_vault applies ForceSetRadiation(42.0), calls reanchor, finishes restore.
+        G.mockPawnReady = true;
+        G.nowS += 0.2;
+        G.vaultTick();
+        check(G.forceSetRadCalls >= 1 && G.mockRadiation == 42.0f && !s2m_vault::client_hydration_busy() &&
+                  G.reanchorCalls >= 2,
+              "vault-lsrad: vault restores rad=42, clears hydrationBusy, and invokes reanchor callback");
+
+        // Next loadscreen tick sees hydrating true->false, latches 42.0, then clamps 48.5 -> 42.0 and follows decay.
+        G.nowS += 0.1;
+        lsx::DoseOut dLatch =
+            lsx::dose_step(G.mockDose, G.nowS, true, true, s2m_vault::client_hydration_busy(), true, G.mockRadiation);
+        check(dLatch.reanchored && !dLatch.clamp && G.mockDose.on && G.mockDose.base == 42.0f,
+              "vault-lsrad: post-hydration transition latches vault-restored radiation=42");
+        G.nowS += 0.1;
+        lsx::DoseOut dSpike =
+            lsx::dose_step(G.mockDose, G.nowS, true, true, s2m_vault::client_hydration_busy(), true, 48.5f);
+        check(dSpike.clamp && dSpike.target == 42.0f,
+              "vault-lsrad: clamps subsequent spike 48.5 back to restored baseline 42.0");
+        G.nowS += 0.1;
+        lsx::DoseOut dDecay =
+            lsx::dose_step(G.mockDose, G.nowS, true, true, s2m_vault::client_hydration_busy(), true, 35.0f);
+        check(!dDecay.clamp && G.mockDose.base == 35.0f, "vault-lsrad: follows natural radiation decay downward");
+
+        // 3) Abort / timeout path (pawn_timeout) clears hydrationBusy and re-anchors dose.
+        G.mockPawnReady = false;
+        G.reanchorCalls = 0;
+        s2m_vault::client_on_host_save_loaded("11111111111111111111111111111111", 0, 2);
+        check(s2m_vault::client_hydration_busy(), "vault-lsrad: abort test arms hydrationBusy");
+        (void)lsx::dose_step(G.mockDose, G.nowS, true, true, s2m_vault::client_hydration_busy(), true, 5.0f);
+        G.nowS += 95.0;
+        G.vaultTick();
+        check(!s2m_vault::client_hydration_busy() && G.reanchorCalls >= 1,
+              "vault-lsrad: pawn_timeout clears hydrationBusy and re-anchors dose");
+        G.nowS += 0.1;
+        lsx::DoseOut dAfterAbort =
+            lsx::dose_step(G.mockDose, G.nowS, true, true, s2m_vault::client_hydration_busy(), true, 12.0f);
+        check(dAfterAbort.reanchored && G.mockDose.on && G.mockDose.base == 12.0f,
+              "vault-lsrad: resumes clamping cleanly after hydration abort");
+
+        // 4) Mid-hydration hostinvsave 1 -> 0 -> 1 toggle must clear C.hydrationBusy (never stick on re-enable).
+        G.reanchorCalls = 0;
+        s2m_vault::client_on_host_save_loaded("22222222222222222222222222222222", 0, 3);
+        check(s2m_vault::client_hydration_busy(), "vault-lsrad: hostinvsave toggle arms hydrationBusy");
+        G.flagsI["hostinvsave"] = 0;
+        G.nowS += 0.2;
+        G.vaultTick();
+        check(!s2m_vault::client_hydration_busy() && G.reanchorCalls >= 1,
+              "vault-lsrad: hostinvsave 1->0 clears hydration and re-anchors dose");
+        G.flagsI["hostinvsave"] = 1;
+        check(!s2m_vault::client_hydration_busy(),
+              "vault-lsrad: re-enabling hostinvsave 0->1 does not resurrect stale hydrationBusy");
+
+        // 5) Role change mid-hydration clears hydrationBusy and re-anchors dose.
+        G.reanchorCalls = 0;
+        s2m_vault::client_on_host_save_loaded("33333333333333333333333333333333", 0, 4);
+        check(s2m_vault::client_hydration_busy(), "vault-lsrad: role-change test arms hydrationBusy");
+        if (G.roleCb)
+            G.roleCb("client", "solo");
+        check(!s2m_vault::client_hydration_busy() && G.reanchorCalls >= 1,
+              "vault-lsrad: role change clears hydrationBusy and re-anchors dose");
+
+        // 6) Bounded hydration safety ceiling prevents permanent clamping suspension if hydrating sticks.
+        lsx::DoseGuard cg;
+        lsx::DoseOut c0 = lsx::dose_step(cg, 100.0, true, true, true, true, 15.0f, 25.0);
+        lsx::DoseOut c1 = lsx::dose_step(cg, 124.9, true, true, true, true, 15.0f, 25.0);
+        lsx::DoseOut c2 = lsx::dose_step(cg, 125.0, true, true, true, true, 15.0f, 25.0);
+        lsx::DoseOut c3 = lsx::dose_step(cg, 125.1, true, true, true, true, 22.0f, 25.0);
+        check(c0.suspended && c1.suspended && c2.ceilingHit && !c2.clamp && cg.on && cg.base == 15.0f && c3.clamp &&
+                  c3.target == 15.0f,
+              "vault-lsrad: safety ceiling at 25s re-anchors and resumes clamping");
+    }
 
     std::cout << (g_fails ? "FAIL" : "PASS") << " test_vault_timeline: " << g_fails << " failures\n";
     return g_fails ? 1 : 0;

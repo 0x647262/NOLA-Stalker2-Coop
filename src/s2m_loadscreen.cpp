@@ -48,6 +48,7 @@ using FlowFn = int64_t (*)();
 x0::Flag F_lsskip("lsskip");
 x0::Flag F_lsgate("lsgate");
 x0::Flag F_lshostskip("lshostskip");
+x0::Flag F_lsrad("lsrad");
 uint64_t g_tramp = 0, g_pressTramp = 0;
 PLH::x64Detour *g_det = nullptr;
 PLH::x64Detour *g_pressDet = nullptr;
@@ -72,6 +73,8 @@ struct Hold
     std::string shown;
     int keys = 0;
     bool joinSeen = false;
+    lsx::DoseGuard dose;
+    double radLogAt = 0;
 };
 
 Hold g_h;
@@ -235,6 +238,43 @@ nola_text::T text_of(lsx::Hold h)
     }
 }
 
+void lsrad_step(double t, bool hydrating)
+{
+    const bool radOn = F_lsrad.i() == 1;
+    bool hasRad = false;
+    float curRad = 0.0f;
+    x0::Ref pw;
+    if (radOn && g_h.on)
+    {
+        pw = x0::first_of(L"BP_Stalker2Character_C");
+        if (pw.valid())
+        {
+            x0::Call gc(pw, L"GetRadiation");
+            if (gc.run())
+            {
+                curRad = gc.rf();
+                hasRad = true;
+            }
+        }
+    }
+    const lsx::DoseOut out = lsx::dose_step(g_h.dose, t, radOn, g_h.on, hydrating, hasRad, curRad);
+    if (out.ceilingHit && t >= g_h.radLogAt)
+    {
+        g_h.radLogAt = t + 5.0;
+        x0::logf(x0::LogLevel::Warn, "loadscreen.rad_ceiling seq=%d held_s=%.1f", g_n, t - g_h.t0);
+    }
+    if (out.clamp && pw.valid())
+    {
+        const bool ok = x0::Call(pw, L"ForceSetRadiation").f(L"Radiation", out.target).run();
+        if (g_h.dose.clamps <= 3 || t >= g_h.radLogAt)
+        {
+            g_h.radLogAt = t + 5.0;
+            x0::logf("loadscreen.rad_clamp ok=%d seq=%d from=%.2f to=%.2f clamps=%d", ok ? 1 : 0, g_n,
+                     static_cast<double>(curRad), static_cast<double>(out.target), g_h.dose.clamps);
+        }
+    }
+}
+
 void client_tick()
 {
     if (!g_h.on)
@@ -309,6 +349,7 @@ void client_tick()
         release("gate_off");
         return;
     }
+    lsrad_step(t, vb);
     if (r == lsx::Hold::gone)
     {
         if (g_h.goneAt < 0)
@@ -495,6 +536,7 @@ void install()
 void ls_init()
 {
     x0::hot::on_shutdown([] { g_hostLsWr.reset(); });
+    x0::on_role(x0::Mod::session, [](const std::string &, const std::string &) { lsx::dose_reset(g_h.dose); });
     x0::every(x0::Mod::session, "loadscreen1000", x0::Rate::t1000, [] { install(); });
     x0::every(x0::Mod::session, "loadscreen100", x0::Rate::t100, [] {
         if (x0::is_client())
@@ -527,4 +569,9 @@ extern "C" bool s2m_ls_before_load()
 extern "C" bool s2m_ls_host_up()
 {
     return lsx::host_up_state(g_hw.st, g_hostLsWr.valid(), x0::first_of(L"BP_Stalker2Character_C").valid());
+}
+
+extern "C" void s2m_loadscreen_reanchor_dose()
+{
+    lsx::dose_reanchor(g_h.dose);
 }

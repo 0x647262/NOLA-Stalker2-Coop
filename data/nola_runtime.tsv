@@ -6,6 +6,8 @@ file	weapons_main.tsv	a	s2m_damage.cpp data_tsv			weapon damage parity table; re
 file	diff_weapon_mult_main.tsv	a	s2m_damage.cpp data_tsv			difficulty weapon multipliers
 file	revive_items.tsv	a	s2m_damage.cpp data_tsv			items that revive a downed player
 file	revive_heal.tsv	a	s2m_damage.cpp data_tsv			heal amount per revive item
+file	revive_immune.tsv	a	s2n_stimm.h data_tsv			post-revive damage immunity source and type pairs
+file	revive_dot.tsv	a	s2m_damage_dot_logic.h data_tsv			downed damage-over-time clamp thresholds
 file	s2u_choice.tsv	a	s2m_lock.cpp data_tsv			dialog choice lock table; story choices are not host-locked
 file	s2u_qitems.tsv	a	s2m_items_inv.cpp dataText, s2m_quest_host.cpp data			quest items given to both players
 file	s2u_qshare.tsv	a	s2m_items_inv.cpp dataText			shared quest item list

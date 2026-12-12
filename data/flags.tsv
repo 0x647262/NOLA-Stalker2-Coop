@@ -217,6 +217,7 @@ downanim	i	1			internal	0	0
 downanimtype	i	2			internal	0	0
 downcam	i	1			internal	0	0
 downdie	i	1			internal	1	0
+downdot	i	1			internal	1	0
 downfreeze	i	1			internal	0	0
 downfx	i	1			internal	0	0
 downgod	i	1			internal	1	0
@@ -379,6 +380,7 @@ lshostskip	i	1			internal	0	0
 lsnog	i	0			internal	0	0
 lsper	i	1			internal	0	0
 lsr	i	3000			internal	0	0
+lsrad	i	1			internal	0	0
 lssilent	f	20			internal	0	0
 lsskip	i	1			internal	0	0
 lssync	f	10			internal	0	0

@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -307,5 +308,94 @@ inline void up_step(Up &u, double t, bool ready, uint64_t seq)
         u.seq = seq;
         ++u.frames;
     }
+}
+
+inline constexpr double kDoseHydCeilingS = 25.0;
+inline constexpr float kDoseClampEps = 0.01f;
+
+struct DoseGuard
+{
+    bool on = false;
+    float base = 0.0f;
+    bool wasHydrating = false;
+    double hydStartAt = -1.0;
+    int clamps = 0;
+};
+
+struct DoseOut
+{
+    bool clamp = false;
+    float target = 0.0f;
+    bool suspended = false;
+    bool ceilingHit = false;
+    bool reanchored = false;
+};
+
+inline void dose_reanchor(DoseGuard &d) noexcept
+{
+    d.on = false;
+}
+
+inline void dose_reset(DoseGuard &d) noexcept
+{
+    d = DoseGuard{};
+}
+
+inline DoseOut dose_step(DoseGuard &d, double now, bool flagOn, bool holding, bool hydrating, bool hasRad, float curRad,
+                         double hydCeilingS = kDoseHydCeilingS) noexcept
+{
+    DoseOut out{};
+    if (!flagOn || !holding)
+    {
+        d.on = false;
+        d.wasHydrating = false;
+        d.hydStartAt = -1.0;
+        return out;
+    }
+    if (hydrating)
+    {
+        if (!d.wasHydrating)
+        {
+            d.wasHydrating = true;
+            d.hydStartAt = now;
+            d.on = false;
+        }
+        const double heldHyd = (d.hydStartAt >= 0.0 && now >= d.hydStartAt) ? (now - d.hydStartAt) : 0.0;
+        if (heldHyd < hydCeilingS)
+        {
+            d.on = false;
+            out.suspended = true;
+            return out;
+        }
+        out.ceilingHit = true;
+    }
+    else if (d.wasHydrating)
+    {
+        d.wasHydrating = false;
+        d.hydStartAt = -1.0;
+        d.on = false;
+        out.reanchored = true;
+    }
+    if (!hasRad || !std::isfinite(curRad) || curRad < 0.0f)
+        return out;
+    if (!d.on)
+    {
+        d.on = true;
+        d.base = curRad;
+        return out;
+    }
+    if (curRad < d.base)
+    {
+        d.base = curRad;
+        return out;
+    }
+    if (curRad > d.base + kDoseClampEps)
+    {
+        ++d.clamps;
+        out.clamp = true;
+        out.target = d.base;
+        return out;
+    }
+    return out;
 }
 } // namespace lsx

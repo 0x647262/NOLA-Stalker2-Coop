@@ -41,6 +41,11 @@
 #include <vector>
 
 extern "C" int s2m_load_begins(char *guid33);
+extern "C" void s2m_loadscreen_reanchor_dose();
+extern "C" void s2m_vault_no_reanchor_dose()
+{
+}
+#pragma comment(linker, "/alternatename:s2m_loadscreen_reanchor_dose=s2m_vault_no_reanchor_dose")
 
 namespace s2m
 {
@@ -2691,6 +2696,7 @@ bool apply_items_and_mods_common(const x0::Ref &pw, uintptr_t ctr, long long wan
         (void)call_set_i(pw, L"ForceSetHP", L"HP", static_cast<int64_t>(std::llround((double)ep.hp)));
         (void)call_set_f(pw, L"ForceSetBleeding", L"Bleeding", ep.bleeding);
         (void)call_set_f(pw, L"ForceSetRadiation", L"Radiation", ep.radiation);
+        s2m_loadscreen_reanchor_dose();
         (void)call_set_f(pw, L"ForceSetCurrentHungerPoints", L"HungerPoints", ep.hunger);
         (void)call_set_f(pw, L"SetCurrentSleepinessPoints", L"SleepinessPoints", ep.sleepiness);
         if (ep.thirst >= 0.0f)
@@ -2936,6 +2942,7 @@ void client_finish_restore(bool scheduleArchive)
     s2x_modsub::disarm_client_load_guard();
     C.rs = RState::none;
     C.hydrationBusy = false;
+    s2m_loadscreen_reanchor_dose();
     C.rRx.abort();
     C.lastAckedGuid.clear();
     C.lastAckedHash64 = 0;
@@ -3592,7 +3599,11 @@ void client_tick()
     double now = x0::now();
     client_stash_tick(now);
     if (!enabled())
+    {
+        if (C.hydrationBusy || C.rs != RState::none)
+            client_finish_restore(false);
         return;
+    }
     sync_client_peer_session();
 
     if (C.tx.on)
@@ -4013,6 +4024,8 @@ void init()
     x0::on_tag_view(x0::Mod::save, "SC", [](std::string_view val, const x0::Snap &, int v) { host_in_sc(v, val); });
     x0::on_tag(x0::Mod::save, "SS", [](std::string_view val, const x0::Snap &) { client_in_ss(val); });
     x0::every(x0::Mod::save, "vaultTick", x0::Rate::t100, [] {
+        if (!enabled() && x0::is_client() && (C.hydrationBusy || C.rs != RState::none))
+            client_finish_restore(false);
         if (!enabled() && !stash_on())
             return;
         if (x0::is_host())
@@ -4034,6 +4047,7 @@ void init()
         C = ClientState{};
         C.nextSeq = cSeq;
         C.ckey = std::move(ckey);
+        s2m_loadscreen_reanchor_dose();
         x0::screen_text_clear("vault");
         x0::screen_text_clear("stash");
         {
@@ -4619,7 +4633,11 @@ void client_on_host_save_loaded(const std::string &hguid, int hs, int kh)
         x0::logf("stash.pull act=arm why=host_save_load seq=%llu hs=%d kh=%d", (unsigned long long)C.stash.pullSeq, hs,
                  kh);
     if (!enabled())
+    {
+        if (C.hydrationBusy || C.rs != RState::none)
+            client_finish_restore(false);
         return;
+    }
     if (modsub_on())
         s2x_modsub::arm_client_load_guard();
     else
