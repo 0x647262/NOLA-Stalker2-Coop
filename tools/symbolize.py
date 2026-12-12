@@ -162,7 +162,7 @@ def resolve_llvm(exe, dll, rvas):
     """Resolve RVAs with llvm-symbolizer against the PE image ``dll``; one (function, file:line) pair per RVA."""
     query = "".join(f"0x{r:x}\n" for r in rvas)
     proc = subprocess.run(
-        [exe, f"--obj={dll}", "--output-style=GNU", "--demangle"],
+        [exe, f"--obj={dll}", "--relative-address", "--output-style=GNU", "--demangle"],
         input=query,
         capture_output=True,
         text=True,

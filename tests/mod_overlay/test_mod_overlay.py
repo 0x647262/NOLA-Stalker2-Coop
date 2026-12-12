@@ -2695,6 +2695,16 @@ class TestSymbolizeBackend(unittest.TestCase):
             self._route("llvm", None)
         self.assertEqual(cm.exception.code, sz.EXIT_NO_BACKEND)
 
+    def test_llvm_argv_passes_relative_address_and_the_dll(self):
+        done = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="??:0\n", stderr=""
+        )
+        with mock.patch.object(sz.subprocess, "run", return_value=done) as run:
+            sz.resolve_llvm("llvm-symbolizer.exe", "NolaNative.dll", [0x25C6F0])
+        argv = run.call_args[0][0]
+        self.assertIn("--relative-address", argv)
+        self.assertIn("--obj=NolaNative.dll", argv)
+
 
 class TestStageDistPdbArchive(unittest.TestCase):
     def test_rsds_info_and_pdb_path_patch(self):
