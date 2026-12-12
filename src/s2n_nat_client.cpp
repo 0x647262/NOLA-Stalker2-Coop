@@ -4809,7 +4809,10 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
     const bool wpnSwapBusy =
         chgWpn && e.eqDead != e.h.eq && (now - e.wpnChgSince < 2.5) && (e.eqChg < 0 || now - e.eqChg < 2.5);
     bool eqNew = C.nateqsync && e.h.eq != e.eqSeen;
-    if (e.h.eq >= 0 && e.h.eq <= 3 && (now - e.eqAt >= 2.0 || eqNew))
+    const auto eqGateIt = g_eqGate.find(e.h.uid);
+    static const s2nwpn::EqGate kNoEqGate{};
+    if (e.h.eq >= 0 && e.h.eq <= 3 &&
+        s2nwpn::eq_poll_due(eqGateIt != g_eqGate.end() ? eqGateIt->second : kNoEqGate, e.h.eq, eqNew, now - e.eqAt))
     {
         if (eqNew && now - e.eqAt < 2.0)
         {

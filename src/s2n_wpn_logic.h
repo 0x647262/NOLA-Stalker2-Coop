@@ -8,9 +8,11 @@
 // for the same slot - the native equip path and ChangeMainHandWeapon - so
 // acting on every sample lets them take turns re-equipping one NPC, which
 // leaves a rigid weapon mesh clipping through an unarmed idle. A reported value
-// therefore only counts once it has held for a settle window, one uid gets at
-// most one hand change per cool window, and an unarmed report wins while a
-// sample is still settling.
+// therefore only counts once it has held for a settle window, and one uid gets
+// at most one hand change per cool window. A holster is confirmed by a shorter
+// window than a draw, because the idle montage reads as unarmed for about a
+// third of a second every couple of seconds while the NPC keeps its weapon.
+// The death strip (strip_needed) does not go through this gate.
 
 namespace s2nwpn
 {
@@ -38,7 +40,7 @@ struct EqPick
 };
 
 inline EqPick eq_pick(EqGate &g, int hostEq, int copyEq, bool animHasW, bool hostHasW, double now, double settle = 1.2,
-                      double cool = 2.5)
+                      double cool = 2.5, double holster = 0.8)
 {
     EqPick r;
     if (hostEq < 0 || hostEq > 3 || copyEq < 0)
@@ -48,13 +50,13 @@ inline EqPick eq_pick(EqGate &g, int hostEq, int copyEq, bool animHasW, bool hos
         g.seen = hostEq;
         g.since = now;
     }
-    const bool held = now - g.since >= settle;
+    // An unarmed report needs the shorter holster window; it must still outlast
+    // the host idle-montage pulse, so a lone pulse never holsters the copy.
+    const bool held = now - g.since >= (hostEq == 0 ? holster : settle);
     if (held)
         g.stable = hostEq;
-    // While a sample settles the copy keeps the last settled slot. An unarmed
-    // report is applied at once: a weapon only has to wait for confirmation,
-    // never the holster.
-    const int want = (held || hostEq == 0) ? hostEq : g.stable;
+    // While a sample settles the copy keeps the last settled slot.
+    const int want = held ? hostEq : g.stable;
     if (want < 0 || want > 3)
         return r;
     // A slot change is needed when the copy disagrees; a matching drawn slot
@@ -70,6 +72,19 @@ inline EqPick eq_pick(EqGate &g, int hostEq, int copyEq, bool animHasW, bool hos
     r.draw = draw;
     r.act = true;
     return r;
+}
+
+// Whether combat_tick should run the equip gate for this sample. A changed host
+// slot always runs it; an unchanged one runs it at the idle cadence, or at the
+// short settle cadence while the gate is still confirming that slot, so the
+// holster/draw windows are not stretched to the idle cadence.
+inline bool eq_poll_due(const EqGate &g, int hostEq, bool changed, double sincePoll, double settlePoll = 0.25,
+                        double idlePoll = 2.0)
+{
+    if (changed)
+        return true;
+    const bool settling = g.seen == hostEq && g.stable != hostEq;
+    return sincePoll >= (settling ? settlePoll : idlePoll);
 }
 
 // Whether the copy still owns a hand weapon when it dies. Only the weapon sync

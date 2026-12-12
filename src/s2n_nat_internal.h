@@ -14,6 +14,7 @@
 #include "s2n_mc.h"
 #include "s2n_client_logic.h"
 #include "s2n_nd_logic.h"
+#include "s2n_wref_logic.h"
 #include "s2n_visual_logic.h"
 #include "s2n_offsets.h"
 #include "s2r_bin.h"
@@ -505,8 +506,7 @@ auto tk_probe_step(const char *role, UObject *mut, int mutUid, const std::string
                    double now) -> void;
 auto tk_probe_disarm(const char *role) -> void;
 auto local_garbage(UObject *r) -> bool;
-auto wref_live_seh(UObject *o, const FName &nm) -> bool;
-auto wref_alloc_serial_seh(int32_t idx) -> int32_t;
+auto wref_obj_obs_seh(UObject *o, const FName &nm, s2nwref::ObjObs &out) -> bool;
 auto idx_actor_live(UObject *o) -> bool;
 auto actor_spawn_ready_seh(UObject *o) -> bool;
 auto spawn_wait_filter_skip(UObject *o) -> bool;
@@ -532,12 +532,9 @@ struct WRef
             return;
         if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21))))
             return;
-        int32_t ser = it->GetSerialNumber();
-        if (ser == 0 && x0::fi("natidxlive", 1) == 1 && x0::on_game_thread() && !local_garbage(o))
-            ser = wref_alloc_serial_seh(i);
         raw = o;
         idx = i;
-        serial = ser;
+        serial = it->GetSerialNumber();
         nm = o->GetNamePrivate();
     }
     auto reset() -> void
@@ -552,13 +549,16 @@ struct WRef
         if (!raw || idx < 0 || idx >= FUObjectArray::GetNumElements())
             return nullptr;
         FUObjectItem *it = FUObjectArray::IndexToObject(idx);
-        if (!it || it->GetUObject() != raw)
+        if (!it)
             return nullptr;
-        if (serial != 0 && it->GetSerialNumber() != serial)
+        s2nwref::SlotObs so;
+        so.sameObj = it->GetUObject() == raw;
+        so.serial = it->GetSerialNumber();
+        so.dead = it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21)));
+        if (!s2nwref::slot_ok(serial, so))
             return nullptr;
-        if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21))))
-            return nullptr;
-        if (!wref_live_seh(raw, nm))
+        s2nwref::ObjObs oo;
+        if (!wref_obj_obs_seh(raw, nm, oo) || !s2nwref::obj_ok(oo))
             return nullptr;
         return raw;
     }

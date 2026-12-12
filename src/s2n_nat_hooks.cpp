@@ -403,31 +403,20 @@ auto nat_cli_r() -> double
 }
 s2n_cli::SpawnWaitGuard g_spawnWait{};
 
-auto wref_live_seh(UObject *o, const FName &nm) -> bool
+auto wref_obj_obs_seh(UObject *o, const FName &nm, s2nwref::ObjObs &out) -> bool
 {
+    if (!o)
+        return false;
     __try
     {
-        if (!o || o->HasAnyFlags(static_cast<EObjectFlags>(0x18000)) || !o->GetClassPrivate())
-            return false;
-        return o->GetNamePrivate() == nm;
+        out.dead = o->HasAnyFlags(static_cast<EObjectFlags>(0x18000));
+        out.hasClass = o->GetClassPrivate() != nullptr;
+        out.nameEq = o->GetNamePrivate() == nm;
+        return true;
     }
     __except (NOLA_SEH_FILTER(__func__))
     {
         return false;
-    }
-}
-
-auto wref_alloc_serial_seh(int32_t idx) -> int32_t
-{
-    uintptr_t pf0 = s2n_pf::save();
-    __try
-    {
-        return FUObjectArray::AllocateSerialNumber(idx);
-    }
-    __except (NOLA_SEH_FILTER(__func__))
-    {
-        s2n_pf::fix(pf0);
-        return 0;
     }
 }
 
