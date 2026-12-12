@@ -52,44 +52,132 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def _guid_hex(raw):
+    """16-byte CodeView GUID as the 32-hex-digit upper-case string used in PDB file names."""
+    d1, d2, d3, d4 = struct.unpack("<IHH8s", raw)
+    return f"{d1:08X}{d2:04X}{d3:04X}{d4.hex().upper()}"
+
+
+def _pe_rsds_offsets(data):
+    """File offsets of every CodeView RSDS record listed in a PE image's debug directory."""
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    nsec = struct.unpack_from("<H", data, pe + 6)[0]
+    osz = struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    ddoff = opt + (112 if magic == 0x20B else 96)
+    rva, size = struct.unpack_from("<II", data, ddoff + 6 * 8)
+    if rva == 0 or size == 0:
+        return []
+    so = opt + osz
+    secs = []
+    for i in range(nsec):
+        vsz, vad, rsz, rptr = struct.unpack_from("<IIII", data, so + 40 * i + 8)
+        secs.append((vad, max(vsz, rsz), rptr))
+    base = None
+    for vad, sz, rptr in secs:
+        if vad <= rva < vad + sz:
+            base = rva - vad + rptr
+            break
+    if base is None:
+        die("bad debug directory RVA in PE")
+    out = []
+    for i in range(size // 28):
+        e = base + 28 * i
+        typ = struct.unpack_from("<I", data, e + 12)[0]
+        ptr = struct.unpack_from("<I", data, e + 24)[0]
+        if typ == 2 and bytes(data[ptr : ptr + 4]) == b"RSDS":
+            out.append(ptr)
+    return out
+
+
+def pe_rsds_info(dll_bytes):
+    """(GUID hex upper, age, PDB file name) from the first CodeView RSDS record, or None."""
+    offs = _pe_rsds_offsets(dll_bytes)
+    if not offs:
+        return None
+    s = offs[0]
+    age = struct.unpack_from("<I", dll_bytes, s + 20)[0]
+    name_end = dll_bytes.index(0, s + 24)
+    name = bytes(dll_bytes[s + 24 : name_end]).decode("utf-8", "replace")
+    return _guid_hex(dll_bytes[s + 4 : s + 20]), age, name
+
+
 def pe_pdb_patch(data):
     """Neutralize the embedded absolute PDB path inside a PE DLL to NolaNative.pdb."""
     b = bytearray(data)
-    pe = struct.unpack_from("<I", b, 0x3C)[0]
-    nsec = struct.unpack_from("<H", b, pe + 6)[0]
-    osz = struct.unpack_from("<H", b, pe + 20)[0]
-    opt = pe + 24
-    magic = struct.unpack_from("<H", b, opt)[0]
-    ddoff = opt + (112 if magic == 0x20B else 96)
-    rva, size = struct.unpack_from("<II", b, ddoff + 6 * 8)
-    if rva == 0 or size == 0:
-        return bytes(b), 0
-    secs = []
-    so = opt + osz
-    for i in range(nsec):
-        vsz, vad, rsz, rptr = struct.unpack_from("<IIII", b, so + 40 * i + 8)
-        secs.append((vad, max(vsz, rsz), rptr))
-
-    def rva_to_off(r):
-        for vad, sz, rptr in secs:
-            if vad <= r < vad + sz:
-                return r - vad + rptr
-        die("bad debug directory RVA in PE")
-
+    new = b"NolaNative.pdb"
     done = 0
-    base = rva_to_off(rva)
-    for i in range(size // 28):
-        e = base + 28 * i
-        typ = struct.unpack_from("<I", b, e + 12)[0]
-        ptr = struct.unpack_from("<I", b, e + 24)[0]
-        if typ == 2 and bytes(b[ptr : ptr + 4]) == b"RSDS":
-            s = ptr + 24
-            end = b.index(0, s)
-            new = b"NolaNative.pdb"
-            if len(new) <= end - s:
-                b[s:end] = new + b"\x00" * (end - s - len(new))
-                done += 1
+    for ptr in _pe_rsds_offsets(b):
+        s = ptr + 24
+        end = b.index(0, s)
+        if len(new) <= end - s:
+            b[s:end] = new + b"\x00" * (end - s - len(new))
+            done += 1
     return bytes(b), done
+
+
+PDB_MSF_MAGIC = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00"
+
+
+def pdb_info(path):
+    """(GUID hex upper, age) from an MSF 7.00 PDB's info stream (stream 1), or None if not one."""
+    with open(path, "rb") as f:
+        sb = f.read(56)
+        if len(sb) < 56 or sb[:32] != PDB_MSF_MAGIC:
+            return None
+        bs, _free, _nblk, dir_bytes, _unk, map_addr = struct.unpack_from("<6I", sb, 32)
+        if bs < 512:
+            return None
+
+        def block(i):
+            f.seek(i * bs)
+            return f.read(bs)
+
+        def nblocks(size):
+            return 0 if size == 0xFFFFFFFF else (size + bs - 1) // bs
+
+        dir_blocks = nblocks(dir_bytes)
+        if dir_blocks * 4 > bs:
+            return None
+        f.seek(map_addr * bs)
+        dir_map = struct.unpack_from(f"<{dir_blocks}I", f.read(dir_blocks * 4))
+        directory = b"".join(block(i) for i in dir_map)[:dir_bytes]
+        nstreams = struct.unpack_from("<I", directory, 0)[0]
+        if nstreams < 2:
+            return None
+        sizes = struct.unpack_from(f"<{nstreams}I", directory, 4)
+        if not 28 <= sizes[1] < 0xFFFFFFFF:
+            return None
+        pos = 4 + 4 * nstreams + 4 * nblocks(sizes[0])
+        head = block(struct.unpack_from("<I", directory, pos)[0])
+        _ver, _sig, age = struct.unpack_from("<III", head, 0)
+        return _guid_hex(head[12:28]), age
+
+
+def archive_pdb(pdb_src, dll_bytes, archive_dir):
+    """Copy the DLL's PDB to archive_dir/NolaNative-<guid>-<age>.pdb and write manifest.txt beside it."""
+    info = pe_rsds_info(dll_bytes)
+    if info is None:
+        die("NolaNative.dll has no CodeView RSDS record; cannot archive its PDB")
+    guid, age, _ = info
+    if pdb_info(pdb_src) != (guid, age):
+        die(
+            f"{pdb_src} does not match NolaNative.dll (GUID/age); rebuild before staging"
+        )
+    os.makedirs(archive_dir, exist_ok=True)
+    name = f"NolaNative-{guid}-{age}.pdb"
+    dst = os.path.join(archive_dir, name)
+    shutil.copyfile(pdb_src, dst)
+    manifest = (
+        f"dll_sha256={sha256_bytes(dll_bytes)}\n"
+        f"pdb_sha256={sha256_file(dst)}\n"
+        f"rsds_guid={guid}\n"
+        f"rsds_age={age}\n"
+        f"pdb_file={name}\n"
+    )
+    write_file(os.path.join(archive_dir, "manifest.txt"), manifest.encode("ascii"))
+    return dst
 
 
 def verify_embedded_tables(dll_bytes, data_dir):
@@ -200,6 +288,11 @@ def main():
         "--keep-pdb-path",
         action="store_true",
         help="Do not neutralize embedded PDB path in main.dll",
+    )
+    ap.add_argument(
+        "--pdb-archive",
+        default="",
+        help="Directory receiving NolaNative-<guid>-<age>.pdb and manifest.txt (default <out>/symbols)",
     )
     a = ap.parse_args()
 
@@ -315,6 +408,17 @@ def main():
     write_file(os.path.join(mod_out, "dlls", "main.dll"), dll_bytes)
     write_file(os.path.join(mod_out, "assets", "nola_title.png"), title_bytes)
 
+    pdb_src = os.path.splitext(os.path.abspath(a.dll))[0] + ".pdb"
+    if os.path.isfile(pdb_src):
+        archive_dir = os.path.abspath(
+            a.pdb_archive or os.path.join(out_root, "symbols")
+        )
+        if os.path.commonpath([archive_dir, st_root]) == st_root:
+            die("--pdb-archive must not be inside Stalker2/")
+        print("pdb    " + archive_pdb(pdb_src, dll_bytes, archive_dir))
+    else:
+        print(f"NOTE: no {os.path.basename(pdb_src)} beside --dll; PDB archive skipped")
+
     staged_paks = []
     if not a.no_pak:
         mods_out = os.path.join(st_root, "Content", "Paks", "~mods")
@@ -365,6 +469,8 @@ def main():
     staged = []
     for root, _, fs in os.walk(st_root):
         for fn in sorted(fs):
+            if fn.lower().endswith(".pdb"):
+                die("PDB must never ship in Stalker2/: " + fn)
             full = os.path.join(root, fn)
             rel = os.path.relpath(full, out_root).replace("\\", "/")
             staged.append((rel, full, os.path.getsize(full), sha256_file(full)))

@@ -1,0 +1,402 @@
+"""Offline NolaNative symbolizer: maps RVAs and seh.fault log addresses to PDB symbols.
+
+Pure standard library, so it runs under ``python -I``. Resolution uses ``llvm-symbolizer`` when
+one is found ($NOLA_LLVM, PATH or a Visual Studio LLVM install) and otherwise Windows
+``dbghelp.dll``. Addresses are image RVAs: ``NolaNative.dll+0x1a2b``, ``main.dll+0x1a2b`` or a
+hex value. Absolute addresses from logs are rebased with ``--base``.
+
+Examples:
+  python -I tools/symbolize.py --pdb dist/symbols/NolaNative-<GUID>-<age>.pdb 0x1a2b
+  python -I tools/symbolize.py --symbols-dir dist/symbols --dll NolaNative.dll \
+      --log nola.log --base 0x180000000
+"""
+
+import argparse
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from stage_dist import pdb_info, pe_rsds_info
+
+EXIT_USAGE = 2
+EXIT_NO_BACKEND = 3
+MAX_SYM_NAME = 2000
+
+_MODULE_RVA_RE = re.compile(
+    r"^(?:NolaNative|main)\.dll\+(?:0x)?([0-9a-fA-F]+)$", re.IGNORECASE
+)
+_HEX_RE = re.compile(r"^(?:0x)?([0-9a-fA-F]+)$", re.IGNORECASE)
+_SEH_RE = re.compile(r"\bseh\.fault\s+(.*)$")
+_KV_RE = re.compile(r'(\w+)=("[^"]*"|\S+)')
+
+
+def fail(msg, code=EXIT_USAGE):
+    print("ERROR: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def to_rva(value, base=None):
+    """Rebase an absolute address at or above ``base``; smaller values are already RVAs."""
+    if base is not None and value >= base:
+        return value - base
+    return value
+
+
+def parse_rva_token(tok, base=None):
+    """Parse ``0x1a2b``, ``1a2b``, ``NolaNative.dll+0x1a2b`` or ``main.dll+0x1a2b`` to an RVA.
+
+    Bare hex is always read as hexadecimal. Returns None for anything else.
+    """
+    tok = tok.strip()
+    m = _MODULE_RVA_RE.match(tok)
+    if m:
+        return int(m.group(1), 16)
+    m = _HEX_RE.match(tok)
+    if m:
+        return to_rva(int(m.group(1), 16), base)
+    return None
+
+
+def _int_or_none(text):
+    if text is None:
+        return None
+    try:
+        return int(text, 0)
+    except ValueError:
+        return None
+
+
+def extract_seh_fault_addrs(log_text):
+    """One dict per ``seh.fault`` line with seq, site, code, where, rip, caller and addr.
+
+    Numeric fields are ints (None when absent); rip, caller and addr are the absolute values
+    as logged.
+    """
+    out = []
+    for line in log_text.splitlines():
+        m = _SEH_RE.search(line)
+        if not m:
+            continue
+        kv = {k: v.strip('"') for k, v in _KV_RE.findall(m.group(1))}
+        out.append(
+            {
+                "seq": _int_or_none(kv.get("seq")),
+                "site": kv.get("site", ""),
+                "code": _int_or_none(kv.get("code")),
+                "where": kv.get("where", ""),
+                "rip": _int_or_none(kv.get("rip")),
+                "caller": _int_or_none(kv.get("caller")),
+                "addr": _int_or_none(kv.get("addr")),
+            }
+        )
+    return out
+
+
+def find_llvm_symbolizer():
+    """llvm-symbolizer from $NOLA_LLVM, PATH or a Visual Studio LLVM install; None if absent."""
+    env = os.environ.get("NOLA_LLVM", "")
+    if env:
+        if os.path.isfile(env):
+            return env
+        for d in (env, os.path.join(env, "bin")):
+            for name in ("llvm-symbolizer.exe", "llvm-symbolizer"):
+                p = os.path.join(d, name)
+                if os.path.isfile(p):
+                    return p
+    found = shutil.which("llvm-symbolizer")
+    if found:
+        return found
+    roots = {os.environ.get(k, "") for k in ("ProgramFiles", "ProgramFiles(x86)")}
+    for root in sorted(r for r in roots if r):
+        pat = os.path.join(
+            root,
+            "Microsoft Visual Studio",
+            "*",
+            "*",
+            "VC",
+            "Tools",
+            "Llvm",
+            "x64",
+            "bin",
+            "llvm-symbolizer.exe",
+        )
+        hits = sorted(glob.glob(pat))
+        if hits:
+            return hits[-1]
+    return None
+
+
+def resolve_llvm(exe, pdb, rvas):
+    """Resolve RVAs with llvm-symbolizer; one (function, file:line) pair per RVA."""
+    query = "".join(f"0x{r:x}\n" for r in rvas)
+    proc = subprocess.run(
+        [exe, f"--obj={pdb}", "--output-style=GNU", "--demangle"],
+        input=query,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"llvm-symbolizer exited {proc.returncode}: {proc.stderr.strip()}"
+        )
+    # GNU style: per address, one or more (function, file:line:col) line pairs, then a blank line.
+    groups = [[]]
+    for line in proc.stdout.splitlines():
+        if line.strip():
+            groups[-1].append(line)
+        elif groups[-1]:
+            groups.append([])
+    results = []
+    for i in range(len(rvas)):
+        g = groups[i] if i < len(groups) else []
+        func = g[0] if g else "??"
+        loc = g[1] if len(g) > 1 else "??:0"
+        results.append((func, loc))
+    return results
+
+
+def resolve_dbghelp(pdb, rvas):
+    """Resolve RVAs through dbghelp.dll by loading the PDB as a virtual module (Windows only)."""
+    if os.name != "nt":
+        raise RuntimeError("the dbghelp backend requires Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    class SymbolInfoW(ctypes.Structure):
+        _fields_ = [
+            ("SizeOfStruct", ctypes.c_ulong),
+            ("TypeIndex", ctypes.c_ulong),
+            ("Reserved", ctypes.c_uint64 * 2),
+            ("Index", ctypes.c_ulong),
+            ("Size", ctypes.c_ulong),
+            ("ModBase", ctypes.c_uint64),
+            ("Flags", ctypes.c_ulong),
+            ("Value", ctypes.c_uint64),
+            ("Address", ctypes.c_uint64),
+            ("Register", ctypes.c_ulong),
+            ("Scope", ctypes.c_ulong),
+            ("Tag", ctypes.c_ulong),
+            ("NameLen", ctypes.c_ulong),
+            ("MaxNameLen", ctypes.c_ulong),
+            ("Name", ctypes.c_wchar * 1),
+        ]
+
+    class LineW64(ctypes.Structure):
+        _fields_ = [
+            ("SizeOfStruct", ctypes.c_ulong),
+            ("Key", ctypes.c_void_p),
+            ("LineNumber", ctypes.c_ulong),
+            ("FileName", ctypes.c_wchar_p),
+            ("Address", ctypes.c_uint64),
+        ]
+
+    dbg = ctypes.WinDLL("dbghelp")
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    dbg.SymInitializeW.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR, wintypes.BOOL]
+    dbg.SymInitializeW.restype = wintypes.BOOL
+    dbg.SymLoadModuleExW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        ctypes.c_uint64,
+        ctypes.c_ulong,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+    ]
+    dbg.SymLoadModuleExW.restype = ctypes.c_uint64
+    dbg.SymFromAddrW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_uint64,
+        ctypes.POINTER(ctypes.c_uint64),
+        ctypes.POINTER(SymbolInfoW),
+    ]
+    dbg.SymFromAddrW.restype = wintypes.BOOL
+    dbg.SymGetLineFromAddrW64.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_uint64,
+        ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(LineW64),
+    ]
+    dbg.SymGetLineFromAddrW64.restype = wintypes.BOOL
+    dbg.SymUnloadModule64.argtypes = [wintypes.HANDLE, ctypes.c_uint64]
+    dbg.SymUnloadModule64.restype = wintypes.BOOL
+    dbg.SymCleanup.argtypes = [wintypes.HANDLE]
+    dbg.SymCleanup.restype = wintypes.BOOL
+
+    proc = k32.GetCurrentProcess()
+    base = 0x10000000
+    size = max(rvas) + 0x1000
+    if not dbg.SymInitializeW(proc, None, False):
+        raise ctypes.WinError()
+    try:
+        mod = dbg.SymLoadModuleExW(proc, None, pdb, None, base, size, None, 0)
+        if not mod:
+            raise ctypes.WinError()
+        try:
+            buf = ctypes.create_string_buffer(
+                ctypes.sizeof(SymbolInfoW) + 2 * MAX_SYM_NAME
+            )
+            sym = SymbolInfoW.from_buffer(buf)
+            out = []
+            for rva in rvas:
+                addr = base + rva
+                sym.SizeOfStruct = ctypes.sizeof(SymbolInfoW)
+                sym.MaxNameLen = MAX_SYM_NAME
+                func = "??"
+                disp = ctypes.c_uint64()
+                if dbg.SymFromAddrW(
+                    proc, addr, ctypes.byref(disp), ctypes.pointer(sym)
+                ):
+                    func = ctypes.wstring_at(
+                        ctypes.addressof(sym) + SymbolInfoW.Name.offset, sym.NameLen
+                    )
+                line = LineW64()
+                line.SizeOfStruct = ctypes.sizeof(LineW64)
+                ldisp = ctypes.c_ulong()
+                loc = "??:0"
+                if dbg.SymGetLineFromAddrW64(
+                    proc, addr, ctypes.byref(ldisp), ctypes.byref(line)
+                ):
+                    loc = f"{line.FileName}:{line.LineNumber}"
+                out.append((func, loc))
+            return out
+        finally:
+            dbg.SymUnloadModule64(proc, mod)
+    finally:
+        dbg.SymCleanup(proc)
+
+
+def pick_backend(choice):
+    """Return ('llvm', exe) or ('dbghelp', None); exits when nothing usable exists."""
+    if choice in ("auto", "llvm"):
+        exe = find_llvm_symbolizer()
+        if exe:
+            return "llvm", exe
+        if choice == "llvm":
+            fail(
+                "llvm-symbolizer not found (set NOLA_LLVM or add it to PATH)",
+                EXIT_NO_BACKEND,
+            )
+    if choice in ("auto", "dbghelp") and os.name == "nt":
+        return "dbghelp", None
+    fail(
+        "no symbol backend: install llvm-symbolizer (NOLA_LLVM, PATH or VS LLVM) or run on Windows",
+        EXIT_NO_BACKEND,
+    )
+
+
+def resolve_pdb(args):
+    """The PDB to use: --pdb, or the NolaNative-<GUID>-<age>.pdb matching --dll or --guid."""
+    if args.pdb:
+        if not os.path.isfile(args.pdb):
+            fail(f"PDB not found: {args.pdb}")
+        return args.pdb
+    if not args.symbols_dir:
+        fail("pass --pdb or --symbols-dir")
+    if args.guid:
+        m = re.fullmatch(r"([0-9A-Fa-f]{32})-(\d+)", args.guid)
+        if not m:
+            fail("--guid must look like <32 hex digits>-<age>")
+        key = (m.group(1).upper(), int(m.group(2)))
+    elif args.dll:
+        if not os.path.isfile(args.dll):
+            fail(f"DLL not found: {args.dll}")
+        with open(args.dll, "rb") as f:
+            info = pe_rsds_info(f.read())
+        if info is None:
+            fail(f"{args.dll} has no CodeView RSDS record")
+        key = (info[0], info[1])
+    else:
+        fail("--symbols-dir needs --dll or --guid")
+    name = f"NolaNative-{key[0]}-{key[1]}.pdb"
+    path = os.path.join(args.symbols_dir, name)
+    if not os.path.isfile(path):
+        fail(f"no {name} in {args.symbols_dir}")
+    if pdb_info(path) != key:
+        fail(f"{path} does not carry GUID/age {key[0]}-{key[1]}")
+    return path
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        description="Symbolize NolaNative RVAs and seh.fault addresses."
+    )
+    src = ap.add_mutually_exclusive_group()
+    src.add_argument("--pdb", help="NolaNative PDB to resolve against")
+    src.add_argument(
+        "--symbols-dir", help="Archive dir holding NolaNative-<GUID>-<age>.pdb"
+    )
+    ap.add_argument(
+        "--dll", help="NolaNative.dll; its RSDS GUID picks the PDB in --symbols-dir"
+    )
+    ap.add_argument("--guid", help="<32 hex GUID>-<age> instead of --dll")
+    ap.add_argument(
+        "--log", help="nola.log; resolves rip and caller of each seh.fault line"
+    )
+    ap.add_argument(
+        "--base",
+        type=lambda s: int(s, 0),
+        default=None,
+        help="Image load address: absolute addresses at or above it are rebased to RVAs",
+    )
+    ap.add_argument(
+        "--backend",
+        choices=("auto", "llvm", "dbghelp"),
+        default="auto",
+        help="Resolution backend (default auto)",
+    )
+    ap.add_argument(
+        "addrs",
+        nargs="*",
+        help="0x1a2b, 1a2b, NolaNative.dll+0x1a2b or main.dll+0x1a2b",
+    )
+    args = ap.parse_args(argv)
+
+    targets = []
+    for tok in args.addrs:
+        rva = parse_rva_token(tok, args.base)
+        if rva is None:
+            fail(f"cannot parse address {tok!r}")
+        targets.append((tok, rva))
+    if args.log:
+        if not os.path.isfile(args.log):
+            fail(f"log not found: {args.log}")
+        with open(args.log, encoding="utf-8", errors="replace") as f:
+            recs = extract_seh_fault_addrs(f.read())
+        for rec in recs:
+            for field in ("rip", "caller"):
+                value = rec[field]
+                if value is not None:
+                    label = f"seq={rec['seq']} {field}=0x{value:x} where={rec['where']}"
+                    targets.append((label, to_rva(value, args.base)))
+    if not targets:
+        fail("no addresses: pass addresses or --log")
+
+    pdb = resolve_pdb(args)
+    kind, exe = pick_backend(args.backend)
+    rvas = [rva for _, rva in targets]
+    try:
+        if kind == "llvm":
+            results = resolve_llvm(exe, pdb, rvas)
+        else:
+            results = resolve_dbghelp(pdb, rvas)
+    except (RuntimeError, OSError) as e:
+        fail(f"{kind} backend failed: {e}", 1)
+    for (label, rva), (func, loc) in zip(targets, results, strict=True):
+        print(f"{label}  rva=0x{rva:x}  {func}  {loc}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

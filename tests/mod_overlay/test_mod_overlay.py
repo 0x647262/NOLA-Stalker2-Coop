@@ -2,13 +2,16 @@
 
 import collections
 import contextlib
+import hashlib
 import io
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,6 +22,7 @@ TESTS = os.path.join(REPO, "tests")
 if TESTS not in sys.path:
     sys.path.insert(0, TESTS)
 
+import bundle_support as bs
 import check_ci_data as cci
 import gen_b164
 import gen_equip
@@ -27,6 +31,8 @@ import gen_pak
 import mod_overlay as mo
 import refresh_gamedata as rg
 import s2cfg
+import stage_dist as sd
+import symbolize as sz
 import sync_modpack as sm
 import test_build as tb
 
@@ -2308,6 +2314,209 @@ class TestBuildParity(unittest.TestCase):
                 found = tb._find_clang_asan_dll(None)
         self.assertIsNotNone(found)
         self.assertEqual(found.parts[-4], "19")
+
+
+GUID_RAW = bytes(range(16))
+GUID_HEX = "030201000504070608090A0B0C0D0E0F"
+
+
+def _pe_with_rsds(guid_raw, age, pdb_name):
+    """Minimal PE32+ image whose debug directory holds one CodeView RSDS record."""
+    rsds = b"RSDS" + guid_raw + struct.pack("<I", age) + pdb_name.encode() + b"\0"
+    dbg = struct.pack("<IIHHIIII", 0, 0, 0, 0, 2, len(rsds), 0, 0x240)
+    image = bytearray(0x240 + len(rsds))
+    image[0:2] = b"MZ"
+    struct.pack_into("<I", image, 0x3C, 0x40)
+    image[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", image, 0x44, 0x8664, 1, 0, 0, 0, 240, 0x2022)
+    struct.pack_into("<H", image, 0x58, 0x20B)
+    struct.pack_into("<I", image, 0x58 + 108, 16)
+    struct.pack_into("<II", image, 0x58 + 112 + 6 * 8, 0x1000, len(dbg))
+    struct.pack_into(
+        "<8sIIIIIIHHI",
+        image,
+        0x148,
+        b".rdata",
+        0x200,
+        0x1000,
+        0x200,
+        0x200,
+        0,
+        0,
+        0,
+        0,
+        0x40000040,
+    )
+    image[0x200 : 0x200 + len(dbg)] = dbg
+    image[0x240 : 0x240 + len(rsds)] = rsds
+    return bytes(image)
+
+
+def _msf_pdb(guid_raw, age):
+    """Minimal MSF 7.00 PDB: superblock, a one-block directory, and the PDB info stream."""
+
+    def pad(b):
+        return b.ljust(512, b"\0")
+
+    stream1 = struct.pack("<III", 20000404, 0, age) + guid_raw
+    directory = struct.pack("<IIII", 2, 0, len(stream1), 4)
+    superblock = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00" + struct.pack(
+        "<6I", 512, 1, 5, len(directory), 0, 2
+    )
+    return b"".join(
+        pad(b)
+        for b in (
+            superblock,
+            b"",
+            struct.pack("<I", 3),
+            directory,
+            stream1,
+        )
+    )
+
+
+class TestBundleSupport(unittest.TestCase):
+    def test_redact_text_scrubs_identifiers_and_keeps_event_structure(self):
+        text = (
+            r"[12:00:01] [NOLA] seh.fault seq=7 rip=0x180001a2b "
+            r"C:\Users\alice\AppData\Local\Stalker2 steam=76561198012345678 "
+            "peer=203.0.113.42:7777 bind=127.0.0.1 any=0.0.0.0 "
+            "puid=0002abcdef0123456789abcdef012345"
+        )
+        out = bs.redact_text(text, extra_names=["alice"])
+        for leak in ("alice", "76561198012345678", "203.0.113.42", "0002abcdef"):
+            self.assertNotIn(leak, out)
+        self.assertIn("<USER_DIR>/AppData\\Local\\Stalker2", out)
+        self.assertIn("<STEAM_ID>", out)
+        self.assertIn("<IP>:7777", out)
+        self.assertIn("bind=127.0.0.1", out)
+        self.assertIn("any=0.0.0.0", out)
+        self.assertIn("puid=<REDACTED>", out)
+        self.assertIn("[12:00:01] [NOLA] seh.fault seq=7 rip=0x180001a2b", out)
+
+    def test_ipv6_redacted_but_loopback_and_clock_times_kept(self):
+        out = bs.redact_text("addr=2001:db8::1 lo=::1 t=12:34:56.789")
+        self.assertNotIn("2001:db8::1", out)
+        self.assertIn("<IPV6>", out)
+        self.assertIn("lo=::1", out)
+        self.assertIn("t=12:34:56.789", out)
+
+    def test_collect_bundle_zips_redacted_logs_without_raw_identifiers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ue4ss = os.path.join(tmp, "ue4ss")
+            os.makedirs(os.path.join(ue4ss, "logs"))
+            saved = os.path.join(tmp, "saved")
+            os.makedirs(saved)
+            with open(os.path.join(ue4ss, "UE4SS.log"), "w", encoding="utf-8") as f:
+                f.write(
+                    "[12:00:01] load C:\\Users\\alice\\Documents from 203.0.113.42\n"
+                )
+            with open(
+                os.path.join(ue4ss, "logs", "nola.log"), "w", encoding="utf-8"
+            ) as f:
+                f.write(
+                    "[12:00:02] [NOLA] alice steam=76561198012345678 peer=127.0.0.1 "
+                    "puid=0002abcdef0123456789abcdef012345\n"
+                )
+            with open(os.path.join(saved, "flags.txt"), "w", encoding="utf-8") as f:
+                f.write("nloglvl=2\n")
+            with open(os.path.join(ue4ss, "crash.dmp"), "wb") as f:
+                f.write(b"MDMP")
+            out = os.path.join(tmp, "bundle.zip")
+            res = bs.collect_bundle(
+                out, ue4ss_dir=ue4ss, saved_dir=saved, extra_names=["alice"]
+            )
+            with zipfile.ZipFile(out) as z:
+                names = set(z.namelist())
+                blob = "\n".join(z.read(n).decode("utf-8") for n in names)
+        self.assertEqual(res["files"], 3)
+        self.assertEqual(
+            names,
+            {
+                "ue4ss/UE4SS.log",
+                "ue4ss-logs/nola.log",
+                "saved/flags.txt",
+                "bundle_summary.txt",
+            },
+        )
+        for leak in ("alice", "203.0.113.42", "76561198012345678", "0002abcdef"):
+            self.assertNotIn(leak, blob)
+        self.assertIn("peer=127.0.0.1", blob)
+        self.assertIn("[12:00:02] [NOLA]", blob)
+
+
+class TestSymbolizeParse(unittest.TestCase):
+    def test_parse_rva_token_accepts_module_and_hex_forms(self):
+        self.assertEqual(sz.parse_rva_token("NolaNative.dll+0x1a2b"), 0x1A2B)
+        self.assertEqual(sz.parse_rva_token("main.dll+0x1a2b"), 0x1A2B)
+        self.assertEqual(sz.parse_rva_token("0x1a2b"), 0x1A2B)
+        self.assertEqual(sz.parse_rva_token("0x180001a2b", base=0x180000000), 0x1A2B)
+        self.assertIsNone(sz.parse_rva_token("UE4SS.dll+0x1a2b"))
+        self.assertIsNone(sz.parse_rva_token("not-an-address"))
+
+    def test_extract_seh_fault_addrs_reads_fault_lines_only(self):
+        log = (
+            '[12:00:01] [WARN] seh.fault seq=7 site="s2m_damage" code=0xc0000005 '
+            "where=hook rip=0x180001a2b caller=0x18000beef addr=0x0 total=9\n"
+            "[12:00:02] [INFO] nothing to see\n"
+        )
+        recs = sz.extract_seh_fault_addrs(log)
+        self.assertEqual(
+            recs,
+            [
+                {
+                    "seq": 7,
+                    "site": "s2m_damage",
+                    "code": 0xC0000005,
+                    "where": "hook",
+                    "rip": 0x180001A2B,
+                    "caller": 0x18000BEEF,
+                    "addr": 0,
+                }
+            ],
+        )
+
+
+class TestStageDistPdbArchive(unittest.TestCase):
+    def test_rsds_info_and_pdb_path_patch(self):
+        dll = _pe_with_rsds(GUID_RAW, 3, "C:\\build\\NolaNative.pdb")
+        self.assertEqual(
+            sd.pe_rsds_info(dll), (GUID_HEX, 3, "C:\\build\\NolaNative.pdb")
+        )
+        patched, n = sd.pe_pdb_patch(dll)
+        self.assertEqual(n, 1)
+        self.assertEqual(sd.pe_rsds_info(patched), (GUID_HEX, 3, "NolaNative.pdb"))
+
+    def test_archive_writes_pdb_and_manifest_outside_stalker2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = _pe_with_rsds(GUID_RAW, 3, "NolaNative.pdb")
+            pdb_src = os.path.join(tmp, "NolaNative.pdb")
+            with open(pdb_src, "wb") as f:
+                f.write(_msf_pdb(GUID_RAW, 3))
+            archive = os.path.join(tmp, "out", "symbols")
+            dst = sd.archive_pdb(pdb_src, dll, archive)
+            name = f"NolaNative-{GUID_HEX}-3.pdb"
+            self.assertEqual(os.path.basename(dst), name)
+            with open(os.path.join(archive, "manifest.txt"), encoding="ascii") as f:
+                manifest = dict(line.split("=", 1) for line in f.read().splitlines())
+            self.assertEqual(manifest["dll_sha256"], hashlib.sha256(dll).hexdigest())
+            self.assertEqual(manifest["pdb_sha256"], sd.sha256_file(dst))
+            self.assertEqual(manifest["rsds_guid"], GUID_HEX)
+            self.assertEqual(manifest["rsds_age"], "3")
+            self.assertEqual(manifest["pdb_file"], name)
+            stalker2 = os.path.join(tmp, "out", "Stalker2")
+            self.assertNotEqual(os.path.commonpath([archive, stalker2]), stalker2)
+
+    def test_archive_refuses_stale_pdb_with_mismatched_age(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = _pe_with_rsds(GUID_RAW, 3, "NolaNative.pdb")
+            pdb_src = os.path.join(tmp, "NolaNative.pdb")
+            with open(pdb_src, "wb") as f:
+                f.write(_msf_pdb(GUID_RAW, 4))
+            archive = os.path.join(tmp, "symbols")
+            with self.assertRaises(SystemExit):
+                sd.archive_pdb(pdb_src, dll, archive)
+            self.assertFalse(os.path.exists(archive))
 
 
 if __name__ == "__main__":
