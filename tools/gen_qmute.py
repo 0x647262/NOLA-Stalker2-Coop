@@ -15,6 +15,7 @@ GD = s2cfg.default_gamedata()
 PAKSRC = s2cfg.default_paksrc()
 OUT = os.path.join(ROOT, "data", "qmute_client.txt")
 SEED = os.path.join(ROOT, "tools", "qmute_seed.txt")
+ALLOW = os.path.join(ROOT, "tools", "qmute_allow.txt")
 
 STORY = r"^(?:\w+_L_)?(E\d+_MQ|E\d+_Bossfight|E\d+_BossFight|E\d+_DugaAssault|C_E\d+)|Bossfight|^Arch_L_Assault_E\d|^Arch_E\d+_"
 SIDE = r"^(?:\w+_L_)?(SQ\d|RSQ\d|SEQ\d|EQ\d|ANCQ_?\d|E\d+_SQ|E\d+_EQ)"
@@ -101,6 +102,7 @@ def main(argv=None):
     )
     ap.add_argument("--paksrc", default=None)
     ap.add_argument("--seed", default=SEED)
+    ap.add_argument("--allow", default=ALLOW)
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
@@ -194,10 +196,20 @@ def main(argv=None):
         rows.append(f"N\t{s}\tabertura (lista antiga)\n")
     for x in REPORT:
         rows.append(f"P\t{x}\trelato de evento ao host\n")
+    allow = set()
+    if a.allow and os.path.exists(a.allow):
+        with open(a.allow, encoding="utf-8") as f:
+            for ln in f:
+                s = ln.split("#", 1)[0].strip()
+                if s:
+                    allow.add(s)
+
     dlg = sorted(
         s for s, d in nodes.items() if d["t"] == "SetDialog" and d["q"] in muted
     )
     for s in dlg:
+        if s in allow:
+            continue
         rows.append(f"D\t{s}\tSetDialog de missao so do host\n")
     scn = {}
     for s in dlg:

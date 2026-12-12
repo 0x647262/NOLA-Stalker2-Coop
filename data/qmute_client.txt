@@ -2107,7 +2107,6 @@ D	E05_MQ01_SetDialog_E05_MQ01_Comment_StarCallsAboutIKAR	SetDialog de missao so 
 D	E05_MQ01_SetDialog_E05_MQ01_Comment_StarReminder_Sensors	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Comment_ThanksForSavingAlphaBravo	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Comment_VartaRadioChatter	SetDialog de missao so do host
-D	E05_MQ01_SetDialog_E05_MQ01_Dialog_BravoCommander	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Dialog_BravoForcedPassword	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Dialog_Bravo_CommanderDead	SetDialog de missao so do host
 D	E05_MQ01_SetDialog_E05_MQ01_Dialog_KudravyjGivesStash	SetDialog de missao so do host
