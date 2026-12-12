@@ -87,6 +87,15 @@ inline constexpr uintptr_t kDdSrc = 0x79;
 inline constexpr uintptr_t kDdB7a = 0x7a;
 inline constexpr uintptr_t kDdB7b = 0x7b;
 
+// UDialogFolderWidget NPC UID field offset (verified on Shipping build)
+inline constexpr uintptr_t kDlgFolderNpcUidOff = 0x328;
+
+// UEmissionManager field offsets (verified on Shipping build; Start/End in GameTimeSeconds)
+inline constexpr uintptr_t kEmEnd = 0x124;
+inline constexpr uintptr_t kEmStart = 0x138;
+inline constexpr uintptr_t kEmOn = 0x13c;
+inline constexpr uintptr_t kEmPaused = 0x150;
+
 // Native function & global RVAs
 inline constexpr uintptr_t kFnSlmEnqueueSave = 0x2f1fcd2;
 inline constexpr uint8_t kSlmEnqueueSavePro[24] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,

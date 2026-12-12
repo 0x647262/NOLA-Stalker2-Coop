@@ -21,6 +21,7 @@
 #include "s2m_quest.h"
 #include "s2m_vault.h"
 #include "s2n_nat.h"
+#include "s2n_offsets.h"
 #include "s2x_fr.h"
 
 namespace s2m
@@ -906,16 +907,12 @@ class XEnv : public Env
 
     static bool readEmRawSeh(uintptr_t addr, uint8_t &rawOn, uint8_t &rawPaused, float &start, float &end) noexcept
     {
-        constexpr uintptr_t kEmEnd = 0x124;
-        constexpr uintptr_t kEmStart = 0x138;
-        constexpr uintptr_t kEmOn = 0x13c;
-        constexpr uintptr_t kEmPaused = 0x150;
         __try
         {
-            std::memcpy(&end, reinterpret_cast<const void *>(addr + kEmEnd), sizeof(end));
-            std::memcpy(&start, reinterpret_cast<const void *>(addr + kEmStart), sizeof(start));
-            std::memcpy(&rawOn, reinterpret_cast<const void *>(addr + kEmOn), sizeof(rawOn));
-            std::memcpy(&rawPaused, reinterpret_cast<const void *>(addr + kEmPaused), sizeof(rawPaused));
+            std::memcpy(&end, reinterpret_cast<const void *>(addr + s2n::off::kEmEnd), sizeof(end));
+            std::memcpy(&start, reinterpret_cast<const void *>(addr + s2n::off::kEmStart), sizeof(start));
+            std::memcpy(&rawOn, reinterpret_cast<const void *>(addr + s2n::off::kEmOn), sizeof(rawOn));
+            std::memcpy(&rawPaused, reinterpret_cast<const void *>(addr + s2n::off::kEmPaused), sizeof(rawPaused));
             return true;
         }
         __except (NOLA_SEH_FILTER("session.em_read"))
@@ -926,12 +923,10 @@ class XEnv : public Env
 
     static bool writeEmTimesSeh(uintptr_t addr, float newStart, float newEnd) noexcept
     {
-        constexpr uintptr_t kEmEnd = 0x124;
-        constexpr uintptr_t kEmStart = 0x138;
         __try
         {
-            std::memcpy(reinterpret_cast<void *>(addr + kEmStart), &newStart, sizeof(newStart));
-            std::memcpy(reinterpret_cast<void *>(addr + kEmEnd), &newEnd, sizeof(newEnd));
+            std::memcpy(reinterpret_cast<void *>(addr + s2n::off::kEmStart), &newStart, sizeof(newStart));
+            std::memcpy(reinterpret_cast<void *>(addr + s2n::off::kEmEnd), &newEnd, sizeof(newEnd));
             return true;
         }
         __except (NOLA_SEH_FILTER("session.em_shift"))

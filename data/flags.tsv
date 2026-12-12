@@ -231,7 +231,12 @@ downhp	i	15			user	1	0
 downnoweap	i	1			internal	0	0
 downsecs	i	300			user	1	0
 downwatch	i	1			internal	0	0
+dsend	f	3.5			internal	0	0
+dstail	f	2			internal	0	0
+dsync	i	1			internal	0	0
+emalign	i	3			internal	0	0
 emgrace	i	10			internal	0	0
+emmirror	i	1			internal	0	0
 emprotect	i	120			internal	0	0
 emreset	i	0			dev	0	0
 emskew	i	15			internal	0	0
@@ -263,6 +268,7 @@ ftrad	i	10000			internal	0	0
 ftsettle	i	3			internal	0	0
 ftwait	i	45			internal	0	0
 fwarsafe	i	1			user	0	0
+gndstill	i	1			internal	0	0
 god	i	1			internal	0	0
 godlayers	s	none			internal	0	0
 godown	i	1			internal	0	0
@@ -285,6 +291,10 @@ icmax	i	1000			internal	0	0
 icontr	i	300			internal	0	0
 idrop	i	1			internal	1	0
 idropbase	f	1.5			internal	0	0
+idropbf	i	1			internal	0	0
+idropbfwait	f	3			internal	0	0
+idropclaimwait	i	1			internal	0	0
+idropclaimwait_s	f	2			internal	0	0
 idropfix	f	0.8			internal	0	0
 idropgrp	i	1			internal	0	0
 idropidle	i	60			internal	0	0
@@ -343,6 +353,8 @@ ldclose	i	4			internal	1	0
 ldhold	i	10			internal	1	0
 ldkill	i	3			internal	1	0
 ldmgr	i	1			internal	0	0
+ldown	i	1			internal	0	0
+ldownms	i	3000			internal	0	0
 ldsave	i	1			internal	0	0
 ldsavekeep	i	604800			internal	0	0
 ldsavew	i	8			internal	0	0
@@ -945,6 +957,7 @@ qrwledger	i	1			internal	0	0
 qscene	i	1			internal	0	0
 qscenecap	f	600			internal	0	0
 qscenecine	i	1			internal	0	0
+qsceneclose	i	1			internal	0	0
 qscenedeb	f	0.7			internal	0	0
 qscenedlgmgr	i	1			internal	0	0
 qscenefresh	i	1			internal	0	0

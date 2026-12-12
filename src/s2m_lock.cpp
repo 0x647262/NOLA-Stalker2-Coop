@@ -2148,6 +2148,7 @@ void dlg_answer(std::string_view phrase_sid)
 #include "s2m_qbranch.h"
 #include "s2m_solo_api.h"
 #include "s2m_text.h"
+#include "s2n_offsets.h"
 #include "s2x_extern.h"
 bool s2m_travel_frozen();
 bool s2m_travel_remote_cine();
@@ -2343,7 +2344,6 @@ struct ProdWorld : World
 
     static uint32_t read_folder_npc_uid_seh(uintptr_t viewAddr, int64_t folderOff) noexcept
     {
-        constexpr uintptr_t kDlgFolderNpcUidOff = 0x328;
         __try
         {
             const uint8_t *arr = reinterpret_cast<const uint8_t *>(viewAddr + static_cast<uintptr_t>(folderOff));
@@ -2362,7 +2362,7 @@ struct ProdWorld : World
                 if (elem < 0x10000)
                     continue;
                 uint32_t uid = 0;
-                std::memcpy(&uid, reinterpret_cast<const void *>(elem + kDlgFolderNpcUidOff), sizeof(uid));
+                std::memcpy(&uid, reinterpret_cast<const void *>(elem + s2n::off::kDlgFolderNpcUidOff), sizeof(uid));
                 if (uid != 0)
                     return uid;
             }

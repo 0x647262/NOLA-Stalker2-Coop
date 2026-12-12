@@ -1178,13 +1178,12 @@ __declspec(noinline) bool body_proto_sid_seh(uintptr_t pawn, char *out, int cap)
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (base < s2n::off::kMinValidPtr)
         return false;
-    constexpr uintptr_t kBodyProtoSid = 0x688;
     __try
     {
         const uintptr_t core = s2n::equip_raw::pawn_core_unchecked(pawn);
         if (!core)
             return false;
-        const int32_t handle = *reinterpret_cast<const volatile int32_t *>(core + kBodyProtoSid);
+        const int32_t handle = *reinterpret_cast<const volatile int32_t *>(core + s2n::off::kObjProtoSid);
         return s2n::equip_raw::sid_read_ascii_unchecked(base + s2n::off::kGlobStrTab, handle, out, cap, true) > 0;
     }
     __except (NOLA_SEH_FILTER(__func__))
