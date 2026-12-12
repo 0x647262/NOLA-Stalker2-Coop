@@ -122,8 +122,45 @@ def env(name: str) -> str:
     return os.environ.get(name, "")
 
 
+def _flag_value(arg: str) -> str:
+    """Value of a /Fe, /Fo or /Fd flag, with or without the colon."""
+    value = arg[3:]
+    return value[1:] if value.startswith(":") else value
+
+
+def _cov_pdb(head: list[str]) -> str | None:
+    """``/Fd`` target beside the /Fe or /Fo output, or None when /Fd is already given or no output is named."""
+    fe = fo = None
+    for a in head:
+        low = a.lower()
+        if low.startswith("/fd"):
+            return None
+        if low.startswith("/fe"):
+            fe = _flag_value(a)
+        elif low.startswith("/fo"):
+            fo = _flag_value(a)
+    if fe:
+        return os.path.splitext(fe)[0] + ".pdb"
+    if not fo:
+        return None
+    if not fo.endswith(("\\", "/")):
+        return os.path.splitext(fo)[0] + ".pdb"
+    sources = [
+        a
+        for a in head
+        if not a.startswith("/") and a.lower().endswith((".c", ".cc", ".cpp", ".cxx"))
+    ]
+    if not sources:
+        return None
+    return os.path.join(fo, os.path.splitext(os.path.basename(sources[0]))[0] + ".pdb")
+
+
 def _coverage_argv(argv: list[str]) -> list[str]:
-    """NOLA_TEST_COV=1: cl and link get /Od /Zi and /DEBUG for coverage mapping."""
+    """NOLA_TEST_COV=1: cl and link get /Od /Zi and /DEBUG for coverage mapping.
+
+    Syntax-only compiles (/Zs) are left as they are. Injected /Zi also gets /FS, so /MP workers
+    share one PDB without C1041, and an /Fd beside the output, so vc140.pdb stays out of the tree.
+    """
     if not argv or argv[0] not in ("cl", "link"):
         return argv
     if os.environ.get("NOLA_TEST_COV") != "1":
@@ -131,11 +168,18 @@ def _coverage_argv(argv: list[str]) -> list[str]:
     if argv[0] == "link":
         return [*argv, "/DEBUG"]
     low = [a.lower() for a in argv]
+    if "/zs" in low:
+        return argv
     cut = low.index("/link") if "/link" in low else len(argv)
     head = [a for a in argv[1:cut] if not a.startswith("/O")]
     if not any(a.lower() == "/zi" for a in head):
         head.append("/Zi")
+    if not any(a.lower() == "/fs" for a in head):
+        head.append("/FS")
     head.append("/Od")
+    pdb = _cov_pdb(head)
+    if pdb is not None:
+        head.append("/Fd" + pdb)
     if "/c" in low[:cut]:
         return ["cl", *head, *argv[cut:]]
     return ["cl", *head, "/link", *argv[cut + 1 :], "/DEBUG"]
@@ -517,6 +561,7 @@ def bodies_drsim(ctx: Ctx) -> list[Step]:
             "/nologo",
             "/utf-8",
             "/std:c++latest",
+            "/arch:AVX2",
             "/EHsc",
             "/W3",
             "/O2",
@@ -810,6 +855,7 @@ def fuzz_build_fuzz(ctx: Ctx) -> list[Step]:
         "/nologo",
         "/utf-8",
         "/std:c++latest",
+        "/arch:AVX2",
         "/EHsc",
         "/Od",
         "/Zi",
@@ -855,6 +901,7 @@ def fuzz_build_asan_replay(ctx: Ctx) -> list[Step]:
         "/nologo",
         "/utf-8",
         "/std:c++latest",
+        "/arch:AVX2",
         "/EHsc",
         "/MD",
         "/W3",
@@ -967,6 +1014,7 @@ def items_build_test(ctx: Ctx) -> list[Step]:
             "/c",
             "/utf-8",
             "/std:c++latest",
+            "/arch:AVX2",
             "/EHsc",
             ctx.mp,
             ctx.opt,
@@ -996,6 +1044,7 @@ def m11_build_test(ctx: Ctx) -> list[Step]:
             "/c",
             "/utf-8",
             "/std:c++latest",
+            "/arch:AVX2",
             "/EHsc",
             ctx.mp,
             ctx.opt,
@@ -1061,6 +1110,7 @@ def orphans_build_test(ctx: Ctx) -> list[Step]:
             "/c",
             "/utf-8",
             "/std:c++latest",
+            "/arch:AVX2",
             "/EHsc",
             *flags,
             "/Fo:out\\shared\\",
@@ -1548,6 +1598,7 @@ def steam_build_test(ctx: Ctx) -> list[Step]:
             "/c",
             "/utf-8",
             "/std:c++latest",
+            "/arch:AVX2",
             "/EHsc",
             ctx.mp,
             ctx.opt,
@@ -1620,7 +1671,7 @@ def net_build_test(ctx: Ctx) -> list[Step]:
     out = "out_glue" if mode == "glue" else "out"
     if mode == "core" and ctx.if_missing and (ctx.tdir / out / "net_tool.exe").exists():
         return []
-    ph = _polyhook_required(ctx) if mode == "glue" else None
+    ph = _polyhook_required(ctx) if mode in ("full", "glue") else None
     steps = mkdir(out, f"{out}\\shared")
     steps.append(
         cl(
@@ -1628,6 +1679,7 @@ def net_build_test(ctx: Ctx) -> list[Step]:
             "/c",
             "/utf-8",
             "/std:c++latest",
+            "/arch:AVX2",
             "/EHsc",
             ctx.mp,
             ctx.opt,
@@ -1678,7 +1730,7 @@ def net_build_test(ctx: Ctx) -> list[Step]:
             )
         )
         steps.append(run(f"{out}\\test_sxpace.exe"))
-    if mode in ("full", "glue") and mode == "glue":
+    if mode in ("full", "glue"):
         steps.append(
             cl(
                 *BASE,
@@ -1723,6 +1775,7 @@ def nbot_play(ctx: Ctx) -> list[Step]:
                 "/utf-8",
                 "/O2",
                 "/MT",
+                "/arch:AVX2",
                 "/EHsc",
                 "/std:c++latest",
                 "/DWIN32_LEAN_AND_MEAN",
@@ -2372,8 +2425,16 @@ def inputs(name: str) -> list[str]:
         if st.kind not in ("tool", "run", "py"):
             continue
         for tok in st.argv:
-            if tok.lower().endswith(SRC_SUFFIXES):
-                found.add(os.path.normpath(os.path.join(tdir, tok)))
+            if not tok.lower().endswith(SRC_SUFFIXES):
+                continue
+            norm = os.path.normpath(os.path.join(tdir, tok))
+            if (
+                os.path.relpath(norm, tdir)
+                .replace("\\", "/")
+                .startswith(("out/", "out_glue/", "build/"))
+            ):
+                continue  # generated at build time, e.g. natlayer's out/ue4ss_stub.c
+            found.add(norm)
     return sorted(os.path.relpath(p, REPO).replace("\\", "/") for p in found)
 
 

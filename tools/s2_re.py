@@ -8,13 +8,13 @@
 Every subcommand is read-only. Run it as ``uv run tools/s2_re.py <cmd> ...`` so the
 PEP 723 environment installs capstone. The pure-PE subcommands (``pdata``,
 ``strings``, ``qwords``, ``aob``, ``rtti``, ``export-names``, ``index-decomp``,
-``export-symbols``) also run under ``python -I`` with the standard library alone
+``export-symbols``, ``writes``) also run under ``python -I`` with the standard library alone
 because capstone is imported lazily inside ``_capstone()``.
 
 Addresses accept RVAs (``0x389e3b8``) or VAs (``0x14389e3b8``): anything at or
 above the image base is converted. Ghidra 12.2 + JDK 25 stay the tool for native
 pseudocode (``DecompDump.java``) and UE SDK struct propagation (``ApplySdk.java``).
-``writes`` scans disp8 and disp32 store sites in parallel without Ghidra.
+``writes`` decodes each .pdata function linearly and needs no Ghidra.
 """
 
 from __future__ import annotations
@@ -27,7 +27,8 @@ import re
 import shutil
 import struct
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -726,119 +727,435 @@ def cmd_xref(a):
         print(f"  ... {len(ptrs) - a.limit} more pointer(s)")
 
 
-WRITE_NON_STORE = frozenset(("cmp", "test", "lea", "push", "bt", "call", "jmp", "nop"))
+# Linear x86-64 length decoder for ``writes``: stdlib only, so it runs under ``python -I``.
+# Every .pdata function is decoded from its first byte, so each hit sits on a real instruction
+# boundary. Covers legacy and REX prefixes, the one-byte, 0F, 0F38 and 0F3A maps, and VEX (C4/C5)
+# and EVEX (62) encodings. Immediates and displacements never masquerade as instructions.
+
+_LEGACY = frozenset((0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x66, 0x67, 0xF0, 0xF2, 0xF3))
+(
+    _IMM_NONE,
+    _IMM8,
+    _IMMZ,
+    _IMM16,
+    _IMMV,
+    _IMM32,
+    _IMMOFF,
+    _IMMENTER,
+    _IMM_G3B,
+    _IMM_G3Z,
+) = range(10)
+_INVALID = -1
+_MAP_LABEL = ("", "0F ", "0F 38 ", "0F 3A ")
+_CHUNK = 1 << 20
 
 
-def _is_store(ins, disp, capstone):
-    """True when ``ins`` takes ``[reg+disp]`` as its destination; ``disp`` is 32-bit."""
-    if ins.id == 0 or not ins.operands:
-        return False
-    op = ins.operands[0]
-    if op.type != capstone.x86.X86_OP_MEM or (op.mem.disp & 0xFFFFFFFF) != disp:
-        return False
-    mnemonic = ins.mnemonic
-    return mnemonic not in WRITE_NON_STORE and not mnemonic.startswith("prefetch")
+def _ent(modrm, imm=_IMM_NONE):
+    """Table entry: bit 0 = has ModRM, the rest = immediate kind."""
+    return int(modrm) | (imm << 1)
 
 
-def _disp8_prefilter(buf, pos):
-    """Necessary test for a disp8 byte at ``pos``: a mod=01 ModRM, or a SIB after one.
-
-    Padding (0x00, 0x90, 0xCC) and immediates fail this without a decode.
-    """
-    if pos >= 1 and (buf[pos - 1] >> 6) == 1:
-        return True
-    return pos >= 2 and (buf[pos - 2] >> 6) == 1 and (buf[pos - 2] & 7) == 4
-
-
-def _disp8_positions(buf, lo, hi, disp):
-    """Offsets in ``[lo, hi)`` holding ``disp`` that pass the ModRM prefilter."""
-    needle = bytes((disp,))
-    pos = buf.find(needle, lo, hi)
-    while pos >= 0:
-        if _disp8_prefilter(buf, pos):
-            yield pos
-        pos = buf.find(needle, pos + 1, hi)
-
-
-def _disp32_positions(buf, lo, hi, disp):
-    """Offsets in ``[lo, hi)`` where the little-endian disp32 field starts."""
-    needle = struct.pack("<i", _signed32(disp))
-    pos = buf.find(needle, lo, hi + 3)
-    while 0 <= pos < hi:
-        yield pos
-        pos = buf.find(needle, pos + 1, hi + 3)
-
-
-def _disp8_write_at(ins, start, pos, disp, capstone):
-    """True when ``ins`` stores through the 1-byte displacement at ``pos``."""
-    rel = pos - start
-    if rel < 1 or rel + 1 > ins.size or not _is_store(ins, disp, capstone):
-        return False
-    if (ins.bytes[rel - 1] >> 6) == 1:
-        return True
-    # SIB form: ModRM (mod=01, rm=100) at rel-2, SIB at rel-1
-    modrm = ins.bytes[rel - 2] if rel >= 2 else 0
-    return (modrm >> 6) == 1 and (modrm & 7) == 4
-
-
-def _disp32_write_at(ins, start, pos, disp, capstone):
-    """True when ``ins`` stores through the 4-byte displacement at ``pos``."""
-    rel = pos - start
-    if rel < 1 or rel + 4 > ins.size or not _is_store(ins, disp, capstone):
-        return False
-    prev = ins.bytes[rel - 1]
-    prev2 = ins.bytes[rel - 2] if rel >= 2 else 0
-    # ModRM with mod=10 or RIP-relative directly before, or a SIB after a mod=10 ModRM
-    return (prev & 0xC7) == 0x05 or (prev >> 6) == 2 or (prev2 >> 6) == 2
-
-
-def _write_site(md, buf, va, image_base, pos, disp, check, capstone):
-    """``(rva, mnemonic, op_str)`` of the store whose displacement field is at ``pos``."""
-    for start in range(max(0, pos - 14), pos):
-        ins = next(md.disasm(buf[start : start + 15], image_base + va + start), None)
-        if ins is not None and check(ins, start, pos, disp, capstone):
-            return va + start, ins.mnemonic, ins.op_str
-    return None
-
-
-def _scan_piece(job):
-    """Store sites for each displacement whose field starts in ``[lo, hi)``."""
-    buf, va, image_base, lo, hi, disps = job
-    capstone = _capstone()
-    md = _cs(True)
-    found = []
-    for disp in disps:
-        if disp < 0x80:
-            positions, check = _disp8_positions(buf, lo, hi, disp), _disp8_write_at
+def _one_byte_table():
+    t = [_ent(False)] * 256
+    for op in range(0x40):
+        lo = op & 7
+        if lo < 4:
+            t[op] = _ent(True)
+        elif lo == 4:
+            t[op] = _ent(False, _IMM8)
+        elif lo == 5:
+            t[op] = _ent(False, _IMMZ)
         else:
-            positions, check = _disp32_positions(buf, lo, hi, disp), _disp32_write_at
-        for pos in positions:
-            site = _write_site(md, buf, va, image_base, pos, disp, check, capstone)
-            if site is not None:
-                found.append((*site, disp))
-    return found
+            t[op] = _INVALID
+    for op in (0x60, 0x61, 0x62, 0x82, 0x9A, 0xCE, 0xD4, 0xD5, 0xD6, 0xEA):
+        t[op] = _INVALID
+    for op in (
+        0x63,
+        0x8D,
+        0xD0,
+        0xD1,
+        0xD2,
+        0xD3,
+        0xFE,
+        0xFF,
+        *range(0x84, 0x90),
+        *range(0xD8, 0xE0),
+    ):
+        t[op] = _ent(True)
+    for op in (0x6B, 0x80, 0x83, 0xC0, 0xC1, 0xC6):
+        t[op] = _ent(True, _IMM8)
+    for op in (0x69, 0x81, 0xC7):
+        t[op] = _ent(True, _IMMZ)
+    t[0xF6] = _ent(True, _IMM_G3B)
+    t[0xF7] = _ent(True, _IMM_G3Z)
+    for op in (
+        0x6A,
+        0xA8,
+        0xCD,
+        0xEB,
+        *range(0x70, 0x80),
+        *range(0xB0, 0xB8),
+        *range(0xE0, 0xE8),
+    ):
+        t[op] = _ent(False, _IMM8)
+    for op in (0x68, 0xA9):
+        t[op] = _ent(False, _IMMZ)
+    for op in (0xC2, 0xCA):
+        t[op] = _ent(False, _IMM16)
+    t[0xC8] = _ent(False, _IMMENTER)
+    for op in range(0xB8, 0xC0):
+        t[op] = _ent(False, _IMMV)
+    for op in range(0xA0, 0xA4):
+        t[op] = _ent(False, _IMMOFF)
+    for op in (0xE8, 0xE9):
+        t[op] = _ent(False, _IMM32)
+    return t
 
 
-def _scan_writes(buf, va, image_base, disps, spans, jobs):
-    """Store sites for ``disps`` whose displacement field lies in ``spans``.
+def _two_byte_table():
+    t = [_ent(True)] * 256
+    for op in (
+        0x05,
+        0x06,
+        0x07,
+        0x08,
+        0x09,
+        0x0B,
+        0x0E,
+        0x30,
+        0x31,
+        0x32,
+        0x33,
+        0x34,
+        0x35,
+        0x37,
+        0x77,
+        0xA0,
+        0xA1,
+        0xA2,
+        0xA8,
+        0xA9,
+        0xAA,
+        *range(0xC8, 0xD0),
+    ):
+        t[op] = _ent(False)
+    for op in range(0x80, 0x90):
+        t[op] = _ent(False, _IMM32)
+    for op in (0x0F, 0x70, 0x71, 0x72, 0x73, 0xA4, 0xAC, 0xBA, 0xC2, 0xC4, 0xC5, 0xC6):
+        t[op] = _ent(True, _IMM8)
+    for op in (
+        0x04,
+        0x0A,
+        0x0C,
+        0x24,
+        0x25,
+        0x26,
+        0x27,
+        0x36,
+        0x39,
+        0x3B,
+        0x3C,
+        0x3D,
+        0x3E,
+        0x3F,
+        0x7A,
+        0x7B,
+        0xA6,
+        0xA7,
+    ):
+        t[op] = _INVALID
+    return t
 
-    ``spans`` are half-open ``(lo, hi)`` offsets into ``buf``. Each job owns the fields
-    that start in its slice but decodes from the shared buffer, so an instruction that
-    begins before its slice is still found; results are deduplicated by RVA.
+
+_ONE = _one_byte_table()
+_TWO = _two_byte_table()
+_MAP2 = [_ent(True)] * 256
+_MAP3 = [_ent(True, _IMM8)] * 256
+_MAPS = (_ONE, _TWO, _MAP2, _MAP3)
+_X87_STORE = {
+    0xD9: (2, 3, 6, 7),
+    0xDB: (1, 2, 3, 7),
+    0xDD: (1, 2, 3, 6, 7),
+    0xDF: (1, 2, 3, 6, 7),
+}
+_ST_RM_ANY = frozenset(
+    (0x86, 0x87, 0x88, 0x89, 0x8C, 0xC0, 0xC1, 0xD0, 0xD1, 0xD2, 0xD3)
+)
+_ST_0F = frozenset(
+    (
+        0x11,
+        0x13,
+        0x17,
+        0x29,
+        0x2B,
+        0x7F,
+        0xAB,
+        0xB0,
+        0xB1,
+        0xB3,
+        0xBB,
+        0xC0,
+        0xC1,
+        0xC3,
+        0xE7,
+        *range(0x90, 0xA0),
+    )
+)
+
+
+def _is_store(mapid, op, reg, p66, rep, vex):
+    """True when the ModRM memory operand of this opcode is written (mod != 3 already checked)."""
+    if mapid == 0:
+        if op < 0x40:
+            return (op & 7) < 2 and op not in (0x38, 0x39)  # ALU r/m, reg; CMP excluded
+        if op in _ST_RM_ANY or op == 0x8F:
+            return op != 0x8F or reg == 0
+        if op in (0x80, 0x81, 0x83):
+            return reg != 7
+        if op in (0xF6, 0xF7):
+            return reg in (2, 3)
+        if op in (0xFE, 0xFF):
+            return reg < 2
+        if op in (0xC6, 0xC7):
+            return reg == 0
+        stores = _X87_STORE.get(op)
+        return stores is not None and reg in stores
+    if mapid == 1:
+        if op in _ST_0F:
+            return True
+        if op == 0x7E:
+            return rep != 0xF3
+        if op == 0xD6:
+            return p66
+        if op == 0xAE:
+            return reg in (0, 3, 4, 6)
+        if op == 0xBA:
+            return reg in (5, 6, 7)
+        return op == 0xC7 and reg == 1
+    if mapid == 2:
+        if op == 0xF1:
+            return rep == 0
+        return vex and p66 and op in (0x2E, 0x2F, 0x8E, 0x8F)
+    return op in (0x14, 0x15, 0x16, 0x17) or (vex and op in (0x19, 0x1D, 0x39))
+
+
+def _imm_len(imm, p66, rexw, addr32):
+    if imm == _IMM8:
+        return 1
+    if imm == _IMM16:
+        return 2
+    if imm == _IMM32:
+        return 4
+    if imm == _IMMZ:
+        return 2 if p66 else 4
+    if imm == _IMMV:
+        return 8 if rexw else (2 if p66 else 4)
+    if imm == _IMMOFF:
+        return 4 if addr32 else 8
+    if imm == _IMMENTER:
+        return 3
+    return 0
+
+
+def _decode(buf, i):
+    """Decode the instruction at ``buf[i]``: ``(length, hit)``.
+
+    length is 0 for bytes that are not a valid encoding. hit is None or ``(disp32, mapid, opcode,
+    vex)`` for a store through a memory operand with a displacement field: disp8, disp32, or a SIB
+    disp32 with no base. RIP-relative and displacement-less operands are never hits.
     """
-    total = sum(hi - lo for lo, hi in spans)
-    step = max(1 << 16, -(-total // (jobs * 4)))
-    work = [
-        (buf, va, image_base, off, min(hi, off + step), disps)
-        for lo, hi in spans
-        for off in range(lo, hi, step)
-    ]
+    n = len(buf)
+    p66 = addr32 = rexw = vex = False
+    rep = 0
+    j = i
+    b = buf[j]
+    while True:
+        if 0x40 <= b <= 0x4F:
+            rexw = bool(b & 8)
+        elif b in _LEGACY:
+            rexw = False
+            if b == 0x66:
+                p66 = True
+            elif b == 0x67:
+                addr32 = True
+            elif b == 0xF2 or b == 0xF3:
+                rep = b
+        else:
+            break
+        j += 1
+        if j - i > 14:
+            return 0, None
+        b = buf[j]
+    pp = 0
+    if b == 0x0F:
+        j += 1
+        op = buf[j]
+        mapid = 1
+        if op == 0x38:
+            mapid, j = 2, j + 1
+            op = buf[j]
+        elif op == 0x3A:
+            mapid, j = 3, j + 1
+            op = buf[j]
+    elif b == 0xC5:
+        vex = True
+        mapid = 1
+        pp = buf[j + 1] & 3
+        j += 2
+        op = buf[j]
+    elif b == 0xC4:
+        vex = True
+        mapid = buf[j + 1] & 0x1F
+        pp = buf[j + 2] & 3
+        j += 3
+        op = buf[j]
+    elif b == 0x62:
+        vex = True
+        mapid = buf[j + 1] & 7
+        pp = buf[j + 2] & 3
+        j += 4
+        op = buf[j]
+    else:
+        mapid = 0
+        op = b
+    if vex:
+        if mapid == 0 or mapid > 3:
+            return 0, None
+        p66 = pp == 1
+        rep = 0xF3 if pp == 2 else (0xF2 if pp == 3 else 0)
+    if mapid > 3:
+        return 0, None
+    ent = _MAPS[mapid][op]
+    if ent == _INVALID:
+        return 0, None
+    j += 1
+    hit = None
+    imm = ent >> 1
+    if ent & 1:
+        m = buf[j]
+        j += 1
+        mod = m >> 6
+        reg = (m >> 3) & 7
+        rm = m & 7
+        dsz = 0
+        if mod != 3:
+            if mod == 1:
+                dsz = 1
+            elif mod == 2 or (mod == 0 and rm == 5):
+                dsz = 4
+            if rm == 4:
+                sib = buf[j]
+                j += 1
+                if mod == 0 and (sib & 7) == 5:
+                    dsz = 4
+        dpos = j
+        j += dsz
+        if j > n:
+            return 0, None
+        if (
+            dsz
+            and not (mod == 0 and rm == 5)
+            and mod != 3
+            and _is_store(mapid, op, reg, p66, rep, vex)
+        ):
+            disp = int.from_bytes(buf[dpos:j], "little", signed=dsz == 1) & 0xFFFFFFFF
+            hit = (disp, mapid, op, vex)
+        # F6/F7 carry an immediate only for /0 and /1
+        if imm in (_IMM_G3B, _IMM_G3Z):
+            imm = (_IMM8 if imm == _IMM_G3B else _IMMZ) if reg < 2 else _IMM_NONE
+    elif imm in (_IMM_G3B, _IMM_G3Z):
+        return 0, None
+    j += _imm_len(imm, p66, rexw, addr32)
+    if j > n:
+        return 0, None
+    return j - i, hit
+
+
+def _walk(buf, base_rva, disps):
+    """Stores through a displacement in ``disps`` within one function, decoded from its first byte.
+
+    Returns ``(hits, undecodable)``; each hit is ``(rva, mapid, opcode, vex, disp)``.
+    """
+    hits = []
+    bad = 0
+    i = 0
+    n = len(buf)
+    while i < n:
+        try:
+            length, hit = _decode(buf, i)
+        except IndexError:
+            length, hit = 0, None
+        if length == 0:
+            bad += 1
+            i += 1
+            continue
+        if hit is not None and hit[0] in disps:
+            hits.append((base_rva + i, hit[1], hit[2], hit[3], hit[0]))
+        i += length
+    return hits, bad
+
+
+def _scan_job(job):
+    blob, va, ranges, disps = job
+    mv = memoryview(blob)
+    hits = []
+    bad = 0
+    for lo, hi in ranges:
+        part, undecoded = _walk(mv[lo:hi], va + lo, disps)
+        hits.extend(part)
+        bad += undecoded
+    return hits, bad
+
+
+def _payloads(buf, va, spans, disps):
+    """Group spans into jobs of about ``_CHUNK`` bytes; each job carries one contiguous slice."""
+    groups = []
+    cur = []
+    for lo, hi in sorted(spans):
+        if cur and hi - cur[0][0] > _CHUNK:
+            groups.append(cur)
+            cur = []
+        cur.append((lo, hi))
+    if cur:
+        groups.append(cur)
+    jobs = []
+    for group in groups:
+        base = group[0][0]
+        end = max(hi for _, hi in group)
+        ranges = [(lo - base, hi - base) for lo, hi in group]
+        jobs.append((bytes(buf[base:end]), va + base, ranges, disps))
+    return jobs
+
+
+def _scan_writes(buf, va, disps, spans, jobs):
+    """Store sites through the displacements ``disps`` inside ``spans``.
+
+    ``spans`` are half-open ``(lo, hi)`` buf offsets, each one whole function decoded linearly.
+    Returns ``(sites, undecodable)``; sites are sorted ``(rva, opcode label, disp)`` tuples.
+    """
+    disps = frozenset(disps)
+    payloads = _payloads(buf, va, spans, disps)
+    if jobs > 1 and len(payloads) > 1:
+        with ProcessPoolExecutor(max_workers=min(jobs, len(payloads))) as pool:
+            results = list(pool.map(_scan_job, payloads))
+    else:
+        results = [_scan_job(p) for p in payloads]
     found = {}
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for part in pool.map(_scan_piece, work):
-            for rva, mnemonic, ops, disp in part:
-                found.setdefault(rva, (mnemonic, ops, disp))
-    return sorted((rva, *rest) for rva, rest in found.items())
+    bad = 0
+    for hits, undecoded in results:
+        bad += undecoded
+        for rva, mapid, op, vex, disp in hits:
+            label = ("v" if vex else "") + _MAP_LABEL[mapid] + f"{op:02X}"
+            found.setdefault(rva, (label, disp))
+    return sorted((rva, label, disp) for rva, (label, disp) in found.items()), bad
+
+
+def _function_spans(pe, buf, va):
+    """Buf-offset spans of the .pdata functions inside .text; all of .text when there is no .pdata."""
+    if not pe.pdata():
+        return [(0, len(buf))]
+    end = va + len(buf)
+    return [(b - va, e - va) for b, e, _unwind in pe.pdata() if va <= b and e <= end]
 
 
 def _caller_spans(pe, buf, va, callee, capstone):
@@ -871,21 +1188,22 @@ def cmd_writes(a):
     disps = tuple(sorted({_parse_disp(x) for x in a.disp.split(",") if x.strip()}))
     if not disps:
         sys.exit("error: no displacement given")
-    capstone = _capstone()
     va, buf = text_view(pe, data)
     if a.callee:
         callee = norm_rva(pe, parse_hex(a.callee))
-        spans = _caller_spans(pe, buf, va, callee, capstone)
+        spans = _caller_spans(pe, buf, va, callee, _capstone())
     else:
-        spans = [(0, len(buf))]
-    found = _scan_writes(buf, va, pe.image_base, disps, spans, max(1, a.jobs))
+        spans = _function_spans(pe, buf, va)
+    found, bad = _scan_writes(buf, va, disps, spans, max(1, a.jobs))
     shown = ",".join(f"0x{d:x}" for d in disps)
     print(f"writes disp={shown}: {len(found)} instruction(s)")
+    if bad:
+        print(f"  ({bad} undecodable byte(s) skipped)")
     syms = hook_symbols(a.hooks)
-    for rva, mnemonic, ops, disp in found:
+    for rva, label, disp in found:
         bounds = pe.func_bounds(rva)
         where = f"in 0x{bounds[0]:x} {syms.get(bounds[0], '')}" if bounds else ""
-        print(f"  0x{rva:x}  {mnemonic} {ops}  [disp 0x{disp:x}]  {where}".rstrip())
+        print(f"  0x{rva:x}  store {label}  [disp 0x{disp:x}]  {where}".rstrip())
 
 
 def cmd_strings(a):
@@ -1224,9 +1542,30 @@ def _read_text(path):
         return f.read()
 
 
-def _write_text(path, text):
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+def _write_all(pairs):
+    """Write each ``(path, text)`` to a temp file beside its target, then replace every target.
+
+    All temp files are complete before the first replace, so a failed write leaves every table
+    as it was. A failure during the replace step itself can leave some tables replaced.
+    """
+    staged = []
+    try:
+        for path, text in pairs:
+            fd, tmp = tempfile.mkstemp(
+                dir=os.path.dirname(os.path.abspath(path)),
+                prefix=".port-",
+                suffix=".tmp",
+            )
+            staged.append((tmp, path))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+        for tmp, path in staged:
+            os.replace(tmp, path)
+    except BaseException:
+        for tmp, _path in staged:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(tmp)
+        raise
 
 
 def _write_port_tables(a, new_data, new_pe, results):
@@ -1235,41 +1574,57 @@ def _write_port_tables(a, new_data, new_pe, results):
     bc_text = _read_text(bc_path) if bc_path else None
     meta = _exe_meta(new_data, new_pe, a.build)
     new_hooks, new_bc = apply_port_updates(hooks_text, bc_text, results, meta)
-    _write_text(a.hooks, new_hooks)
+    pairs = [(a.hooks, new_hooks)]
     if bc_path and new_bc is not None:
-        _write_text(bc_path, new_bc)
+        pairs.append((bc_path, new_bc))
+    _write_all(pairs)
     print(f"port-hooks: wrote {a.hooks}" + (f" and {bc_path}" if bc_path else ""))
 
 
 def cmd_port_hooks(a):
-    old_data, old_pe = load_exe(a.old_exe)
+    old_data = old_pe = None
+    if a.old_exe:
+        old_data, old_pe = load_exe(a.old_exe)
+        old_va, old_buf = text_view(old_pe, old_data)
     new_data, new_pe = load_exe(a.new_exe)
-    old_va, old_buf = text_view(old_pe, old_data)
     new_va, new_buf = text_view(new_pe, new_data)
+    if old_pe is None:
+        print(
+            "port-hooks: no --old-exe; old-build uniqueness and widening are not checked"
+        )
     items = _port_items(a)
     results = []
     fails = []
     for item in items:
         at = item["at"]
         tokens = item["tokens"]
-        hits = find_matches(old_buf, old_va, tokens, limit=2)
         grew = False
-        if len(hits) != 1 or hits[0] != at:
-            tokens, hits = unique_window(
-                old_pe, old_data, at, max(16, len(tokens)), max(1024, 2 * len(tokens))
-            )
+        if old_pe is not None:
+            hits = find_matches(old_buf, old_va, tokens, limit=2)
             if len(hits) != 1 or hits[0] != at:
-                fails.append((item, f"old exe: {len(hits)} match(es)"))
-                continue
-            grew = True
+                tokens, hits = unique_window(
+                    old_pe,
+                    old_data,
+                    at,
+                    max(16, len(tokens)),
+                    max(1024, 2 * len(tokens)),
+                )
+                if len(hits) != 1 or hits[0] != at:
+                    fails.append((item, f"old exe: {len(hits)} match(es)"))
+                    continue
+                grew = True
         new_hits = find_matches(new_buf, new_va, tokens, limit=2)
         if len(new_hits) != 1:
             fails.append((item, f"new exe: {len(new_hits)} match(es)"))
             continue
         new_at = new_hits[0]
-        old_target = _via_target(old_pe, at, item["via"])
         new_target = _via_target(new_pe, new_at, item["via"])
-        if item["via"] and (old_target is None or new_target is None):
+        old_target = None
+        if item["via"] and old_pe is not None:
+            old_target = _via_target(old_pe, at, item["via"])
+        if item["via"] and (
+            new_target is None or (old_pe is not None and old_target is None)
+        ):
             fails.append((item, "via target unreadable"))
             continue
         results.append(
@@ -1281,11 +1636,12 @@ def cmd_port_hooks(a):
                 "new_target": new_target,
             }
         )
-        via_note = (
-            f" via {_off_text(old_target)}->{_off_text(new_target)}"
-            if item["via"]
-            else ""
-        )
+        if not item["via"]:
+            via_note = ""
+        elif old_target is None:
+            via_note = f" via ->{_off_text(new_target)}"
+        else:
+            via_note = f" via {_off_text(old_target)}->{_off_text(new_target)}"
         widened_note = " widened" if grew else ""
         print(
             f"ok   {item['name']:<24} {item['origin']:<9} at=0x{at:x} "
@@ -1558,7 +1914,7 @@ def build_parser():
         epilog=(
             "Ghidra 12.2 + JDK 25 remain the tool for native C pseudocode "
             "(DecompDump.java) and UE SDK structs (ApplySdk.java). "
-            "writes scans disp8 and disp32 store sites in parallel without Ghidra."
+            "writes decodes each .pdata function linearly and needs no Ghidra."
         ),
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1603,7 +1959,7 @@ def build_parser():
     p.set_defaults(func=cmd_xref)
 
     p = sub.add_parser(
-        "writes", help="instructions storing to [reg+disp] (disp8 and disp32)"
+        "writes", help="instructions storing through [reg+disp] (linear .pdata decode)"
     )
     p.add_argument("disp", help="hex displacement, or comma-separated list")
     p.add_argument("--callee", default=None, help="only functions calling this RVA")
@@ -1611,7 +1967,7 @@ def build_parser():
         "--jobs",
         type=int,
         default=min(8, os.cpu_count() or 4),
-        help="scan threads (default: min(8, cpu count))",
+        help="scan processes (default: min(8, cpu count))",
     )
     add_common(p)
     p.set_defaults(func=cmd_writes)
@@ -1646,7 +2002,11 @@ def build_parser():
         "port-hooks",
         help="migrate hook patterns to another build (dry run unless --write)",
     )
-    p.add_argument("--old-exe", required=True)
+    p.add_argument(
+        "--old-exe",
+        default=None,
+        help="optional: also checks each pattern is unique in the old build and widens non-unique ones",
+    )
     p.add_argument("--new-exe", required=True)
     p.add_argument("--buildchk", default=DEFAULT_BUILDCHK)
     p.add_argument("--build", default="", help="build id for the #exe headers")

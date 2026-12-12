@@ -2228,6 +2228,31 @@ class TestBuildRegistry(unittest.TestCase):
         self.assertEqual(base, obj("/MP4"))
         self.assertEqual(base, obj("/MP16"))
 
+    def test_generated_out_files_are_not_inputs(self):
+        self.assertNotIn(
+            "tests/natlayer/out/ue4ss_stub.c", tb.inputs("natlayer/build_test")
+        )
+
+    def test_coverage_argv_leaves_syntax_only_compiles_alone(self):
+        argv = ["cl", "/nologo", "/Zs", "/W3", "/Isrc", "src\\s2m_lock.cpp"]
+        with mock.patch.dict(os.environ, {"NOLA_TEST_COV": "1"}):
+            self.assertEqual(tb._coverage_argv(argv), argv)
+
+    def test_coverage_argv_pins_pdb_beside_object_dir_with_fs(self):
+        with mock.patch.dict(os.environ, {"NOLA_TEST_COV": "1"}):
+            out = tb._coverage_argv(["cl", "/nologo", "/MP", "/c", "/Foout\\", "a.cpp"])
+        self.assertIn("/Zi", out)
+        self.assertIn("/FS", out)
+        self.assertIn("/MP", out)
+        self.assertIn("/Fd" + os.path.join("out\\", "a.pdb"), out)
+        self.assertNotIn("/DEBUG", out)
+
+    def test_coverage_argv_names_pdb_after_fe_output(self):
+        with mock.patch.dict(os.environ, {"NOLA_TEST_COV": "1"}):
+            out = tb._coverage_argv(["cl", "/nologo", "/Feout\\t.exe", "t.cpp"])
+        self.assertIn("/Fd" + os.path.splitext("out\\t.exe")[0] + ".pdb", out)
+        self.assertIn("/DEBUG", out)
+
 
 class TestCheckCiDataPragmasAndTags(unittest.TestCase):
     """check_ci_data rejects linker alternate-name pragmas in headers and view0 broadcast tags."""
@@ -2386,7 +2411,7 @@ class TestBundleSupport(unittest.TestCase):
         out = bs.redact_text(text, extra_names=["alice"])
         for leak in ("alice", "76561198012345678", "203.0.113.42", "0002abcdef"):
             self.assertNotIn(leak, out)
-        self.assertIn("<USER_DIR>/AppData\\Local\\Stalker2", out)
+        self.assertIn(r"<USER_DIR>\AppData\Local\Stalker2", out)
         self.assertIn("<STEAM_ID>", out)
         self.assertIn("<IP>:7777", out)
         self.assertIn("bind=127.0.0.1", out)
@@ -2400,6 +2425,43 @@ class TestBundleSupport(unittest.TestCase):
         self.assertIn("<IPV6>", out)
         self.assertIn("lo=::1", out)
         self.assertIn("t=12:34:56.789", out)
+
+    def test_spaced_user_path_and_unc_are_redacted(self):
+        out = bs.redact_text(
+            r"open C:\Users\Alice Smith\Documents\nola.log via \\fileserver\share\dump.log ok"
+        )
+        self.assertNotIn("Alice Smith", out)
+        self.assertNotIn("fileserver", out)
+        self.assertIn(r"<USER_DIR>\Documents\nola.log", out)
+        self.assertIn("<UNC_PATH> ok", out)
+
+    def test_unc_path_keeps_json_quoting(self):
+        out = bs.redact_text(r'{"path": "\\\\fileserver\\share\\x.log", "ok": 1}')
+        self.assertEqual(out, r'{"path": "<UNC_PATH>", "ok": 1}')
+
+    def test_netpeer_redacted_but_loopback_endpoints_kept(self):
+        out = bs.redact_text(
+            "netpeer=198.51.100.7:7777 netpeer=gw.example.net netpeer=localhost netpeer=127.0.0.1:7777"
+        )
+        self.assertEqual(
+            out,
+            "netpeer=<REDACTED> netpeer=<REDACTED> netpeer=localhost netpeer=127.0.0.1:7777",
+        )
+
+    def test_steamid3_and_email_redacted(self):
+        out = bs.redact_text("owner [U:1:123456789] contact ops@example.org")
+        self.assertEqual(out, "owner <STEAM_ID> contact <EMAIL>")
+
+    def test_bearer_and_quoted_credentials_redacted_whole(self):
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
+        out = bs.redact_text(
+            f'token="Bearer {jwt}" Authorization: Bearer {jwt} raw Bearer {jwt} puid="a b c"'
+        )
+        self.assertNotIn("eyJ", out)
+        self.assertNotIn("c2lnbmF0", out)
+        self.assertIn('token="<REDACTED>"', out)
+        self.assertIn('puid="<REDACTED>"', out)
+        self.assertIn("Authorization: <REDACTED>", out)
 
     def test_collect_bundle_zips_redacted_logs_without_raw_identifiers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2437,12 +2499,93 @@ class TestBundleSupport(unittest.TestCase):
                 "ue4ss-logs/nola.log",
                 "saved/flags.txt",
                 "bundle_summary.txt",
+                "sha256.txt",
             },
         )
         for leak in ("alice", "203.0.113.42", "76561198012345678", "0002abcdef"):
             self.assertNotIn(leak, blob)
         self.assertIn("peer=127.0.0.1", blob)
         self.assertIn("[12:00:02] [NOLA]", blob)
+
+    def test_bundle_collects_frd_bread_and_sha256_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ue4ss = os.path.join(tmp, "ue4ss")
+            os.makedirs(os.path.join(ue4ss, "logs"))
+            saved = os.path.join(tmp, "saved")
+            os.makedirs(saved)
+            with open(
+                os.path.join(ue4ss, "logs", "fr_host_7_20261210_crash.frd"),
+                "w",
+                encoding="utf-8",
+            ) as f:
+                f.write("[NOLA] frame C:\\Users\\alice\\mods 198.51.100.9\n")
+            with open(os.path.join(saved, "nola_bread.bin"), "wb") as f:
+                f.write(b"role=host\x00last C:\\Users\\alice\\crumb\x00\x00")
+            with open(os.path.join(saved, "nola_bread.ring"), "wb") as f:
+                f.write(b"ring 198.51.100.9\n")
+            out = os.path.join(tmp, "bundle.zip")
+            res = bs.collect_bundle(
+                out, ue4ss_dir=ue4ss, saved_dir=saved, extra_names=["alice"]
+            )
+            with zipfile.ZipFile(out) as z:
+                members = {n: z.read(n) for n in z.namelist() if n != "sha256.txt"}
+                manifest = z.read("sha256.txt").decode("utf-8")
+        self.assertEqual(res["files"], 3)
+        self.assertEqual(
+            set(members),
+            {
+                "ue4ss-logs/fr_host_7_20261210_crash.frd",
+                "saved/nola_bread.bin",
+                "saved/nola_bread.ring",
+                "bundle_summary.txt",
+            },
+        )
+        blob = b"\n".join(members.values())
+        self.assertNotIn(b"alice", blob)
+        self.assertNotIn(b"198.51.100.9", blob)
+        self.assertIn(b"role=host", blob)
+        rows = {}
+        for line in manifest.splitlines():
+            digest, size, arc = line.split("  ", 2)
+            rows[arc] = (digest, int(size))
+        self.assertEqual(set(rows), set(members))
+        for arc, data in members.items():
+            self.assertEqual(rows[arc], (hashlib.sha256(data).hexdigest(), len(data)))
+
+    def test_include_saves_bundles_metadata_only_with_redacted_names(self):
+        body = b"\x00SAVEBODY\x01"
+        with tempfile.TemporaryDirectory() as tmp:
+            ue4ss = os.path.join(tmp, "ue4ss")
+            os.makedirs(ue4ss)
+            saves = os.path.join(tmp, "Saved")
+            os.makedirs(os.path.join(saves, "SaveGames", "alice"))
+            with open(
+                os.path.join(saves, "SaveGames", "alice", "slot1.sav"), "wb"
+            ) as f:
+                f.write(body)
+            off = os.path.join(tmp, "off.zip")
+            on = os.path.join(tmp, "on.zip")
+            bs.collect_bundle(
+                off, ue4ss_dir=ue4ss, saves_dir=saves, extra_names=["alice"]
+            )
+            bs.collect_bundle(
+                on,
+                ue4ss_dir=ue4ss,
+                saves_dir=saves,
+                include_saves=True,
+                extra_names=["alice"],
+            )
+            with zipfile.ZipFile(off) as z:
+                names_off = set(z.namelist())
+            with zipfile.ZipFile(on) as z:
+                names = set(z.namelist())
+                index = z.read("saves/index.txt").decode("utf-8")
+        self.assertNotIn("saves/index.txt", names_off)
+        self.assertIn("saves/index.txt", names)
+        self.assertFalse([n for n in names if n.endswith(".sav")])
+        self.assertNotIn("alice", index)
+        self.assertIn("SaveGames/<USER>/slot1.sav", index)
+        self.assertIn(hashlib.sha256(body).hexdigest(), index)
 
 
 class TestSymbolizeParse(unittest.TestCase):
@@ -2471,10 +2614,86 @@ class TestSymbolizeParse(unittest.TestCase):
                     "where": "hook",
                     "rip": 0x180001A2B,
                     "caller": 0x18000BEEF,
+                    "rip_rva": None,
+                    "caller_rva": None,
                     "addr": 0,
                 }
             ],
         )
+
+    def test_extract_reads_rva_fields_and_seh_bases(self):
+        log = (
+            "[12:00:00] [NOLA] seh.bases exe=0x140000000 nola=0x180000000\n"
+            '[12:00:01] [WARN] seh.fault seq=3 site="x" code=0xc0000005 where=hook '
+            "rip_rva=0x1a2b caller_rva=0x2c3d addr=0x0\n"
+        )
+        self.assertEqual(
+            sz.extract_seh_bases(log), {"exe": 0x140000000, "nola": 0x180000000}
+        )
+        rec = sz.extract_seh_fault_addrs(log)[0]
+        self.assertEqual((rec["rip_rva"], rec["caller_rva"]), (0x1A2B, 0x2C3D))
+        self.assertIsNone(rec["rip"])
+
+
+class TestSymbolizeBackend(unittest.TestCase):
+    """llvm needs the matching PE image; auto routes a bare PDB to dbghelp and falls back on failure."""
+
+    @staticmethod
+    def _route(choice, dll, llvm_error=None):
+        dbg_calls = []
+
+        def fake_dbg(pdb, rvas):
+            dbg_calls.append((pdb, list(rvas)))
+            return [("dbg_fn", "x.cpp:1")] * len(rvas)
+
+        def fake_llvm(exe, image, rvas):
+            if llvm_error is not None:
+                raise llvm_error
+            return [("llvm_fn", "y.cpp:2")] * len(rvas)
+
+        with (
+            mock.patch.object(sz, "_on_windows", return_value=True),
+            mock.patch.object(
+                sz, "find_llvm_symbolizer", return_value="llvm-symbolizer.exe"
+            ),
+            mock.patch.object(sz, "resolve_llvm", side_effect=fake_llvm) as llvm,
+            mock.patch.object(sz, "resolve_dbghelp", side_effect=fake_dbg),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            kind, res = sz.resolve_rvas(choice, "NolaNative.pdb", dll, [0x1000])
+        return kind, res, llvm, dbg_calls
+
+    def test_pdb_without_matching_dll_goes_straight_to_dbghelp(self):
+        kind, res, llvm, dbg_calls = self._route("auto", None)
+        self.assertEqual(kind, "dbghelp")
+        llvm.assert_not_called()
+        self.assertEqual(dbg_calls, [("NolaNative.pdb", [0x1000])])
+        self.assertEqual(res, [("dbg_fn", "x.cpp:1")])
+
+    def test_matching_dll_is_passed_to_llvm_as_the_image(self):
+        kind, res, llvm, dbg_calls = self._route("auto", "NolaNative.dll")
+        self.assertEqual(kind, "llvm")
+        self.assertEqual(llvm.call_args[0][1], "NolaNative.dll")
+        self.assertEqual(dbg_calls, [])
+        self.assertEqual(res, [("llvm_fn", "y.cpp:2")])
+
+    def test_auto_falls_back_to_dbghelp_when_llvm_raises(self):
+        kind, res, _llvm, dbg_calls = self._route(
+            "auto", "NolaNative.dll", llvm_error=RuntimeError("bad image")
+        )
+        self.assertEqual(kind, "dbghelp")
+        self.assertEqual(len(dbg_calls), 1)
+        self.assertEqual(res, [("dbg_fn", "x.cpp:1")])
+
+    def test_explicit_llvm_failure_still_exits_one(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._route("llvm", "NolaNative.dll", llvm_error=RuntimeError("bad image"))
+        self.assertEqual(cm.exception.code, 1)
+
+    def test_llvm_choice_without_a_dll_is_refused(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._route("llvm", None)
+        self.assertEqual(cm.exception.code, sz.EXIT_NO_BACKEND)
 
 
 class TestStageDistPdbArchive(unittest.TestCase):
@@ -2504,8 +2723,28 @@ class TestStageDistPdbArchive(unittest.TestCase):
             self.assertEqual(manifest["rsds_guid"], GUID_HEX)
             self.assertEqual(manifest["rsds_age"], "3")
             self.assertEqual(manifest["pdb_file"], name)
+            self.assertEqual(manifest["self_build_id"], f"{sd.xxh64(dll):016X}")
             stalker2 = os.path.join(tmp, "out", "Stalker2")
             self.assertNotEqual(os.path.commonpath([archive, stalker2]), stalker2)
+
+    def test_archive_keeps_existing_manifest_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = _pe_with_rsds(GUID_RAW, 3, "NolaNative.pdb")
+            pdb_src = os.path.join(tmp, "NolaNative.pdb")
+            with open(pdb_src, "wb") as f:
+                f.write(_msf_pdb(GUID_RAW, 3))
+            archive = os.path.join(tmp, "symbols")
+            os.makedirs(archive)
+            with open(
+                os.path.join(archive, "manifest.txt"), "w", encoding="ascii"
+            ) as f:
+                f.write("note=kept\ndll_sha256=stale\n")
+            sd.archive_pdb(pdb_src, dll, archive)
+            with open(os.path.join(archive, "manifest.txt"), encoding="ascii") as f:
+                manifest = dict(line.split("=", 1) for line in f.read().splitlines())
+        self.assertEqual(manifest["note"], "kept")
+        self.assertEqual(manifest["dll_sha256"], hashlib.sha256(dll).hexdigest())
+        self.assertIn("self_build_id", manifest)
 
     def test_archive_refuses_stale_pdb_with_mismatched_age(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2517,6 +2756,23 @@ class TestStageDistPdbArchive(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 sd.archive_pdb(pdb_src, dll, archive)
             self.assertFalse(os.path.exists(archive))
+
+    def test_xxh64_matches_reference_digests(self):
+        self.assertEqual(sd.xxh64(b""), 0xEF46DB3751D8E999)
+        self.assertEqual(sd.xxh64(b"abc"), 0x44BC2CF5AD770999)
+        self.assertEqual(sd.xxh64(bytes(range(256)) * 3), 0x8E03C838C596036F)
+        self.assertEqual(sd.xxh64(b"NolaNative-dll-" * 40), 0xB5472325FC75DA32)
+
+    def test_cross_drive_paths_fall_back_instead_of_raising(self):
+        with mock.patch.object(
+            sd.os.path, "commonpath", side_effect=ValueError("drives")
+        ):
+            self.assertFalse(sd._is_inside("D:\\symbols", "C:\\out\\Stalker2"))
+        with mock.patch.object(sd.os.path, "relpath", side_effect=ValueError("drives")):
+            self.assertEqual(
+                sd._display_path("D:\\symbols\\x.pdb", "C:\\out"),
+                str(sd.Path("D:\\symbols\\x.pdb").resolve()),
+            )
 
 
 if __name__ == "__main__":

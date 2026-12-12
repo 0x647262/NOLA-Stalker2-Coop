@@ -14,6 +14,7 @@ import shutil
 import struct
 import sys
 import zipfile
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(REPO, "data")
@@ -155,8 +156,103 @@ def pdb_info(path):
         return _guid_hex(head[12:28]), age
 
 
+_M64 = (1 << 64) - 1
+_XP1 = 0x9E3779B185EBCA87
+_XP2 = 0xC2B2AE3D27D4EB4F
+_XP3 = 0x165667B19E3779F9
+_XP4 = 0x85EBCA77C2B2AE63
+_XP5 = 0x27D4EB2F165667C5
+
+
+def _rotl64(x, r):
+    return ((x << r) | (x >> (64 - r))) & _M64
+
+
+def _xxh_round(acc, lane):
+    acc = (acc + lane * _XP2) & _M64
+    return (_rotl64(acc, 31) * _XP1) & _M64
+
+
+def _xxh_merge(acc, lane):
+    acc ^= _xxh_round(0, lane)
+    return ((acc * _XP1) + _XP4) & _M64
+
+
+def xxh64(data, seed=0):
+    """XXH64 digest of ``data``: the function behind ``nola::hash::self_build_id`` (src/nola_hash.h)."""
+    n = len(data)
+    p = 0
+    if n >= 32:
+        v1 = (seed + _XP1 + _XP2) & _M64
+        v2 = (seed + _XP2) & _M64
+        v3 = seed & _M64
+        v4 = (seed - _XP1) & _M64
+        while p + 32 <= n:
+            v1 = _xxh_round(v1, int.from_bytes(data[p : p + 8], "little"))
+            v2 = _xxh_round(v2, int.from_bytes(data[p + 8 : p + 16], "little"))
+            v3 = _xxh_round(v3, int.from_bytes(data[p + 16 : p + 24], "little"))
+            v4 = _xxh_round(v4, int.from_bytes(data[p + 24 : p + 32], "little"))
+            p += 32
+        h = (_rotl64(v1, 1) + _rotl64(v2, 7) + _rotl64(v3, 12) + _rotl64(v4, 18)) & _M64
+        for v in (v1, v2, v3, v4):
+            h = _xxh_merge(h, v)
+    else:
+        h = (seed + _XP5) & _M64
+    h = (h + n) & _M64
+    while p + 8 <= n:
+        h ^= _xxh_round(0, int.from_bytes(data[p : p + 8], "little"))
+        h = (_rotl64(h, 27) * _XP1 + _XP4) & _M64
+        p += 8
+    if p + 4 <= n:
+        h ^= (int.from_bytes(data[p : p + 4], "little") * _XP1) & _M64
+        h = (_rotl64(h, 23) * _XP2 + _XP3) & _M64
+        p += 4
+    while p < n:
+        h ^= (data[p] * _XP5) & _M64
+        h = (_rotl64(h, 11) * _XP1) & _M64
+        p += 1
+    h ^= h >> 33
+    h = (h * _XP2) & _M64
+    h ^= h >> 29
+    h = (h * _XP3) & _M64
+    h ^= h >> 32
+    return h
+
+
+def _is_inside(path, root):
+    """True when ``path`` lies under ``root``; False across drives, where no common prefix exists."""
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False
+
+
+def _display_path(path, start):
+    """``path`` relative to ``start``, or its resolved absolute form when no relative path exists."""
+    try:
+        return os.path.relpath(path, start).replace("\\", "/")
+    except ValueError:
+        return str(Path(path).resolve())
+
+
+def _read_manifest(path):
+    """``key=value`` entries of an existing manifest.txt in file order; empty when absent."""
+    entries = {}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f.read().splitlines():
+                key, sep, value = line.partition("=")
+                if sep:
+                    entries[key] = value
+    return entries
+
+
 def archive_pdb(pdb_src, dll_bytes, archive_dir):
-    """Copy the DLL's PDB to archive_dir/NolaNative-<guid>-<age>.pdb and write manifest.txt beside it."""
+    """Copy the DLL's PDB to archive_dir/NolaNative-<guid>-<age>.pdb and merge its facts into manifest.txt.
+
+    ``self_build_id`` is the XXH64 of the staged DLL bytes (what the running mod reports), so a
+    runtime build id maps to its PDB. Keys already in manifest.txt are kept unless this run sets them.
+    """
     info = pe_rsds_info(dll_bytes)
     if info is None:
         die("NolaNative.dll has no CodeView RSDS record; cannot archive its PDB")
@@ -169,14 +265,18 @@ def archive_pdb(pdb_src, dll_bytes, archive_dir):
     name = f"NolaNative-{guid}-{age}.pdb"
     dst = os.path.join(archive_dir, name)
     shutil.copyfile(pdb_src, dst)
-    manifest = (
-        f"dll_sha256={sha256_bytes(dll_bytes)}\n"
-        f"pdb_sha256={sha256_file(dst)}\n"
-        f"rsds_guid={guid}\n"
-        f"rsds_age={age}\n"
-        f"pdb_file={name}\n"
+    manifest_path = os.path.join(archive_dir, "manifest.txt")
+    entries = _read_manifest(manifest_path)
+    entries.update(
+        dll_sha256=sha256_bytes(dll_bytes),
+        self_build_id=f"{xxh64(dll_bytes):016X}",
+        pdb_sha256=sha256_file(dst),
+        rsds_guid=guid,
+        rsds_age=str(age),
+        pdb_file=name,
     )
-    write_file(os.path.join(archive_dir, "manifest.txt"), manifest.encode("ascii"))
+    text = "".join(f"{k}={v}\n" for k, v in entries.items())
+    write_file(manifest_path, text.encode("utf-8"))
     return dst
 
 
@@ -413,9 +513,12 @@ def main():
         archive_dir = os.path.abspath(
             a.pdb_archive or os.path.join(out_root, "symbols")
         )
-        if os.path.commonpath([archive_dir, st_root]) == st_root:
+        if _is_inside(archive_dir, st_root):
             die("--pdb-archive must not be inside Stalker2/")
-        print("pdb    " + archive_pdb(pdb_src, dll_bytes, archive_dir))
+        print(
+            "pdb    "
+            + _display_path(archive_pdb(pdb_src, dll_bytes, archive_dir), out_root)
+        )
     else:
         print(f"NOTE: no {os.path.basename(pdb_src)} beside --dll; PDB archive skipped")
 

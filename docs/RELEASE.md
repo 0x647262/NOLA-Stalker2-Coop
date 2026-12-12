@@ -52,3 +52,9 @@ There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic t
 - **`.uasset`-only tables (4):** `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc` are derived from cooked `.uasset` / animation exports rather than `.cfg` dumps and remain pinned unless regenerated from asset exports.
 
 See [DATA_DESIGN.md](DATA_DESIGN.md) for the full table inventory and [MOD_SUPPORT.md](MOD_SUPPORT.md) for the 5-layer runtime overlay architecture.
+
+## PDB archive, symbolization and support bundles
+
+- `stage_dist.py` copies `NolaNative.pdb` beside the staged DLL into `--pdb-archive` (default `<out>\symbols`), never into `Stalker2\`. Its `manifest.txt` records `dll_sha256`, `pdb_sha256`, `rsds_guid`, `rsds_age`, `pdb_file` and `self_build_id`, the XXH64 of the staged `main.dll` that the running mod reports. Keys already in the file are kept; keys this run sets are updated. A cross-drive archive path is reported as an absolute path instead of failing.
+- Map a log address to a symbol: `python -I tools/symbolize.py --symbols-dir <archive> --dll NolaNative.dll --log nola.log`. `llvm-symbolizer` (`NOLA_LLVM`, PATH or a VS LLVM install) reads the PE image, so it needs the `NolaNative.dll` whose RSDS matches the PDB. Without one, Windows `dbghelp.dll` loads the PDB directly; under `--backend auto` an llvm failure also falls back to dbghelp.
+- Collect a redacted support bundle: `python -I tools/bundle_support.py --out nola_support.zip`. It includes `UE4SS.log`, `nola*.log`, `*.frd` flight dumps, `nola_bread.bin`/`.ring` and the flag and manifest files. `--include-saves` adds save metadata only (size, mtime, SHA-256, redacted name), never save bodies. Every bundle ends with `sha256.txt` listing the SHA-256 and size of each member.

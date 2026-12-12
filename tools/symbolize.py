@@ -1,14 +1,16 @@
 """Offline NolaNative symbolizer: maps RVAs and seh.fault log addresses to PDB symbols.
 
-Pure standard library, so it runs under ``python -I``. Resolution uses ``llvm-symbolizer`` when
-one is found ($NOLA_LLVM, PATH or a Visual Studio LLVM install) and otherwise Windows
-``dbghelp.dll``. Addresses are image RVAs: ``NolaNative.dll+0x1a2b``, ``main.dll+0x1a2b`` or a
-hex value. Absolute addresses from logs are rebased with ``--base``.
+Pure standard library, so it runs under ``python -I``. ``llvm-symbolizer`` (from $NOLA_LLVM, PATH
+or a Visual Studio LLVM install) reads the PE image, so it needs NolaNative.dll whose RSDS record
+matches the PDB (``--dll``, or ``<stem>.dll`` beside ``--pdb``). Without one, Windows
+``dbghelp.dll`` loads the PDB directly. Addresses are image RVAs: ``NolaNative.dll+0x1a2b``,
+``main.dll+0x1a2b`` or a hex value. Absolute addresses from logs are rebased with ``--base`` or
+the ``seh.bases nola=`` line of the log.
 
 Examples:
   python -I tools/symbolize.py --pdb dist/symbols/NolaNative-<GUID>-<age>.pdb 0x1a2b
   python -I tools/symbolize.py --symbols-dir dist/symbols --dll NolaNative.dll \
-      --log nola.log --base 0x180000000
+      --log nola.log
 """
 
 import argparse
@@ -35,6 +37,7 @@ _MODULE_RVA_RE = re.compile(
 )
 _HEX_RE = re.compile(r"^(?:0x)?([0-9a-fA-F]+)$", re.IGNORECASE)
 _SEH_RE = re.compile(r"\bseh\.fault\s+(.*)$")
+_BASES_RE = re.compile(r"\bseh\.bases\s+(.*)$")
 _KV_RE = re.compile(r'(\w+)=("[^"]*"|\S+)')
 
 
@@ -74,18 +77,23 @@ def _int_or_none(text):
         return None
 
 
-def extract_seh_fault_addrs(log_text):
-    """One dict per ``seh.fault`` line with seq, site, code, where, rip, caller and addr.
+def _kv(text):
+    """``key=value`` pairs of one log line with quotes stripped."""
+    return {k: v.strip('"') for k, v in _KV_RE.findall(text)}
 
-    Numeric fields are ints (None when absent); rip, caller and addr are the absolute values
-    as logged.
+
+def extract_seh_fault_addrs(log_text):
+    """One dict per ``seh.fault`` line: seq, site, code, where, rip, caller, rip_rva, caller_rva, addr.
+
+    Numeric fields are ints (None when absent). rip, caller and addr are absolute values as
+    logged; rip_rva and caller_rva are image RVAs.
     """
     out = []
     for line in log_text.splitlines():
         m = _SEH_RE.search(line)
         if not m:
             continue
-        kv = {k: v.strip('"') for k, v in _KV_RE.findall(m.group(1))}
+        kv = _kv(m.group(1))
         out.append(
             {
                 "seq": _int_or_none(kv.get("seq")),
@@ -94,10 +102,26 @@ def extract_seh_fault_addrs(log_text):
                 "where": kv.get("where", ""),
                 "rip": _int_or_none(kv.get("rip")),
                 "caller": _int_or_none(kv.get("caller")),
+                "rip_rva": _int_or_none(kv.get("rip_rva")),
+                "caller_rva": _int_or_none(kv.get("caller_rva")),
                 "addr": _int_or_none(kv.get("addr")),
             }
         )
     return out
+
+
+def extract_seh_bases(log_text):
+    """Image bases from ``seh.bases exe=0x.. nola=0x..`` lines; later lines win, absent keys omitted."""
+    bases = {}
+    for line in log_text.splitlines():
+        m = _BASES_RE.search(line)
+        if m:
+            kv = _kv(m.group(1))
+            for key in ("exe", "nola"):
+                value = _int_or_none(kv.get(key))
+                if value is not None:
+                    bases[key] = value
+    return bases
 
 
 def find_llvm_symbolizer():
@@ -134,11 +158,11 @@ def find_llvm_symbolizer():
     return None
 
 
-def resolve_llvm(exe, pdb, rvas):
-    """Resolve RVAs with llvm-symbolizer; one (function, file:line) pair per RVA."""
+def resolve_llvm(exe, dll, rvas):
+    """Resolve RVAs with llvm-symbolizer against the PE image ``dll``; one (function, file:line) pair per RVA."""
     query = "".join(f"0x{r:x}\n" for r in rvas)
     proc = subprocess.run(
-        [exe, f"--obj={pdb}", "--output-style=GNU", "--demangle"],
+        [exe, f"--obj={dll}", "--output-style=GNU", "--demangle"],
         input=query,
         capture_output=True,
         text=True,
@@ -278,21 +302,39 @@ def resolve_dbghelp(pdb, rvas):
         dbg.SymCleanup(proc)
 
 
-def pick_backend(choice):
-    """Return ('llvm', exe) or ('dbghelp', None); exits when nothing usable exists."""
-    if choice in ("auto", "llvm"):
-        exe = find_llvm_symbolizer()
-        if exe:
-            return "llvm", exe
-        if choice == "llvm":
+def _on_windows():
+    return os.name == "nt"
+
+
+NO_DLL_HINT = "llvm-symbolizer reads the PE image: pass --dll NolaNative.dll whose RSDS matches the PDB"
+
+
+def pick_backend(choice, dll):
+    """Return ``("llvm", exe)`` or ``("dbghelp", None)``; exits when the request has no usable backend.
+
+    llvm-symbolizer needs ``dll``: it cannot read a bare PDB. So ``auto`` goes straight to dbghelp
+    on Windows when no matching DLL exists.
+    """
+    if choice == "dbghelp":
+        if not _on_windows():
+            fail("the dbghelp backend requires Windows", EXIT_NO_BACKEND)
+        return "dbghelp", None
+    exe = find_llvm_symbolizer()
+    if choice == "llvm":
+        if exe is None:
             fail(
                 "llvm-symbolizer not found (set NOLA_LLVM or add it to PATH)",
                 EXIT_NO_BACKEND,
             )
-    if choice in ("auto", "dbghelp") and os.name == "nt":
+        if dll is None:
+            fail(NO_DLL_HINT, EXIT_NO_BACKEND)
+        return "llvm", exe
+    if exe is not None and dll is not None:
+        return "llvm", exe
+    if _on_windows():
         return "dbghelp", None
     fail(
-        "no symbol backend: install llvm-symbolizer (NOLA_LLVM, PATH or VS LLVM) or run on Windows",
+        "no symbol backend: install llvm-symbolizer (NOLA_LLVM, PATH or VS LLVM) and pass --dll, or run on Windows",
         EXIT_NO_BACKEND,
     )
 
@@ -329,6 +371,57 @@ def resolve_pdb(args):
     return path
 
 
+def resolve_dll(args, pdb):
+    """NolaNative.dll whose RSDS record names ``pdb``: --dll, else a sibling ``<stem>.dll``.
+
+    None when no matching DLL exists. An explicit --dll that does not match is an error; a
+    sibling that does not match is ignored.
+    """
+    cand = args.dll or os.path.splitext(pdb)[0] + ".dll"
+    if not os.path.isfile(cand):
+        if args.dll:
+            fail(f"DLL not found: {args.dll}")
+        return None
+    with open(cand, "rb") as f:
+        info = pe_rsds_info(f.read())
+    key = pdb_info(pdb)
+    if info is None or key is None or (info[0], info[1]) != key:
+        if args.dll:
+            fail(f"{cand} does not match {pdb} (GUID/age)")
+        return None
+    return cand
+
+
+def _dbghelp_or_fail(pdb, rvas):
+    try:
+        return resolve_dbghelp(pdb, rvas)
+    except (RuntimeError, OSError) as e:
+        fail(f"dbghelp backend failed: {e}", 1)
+
+
+def resolve_rvas(choice, pdb, dll, rvas):
+    """``(backend, [(function, file:line)])``. Under ``auto`` on Windows, an llvm run that fails or
+    resolves nothing (the DLL's RSDS path not readable) falls back to dbghelp."""
+    kind, exe = pick_backend(choice, dll)
+    if kind == "dbghelp":
+        return kind, _dbghelp_or_fail(pdb, rvas)
+    try:
+        results = resolve_llvm(exe, dll, rvas)
+    except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+        if choice != "auto" or not _on_windows():
+            fail(f"llvm backend failed: {e}", 1)
+        print(f"symbolize: llvm backend failed ({e}); using dbghelp", file=sys.stderr)
+        return "dbghelp", _dbghelp_or_fail(pdb, rvas)
+    if (
+        choice == "auto"
+        and _on_windows()
+        and all(func.startswith("??") for func, _ in results)
+    ):
+        print("symbolize: llvm resolved no symbols; using dbghelp", file=sys.stderr)
+        return "dbghelp", _dbghelp_or_fail(pdb, rvas)
+    return kind, results
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="Symbolize NolaNative RVAs and seh.fault addresses."
@@ -339,11 +432,15 @@ def main(argv=None):
         "--symbols-dir", help="Archive dir holding NolaNative-<GUID>-<age>.pdb"
     )
     ap.add_argument(
-        "--dll", help="NolaNative.dll; its RSDS GUID picks the PDB in --symbols-dir"
+        "--dll",
+        help="NolaNative.dll for llvm-symbolizer; its RSDS must match the PDB "
+        "(default: <stem>.dll beside --pdb when it matches). With --symbols-dir it also picks the PDB",
     )
     ap.add_argument("--guid", help="<32 hex GUID>-<age> instead of --dll")
     ap.add_argument(
-        "--log", help="nola.log; resolves rip and caller of each seh.fault line"
+        "--log",
+        help="nola.log; resolves rip and caller of each seh.fault line "
+        "(rip_rva/caller_rva as given, else absolute values rebased by seh.bases nola= or --base)",
     )
     ap.add_argument(
         "--base",
@@ -355,7 +452,7 @@ def main(argv=None):
         "--backend",
         choices=("auto", "llvm", "dbghelp"),
         default="auto",
-        help="Resolution backend (default auto)",
+        help="Resolution backend (default auto: llvm with a matching DLL, else dbghelp on Windows)",
     )
     ap.add_argument(
         "addrs",
@@ -370,30 +467,31 @@ def main(argv=None):
         if rva is None:
             fail(f"cannot parse address {tok!r}")
         targets.append((tok, rva))
+    base = args.base
     if args.log:
         if not os.path.isfile(args.log):
             fail(f"log not found: {args.log}")
         with open(args.log, encoding="utf-8", errors="replace") as f:
-            recs = extract_seh_fault_addrs(f.read())
-        for rec in recs:
+            text = f.read()
+        if base is None:
+            base = extract_seh_bases(text).get("nola")
+        for rec in extract_seh_fault_addrs(text):
             for field in ("rip", "caller"):
-                value = rec[field]
-                if value is not None:
-                    label = f"seq={rec['seq']} {field}=0x{value:x} where={rec['where']}"
-                    targets.append((label, to_rva(value, args.base)))
+                if rec[field + "_rva"] is not None:
+                    rva = rec[field + "_rva"]
+                    desc = f"{field}_rva=0x{rva:x}"
+                elif rec[field] is not None:
+                    rva = to_rva(rec[field], base)
+                    desc = f"{field}=0x{rec[field]:x}"
+                else:
+                    continue
+                targets.append((f"seq={rec['seq']} {desc} where={rec['where']}", rva))
     if not targets:
         fail("no addresses: pass addresses or --log")
 
     pdb = resolve_pdb(args)
-    kind, exe = pick_backend(args.backend)
-    rvas = [rva for _, rva in targets]
-    try:
-        if kind == "llvm":
-            results = resolve_llvm(exe, pdb, rvas)
-        else:
-            results = resolve_dbghelp(pdb, rvas)
-    except (RuntimeError, OSError) as e:
-        fail(f"{kind} backend failed: {e}", 1)
+    dll = resolve_dll(args, pdb)
+    _, results = resolve_rvas(args.backend, pdb, dll, [rva for _, rva in targets])
     for (label, rva), (func, loc) in zip(targets, results, strict=True):
         print(f"{label}  rva=0x{rva:x}  {func}  {loc}")
     return 0

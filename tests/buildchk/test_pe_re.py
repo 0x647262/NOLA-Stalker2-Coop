@@ -2,16 +2,19 @@
 
 Runs with the standard library only under ``python -I`` and never reads the retail
 executable: the PE32+ fixture, the decompile dump and the names TSV are synthetic.
-Only the store-scan check needs capstone; it is skipped without it.
+Only the store-scan check runs in-process: a stdlib x86-64 length decoder, no capstone needed.
 """
 
 from __future__ import annotations
 
-import importlib.util
+import argparse
+import contextlib
+import io
 import os
 import struct
 import sys
 import tempfile
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -483,50 +486,152 @@ def test_apply_port_updates():
     )
 
 
-def test_disp_prefilter():
-    buf = bytes(
-        [0x48, 0x89, 0x48, 0x28, 0xB8, 0x28, 0, 0, 0, 0x48, 0x89, 0x44, 0x24, 0x28]
-        + [0xCC, 0x28]
-    )
-    check(s2_re._disp8_prefilter(buf, 3), "disp8 prefilter accepts a mod=01 ModRM")
-    check(not s2_re._disp8_prefilter(buf, 5), "disp8 prefilter rejects an imm32 byte")
-    check(s2_re._disp8_prefilter(buf, 13), "disp8 prefilter accepts a SIB disp8")
-    check(not s2_re._disp8_prefilter(buf, 15), "disp8 prefilter rejects after padding")
+def _text_pe(text):
+    """``build_pe()`` with ``text`` written at the start of .text; the rest keeps the fixture bytes."""
+    data = bytearray(build_pe())
+    data[0x200 : 0x200 + len(text)] = text
+    return bytes(data)
 
 
-def test_writes():
-    if importlib.util.find_spec("capstone") is None:
-        print("SKIP writes disassembly: capstone is not installed")
-        return
-    code = [
-        b"\x48\x89\x48\x28",  # mov [rax+0x28], rcx: store
-        b"\x48\x8b\x48\x28",  # mov rcx, [rax+0x28]: load
-        b"\x48\x83\x78\x28\x00",  # cmp qword [rax+0x28], 0
-        b"\x48\x89\x44\x24\x28",  # mov [rsp+0x28], rax: store through a SIB
-        b"\x89\x88\x00\x01\x00\x00",  # mov [rax+0x100], ecx: store, disp32
-        b"\x48\x8d\x88\x00\x01\x00\x00",  # lea rcx, [rax+0x100]
-        b"\x0f\xb1\x48\x28",  # cmpxchg [rax+0x28], ecx: store
-    ]
-    stores = {0: 0x28, 3: 0x28, 4: 0x100, 6: 0x28}
-    buf = bytearray()
-    expect = {}
-    for idx, blob in enumerate(code):
-        if idx in stores:
-            expect[0x1000 + len(buf)] = stores[idx]
-        buf += blob + b"\xcc"
-    text = bytes(buf)
-    disps = (0x28, 0x100)
-    got = s2_re._scan_writes(text, 0x1000, 0x140000000, disps, [(0, len(text))], 2)
+def _sites(code, disps, jobs=1, spans=None):
+    """``(sites, undecodable)`` of ``code`` loaded at RVA 0x1000, one function per span."""
+    buf = bytes(code)
+    return s2_re._scan_writes(buf, 0x1000, disps, spans or [(0, len(buf))], jobs)
+
+
+def test_writes_decode():
+    # 0x44 inside immediates and non-store operands must never be a store hit.
+    false_pos = bytes.fromhex(
+        "c7 43 20 44 44 44 44"  # mov dword [rbx+0x20], 0x44444444
+        "83 c0 44"  # add eax, 0x44
+        "48 8d 41 44"  # lea rax, [rcx+0x44]
+        "b8 44 00 00 00"  # mov eax, 0x44
+        "66 c7 40 10 44 00"  # mov word [rax+0x10], 0x44
+        "c7 43 20 89 41 44 00"  # mov dword [rbx+0x20], imm32 embedding 89 41 44
+    )
+    sites, bad = _sites(false_pos, (0x44,))
     check(
-        {rva: disp for rva, _m, _o, disp in got} == expect and len(got) == len(expect),
-        "writes keeps stores and drops loads, cmp and lea",
+        sites == [] and bad == 0, "writes: 0x44 in immediates or lea/add gives 0 hits"
     )
-    split = s2_re._scan_writes(
-        text, 0x1000, 0x140000000, disps, [(0, 8), (8, len(text))], 2
-    )
+    sites, _ = _sites(false_pos, (0x20,))
     check(
-        split == got, "writes finds the same sites when a slice starts mid-instruction"
+        [s[0] for s in sites] == [0x1000, 0x1000 + 25],
+        "writes: stores at disp 0x20 are found, the embedded 89 41 44 is not decoded",
     )
+
+    stores = bytes.fromhex(
+        "89 41 44"  # mov [rcx+0x44], eax: disp8
+        "89 81 44 00 00 00"  # mov [rcx+0x00000044], eax: disp32 encoding
+        "89 41 f0"  # mov [rcx-0x10], eax: negative disp8
+        "89 04 25 44 00 00 00"  # mov [0x44], eax: SIB, disp32, no base
+        "89 05 44 00 00 00"  # mov [rip+0x44], eax: RIP-relative, not a struct field
+        "8b 41 44"  # mov eax, [rcx+0x44]: load
+        "83 79 44 00"  # cmp dword [rcx+0x44], 0
+        "89 81 f0 ff ff ff"  # mov [rcx-0x10], eax: disp32 encoding of -0x10
+    )
+    got = [s[0] for s in _sites(stores, (0x44,))[0]]
+    check(
+        got == [0x1000, 0x1003, 0x100C],
+        "writes: disp8, disp32 and SIB disp32 stores hit; RIP, load and cmp do not",
+    )
+    got = [s[0] for s in _sites(stores, (0xFFFFFFF0,))[0]]
+    check(
+        got == [0x1009, 0x1020],
+        "writes: negative disp8 and disp32 match the 32-bit displacement pattern",
+    )
+
+    forms = bytes.fromhex(
+        "48 89 41 44"  # mov [rcx+0x44], rax
+        "66 89 41 44"  # mov [rcx+0x44], ax
+        "f0 0f b1 41 44"  # lock cmpxchg [rcx+0x44], eax
+        "c5 f8 11 41 44"  # vmovups [rcx+0x44], xmm0 (VEX)
+    )
+    labels = [s[1] for s in _sites(forms, (0x44,))[0]]
+    check(
+        labels == ["89", "89", "0F B1", "v0F 11"],
+        "writes: REX, operand-size, lock and VEX prefixes decode to their stores",
+    )
+    sites, bad = _sites(b"\x06", (0x44,))
+    check(sites == [] and bad == 1, "writes: an invalid opcode is counted, not decoded")
+
+    chunk = s2_re._CHUNK
+    s2_re._CHUNK = 3
+    try:
+        pooled = _sites(
+            stores, (0x44, 0xFFFFFFF0), jobs=2, spans=[(0, 3), (3, len(stores))]
+        )
+    finally:
+        s2_re._CHUNK = chunk
+    check(
+        pooled == _sites(stores, (0x44, 0xFFFFFFF0)),
+        "writes: a process-pool run over instruction-aligned spans matches the in-process scan",
+    )
+
+
+def test_function_spans():
+    pe = pe_util.Pe(build_pe())
+    spans = s2_re._function_spans(pe, bytes(range(256)) * 16, 0x1000)
+    check(
+        spans == [(0, 0x50), (0x50, 0x100), (0x200, 0x300)],
+        "writes scans the .pdata functions inside .text",
+    )
+
+
+def test_port_hooks_write():
+    marker = bytes.fromhex("deadbeef13370c0f")
+    aob = " ".join(f"{b:02X}" for b in marker)
+    texts = {
+        "old": b"\x90" * 0x40 + marker + b"\x90" * 0x40,
+        "new": b"\x90" * 0x80 + marker + b"\x90" * 0x40,
+        "newer": b"\x90" * 0x100 + marker + b"\x90" * 0x40,
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        exes = {}
+        for name, text in texts.items():
+            exes[name] = os.path.join(tmp, name + ".exe")
+            with open(exes[name], "wb") as f:
+                f.write(_text_pe(text))
+        hooks = os.path.join(tmp, "hooks.tsv")
+        with open(hooks, "w", encoding="utf-8", newline="") as f:
+            f.write(
+                "name\tkind\trva\tat\taob\tpro\tvia\tval\tfn\tuse\tbuild\tfeature\n"
+            )
+            f.write(f"probe\tfunc\t1040\t\t{aob}\t\t\t\t\t\t\t\n")
+        missing = os.path.join(tmp, "no_buildchk.tsv")
+
+        def args(new_exe):
+            return argparse.Namespace(
+                old_exe=None,
+                new_exe=new_exe,
+                hooks=hooks,
+                buildchk=missing,
+                build="",
+                write=True,
+                force_write=False,
+            )
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            s2_re.cmd_port_hooks(args(exes["new"]))
+        with open(hooks, encoding="utf-8") as f:
+            written = f.read()
+        check(
+            "\t1080\t" in written and "\t1040\t" not in written,
+            "port-hooks --write without --old-exe updates the row to the new RVA",
+        )
+        failing = mock.patch.object(os, "replace", side_effect=OSError("disk full"))
+        raised = False
+        with failing, contextlib.redirect_stdout(io.StringIO()):
+            try:
+                s2_re.cmd_port_hooks(args(exes["newer"]))
+            except OSError:
+                raised = True
+        with open(hooks, encoding="utf-8") as f:
+            unchanged = f.read() == written
+        leftovers = [n for n in os.listdir(tmp) if n.endswith(".tmp")]
+        check(
+            raised and unchanged and not leftovers,
+            "port-hooks --write is atomic: a failed replace keeps the table and removes temp files",
+        )
 
 
 def main():
@@ -537,8 +642,9 @@ def main():
     test_export_symbols()
     test_via_target()
     test_apply_port_updates()
-    test_disp_prefilter()
-    test_writes()
+    test_writes_decode()
+    test_function_spans()
+    test_port_hooks_write()
     print(f"test_pe_re: {fails} fail")
     return 1 if fails else 0
 

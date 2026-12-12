@@ -1,10 +1,15 @@
 """Collect NOLA diagnostics into one redacted .zip for bug reports.
 
 Pure standard library, so it runs under ``python -I``. Every text file is passed through
-``redact_text`` before it is written: Windows user profile paths, SteamID64 values, labelled
-session identifiers (puid=, token=, ...), non-loopback IPv4/IPv6 addresses and the local account
-name are replaced with placeholders. Event structure (timestamps, levels, key=value fields) is
-left intact. Binary minidumps cannot be redacted, so they are only included with --include-dumps.
+``redact_text`` before it is written: Windows user profile paths (account names may contain
+spaces), UNC paths, SteamID64 and SteamID3 values, labelled session identifiers (puid=, token=,
+netpeer=, ...), Bearer and Authorization credentials, email addresses, non-loopback IPv4/IPv6
+addresses and the local account name are replaced with placeholders. Event structure (timestamps,
+levels, key=value fields) is left intact. Binary minidumps cannot be redacted, so they are only
+included with --include-dumps. Save files are binary too, so --include-saves bundles their metadata
+(size, mtime, SHA-256, redacted name) and never their bodies.
+
+Every bundle ends with ``sha256.txt``: one ``<sha256>  <size>  <member>`` line for each other member.
 
 Usage:
   python -I tools/bundle_support.py --game-dir "<Stalker2 install>" --out nola_support.zip
@@ -14,6 +19,7 @@ import argparse
 import collections
 import datetime
 import glob
+import hashlib
 import ipaddress
 import os
 import re
@@ -23,17 +29,53 @@ import zipfile
 DEFAULT_GAME = (
     r"C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl"
 )
-EXACT_FILES = ("UE4SS.log", "flags.txt", "pack_manifest.txt", "mod_build_manifest.txt")
-LOG_PATTERNS = ("nola*.log", "fr_*.log")
+EXACT_FILES = (
+    "UE4SS.log",
+    "flags.txt",
+    "pack_manifest.txt",
+    "mod_build_manifest.txt",
+    "nola_bread.bin",
+    "nola_bread.ring",
+)
+LOG_PATTERNS = ("nola*.log", "*.frd")
 DUMP_PATTERN = "*.dmp"
+SAVE_PATTERN = "*.sav"
+SAVE_LIMIT = 10
+SAVE_INDEX_NAME = "saves/index.txt"
+SAVE_INDEX_HEADER = (
+    "# NOLA save index: metadata only, save bodies are binary and not redacted\n"
+    "# size  mtime_utc  sha256  name\n"
+)
+SUMMARY_NAME = "bundle_summary.txt"
+SHA_NAME = "sha256.txt"
 
+_UNC_RE = re.compile(r"(?<![\\\w:])\\{2,4}[A-Za-z0-9][\w.$-]*\\{1,2}[^\s\"'<>|,;)\]]*")
 _USER_PATH_RE = re.compile(
-    r"(?i)(?<![A-Za-z0-9])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s\"'<>|*?]+[\\/]*"
+    r"(?i)(?<![A-Za-z0-9])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\"'\r\n]+"
+)
+_BEARER_RE = re.compile(r"(?i)\bBearer[ \t]+[A-Za-z0-9._~+/=-]+")
+_LABELLED_KEYS = (
+    "puid",
+    "epic",
+    "token",
+    "auth",
+    "authorization",
+    "self_id",
+    "peer_id",
+    "steam_id",
+    "lobby",
+    "invite",
+    "netpeer",
+)
+_LABELLED_RE = re.compile(
+    r"(?i)\b(" + "|".join(_LABELLED_KEYS) + r")(\"?\s*[=:]\s*)"
+    r"(?:\"([^\"\r\n]*)\"|'([^'\r\n]*)'"
+    r"|((?:(?:bearer|basic|digest|token)[ \t]+)?[^\s,;&'\"\])}]+))"
 )
 _STEAM_ID_RE = re.compile(r"(?<!\d)7656119\d{10}(?!\d)")
-_LABELLED_RE = re.compile(
-    r"(?i)\b(puid|epic|token|auth|self_id|peer_id|steam_id|lobby|invite)"
-    r"(\s*[=:]\s*)(['\"]?)[^\s,;&'\"\])}]+"
+_STEAM3_RE = re.compile(r"\[U:[0-9]:\d+\]")
+_EMAIL_RE = re.compile(
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
 )
 _IPV4_RE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 _IPV6_RE = re.compile(
@@ -51,6 +93,33 @@ def _name_re(names):
         return None
     body = "|".join(re.escape(n) for n in alts)
     return re.compile(r"(?i)(?<![A-Za-z0-9_])(?:" + body + r")(?![A-Za-z0-9_])")
+
+
+def _is_loopback_endpoint(value):
+    """True for ``localhost`` or a loopback address, with an optional port."""
+    if value.startswith("["):
+        host = value[1 : value.find("]")] if "]" in value else value
+    elif value.count(":") == 1:
+        host = value.split(":", 1)[0]
+    else:
+        host = value
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _labelled_repl(m):
+    key, sep, dq, sq, bare = m.groups()
+    if dq is not None:
+        return f'{key}{sep}"<REDACTED>"'
+    if sq is not None:
+        return f"{key}{sep}'<REDACTED>'"
+    if key.lower() == "netpeer" and _is_loopback_endpoint(bare):
+        return m.group(0)
+    return f"{key}{sep}<REDACTED>"
 
 
 def _redact_ip(text, counts):
@@ -77,28 +146,39 @@ def _redact_ip(text, counts):
     return _IPV6_RE.sub(v6, _IPV4_RE.sub(v4, text))
 
 
+def _sub(rx, repl, key, text, counts):
+    text, n = rx.subn(repl, text)
+    if n:
+        counts[key] += n
+    return text
+
+
 def _redact(text, names):
-    """Return (redacted text, Counter of redaction kinds)."""
+    """Return (redacted text, Counter of redaction kinds).
+
+    Order matters: UNC and user paths first, then Bearer tokens before the labelled-key pass so
+    a quoted or spaced credential is redacted whole.
+    """
     counts = collections.Counter()
-
-    def count_sub(rx, repl, key, s):
-        s, n = rx.subn(repl, s)
-        if n:
-            counts[key] += n
-        return s
-
-    text = count_sub(_USER_PATH_RE, "<USER_DIR>/", "user_path", text)
-    text = count_sub(_STEAM_ID_RE, "<STEAM_ID>", "steam_id", text)
-    text = count_sub(_LABELLED_RE, r"\1\2\3<REDACTED>", "labelled_id", text)
+    text = _sub(_UNC_RE, "<UNC_PATH>", "unc_path", text, counts)
+    text = _sub(_USER_PATH_RE, "<USER_DIR>", "user_path", text, counts)
+    text = _sub(_BEARER_RE, "Bearer <REDACTED>", "auth_token", text, counts)
+    text, n = _LABELLED_RE.subn(_labelled_repl, text)
+    if n:
+        counts["labelled_id"] += n
+    text = _sub(_STEAM_ID_RE, "<STEAM_ID>", "steam_id", text, counts)
+    text = _sub(_STEAM3_RE, "<STEAM_ID>", "steam_id", text, counts)
+    text = _sub(_EMAIL_RE, "<EMAIL>", "email", text, counts)
     text = _redact_ip(text, counts)
     name_rx = _name_re(names)
     if name_rx is not None:
-        text = count_sub(name_rx, "<USER>", "username", text)
+        text = _sub(name_rx, "<USER>", "username", text, counts)
     return text, counts
 
 
 def redact_text(text, extra_names=None):
-    """Redact user paths, SteamIDs, labelled session IDs, non-loopback IPs and account names."""
+    """Redact user paths, UNC paths, SteamIDs, labelled session IDs, credentials, emails,
+    non-loopback IPs and account names. Loopback addresses are kept."""
     return _redact(text, _names(extra_names))[0]
 
 
@@ -143,6 +223,35 @@ def _select(roots, logs, include_dumps):
     return picked
 
 
+def _save_index(saves_root, names):
+    """``(bytes, counts)`` for the metadata index of the newest save files under ``saves_root``."""
+    counts = collections.Counter()
+    rows = [SAVE_INDEX_HEADER]
+    paths = []
+    if saves_root and os.path.isdir(saves_root):
+        pattern = os.path.join(glob.escape(saves_root), "**", SAVE_PATTERN)
+        paths = [p for p in glob.glob(pattern, recursive=True) if os.path.isfile(p)]
+        paths.sort(key=os.path.getmtime, reverse=True)
+        paths = paths[:SAVE_LIMIT]
+    for p in paths:
+        st = os.stat(p)
+        with open(p, "rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        rel = os.path.relpath(p, saves_root).replace("\\", "/")
+        rel, c = _redact(rel, names)
+        counts.update(c)
+        mtime = datetime.datetime.fromtimestamp(st.st_mtime, datetime.UTC)
+        rows.append(
+            f"{st.st_size}  {mtime.isoformat(timespec='seconds')}  {digest}  {rel}\n"
+        )
+    return "".join(rows).encode("utf-8"), counts
+
+
+def _write_member(z, hashes, arc, data):
+    z.writestr(arc, data)
+    hashes.append(f"{hashlib.sha256(data).hexdigest()}  {len(data)}  {arc}")
+
+
 def collect_bundle(
     out_zip,
     game_dir=None,
@@ -150,20 +259,24 @@ def collect_bundle(
     saved_dir=None,
     logs=3,
     include_dumps=False,
+    include_saves=False,
+    saves_dir=None,
     extra_names=None,
 ):
     """Write a redacted support .zip and return {"files": n, "redactions": Counter, "out": path}.
 
-    ``ue4ss_dir`` defaults to ``<game_dir>/Stalker2/Binaries/Win64/ue4ss`` and ``saved_dir`` to
-    ``%LOCALAPPDATA%/Stalker2/Saved/NOLA``; the ``logs`` subfolder and ``Mods/NolaNative`` under
-    the UE4SS directory are scanned too.
+    ``ue4ss_dir`` defaults to ``<game_dir>/Stalker2/Binaries/Win64/ue4ss``, ``saved_dir`` to
+    ``%LOCALAPPDATA%/Stalker2/Saved/NOLA`` and ``saves_dir`` (scanned recursively for ``*.sav``
+    metadata when ``include_saves`` is set) to ``%LOCALAPPDATA%/Stalker2/Saved``. The ``logs``
+    subfolder and ``Mods/NolaNative`` under the UE4SS directory are scanned too.
     """
     game = game_dir or os.environ.get("S2_GAME_DIR", DEFAULT_GAME)
     ue4ss = ue4ss_dir or os.path.join(game, "Stalker2", "Binaries", "Win64", "ue4ss")
-    if saved_dir is None and os.environ.get("LOCALAPPDATA"):
-        saved_dir = os.path.join(
-            os.environ["LOCALAPPDATA"], "Stalker2", "Saved", "NOLA"
-        )
+    local = os.environ.get("LOCALAPPDATA", "")
+    if saved_dir is None and local:
+        saved_dir = os.path.join(local, "Stalker2", "Saved", "NOLA")
+    if saves_dir is None and local:
+        saves_dir = os.path.join(local, "Stalker2", "Saved")
     roots = [
         ("ue4ss", ue4ss),
         ("ue4ss-logs", os.path.join(ue4ss, "logs")),
@@ -176,18 +289,24 @@ def collect_bundle(
     names = _names(extra_names)
     totals = collections.Counter()
     entries = []
+    hashes = []
     with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for arc, path, is_dump in _select(roots, logs, include_dumps):
             with open(path, "rb") as f:
                 data = f.read()
             if is_dump:
-                z.writestr(arc, data)
                 counts = collections.Counter()
             else:
                 text, counts = _redact(_decode(data), names)
-                z.writestr(arc, text.encode("utf-8"))
+                data = text.encode("utf-8")
+            _write_member(z, hashes, arc, data)
             totals.update(counts)
             entries.append((arc, len(data), counts))
+        if include_saves:
+            data, counts = _save_index(saves_dir, names)
+            _write_member(z, hashes, SAVE_INDEX_NAME, data)
+            totals.update(counts)
+            entries.append((SAVE_INDEX_NAME, len(data), counts))
         created = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
         lines = [
             "NOLA support bundle",
@@ -195,6 +314,7 @@ def collect_bundle(
             f"logs_per_pattern: {logs}",
             "dumps_included: "
             + ("yes (binary, NOT redacted)" if include_dumps else "no"),
+            "saves_included: " + ("metadata only" if include_saves else "no"),
             f"files: {len(entries)}",
             "",
             "included:",
@@ -203,7 +323,8 @@ def collect_bundle(
             f"  {arc}  {size} bytes  redactions: {_fmt(c)}" for arc, size, c in entries
         ]
         lines += ["", "redaction totals: " + _fmt(totals), ""]
-        z.writestr("bundle_summary.txt", "\n".join(lines).encode("utf-8"))
+        _write_member(z, hashes, SUMMARY_NAME, "\n".join(lines).encode("utf-8"))
+        z.writestr(SHA_NAME, ("\n".join(hashes) + "\n").encode("utf-8"))
     return {"files": len(entries), "redactions": totals, "out": out_zip}
 
 
@@ -231,12 +352,22 @@ def main(argv=None):
         "--logs",
         type=int,
         default=3,
-        help="Newest N files per nola*.log / fr_*.log pattern (default 3)",
+        help="Newest N files per nola*.log / *.frd pattern (default 3)",
     )
     ap.add_argument(
         "--include-dumps",
         action="store_true",
         help="Include the newest N *.dmp minidumps (binary, not redacted; off by default)",
+    )
+    ap.add_argument(
+        "--include-saves",
+        action="store_true",
+        help="Include a redacted metadata index of the newest save files (no save bodies; off by default)",
+    )
+    ap.add_argument(
+        "--saves-dir",
+        default=None,
+        help="Root scanned for *.sav metadata (default: %%LOCALAPPDATA%%/Stalker2/Saved)",
     )
     ap.add_argument(
         "--redact-name",
@@ -255,6 +386,8 @@ def main(argv=None):
         saved_dir=a.saved_dir,
         logs=a.logs,
         include_dumps=a.include_dumps,
+        include_saves=a.include_saves,
+        saves_dir=a.saves_dir,
         extra_names=a.extra_names,
     )
     print(f"bundle {out} ({res['files']} files, redactions: {_fmt(res['redactions'])})")
