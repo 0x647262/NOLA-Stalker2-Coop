@@ -616,7 +616,9 @@ std::string apOut()
         else
             t.push_back(std::to_string(kv.first));
     }
-    return "#AL:" + join(t, ".");
+    // The relay erases an empty tag, so an emptied list would never reach the client. `-` is an explicit
+    // empty snapshot (same sentinel as #QH:); a peer that predates it parses `-` as one invalid token.
+    return t.empty() ? std::string("#AL:-") : "#AL:" + join(t, ".");
 }
 
 const char *ART_QUIET[] = {"/Script/AkAudio.AkComponent", "/Script/Niagara.NiagaraComponent",
@@ -711,6 +713,8 @@ void apTick()
         std::string sg;
         if (PART("AL", sg))
         {
+            if (sg == "-")
+                sg.clear();
             std::map<int, ApTake> t;
             for (auto &tok : splitNE(sg, '.'))
             {
@@ -1128,7 +1132,7 @@ std::string apAuthOutAR()
         else
             items.push_back(sf("%s;%s;%.0f;%.0f;%.0f;0", a.hostKey.c_str(), a.sid.c_str(), a.pos.x, a.pos.y, a.pos.z));
     }
-    return "#AR:" + join(items, "|");
+    return items.empty() ? std::string("#AR:-") : "#AR:" + join(items, "|");
 }
 
 std::string apAuthOutAL()
@@ -1617,7 +1621,7 @@ void apHostAuthTick()
     // 1. Targeted loser revokes from #AL:
     {
         std::string al;
-        if (PART("AL", al) && !al.empty())
+        if (PART("AL", al) && !al.empty() && al != "-")
         {
             int me = E().myPid();
             for (const auto &ent : splitNE(al, '|'))
@@ -1803,6 +1807,8 @@ void apHostAuthTick()
     std::string ar;
     if (PART("AR", ar))
     {
+        if (ar == "-")
+            ar.clear();
         struct SnapE
         {
             std::string sid;

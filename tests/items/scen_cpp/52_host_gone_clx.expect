@@ -4,7 +4,7 @@ MARK t=listed
 OUTCL #CL:BP_AI_Human_C_7,100,0,0,0,1,0,A012A*30.Sausage*1
 LOG loot.cl_host_gone act=emit_clx hid=BP_AI_Human_C_7
 MARK t=gone
-OUTCL #CL:#CLX:BP_AI_Human_C_7
+OUTCL #CL:-#CLX:BP_AI_Human_C_7
 MARK t=later
-OUTCL #CL:
+OUTCL #CL:-
 STATUS items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= cl: K=0 R=0 B=0 T=0 pend=-

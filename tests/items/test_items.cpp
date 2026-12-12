@@ -2676,6 +2676,14 @@ static int run4Fixes()
             check(!pendingId("8.2") && !loggedSince(mk, "loot.cl_take_rejected"),
                   "corpse ack: a legacy 8-field CL entry accepts the take as before");
         }
+
+        // The host's last corpse entry is pruned by the explicit-empty '#CL:-' (the relay erases '#CL:').
+        check(S().cl->R.count(hid) && !S().cl->R[hid].gone,
+              "empty snapshot: corpse entry is live before the empty snapshot");
+        w.parts["CL"] = "-";
+        w.step(8.0);
+        check(S().cl->R.count(hid) && S().cl->R[hid].gone.has_value() && !S().cl->silent,
+              "empty snapshot: '#CL:-' marks the last corpse entry gone without parsing '-' as an entry");
     }
 
     // Run5 Fix 1: wornExtra excludes equipped weapons already in backpack container so drop does not double-count x2.
@@ -3637,8 +3645,8 @@ static int track8AFixes()
         std::string alOut = outArt();
         std::string arOut = outArtAR();
         std::string urOut = outUR();
-        check(h.acts[hostArt].hid && !h.coll[oh] && arOut == "#AR:",
-              "8A-3i: host hides/parks won artifact and emits empty '#AR:' (not '')");
+        check(h.acts[hostArt].hid && !h.coll[oh] && arOut == "#AR:-",
+              "8A-3i: host hides/parks won artifact and emits the explicit-empty '#AR:-' (the relay erases '#AR:')");
         check(urOut.find(",AA,") == std::string::npos, "8A-3j: host exempts 'AA' claims from #UR: rebroadcast");
         check(alOut.find("#AL:") != std::string::npos && alOut.find(";2;") != std::string::npos &&
                   alOut.find(";1;1;EArtifactChocolate") == std::string::npos,
@@ -3654,7 +3662,7 @@ static int track8AFixes()
         h.acts[hostArt].pos = {5050, 300, 100};
         h.step(2.5);
         check(h.acts[hostArt].hid && !h.coll[oh] && std::fabs(h.acts[hostArt].pos.z - 50100.0) < 1e-3 &&
-                  outArtAR() == "#AR:",
+                  outArtAR() == "#AR:-",
               "8A-3m: host re-parks claimed artifact on stream-back-in without re-exposing in #AR:");
 
         // Feed #AL: to losing client c2 (pid=2) who has EArtifactChocolate in inventory -> removeItem removes it.
@@ -3669,6 +3677,85 @@ static int track8AFixes()
         c2.step(1.0);
         check(c2.acts[0].inv.count("EArtifactChocolate") == 0,
               "8A-3l: losing client pid=2 processes #AL revoke via removeItem and drops duplicate artifact");
+    }
+
+    // an emptied snapshot travels as the '-' sentinel because the relay erases empty tags.
+    {
+        // Client, artsync=2: '-' empties the taken set exactly like the old empty payload (reopens the place).
+        Track8AWorld w;
+        w.isHost = false;
+        w.fl["artsync"] = FlagV{true, 2, ""};
+        w.fl["artmute"] = FlagV{true, 1, ""};
+        w.fl["artdetmult"] = FlagV{true, 1.25, ""};
+        w.detTsv = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                   "GilkaMod\tGilka\t60000\t250\t100\n";
+        w.files["s2u_artspawn.tsv"] = "AA55AA55\tgrav\t5000\t300\t100\n";
+        w.acts[0].pos = {5000, 300, 100};
+        int art = w.spawnArt(8000, 300, 120, "Artifact");
+        Obj oa = w.objOf(art);
+        w.parts["AL"] = "1";
+        w.step(2.0);
+        check(w.acts[art].hid && !w.coll[oa],
+              "empty snapshot: artsync=2 #AL:1 parks the taken place's artifact");
+        w.parts["AL"] = "-";
+        w.step(6.0);
+        check(!w.acts[art].hid && w.coll[oa] && std::fabs(w.acts[art].pos.z - 120.0) < 1e-3,
+              "empty snapshot: artsync=2 #AL:- clears the taken set and reopens the place");
+    }
+    {
+        // Host, artsync=2: nothing taken emits '#AL:-', not '#AL:'.
+        Track8AWorld h;
+        h.isHost = true;
+        h.fl["artsync"] = FlagV{true, 2, ""};
+        h.acts[0].pos = {5000, 300, 100};
+        h.step(1.0);
+        check(outArt() == "#AL:-",
+              "empty snapshot: artsync=2 host with nothing taken emits the explicit-empty '#AL:-'");
+    }
+    {
+        // Client, artsync=3: '#AR:-' retires the last mirror (Host took the artifact).
+        Track8AWorld c;
+        c.isHost = false;
+        c.drop5Tsv = drop5;
+        c.artBp["EArtifactChocolate"] = "BP_EArtifactChocolate_C";
+        c.detTsv = "sid\tdetector_type\twork_radius\tshow_radius\tmin_detect_radius\n"
+                   "Gilka\tGilka\t10000\t250\t100\n";
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.fl["artmute"] = FlagV{true, 1, ""};
+        c.fl["itake"] = FlagV{true, 1, ""};
+        c.fl["artdetmult"] = FlagV{true, 1.25, ""};
+        c.fl["idrop"] = FlagV{true, 1, ""};
+        c.fl["idropui"] = FlagV{true, 1, ""};
+        c.acts[0].pos = {5000, 300, 100};
+        c.step(1.0);
+        c.parts["AR"] = "1;EArtifactChocolate;5050;300;100";
+        c.step(1.2);
+        int mir = -1;
+        for (size_t i = 1; i < c.acts.size(); ++i)
+            if (c.acts[i].cls == "BP_EArtifactChocolate_C")
+                mir = (int)i;
+        c.step(1.8);
+        check(mir > 0 && !c.acts[mir].hid, "empty snapshot: artsync=3 #AR spawns a visible mirror");
+        c.parts["AR"] = "-";
+        c.step(2.6);
+        check(mir > 0 && (c.acts[mir].hid || !c.acts[mir].live),
+              "empty snapshot: artsync=3 #AR:- retires the last mirror (hidden or destroyed)");
+        check(outU().find(",AA,") == std::string::npos,
+              "empty snapshot: retiring via #AR:- never raises an 'AA' claim");
+    }
+    {
+        // Client, artsync=3: '#AL:-' carries no revoke and must not touch the inventory.
+        Track8AWorld c;
+        c.isHost = false;
+        c.me = 2;
+        c.drop5Tsv = drop5;
+        c.fl["artsync"] = FlagV{true, 3, ""};
+        c.acts[0].pos = {5050, 300, 100};
+        c.acts[0].inv["EArtifactChocolate"] = 1;
+        c.parts["AL"] = "-";
+        c.step(1.0);
+        check(c.acts[0].inv.count("EArtifactChocolate") == 1 && !c.hasLog("items.art_auth_revoke"),
+              "empty snapshot: artsync=3 #AL:- is an empty revoke list, not an item named '-'");
     }
 
     std::printf("track 8A fixes: %s\n", fails > before ? "FAIL" : "ok");
@@ -7054,7 +7141,7 @@ static int lootDropArtifactFixes()
               "artifact claim: host registers the artifact under hostKey 1");
         h.parts["U"] = "1,AA,1,EArtifactChocolate,1";
         h.step(1.2);
-        check(h.acts[a].hid && !h.coll[oa] && outArtAR() == "#AR:",
+        check(h.acts[a].hid && !h.coll[oa] && outArtAR() == "#AR:-",
               "artifact claim: an incoming claim retires the host artifact immediately");
         check(h.acts[0].inv.count("EArtifactChocolate") == 0,
               "artifact claim: the host keeps no copy of a claimed artifact");

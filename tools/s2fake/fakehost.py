@@ -79,7 +79,8 @@ def emission(on, n):
 
 
 def art_places(places):
-    return "#AL:" + ".".join(str(i) for i in sorted(places))
+    # The relay erases an empty tag, so an empty set is the explicit "-" snapshot.
+    return "#AL:" + (".".join(str(i) for i in sorted(places)) or "-")
 
 
 def rollback(gen, n, cid=None):

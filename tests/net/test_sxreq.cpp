@@ -1860,6 +1860,58 @@ int main()
                   out_json.find("#A:1") != std::string::npos && out_json.find("#B:2") != std::string::npos,
               "T15a: LaneDeltaTx includes prior unacked slots so cumulative ACK never drops A after B");
 
+        // T15 empty-snapshot sentinel: an emptied snapshot only reaches the peer as a non-empty sentinel. The assembler erases a tag
+        // whose payload is empty, so '#AR:' / '#CL:' never show up as "now empty"; '-' is carried through verbatim
+        // on both lanes and the later omission still tombstones it.
+        for (int lane = 1; lane <= 2; ++lane)
+        {
+            const std::string tag = lane == 1 ? "AR" : "CL";
+            const std::string full = lane == 1 ? "7;Soul;5050;300;100" : "BP_AI_Human_C_1,5100,100,0,1,1,0,Bread*1";
+            proto::LaneDeltaTx ltx;
+            ltx.lane = static_cast<uint8_t>(lane);
+            proto::Assembler lrx;
+            std::string lerr, pk, ren;
+            lrx.feed(proto::pack(proto::T_HDR, base_hdr), 1.0, lerr);
+            auto step = [&](const std::string &val, double now) {
+                std::vector<std::pair<std::string, std::string>> cur;
+                if (!val.empty())
+                    cur.push_back({tag, val});
+                const bool sent = ltx.update_and_collect(cur, now, 0.020, pk);
+                if (sent)
+                    lrx.feed(pk, now + 0.001, lerr);
+                ltx.on_ack(lrx.rx_seq(lane));
+                ren.clear();
+                lrx.render({}, now + 0.002, 0.0, ren);
+                return sent;
+            };
+            const bool s1 = step(full, 2.0);
+            const bool has_full = ren.find("#" + tag + ":" + full) != std::string::npos;
+            const bool s2 = step("", 3.0); // old behaviour: empty payload is erased, no "now empty" signal
+            const bool erased = ren.find("#" + tag + ":") == std::string::npos;
+            step(full, 4.0);
+            const bool s4 = step("-", 5.0);
+            const bool has_dash = ren.find("#" + tag + ":-") != std::string::npos &&
+                                  ren.find(full) == std::string::npos;
+            const bool s5 = step("", 6.0);
+            const bool gone = ren.find("#" + tag + ":") == std::string::npos;
+            check(s1 && has_full && s2 && erased && s4 && has_dash && s5 && gone,
+                  lane == 1 ? "T15 empty snapshot: lane 1 carries '#AR:-' through the assembler; omission tombstones it"
+                            : "T15 empty snapshot: lane 2 carries '#CL:-' through the assembler; omission tombstones it");
+        }
+
+        // The host's lane splitter keeps '#CL:-' and a following '#CLX:' as two lane-2 tags, and an empty
+        // payload stays empty (the case the assembler erases).
+        {
+            std::string p0;
+            std::vector<std::pair<std::string, std::string>> p1, p2;
+            proto::split_x1_lanes("#AR:-#CL:-#CLX:BP_AI_Human_C_7#AL:", nullptr, p0, p1, p2);
+            check(p0.empty() && p1.size() == 2 && p1[0] == std::make_pair(std::string("AR"), std::string("-")) &&
+                      p1[1] == std::make_pair(std::string("AL"), std::string()) && p2.size() == 2 &&
+                      p2[0] == std::make_pair(std::string("CL"), std::string("-")) &&
+                      p2[1] == std::make_pair(std::string("CLX"), std::string("BP_AI_Human_C_7")),
+                  "T15 empty snapshot: lane splitter keeps '#CL:-' beside '#CLX:' and leaves a bare '#AL:' empty");
+        }
+
         // Step 2: Fuzz 1-tick #HC under 5% loss, 80ms RTT, 30ms jitter + verify RTO pacing >= 1.5*rtt (0.120s)
         struct InFlight
         {

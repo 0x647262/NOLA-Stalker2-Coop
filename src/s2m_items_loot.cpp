@@ -3536,6 +3536,8 @@ void clLight(Cl &C, Obj lp, double now)
                     clh[h.key] = h.pid;
         }
         bool present = PART("CL", raw);
+        if (present && raw == "-")
+            raw.clear();
         C.silent = !present;
         if (present && (!C.raw || raw != *C.raw))
         {
@@ -4497,7 +4499,9 @@ std::string clOutI()
                 xs.push_back(kv.first);
             x = "#CLX:" + join(xs, ";");
         }
-        return "#CL:" + join(t, ";") + x;
+        // `-` = explicit empty snapshot; the relay erases an empty payload, which would leave the client's last
+        // corpse entries unpruned.
+        return "#CL:" + (t.empty() ? std::string("-") : join(t, ";")) + x;
     }
     std::string s;
     if (C.open && C.openK && *C.openK == "b")
