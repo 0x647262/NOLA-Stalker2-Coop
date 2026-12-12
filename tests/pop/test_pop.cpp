@@ -1,5 +1,6 @@
 #include "../../src/s2m_pop.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -1473,6 +1474,110 @@ int main(int argc, char **argv)
         f.ps[5] = replacement;
         f.t = 10.5;
         check(isVendor(5), "vendSet invalidates cached set when a cached vendor pawn becomes invalid");
+    }
+
+    // An env callback that re-enters isVendor/vendSet while the set is being rebuilt must terminate, get the
+    // previous set back, and log pop.vend_reenter once. Reloading the rows or re-initialising must drop the
+    // previous set, so a re-entry can never see a row index from the old table.
+    {
+        struct ReFake : Fake
+        {
+            int depth = 0, maxDepth = 0, inner = 0;
+            bool innerSawPrev = true;
+            int innerFive = -1; // isVendor(5) as seen by the most recent re-entry
+            bool armed = false;
+            bool natOwnNonVendorSpawn(Id p) override
+            {
+                if (armed && p != 3)
+                {
+                    ++depth;
+                    maxDepth = std::max(maxDepth, depth);
+                    ++inner;
+                    // Previous set had pawn 3 as a vendor; the mid-build call must still see it.
+                    innerSawPrev = innerSawPrev && isVendor(3);
+                    innerFive = isVendor(5) ? 1 : 0;
+                    --depth;
+                }
+                return Fake::natOwnNonVendorSpawn(p);
+            }
+        };
+        const std::string oneRow = "k1\tk2\tk3\tt\tv\n"
+                                   "sn\t\t\ti\t1\n"
+                                   "srows\ti1\ti1\ti\t10000\n"
+                                   "srows\ti1\ti2\ti\t10000\n"
+                                   "srows\ti1\ti3\ti\t100\n"
+                                   "srows\ti1\ti4\ts\ttrader\n"
+                                   "srows\ti1\ti5\ts\tTraderAlpha\n";
+        const std::string twoRows = oneRow +
+                                    "srows\ti2\ti1\ti\t20000\n"
+                                    "srows\ti2\ti2\ti\t20000\n"
+                                    "srows\ti2\ti3\ti\t100\n"
+                                    "srows\ti2\ti4\ts\ttechnician\n"
+                                    "srows\ti2\ti5\ts\tTechBeta\n";
+        auto reenterLogs = [](const Fake &fk) {
+            int c = 0;
+            for (auto &l : fk.logs)
+                c += l.find("pop.vend_reenter") != std::string::npos;
+            return c;
+        };
+        ReFake f;
+        f.flags["vendone"] = 1;
+        f.flags["vendr"] = 1500;
+        f.files["s2u_vendor.tsv"] = twoRows;
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player";
+        f.ps[1].at = {0, 0, 0};
+        P trader;
+        trader.at = {10100, 10000, 100};
+        trader.name = "TraderA";
+        f.ps[3] = trader;
+        P bystander;
+        bystander.at = {50000, 50000, 100};
+        bystander.name = "Bystander";
+        f.ps[4] = bystander;
+        P tech;
+        tech.at = {20050, 20000, 100};
+        tech.name = "TechB";
+        f.ps[5] = tech;
+        init(&f);
+        f.t = 10.0;
+        check(isVendor(3) && isVendor(5) && f.inner == 0 && !has(f, "pop.vend_reenter"),
+              "vend re-entry: cold build with no re-entry");
+        f.armed = true;
+        f.t = 20.0; // past the 2 s cache: the next isVendor rebuilds and the callback re-enters
+        check(isVendor(3), "vend re-entry: rebuild terminates and the vendor is still found");
+        check(f.inner >= 1 && f.maxDepth == 1 && f.innerSawPrev,
+              "vend re-entry: inner call returned the previous set with bounded depth");
+        check(reenterLogs(f) == 1, "vend re-entry: pop.vend_reenter logged once");
+
+        // The guard must release after a build: a leaked flag would return the stale set without calling the
+        // callbacks and without noticing that pawn 3 left and pawn 4 took its booth.
+        const int innerBefore = f.inner;
+        f.t = 30.0;
+        f.ps[3].destroyed = true;
+        f.ps[4].at = {10050, 10000, 100};
+        check(!isVendor(3) && isVendor(4) && f.inner > innerBefore,
+              "vend re-entry: the guard releases after the build (next rebuild is normal)");
+        check(reenterLogs(f) == 1, "vend re-entry: repeat re-entries do not re-log");
+
+        // Reloading the vendor rows drops the previous set: the old pawn 5 -> row 1 entry must not be visible to a
+        // re-entry once the table shrinks to one row.
+        loadVendorRows(oneRow);
+        f.innerFive = -1;
+        f.t = 40.0;
+        check(isVendor(4) && !isVendor(5), "vend re-entry: reload with fewer rows rebuilds against the new table");
+        check(f.innerFive == 0, "vend re-entry: re-entry after loadVendorRows sees no stale row index");
+
+        // Same for init(): rows reload lazily from the (now one-row) file inside the first rebuild.
+        loadVendorRows(twoRows);
+        f.t = 50.0;
+        check(isVendor(4) && isVendor(5), "vend re-entry: both vendors found again under the two-row table");
+        f.files["s2u_vendor.tsv"] = oneRow;
+        init(&f);
+        f.armed = true;
+        f.innerFive = -1;
+        f.t = 60.0;
+        check(isVendor(4) && f.innerFive == 0, "vend re-entry: re-entry after init() sees no stale row index");
     }
 
     std::printf("%s (%d failures)\n", fails ? "FAILED" : "ALL PASS", fails);

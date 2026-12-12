@@ -4,6 +4,7 @@
 #include "s2x_archetype.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -170,6 +171,10 @@ bool g_vsValid = false;
 double g_vst = 0;
 std::unordered_map<Id, VEnt> g_vs;
 std::set<std::string> g_vl;
+// vendSet re-entry (an env callback reaching isVendor/vendSet while the set is being built): the inner call gets the
+// previous set instead of recursing. thread_local so another thread's build is never mistaken for a re-entry.
+thread_local bool t_vsBuilding = false;
+std::atomic<bool> g_vsReenterLogged{false};
 
 std::string sf(const char *f, double a)
 {
@@ -377,6 +382,23 @@ bool vendorAt(const V3 &q, double rr, size_t &rowOut, double &dOut)
 
 const std::unordered_map<Id, VEnt> &vendSet()
 {
+    if (t_vsBuilding)
+    {
+        if (!g_vsReenterLogged.exchange(true))
+            g_env->log("pop.vend_reenter prev=" + std::to_string(g_vs.size()));
+        return g_vs;
+    }
+    struct Building
+    {
+        Building()
+        {
+            t_vsBuilding = true;
+        }
+        ~Building()
+        {
+            t_vsBuilding = false;
+        }
+    } building;
     double now = g_env->now();
     if (g_vsValid && now >= g_vst && now - g_vst < 2)
     {
@@ -1636,6 +1658,7 @@ size_t loadVendorRows(const std::string &tsv)
     }
     buildBuckets();
     g_vsValid = false;
+    g_vs.clear(); // VEnt::row indexes g_rows; a re-entrant vendSet() must not hand out the old table's rows
     return g_rows.size();
 }
 
@@ -1856,6 +1879,8 @@ void init(Env *env)
     F = QF();
     g_beat = 0;
     g_vsValid = false;
+    g_vs.clear();
+    g_vsReenterLogged = false;
     g_vl.clear();
     g_rowsLoaded = false;
     g_rows.clear();
