@@ -977,6 +977,37 @@ void Session::wxLock(double now, const std::string &why)
                 hb ? ns(before).c_str() : "nil", ha ? ns(after).c_str() : "nil"));
 }
 
+static bool parseEmTag(const std::string &e, bool &on, int &n, bool &hasElapsed, double &elapsedS)
+{
+    on = false;
+    n = -1;
+    hasElapsed = false;
+    elapsedS = 0.0;
+    if (e.size() < 3 || (e[0] != '0' && e[0] != '1') || e[1] != ',')
+        return false;
+    size_t i = 2;
+    while (i < e.size() && std::isdigit(static_cast<unsigned char>(e[i])))
+        ++i;
+    if (i == 2)
+        return false;
+    on = e[0] == '1';
+    n = std::atoi(e.substr(2, i - 2).c_str());
+    if (i < e.size())
+    {
+        if (e[i] != ',' || i + 1 >= e.size())
+            return true;
+        const char *start = e.c_str() + i + 1;
+        char *end = nullptr;
+        const double v = std::strtod(start, &end);
+        if (end && end != start && *end == '\0' && std::isfinite(v) && v >= 0.0 && v <= 3600.0)
+        {
+            hasElapsed = true;
+            elapsedS = v;
+        }
+    }
+    return true;
+}
+
 void Session::wxTick()
 {
     if (env_.host() || F("wxfollow", 1) != 1)
@@ -1009,30 +1040,35 @@ void Session::wxTick()
     {
         W.instant = true;
         W.resetEm7Wave();
+        em_.resetAlignWave();
         W.em7PrevHostOn = false;
     }
     const int rawRwx = rwx;
     bool hostEmOn = false;
     int curHostEmN = -1;
+    bool hasHostElapsed = false;
+    double hostElapsed = 0.0;
     {
         std::string e;
-        if (env_.x1part("E", e) && !e.empty())
-        {
-            if (e[0] == '1')
-                hostEmOn = true;
-            if (e.size() >= 3 && isdigit((unsigned char)e[0]) && e[1] == ',')
-            {
-                size_t i = 2;
-                while (i < e.size() && isdigit((unsigned char)e[i]))
-                    i++;
-                if (i > 2)
-                    curHostEmN = atoi(e.substr(2, i - 2).c_str());
-            }
-        }
+        if (env_.x1part("E", e))
+            parseEmTag(e, hostEmOn, curHostEmN, hasHostElapsed, hostElapsed);
     }
     const bool hostEmRose = hostEmOn && !W.em7PrevHostOn;
+    const bool emMirror = F("emmirror", 1) == 1;
+    if (emMirror && mine == 7 && env_.emissionActive() == 1 && rawRwx != 7 && !hostEmOn)
+    {
+        if (W.em7HoldUntil <= 0.0)
+            W.em7HoldUntil = now + 15.0;
+        if (now < W.em7HoldUntil)
+        {
+            W.em7PrevHostOn = hostEmOn;
+            return;
+        }
+    }
     if (rawRwx != 7 && !(rawRwx == 8 && hostEmOn))
     {
+        if (W.em7Active || W.em7Done || W.em7HoldUntil > 0.0)
+            em_.resetAlignWave();
         W.resetEm7Wave();
     }
     if (!fresh)
@@ -1370,6 +1406,8 @@ std::string Session::outEm()
 {
     if (F("emsync", 0) != 1 || !env_.host() || !em_.on)
         return "";
+    if (*em_.on && em_.hasOutSince && std::isfinite(em_.outSinceGs) && em_.outSinceGs >= 0.0)
+        return fmt("#E:1,%d,%.1f", em_.n, em_.outSinceGs);
     return fmt("#E:%d,%d", *em_.on ? 1 : 0, em_.n);
 }
 
@@ -1399,6 +1437,8 @@ void Session::emTick()
             emRelease(peer_.state == "left" ? "host_left" : "solo");
         E.noSave = false;
         E.armed = false;
+        E.resetAlignWave();
+        wx_.em7HoldUntil = 0.0;
         if (!E.god.empty() || E.hp)
         {
             if (!E.god.empty() && !env_.cineGodHeld())
@@ -1414,6 +1454,11 @@ void Session::emTick()
         return;
     E.at = now + 1;
     bool host = env_.host();
+    if (!host && (peer_.state != "up" || peer_.sessions != E.alignSess))
+    {
+        E.alignSess = peer_.sessions;
+        E.resetAlignWave();
+    }
     if (host)
     {
         int on = env_.emissionActive();
@@ -1425,6 +1470,24 @@ void Session::emTick()
             if (E.on || o)
                 log(fmt("session.em_host act=%s n=%d", o ? "start" : "end", E.n));
             E.on = o;
+        }
+        if (E.on && *E.on && gameSecs_ && std::isfinite(*gameSecs_))
+        {
+            EmSnap snap;
+            if (env_.emRead(*gameSecs_, snap) && snap.ok && !snap.drift && snap.on && std::isfinite(snap.since) &&
+                snap.since >= 0.0 && snap.since <= 3600.0)
+            {
+                E.hasOutSince = true;
+                E.outSinceGs = snap.since;
+            }
+            else
+            {
+                E.hasOutSince = false;
+            }
+        }
+        else
+        {
+            E.hasOutSince = false;
         }
         if (F("emtest", 0) != 1)
         {
@@ -1469,6 +1532,8 @@ void Session::emTick()
     std::string c;
     int n = 0;
     bool haveC = false;
+    bool hasHostElapsed = false;
+    double hostElapsed = 0.0;
     if (host)
     {
         c = (E.on && *E.on) ? "1" : "0";
@@ -1478,17 +1543,13 @@ void Session::emTick()
     else
     {
         std::string e;
-        if (env_.x1part("E", e) && e.size() >= 3 && isdigit((unsigned char)e[0]) && e[1] == ',')
+        bool parsedOn = false;
+        int parsedN = -1;
+        if (env_.x1part("E", e) && parseEmTag(e, parsedOn, parsedN, hasHostElapsed, hostElapsed))
         {
-            size_t i = 2;
-            while (i < e.size() && isdigit((unsigned char)e[i]))
-                i++;
-            if (i > 2)
-            {
-                c = e.substr(0, 1);
-                n = atoi(e.substr(2, i - 2).c_str());
-                haveC = true;
-            }
+            c = parsedOn ? "1" : "0";
+            n = parsedN;
+            haveC = true;
         }
     }
     {
@@ -1605,8 +1666,86 @@ void Session::emTick()
                 bool ok = env_.cmdEm("XStartEmission");
                 log(fmt("session.em_start ok=%d n=%d cmd=XStartEmission", ok ? 1 : 0, n));
             }
+            if (!host && mine && !E.alignDisabled)
+            {
+                if (!gameSecs_)
+                    refreshClock();
+                if (!gameSecs_ || !std::isfinite(*gameSecs_))
+                {
+                    // Clock unavailable; skip alignment until readable.
+                }
+                else
+                {
+                    const int maxAlign = static_cast<int>(F("emalign", 3));
+                    if (maxAlign > 0)
+                    {
+                        if (E.alignSeq != n)
+                        {
+                            E.alignSeq = n;
+                            E.seqAligns = 0;
+                            E.alignAt = -1e9;
+                            E.hasHostSince = false;
+                        }
+                        if (hasHostElapsed)
+                        {
+                            if (E.hostRxSeq != n || std::fabs(hostElapsed - E.hostSinceGs) > 1e-6)
+                            {
+                                E.hostRxSeq = n;
+                                E.hostSinceGs = hostElapsed;
+                                E.hostRxAt = now;
+                                E.hasHostSince = true;
+                            }
+                        }
+                        else
+                        {
+                            E.hasHostSince = false;
+                        }
+                        EmSnap snap;
+                        if (env_.emRead(*gameSecs_, snap))
+                        {
+                            if (snap.drift)
+                            {
+                                E.alignDisabled = true;
+                                env_.log(nola::LogLevel::Warn, "session.em_align ok=0 why=drift_disabled");
+                            }
+                            else if (snap.ok && snap.on && !snap.paused && E.hasHostSince && E.hostRxSeq == n &&
+                                     now - E.hostRxAt <= 3.0 && E.seqAligns < maxAlign && now - E.alignAt >= 5.0)
+                            {
+                                const double age = std::clamp(now - E.hostRxAt, 0.0, 3.0);
+                                const double wantSince = E.hostSinceGs + age;
+                                const double diff = snap.since - wantSince;
+                                if (std::isfinite(diff) && std::fabs(diff) >= 3.0)
+                                {
+                                    const double delta = std::clamp(diff, -120.0, 120.0);
+                                    EmSnap after;
+                                    if (env_.emShift(*gameSecs_, delta, after))
+                                    {
+                                        if (after.drift)
+                                        {
+                                            E.alignDisabled = true;
+                                            env_.log(nola::LogLevel::Warn, "session.em_align ok=0 why=drift_disabled");
+                                        }
+                                        else
+                                        {
+                                            ++E.seqAligns;
+                                            E.alignAt = now;
+                                            log(fmt("session.em_align ok=1 seq=%d n=%d delta_s=%.1f local_s=%.1f "
+                                                    "host_s=%.1f",
+                                                    n, E.seqAligns, delta, snap.since, wantSince));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        else if (mine)
+        else
+        {
+            E.resetAlignWave();
+        }
+        if (!ron && mine)
         {
             if (!E.offAt)
                 E.offAt = now;
@@ -2114,9 +2253,10 @@ void Session::slInV(double now, int v, const std::string &sg)
     char ans = f[6][0];
     if (!(isalpha((unsigned char)ans) || ans == '-'))
         return;
-    std::string rseq = f[0];
+    const std::string &rseq = f[0];
     char rst = f[1][0];
-    std::string rh = f[2], rts = f[3];
+    const std::string &rh = f[2];
+    const std::string &rts = f[3];
     int aseq = atoi(f[4].c_str());
     long long ats = atoll(f[5].c_str());
     bool forMe = nv == 1 || f.size() < 8 || atoi(f[7].c_str()) == env_.myPid();

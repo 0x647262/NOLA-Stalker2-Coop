@@ -7533,6 +7533,202 @@ int worldStashThrowAndInvWidgets()
     return fails;
 }
 
+static int dropDeltasFixes()
+{
+    int before = fails;
+
+    struct DeltaWorld : public GroundWorld
+    {
+        std::vector<std::string> hideOps;
+        std::map<Obj, std::map<std::string, std::string>> propMeshes;
+        int spawnCalls = 0;
+
+        bool dataText(const std::string &n, std::string &out) override
+        {
+            if (n == "s2u_drop.tsv")
+            {
+                out = "sid\tmesh\nMedkit\tSM_medkit\nBread\tSM_bread\n";
+                return true;
+            }
+            if (n == "loot_sids.tsv")
+            {
+                out = "k1\tt\tv\ni1\ts\tMedkit\ni2\ts\tBread\n";
+                return true;
+            }
+            return false;
+        }
+        bool setPhysSim(Obj o, bool on) override
+        {
+            hideOps.push_back(std::string("phys:") + (on ? "1" : "0"));
+            return GroundWorld::setPhysSim(o, on);
+        }
+        bool setHidden(Obj o, bool on) override
+        {
+            hideOps.push_back(std::string("hide:") + (on ? "1" : "0"));
+            return GroundWorld::setHidden(o, on);
+        }
+        std::optional<std::string> meshName(Obj o, const char *prop) override
+        {
+            auto it = propMeshes.find(o);
+            if (it != propMeshes.end())
+            {
+                auto pit = it->second.find(prop ? prop : "");
+                if (pit != it->second.end())
+                    return pit->second;
+                return std::nullopt;
+            }
+            return GroundWorld::meshName(o, prop);
+        }
+        bool spawnItem(const std::string &sid, double x, double y, double z) override
+        {
+            ++spawnCalls;
+            return GroundWorld::spawnItem(sid, x, y, z);
+        }
+    };
+
+    // 1. gndstill=1 calls setPhysSim(o, false) BEFORE setHidden(o, true) in gHide.
+    {
+        DeltaWorld w;
+        w.fl["gndstill"] = FlagV{true, 1, ""};
+        int a = w.item(5200, "SM_medkit", "BP_ItemContainer_C");
+        w.parts["G"] = "1;5200,300,10;BP_ItemContainer_C;SM_medkit";
+        w.step(1.0);
+        check(w.acts[(size_t)a].hid, "gndstill: remote ground item hidden");
+        check(w.hideOps.size() >= 2 && w.hideOps[0] == "phys:0" && w.hideOps[1] == "hide:1",
+              "gndstill: setPhysSim(false) runs before setHidden(true)");
+    }
+
+    // 2. meshOf falls back MeshComponent -> StaticMesh -> SkeletalMesh.
+    {
+        DeltaWorld w;
+        int a = w.item(5200, "", "BP_StaticItemContainer_C");
+        Obj oa = w.objOf(a);
+        w.propMeshes[oa]["SkeletalMesh"] = "SkeletalMesh /Game/Items/SK_CustomRifle.SK_CustomRifle";
+        check(s2m_items::detail::meshOf(oa) == "SkeletalMesh /Game/Items/SK_CustomRifle.SK_CustomRifle",
+              "meshOf falls back to SkeletalMesh when MeshComponent and StaticMesh are absent");
+    }
+
+    // 3. idropclaimwait=1: host defers D.ents erase until backpack rises; false-vanish timeout respawns without
+    // take_back;
+    //    remote client claim via dropClaimsIn wins cleanly while host claim is pending.
+    {
+        DeltaWorld w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropclaimwait"] = FlagV{true, 1, ""};
+        w.fl["idropclaimwait_s"] = FlagV{true, 2.0, ""};
+        w.acts[0].pos = {5000, 300, 10};
+        w.acts[0].inv["Medkit"] = 2;
+        w.vis = true;
+        w.step(1.0);
+        // Host drops 1 Medkit -> container appears on ground, settles (idropsettle=1.0s), registered in D.ents.
+        w.acts[0].inv["Medkit"] = 1;
+        int g = w.item(5020, "SM_medkit", "BP_StaticItemContainer_C");
+        w.acts[(size_t)g].inv["Medkit"] = 1;
+        w.step(1.6);
+        w.step(2.7);
+        w.step(2.9);
+        check(S().drop.ents.size() == 1, "idropclaimwait: host drop registered in D.ents");
+        // False vanish (container disappears without backpack count rising): D.ents stays intact during wait,
+        // and after 2.0s timeout claim clears so dropSync respawns it.
+        w.acts[(size_t)g].live = false;
+        w.step(3.1);
+        check(S().drop.ents.size() == 1, "idropclaimwait: D.ents preserved while host claim pending");
+        w.step(5.3);
+        w.step(5.6);
+        check(S().drop.ents.size() == 1 && w.spawnCalls >= 1,
+              "idropclaimwait: false vanish timeout clears pending claim and respawns drop");
+        // Real pickup of respawned container: container vanishes AND backpack rises 1 -> 2 -> D.ents erased.
+        for (size_t i = 1; i < w.acts.size(); ++i)
+            w.acts[i].live = false;
+        w.acts[0].inv["Medkit"] = 2;
+        w.step(6.0);
+        w.step(6.3);
+        check(S().drop.ents.empty(), "idropclaimwait: confirmed backpack rise erases D.ents entry");
+    }
+
+    // 3b. Race with remote client claim via dropClaimsIn (#IDU) while host claim is pending.
+    {
+        DeltaWorld w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropclaimwait"] = FlagV{true, 1, ""};
+        w.fl["idropclaimwait_s"] = FlagV{true, 2.0, ""};
+        w.acts[0].pos = {5000, 300, 10};
+        w.acts[0].inv["Medkit"] = 2;
+        w.vis = true;
+        w.step(1.0);
+        w.acts[0].inv["Medkit"] = 1;
+        int g3 = w.item(5025, "SM_medkit", "BP_StaticItemContainer_C");
+        w.acts[(size_t)g3].inv["Medkit"] = 1;
+        w.step(1.6);
+        w.step(2.7);
+        w.step(2.9);
+        check(S().drop.ents.size() == 1, "idropclaimwait: second host drop registered for race test");
+        std::string raceId = S().drop.ents.empty() ? std::string() : S().drop.ents[0].id;
+        w.acts[(size_t)g3].live = false;
+        w.step(3.1);
+        check(S().drop.ents.size() == 1, "idropclaimwait: race drop stays in D.ents while host claim pending");
+        w.parts["IDU"] = "1;" + raceId;
+        w.step(3.3);
+        w.parts.clear();
+        check(S().drop.ents.empty(), "idropclaimwait: remote client claim via dropClaimsIn wins while host waits");
+    }
+
+    // 4. idropbf=1: streamed-out/backfill drop waits 3.0s to adopt before spawning; cap 60 evicts oldest left entry.
+    {
+        DeltaWorld w;
+        w.isHost = false;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropbf"] = FlagV{true, 1, ""};
+        w.fl["idropbfwait"] = FlagV{true, 3.0, ""};
+        w.fl["idropmax"] = FlagV{true, 60, ""};
+        w.step(10.0);
+        // Backfill entry arrives on first snapshot at t>=5s while local container is not yet streamed in -> waits 3.0s.
+        w.parts["IDS"] = "V;epbf;1|E;0.0.1;0;1;Medkit;1;5020;300;10;SM_medkit";
+        w.step(10.2);
+        w.step(11.5);
+        check(w.spawnCalls == 0, "idropbf: backfill drop waits idropbfwait before spawning");
+        // Returning container with normalized path mesh arrives at t=12.0 -> adopted with zero spawn.
+        int ret = w.item(5020, "", "BP_StaticItemContainer_C");
+        w.propMeshes[w.objOf(ret)]["StaticMesh"] = "StaticMesh /Game/Props/SM_medkit.SM_medkit";
+        w.acts[(size_t)ret].inv["Medkit"] = 1;
+        w.step(12.0);
+        w.step(14.0);
+        check(w.spawnCalls == 0, "idropbf: normalized StaticMesh asset adopts backfill drop without spawning");
+
+        // Cap-60 oldest-left eviction: fill 60 entries (first 3 marked left), then add 61st -> oldest left evicted.
+        S().drop.loc.clear();
+        for (int i = 0; i < 60; ++i)
+        {
+            s2m_items::detail::DLoc dl;
+            dl.id = "0.0." + std::to_string(100 + i);
+            dl.sid = "Medkit";
+            dl.p = {5020.0 + i * 10.0, 300.0, 10.0};
+            dl.born = 10.0 + i * 0.01;
+            dl.o = (i < 3) ? 0 : (Obj)(1000 + i);
+            dl.left = (i < 3);
+            dl.leftAt = 10.0 + i * 0.1;
+            S().drop.loc.push_back(dl);
+        }
+        w.parts["IDS"] = "V;epbf;2|E;0.0.999;0;2;Medkit;1;5020;300;10;SM_medkit";
+        w.step(15.2);
+        bool has999 = false;
+        bool has100 = false;
+        for (const auto &dl : S().drop.loc)
+        {
+            if (dl.id == "0.0.999")
+                has999 = true;
+            if (dl.id == "0.0.100")
+                has100 = true;
+        }
+        check(has999 && !has100, "idropbf: cap-60 evicts oldest streamed-out entry to accept new drop");
+    }
+
+    std::printf("drop deltas: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 5)
@@ -7551,5 +7747,6 @@ int main(int argc, char **argv)
     int ld = lootDropArtifactFixes();
     int ci = corpseInteractionFixes();
     int ws = worldStashThrowAndInvWidgets();
-    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || ws ? 1 : 0;
+    int dd = dropDeltasFixes();
+    return u || r || g || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || ws || dd ? 1 : 0;
 }

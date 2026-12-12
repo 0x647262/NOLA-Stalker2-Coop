@@ -17,6 +17,40 @@ bool dropHas(Obj o)
             return true;
     return false;
 }
+static std::string normMeshBase(const std::string &raw)
+{
+    if (raw.empty() || raw == "?")
+        return {};
+    size_t start = 0;
+    for (size_t i = raw.size(); i-- > 0;)
+    {
+        if (raw[i] == '/' || raw[i] == '\\' || raw[i] == ' ' || raw[i] == '\'')
+        {
+            start = i + 1;
+            break;
+        }
+    }
+    size_t end = raw.find('.', start);
+    if (end == std::string::npos)
+        end = raw.size();
+    while (end > start && (raw[end - 1] == '\'' || raw[end - 1] == '"'))
+        --end;
+    std::string out;
+    out.reserve(end - start);
+    for (size_t i = start; i < end; ++i)
+        out += static_cast<char>(std::tolower(static_cast<unsigned char>(raw[i])));
+    return out;
+}
+static bool sameMesh(const std::string &a, const std::string &b)
+{
+    if (a.empty() || b.empty() || a == "?" || b == "?")
+        return false;
+    if (a == b)
+        return true;
+    const std::string na = normMeshBase(a);
+    const std::string nb = normMeshBase(b);
+    return !na.empty() && na == nb;
+}
 bool dropSeen(Obj o)
 {
     if (dropHas(o))
@@ -776,7 +810,7 @@ void dropClaimsIn(double now)
             if (D.useen.count(key))
                 continue;
             D.useen[key] = now;
-            const std::string id = f[1];
+            const std::string &id = f[1];
             bool okId = true;
             for (char c : id)
                 if (!(isD(c) || c == '.'))
@@ -944,6 +978,8 @@ void dropSnapIn()
                 e.rot = pm->second.rot;
                 e.hasRot = pm->second.hasRot;
             }
+            if (!D.snap && !D.ever && (seq > 1 || ents.size() > 1 || now >= 5.0))
+                e.bf = true;
         }
     }
     const auto ver = a4::version_ok(hasVer, epoch, seq, D.snapEpoch, D.snapSeen);
@@ -1077,6 +1113,80 @@ void dropRollback(double now)
     if (back)
         LOG(sf("drop.rb_restore_sum n=%d", back));
 }
+static bool hostCommitClaim(Drop &D, DClaim &C, double now)
+{
+    bool had = false;
+    for (size_t i = 0; i < D.ents.size(); ++i)
+        if (D.ents[i].id == C.id)
+        {
+            auto gs = E().gameSecs();
+            for (size_t q = D.kept.size(); q-- > 0;)
+                if (D.kept[q].e.id == C.id)
+                    D.kept.erase(D.kept.begin() + (long)q);
+            if (dRbOn() && gs)
+            {
+                D.kept.push_back(DKept{D.ents[i], *gs});
+                while (D.kept.size() > 64)
+                    D.kept.erase(D.kept.begin());
+            }
+            D.ents.erase(D.ents.begin() + (long)i);
+            had = true;
+            break;
+        }
+    if (had)
+    {
+        D.takes.push_back(DTake{C.id, 0, now});
+        C.verdict = 1;
+        LOG(sf("drop.claim_host ok=1 id=%s%s", C.id.c_str(), ST().c_str()));
+        return true;
+    }
+    C.verdict = -1;
+    LOGW(sf("drop.claim_host ok=0 why=already_gone act=undo id=%s", C.id.c_str()));
+    return false;
+}
+static void hostClaimWaitTick(Obj pw, double now)
+{
+    if (!HOST() || F("idropclaimwait", 1) != 1)
+        return;
+    Drop &D = S().drop;
+    if (D.cl.empty())
+        return;
+    std::map<std::string, long long> wn;
+    const bool wornOk = wornCounts(pw, wn);
+    const double waitS = F("idropclaimwait_s", 2.0);
+    for (size_t i = D.cl.size(); i-- > 0;)
+    {
+        DClaim &C = D.cl[i];
+        if (!C.hostPend || C.done || C.verdict != 0)
+            continue;
+        long long cur = 0;
+        if (dCount(pw, C.sid, cur))
+        {
+            if (wornOk)
+                cur += dWornN(wn, C.sid);
+            if (cur > C.peak)
+                C.peak = cur;
+        }
+        if (const DTake *tk = dTake(C.id))
+        {
+            C.hostPend = false;
+            C.verdict = (tk->pid == E().myPid()) ? 1 : -1;
+            LOG(sf("drop.claim_host ok=%d why=remote_won id=%s", C.verdict > 0 ? 1 : 0, C.id.c_str()));
+            continue;
+        }
+        if (C.peak > C.base)
+        {
+            C.hostPend = false;
+            hostCommitClaim(D, C, now);
+            continue;
+        }
+        if (now - C.t >= waitS)
+        {
+            LOGW(sf("drop.claim_host ok=0 why=false_vanish act=respawn id=%s wait_s=%.1f", C.id.c_str(), waitS));
+            D.cl.erase(D.cl.begin() + (long)i);
+        }
+    }
+}
 void dropClaim(DLoc &L, double now)
 {
     Drop &D = S().drop;
@@ -1117,34 +1227,15 @@ void dropClaim(DLoc &L, double now)
     }
     if (HOST())
     {
-        bool had = false;
-        for (size_t i = 0; i < D.ents.size(); ++i)
-            if (D.ents[i].id == C.id)
-            {
-                auto gs = E().gameSecs();
-                for (size_t q = D.kept.size(); q-- > 0;)
-                    if (D.kept[q].e.id == C.id)
-                        D.kept.erase(D.kept.begin() + (long)q);
-                if (dRbOn() && gs)
-                {
-                    D.kept.push_back(DKept{D.ents[i], *gs});
-                    while (D.kept.size() > 64)
-                        D.kept.erase(D.kept.begin());
-                }
-                D.ents.erase(D.ents.begin() + (long)i);
-                had = true;
-                break;
-            }
-        if (had)
+        if (F("idropclaimwait", 1) == 1 && C.baseKnown && C.peak <= C.base)
         {
-            D.takes.push_back(DTake{C.id, 0, now});
-            C.verdict = 1;
-            LOG(sf("drop.claim_host ok=1 id=%s%s", C.id.c_str(), ST().c_str()));
+            C.hostPend = true;
+            C.verdict = 0;
+            LOG(sf("drop.claim_host act=wait id=%s base=%lld peak=%lld", C.id.c_str(), C.base, C.peak));
         }
         else
         {
-            C.verdict = -1;
-            LOGW(sf("drop.claim_host ok=0 why=already_gone act=undo id=%s", C.id.c_str()));
+            hostCommitClaim(D, C, now);
         }
     }
     else
@@ -1173,13 +1264,13 @@ bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj
             continue;
         if (!dkey.empty() && L.before.count(dkey))
             continue;
-        if (!L.mesh.empty() && L.mesh != mesh)
+        if (!L.mesh.empty() && !sameMesh(L.mesh, mesh))
             continue;
         double dxy = std::sqrt(sq(x - L.p.x) + sq(y - L.p.y));
         double d3 = dDist(pos, L.p);
         if (dxy > 250.0 || d3 > 300.0)
             continue;
-        bool exactMesh = !L.mesh.empty() && L.mesh == mesh;
+        bool exactMesh = !L.mesh.empty() && sameMesh(L.mesh, mesh);
         if (bestIdx == D.loc.size() || (exactMesh && !bestExactMesh) || (exactMesh == bestExactMesh && d3 < bestD))
         {
             bestIdx = i;
@@ -1253,6 +1344,8 @@ void dropGone(Obj pw, double now)
         {
             L.tries = 0;
             L.nextT = now + 2;
+            L.left = true;
+            L.leftAt = now;
             LOG(sf("drop.stream_out id=%s act=respawn", L.id.c_str()));
             if (L.mine && L.id.empty())
                 D.loc.erase(D.loc.begin() + (long)i);
@@ -1316,7 +1409,7 @@ bool dropBind(DLoc &L, DropBindDiag *diag = nullptr)
         // ground actor. Binding it would steal that actor (an armor suit's mesh consumed by a
         // consumable drop, leaving the wrong item retired/duplicated), so only mesh strings that
         // agree -- or a side without a mesh to compare -- may bind.
-        if (knownWant && knownGot && gotMesh != L.mesh)
+        if (knownWant && knownGot && !sameMesh(gotMesh, L.mesh))
         {
             if (diag)
             {
@@ -1326,7 +1419,7 @@ bool dropBind(DLoc &L, DropBindDiag *diag = nullptr)
             continue;
         }
         bool bpMatch = (bpIt != D.s2bp.end() && !bpIt->second.empty() && E().cls(o) == bpIt->second);
-        bool mMatch = bpMatch || (knownWant && gotMesh == L.mesh);
+        bool mMatch = bpMatch || (knownWant && sameMesh(gotMesh, L.mesh));
         if (found)
         {
             if (foundMesh && !mMatch)
@@ -1342,6 +1435,9 @@ bool dropBind(DLoc &L, DropBindDiag *diag = nullptr)
         return false;
     L.o = found;
     L.wait = false;
+    L.left = false;
+    L.leftAt = 0.0;
+    L.bf = false;
     L.before.clear();
     L.bindAt = NOW();
     L.posBaseSet = false;
@@ -1355,7 +1451,7 @@ bool dropBind(DLoc &L, DropBindDiag *diag = nullptr)
         L.last = q;
     std::string m = meshOf(found);
     LOG(sf("drop.bind id=%s actor=%s mesh=%s mesh_match=%d dist_cm=%.0f", L.id.c_str(), E().name(found).c_str(),
-           m.c_str(), m == L.mesh ? 1 : 0, bd));
+           m.c_str(), sameMesh(m, L.mesh) ? 1 : 0, bd));
     dropWakeArtifact(found);
     dropIset(L);
     return true;
@@ -1382,7 +1478,7 @@ bool dropAdopt(DLoc &L)
             continue;
         std::string m = meshOf(o);
         bool bpMatch = (bpIt != D.s2bp.end() && !bpIt->second.empty() && E().cls(o) == bpIt->second);
-        if (!bpMatch && !L.mesh.empty() && m != L.mesh)
+        if (!bpMatch && !L.mesh.empty() && !sameMesh(m, L.mesh))
             continue;
         if (isOn())
         {
@@ -1413,6 +1509,9 @@ bool dropAdopt(DLoc &L)
         return false;
     L.o = found;
     L.wait = false;
+    L.left = false;
+    L.leftAt = 0.0;
+    L.bf = false;
     L.before.clear();
     L.last = bq;
     L.bindAt = NOW();
@@ -1786,8 +1885,34 @@ void dropSync(Obj pw, double now)
                 continue;
             if (dDist(V3{e.x, e.y, e.z}, pp) > rng)
                 continue;
-            if ((long long)D.loc.size() >= FI("idropmax", 60))
-                break;
+            const long long cap = FI("idropmax", 60);
+            if ((long long)D.loc.size() >= cap)
+            {
+                size_t evict = D.loc.size();
+                double oldestAt = 1e30;
+                for (size_t k = 0; k < D.loc.size(); ++k)
+                {
+                    if (D.loc[k].left && D.loc[k].leftAt < oldestAt)
+                    {
+                        oldestAt = D.loc[k].leftAt;
+                        evict = k;
+                    }
+                }
+                if (evict == D.loc.size())
+                {
+                    for (size_t k = 0; k < D.loc.size(); ++k)
+                    {
+                        if (!D.loc[k].o && !D.loc[k].wait && !D.loc[k].mine && D.loc[k].born < oldestAt)
+                        {
+                            oldestAt = D.loc[k].born;
+                            evict = k;
+                        }
+                    }
+                }
+                if (evict == D.loc.size())
+                    break;
+                D.loc.erase(D.loc.begin() + (long)evict);
+            }
             DLoc L;
             L.id = e.id;
             L.sid = e.sid;
@@ -1798,6 +1923,7 @@ void dropSync(Obj pw, double now)
             L.p = V3{e.x, e.y, e.z};
             L.last = L.p;
             L.born = now;
+            L.bf = e.bf;
             D.loc.push_back(L);
         }
     }
@@ -1817,6 +1943,12 @@ void dropSync(Obj pw, double now)
                 continue;
             if (dropAdopt(L))
                 continue;
+            if (F("idropbf", 1) == 1 && (L.left || L.bf))
+            {
+                const double refT = L.left ? L.leftAt : L.born;
+                if (now - refT < F("idropbfwait", 3.0))
+                    continue;
+            }
             L.before.clear();
             for (Obj o : dropActors())
                 if (VAL(o))
@@ -1908,7 +2040,7 @@ std::vector<DClaim *> dGroup(DClaim &C, bool &pend, double now)
 }
 void dResolve(DClaim &C, int me, double now)
 {
-    if (C.verdict != 0)
+    if (C.verdict != 0 || C.hostPend)
         return;
     Drop &D = S().drop;
     if ((HOST() || D.snap) && dTake(C.id))
@@ -1936,6 +2068,7 @@ void dResolve(DClaim &C, int me, double now)
 void dropSettle(Obj pw, double now)
 {
     Drop &D = S().drop;
+    hostClaimWaitTick(pw, now);
     int me = E().myPid();
     bool grp = F("idropgrp", 1) == 1;
     if (grp)

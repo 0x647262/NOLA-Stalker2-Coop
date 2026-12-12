@@ -36,6 +36,37 @@ struct Fake : Env
     bool emOk = true;
     double reqDur = 5;
     int emActive = 0;
+    bool emSnapOk = false;
+    bool emSnapValid = true;
+    bool emSnapPaused = false;
+    bool emSnapRawOn = false;
+    float emSnapStart = 0.0f;
+    float emSnapEnd = 0.0f;
+    int emShiftCalls = 0;
+    double lastShiftDelta = 0.0;
+    bool emRead(double gs, EmSnap &out) override
+    {
+        if (!emSnapOk)
+            return false;
+        out.ok = true;
+        out.drift = !emSnapValid;
+        out.on = emSnapRawOn;
+        out.paused = emSnapPaused;
+        out.start = emSnapStart;
+        out.end = emSnapEnd;
+        out.since = gs - emSnapStart;
+        return true;
+    }
+    bool emShift(double gs, double deltaS, EmSnap &out) override
+    {
+        if (!emSnapOk || !emSnapValid || emSnapPaused)
+            return false;
+        ++emShiftCalls;
+        lastShiftDelta = deltaS;
+        emSnapStart = static_cast<float>(emSnapStart + deltaS);
+        emSnapEnd = static_cast<float>(emSnapEnd + deltaS);
+        return emRead(gs, out);
+    }
     uintptr_t pawn = 1000;
     bool sleeping = false, alive = true;
     double hp = 100, sleepiness = 80, hunger = 10;
@@ -2774,6 +2805,162 @@ static void tSleepClockSkew()
     CHECK(f.has("session.sleep_skip why=stale seq=5"));
 }
 
+static void tEmissionMirrorAndAlign()
+{
+    // 1. Host emits 3-field #E:1,<n>,<elapsed_s> when emRead is valid, and 2-field fallback otherwise.
+    {
+        Fake f;
+        defaults(f);
+        f.isHost = true;
+        f.clk.gs = 1000.0;
+        f.emActive = 1;
+        f.emSnapOk = true;
+        f.emSnapRawOn = true;
+        f.emSnapValid = true;
+        f.emSnapStart = 975.0f;
+        f.emSnapEnd = 1175.0f;
+        Session s(f);
+        run(f, s, 2);
+        std::string em = s.outEm();
+        CHECK(em.find("#E:1,1,25") == 0);
+
+        f.emSnapOk = false;
+        run(f, s, 2);
+        CHECK(s.outEm() == "#E:1,1");
+    }
+
+    // 2. emmirror=1 holds weather 7 while local emission is active, with 15s hold ceiling after host exits.
+    {
+        Fake f;
+        defaults(f);
+        f.setNum("emmirror", 1);
+        f.rwx = 7;
+        f.weather = 3;
+        f.emActive = 1;
+        f.x1["E"] = "1,1,10.0";
+        Session s(f);
+        double rt = 2.0;
+        for (int i = 0; i < 4; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
+        CHECK(f.weather == 7);
+        // Host ends emission while client local emission is still active: held for 5s, released past 15s ceiling.
+        f.rwx = 3;
+        f.x1["E"] = "0,1";
+        for (int i = 0; i < 5; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
+        CHECK(f.weather == 7);
+        for (int i = 0; i < 15; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
+        CHECK(f.weather == 3);
+    }
+
+    // 3. OFF self-check does NOT false-latch alignDisabled even when stale start/end are out of range;
+    //    then ON aligns within deadband/cooldown/cap=3, clamps delta/age, rejects NaN, and resets on wave/solo/drop.
+    {
+        Fake f;
+        defaults(f);
+        f.setNum("emalign", 3);
+        f.clk.gs = 5000.0;
+        f.emActive = 0;
+        f.emSnapOk = true;
+        f.emSnapRawOn = false;
+        f.emSnapValid = true;
+        f.emSnapStart = 100.0f; // stale old emission timestamp while OFF
+        f.emSnapEnd = 200.0f;
+        f.x1["E"] = "0,0";
+        Session s(f);
+        double rt = 2.0;
+        for (int i = 0; i < 3; ++i)
+        {
+            keepFresh(f, rt += 1.0);
+            run(f, s, 1);
+        }
+
+        // Now emission #1 turns ON: host is 20s ahead of client -> client shifts start/end earlier (-20s).
+        f.emActive = 1;
+        f.emSnapRawOn = true;
+        f.emSnapStart = 4990.0f; // local since = 10s
+        f.emSnapEnd = 5190.0f;
+        f.x1["E"] = "1,1,30.0";
+        keepFresh(f, rt += 1.0);
+        run(f, s, 1);
+        CHECK(f.emShiftCalls == 1);
+        CHECK(f.lastShiftDelta < -15.0 && f.lastShiftDelta > -25.0);
+
+        // Non-finite elapsed is rejected.
+        f.x1["E"] = "1,1,nan";
+        f.t += 6.0;
+        keepFresh(f, rt += 1.0);
+        run(f, s, 1);
+        CHECK(f.emShiftCalls == 1);
+
+        // Delta clamp [-120, +120] + cap 3 per wave + cooldown 5s.
+        f.x1["E"] = "1,1,500.0";
+        f.t += 6.0;
+        keepFresh(f, rt += 1.0);
+        run(f, s, 1);
+        CHECK(f.emShiftCalls == 2);
+        CHECK(f.lastShiftDelta >= -120.5 && f.lastShiftDelta <= -119.5);
+
+        f.x1["E"] = "1,1,700.0";
+        f.t += 6.0;
+        keepFresh(f, rt += 1.0);
+        run(f, s, 1);
+        CHECK(f.emShiftCalls == 3);
+
+        // 4th attempt in same wave is blocked by emalign=3 cap.
+        f.x1["E"] = "1,1,900.0";
+        f.t += 6.0;
+        keepFresh(f, rt += 1.0);
+        run(f, s, 1);
+        CHECK(f.emShiftCalls == 3);
+
+        // New wave #2 resets cap -> 4th shift succeeds.
+        f.x1["E"] = "1,2,45.0";
+        f.emSnapStart = 4995.0f;
+        f.emSnapEnd = 5195.0f;
+        f.t += 6.0;
+        keepFresh(f, rt += 1.0);
+        run(f, s, 1);
+        CHECK(f.emShiftCalls == 4);
+    }
+
+    // 4. ON drift self-check (invalid snapshot while ON) fail-soft disables emalign without shifting.
+    {
+        Fake f;
+        defaults(f);
+        f.setNum("emalign", 3);
+        f.clk.gs = 5000.0;
+        f.emActive = 1;
+        f.emSnapOk = true;
+        f.emSnapRawOn = true;
+        f.emSnapValid = false;
+        f.x1["E"] = "1,1,40.0";
+        Session s(f);
+        double rt = 2.0;
+        keepFresh(f, rt += 1.0);
+        run(f, s, 1);
+        CHECK(f.emShiftCalls == 0);
+        // Even if snapshot later claims valid, drift latch remains disabled.
+        f.emSnapValid = true;
+        f.emSnapStart = 4990.0f;
+        f.emSnapEnd = 5190.0f;
+        f.t += 6.0;
+        keepFresh(f, rt += 1.0);
+        run(f, s, 1);
+        CHECK(f.emShiftCalls == 0);
+    }
+}
+
 int main()
 {
     tDigestCodec();
@@ -2794,6 +2981,7 @@ int main()
     tEmissionCineKeep();
     tEmissionHost();
     tEmissionHygiene();
+    tEmissionMirrorAndAlign();
     tWeather();
     tWeatherDoubleEmission();
     tSynctime();

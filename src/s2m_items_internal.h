@@ -839,6 +839,7 @@ struct DEnt
     int owner = -1;
     long long seq = 0, n = 1;
     double x = 0, y = 0, z = 0, t = 0, gs = -1;
+    bool bf = false;
     Rot3 rot{};
     bool hasRot = false;
     long long posSeq = 0;
@@ -871,6 +872,8 @@ struct DLoc
     long long seq = 0;
     Obj o = 0;
     bool mine = false, wait = false, gone = false, iset = false;
+    bool left = false, bf = false;
+    double leftAt = 0.0;
     std::string sid, mesh, st;
     long long n = 1;
     V3 p, last;
@@ -895,6 +898,7 @@ struct DClaim
     std::set<uint32_t> before;
     bool hasBefore = false;
     bool baseKnown = false;
+    bool hostPend = false;
 };
 struct InvUi
 {

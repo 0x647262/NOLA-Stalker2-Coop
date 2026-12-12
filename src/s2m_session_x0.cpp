@@ -14,6 +14,7 @@
 #include "s2r_steam.h"
 #include "s2r_x0.h"
 #include "nola_hash.h"
+#include "nola_seh.h"
 #include "nola_time.h"
 #include "s2m_digest_logic.h"
 #include "s2m_items.h"
@@ -30,6 +31,7 @@ uint64_t world_digest();
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cwctype>
 #include <map>
 #include <memory>
@@ -886,6 +888,118 @@ class XEnv : public Env
             return -1;
         x0::Call c(med, L"IsEmissionActive");
         return c.run() ? (c.rb() ? 1 : 0) : -1;
+    }
+
+    static Ref emissionMgrRef()
+    {
+        for (const Ref &r : x0::all_of(L"EmissionManager", 0.5))
+        {
+            if (!r)
+                continue;
+            const std::string nm = x0::obj_name(r);
+            if (nm.rfind("Default__", 0) == 0)
+                continue;
+            return r;
+        }
+        return {};
+    }
+
+    static bool readEmRawSeh(uintptr_t addr, uint8_t &rawOn, uint8_t &rawPaused, float &start, float &end) noexcept
+    {
+        constexpr uintptr_t kEmEnd = 0x124;
+        constexpr uintptr_t kEmStart = 0x138;
+        constexpr uintptr_t kEmOn = 0x13c;
+        constexpr uintptr_t kEmPaused = 0x150;
+        __try
+        {
+            std::memcpy(&end, reinterpret_cast<const void *>(addr + kEmEnd), sizeof(end));
+            std::memcpy(&start, reinterpret_cast<const void *>(addr + kEmStart), sizeof(start));
+            std::memcpy(&rawOn, reinterpret_cast<const void *>(addr + kEmOn), sizeof(rawOn));
+            std::memcpy(&rawPaused, reinterpret_cast<const void *>(addr + kEmPaused), sizeof(rawPaused));
+            return true;
+        }
+        __except (NOLA_SEH_FILTER("session.em_read"))
+        {
+            return false;
+        }
+    }
+
+    static bool writeEmTimesSeh(uintptr_t addr, float newStart, float newEnd) noexcept
+    {
+        constexpr uintptr_t kEmEnd = 0x124;
+        constexpr uintptr_t kEmStart = 0x138;
+        __try
+        {
+            std::memcpy(reinterpret_cast<void *>(addr + kEmStart), &newStart, sizeof(newStart));
+            std::memcpy(reinterpret_cast<void *>(addr + kEmEnd), &newEnd, sizeof(newEnd));
+            return true;
+        }
+        __except (NOLA_SEH_FILTER("session.em_shift"))
+        {
+            return false;
+        }
+    }
+
+    bool emRead(double gs, EmSnap &out) override
+    {
+        out = EmSnap{};
+        const int apiOn = emissionActive();
+        if (apiOn < 0)
+            return false;
+        const Ref mgr = emissionMgrRef();
+        if (!mgr || mgr.address() < 0x10000)
+            return false;
+        uint8_t rawOn = 0;
+        uint8_t rawPaused = 0;
+        float start = 0.0f;
+        float end = 0.0f;
+        if (!readEmRawSeh(static_cast<uintptr_t>(mgr.address()), rawOn, rawPaused, start, end))
+            return false;
+        out.ok = true;
+        out.on = rawOn != 0;
+        out.paused = rawPaused != 0;
+        if (apiOn == 0)
+        {
+            // When OFF, validate only the active flag; prior emission timestamps remain in start/end.
+            if (rawOn != 0)
+                out.drift = true;
+            return true;
+        }
+        if (rawOn == 0 || !std::isfinite(gs) || !std::isfinite(start) || !std::isfinite(end))
+        {
+            out.drift = true;
+            return true;
+        }
+        const double since = gs - static_cast<double>(start);
+        const double dur = static_cast<double>(end) - static_cast<double>(start);
+        if (start < gs - 3600.0 || start > gs + 60.0 || since < 0.0 || since > 3600.0 || dur <= 0.0 || dur > 3600.0)
+        {
+            out.drift = true;
+            return true;
+        }
+        out.start = static_cast<double>(start);
+        out.end = static_cast<double>(end);
+        out.since = since;
+        return true;
+    }
+
+    bool emShift(double gs, double deltaS, EmSnap &out) override
+    {
+        if (!std::isfinite(deltaS))
+            return false;
+        if (!emRead(gs, out) || !out.ok || out.drift || !out.on || out.paused)
+            return false;
+        const Ref mgr = emissionMgrRef();
+        if (!mgr || mgr.address() < 0x10000)
+            return false;
+        const double clamped = std::clamp(deltaS, -120.0, 120.0);
+        const float newStart = static_cast<float>(out.start + clamped);
+        const float newEnd = static_cast<float>(out.end + clamped);
+        if (!std::isfinite(newStart) || !std::isfinite(newEnd) || newEnd <= newStart || newEnd - newStart > 3600.0f)
+            return false;
+        if (!writeEmTimesSeh(static_cast<uintptr_t>(mgr.address()), newStart, newEnd))
+            return false;
+        return emRead(gs, out);
     }
 
     Ref ioRef()

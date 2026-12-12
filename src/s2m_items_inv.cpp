@@ -965,6 +965,8 @@ bool tIn(const std::string &k, int pid)
 }
 bool gHide(Obj o)
 {
+    if (F("gndstill", 1) == 1)
+        E().setPhysSim(o, false);
     if (!E().setHidden(o, true))
         return false;
     E().setCollision(o, false);
@@ -974,8 +976,13 @@ bool gHide(Obj o)
 }
 std::string meshOf(Obj o)
 {
-    auto m = E().meshName(o, "MeshComponent");
-    return m ? *m : std::string("?");
+    for (const char *prop : {"MeshComponent", "StaticMesh", "SkeletalMesh"})
+    {
+        auto m = E().meshName(o, prop);
+        if (m && !m->empty() && *m != "?")
+            return *m;
+    }
+    return "?";
 }
 std::string gPos(double x, double y, double z)
 {

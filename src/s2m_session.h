@@ -37,6 +37,17 @@ struct Bed
     int cur = -1;
 };
 
+struct EmSnap
+{
+    bool ok = false;
+    bool drift = false;
+    bool on = false;
+    bool paused = false;
+    double start = 0.0;
+    double end = 0.0;
+    double since = 0.0;
+};
+
 struct RemoteInfo
 {
     double recv = 0;
@@ -192,6 +203,19 @@ class SessionEnv
     virtual bool cmdSkipHours(int h) = 0;
     virtual bool cmdUnkillable(const std::string &uid, bool on) = 0;
     virtual int emissionActive() = 0;
+    virtual bool emRead(double gs, EmSnap &out)
+    {
+        (void)gs;
+        (void)out;
+        return false;
+    }
+    virtual bool emShift(double gs, double deltaS, EmSnap &out)
+    {
+        (void)gs;
+        (void)deltaS;
+        (void)out;
+        return false;
+    }
 
     virtual bool ioPawn(uintptr_t &addr) = 0;
     virtual bool anyPawn(uintptr_t &addr) = 0;
@@ -431,6 +455,7 @@ class Session
         bool em7PrevHostOn = false;
         double em7Since = 0.0;
         double em7DoneAt = 0.0;
+        double em7HoldUntil = 0.0;
         int em7DoneN = -1;
         double em7Log = -1e9;
         void resetEm7Wave()
@@ -440,6 +465,7 @@ class Session
             em7SawHostOn = false;
             em7Since = 0.0;
             em7DoneAt = 0.0;
+            em7HoldUntil = 0.0;
             em7DoneN = -1;
             em7Log = -1e9;
         }
@@ -476,6 +502,27 @@ class Session
         int seenK = -1;
         int chkK = -1;
         int startedN = -1;
+        bool alignDisabled = false;
+        int alignSeq = -1;
+        int seqAligns = 0;
+        double alignAt = -1e9;
+        double hostRxAt = -1e9;
+        int hostRxSeq = -1;
+        double hostSinceGs = -1.0;
+        bool hasHostSince = false;
+        double outSinceGs = -1.0;
+        bool hasOutSince = false;
+        int alignSess = -1;
+        void resetAlignWave()
+        {
+            alignSeq = -1;
+            seqAligns = 0;
+            alignAt = -1e9;
+            hostRxAt = -1e9;
+            hostRxSeq = -1;
+            hostSinceGs = -1.0;
+            hasHostSince = false;
+        }
     };
     struct Sl
     {
