@@ -933,6 +933,7 @@ auto host_mon(HSel::HMon &hm, UObject *ai, double now, bool ovl = false) -> int
         hm.m = nullptr;
         hm.om = nullptr;
         hm.opath.clear();
+        hm.loopHold = false;
         return 0;
     }
     float pos = mont_pos(ai, m), opos = om ? mont_pos(ai, om) : 0.f;
@@ -952,7 +953,11 @@ auto host_mon(HSel::HMon &hm, UObject *ai, double now, bool ovl = false) -> int
     }
     if (om != hm.om || (om && opos + 0.05f < hm.opos))
         sec = true;
-    if (m != hm.m || pos + 0.05f < hm.pos || sec)
+    const float seqLen = C.natmshort ? mont_seq_len(m) : -1.f;
+    const s2n_vis::ShortMontStep step =
+        s2n_vis::host_mont_step(C.natmshort != 0, m == hm.m, hm.pos, pos, sec, seqLen, hm.loopHold, now, hm.at);
+    hm.loopHold = step.loopHold;
+    if (step.bumpSeq)
     {
         if (++hm.seq > 999999)
             hm.seq = 1;
@@ -1083,59 +1088,38 @@ auto host_mab(HSel &s, UObject *o, double now, uint32_t &fl, int &bs, std::strin
 }
 int g_cpOn = 0, g_cpHp = 0;
 int g_prHostLog = 0, g_prLog = 0, g_prFail = 0, g_prCut = 0, g_prCutFail = 0, g_prEv = 0;
-auto props_raw(UObject *a, UObject **out, int cap) -> int
-{
-    int n = 0;
-    __try
-    {
-        auto *ab = reinterpret_cast<const uint8_t *>(a);
-        const uint8_t *unit = *reinterpret_cast<const uint8_t *const *>(ab + s2n::off::kObjData);
-        if (!unit)
-            return 0;
-        const uint8_t *mgr = *reinterpret_cast<const uint8_t *const *>(unit + s2n::off::kObjEquip);
-        if (!mgr)
-            return 0;
-        const uint8_t *data = *reinterpret_cast<const uint8_t *const *>(mgr + 0x160);
-        int num = *reinterpret_cast<const int *>(mgr + 0x170), fr = *reinterpret_cast<const int *>(mgr + 0x19c);
-        if (!data || num <= 0 || num - fr <= 0)
-            return 0;
-        if (num > 32)
-            num = 32;
-        const uint32_t *bits = *reinterpret_cast<const uint32_t *const *>(mgr + 0x188);
-        if (!bits)
-            bits = reinterpret_cast<const uint32_t *>(mgr + 0x178);
-        for (int i = 0; i < num && n < cap; ++i)
-        {
-            if (!(bits[i >> 5] & (1u << (i & 31))))
-                continue;
-            if (UObject *x = weak_get_seh(data + (size_t)i * 0x58 + 8); x && x != a)
-                out[n++] = x;
-        }
-    }
-    __except (NOLA_SEH_FILTER(__func__))
-    {
-        return -1;
-    }
-    return n;
-}
 auto props_of(UObject *a, std::vector<UObject *> &out) -> int
 {
     out.clear();
     if (!a)
         return 0;
-    UObject *raw[32];
-    int n = props_raw(a, raw, 32);
-    if (n < 0)
+    UObject *mesh = prop_obj(a, STR("Mesh"));
+    if (!mesh)
+        mesh = obj_at(a, STR("Mesh"));
+    if (!mesh)
+        mesh = prop_obj(a, STR("RootComponent"));
+    if (!mesh)
+        return 0;
+    std::vector<UObject *> raw;
+    Call c(mesh, STR("GetChildrenComponents"));
+    c.bl(STR("bIncludeAllDescendants"), false);
+    if (!c.run())
     {
         ++g_prFail;
         return 0;
     }
-    for (int i = 0; i < n; ++i)
+    c.rarr(raw, STR("Children"));
+    for (UObject *x : raw)
     {
-        UObject *x = raw[i];
+        if (!x || x == a || x == mesh)
+            continue;
         if (std::find(out.begin(), out.end(), x) != out.end())
             continue;
-        if (c_obj(x, STR("GetOwner")) == a)
+        Call ks(x, STR("GetAttachSocketName"));
+        if (!ks.run())
+            continue;
+        const std::string sock = w2u(ks.rname().ToString());
+        if (s2n_vis::is_item_socket(sock))
             out.push_back(x);
     }
     return (int)out.size();
@@ -1175,6 +1159,7 @@ auto push_mon_bin(int32_t uid, uint8_t kind, const HSel::HMon &hm, bool fresh, b
     mr.has_rate = has_rate;
     mr.rate_milli = has_rate ? s2r::bin::clamp_i16(static_cast<int32_t>(std::lround(hm.rate * 1000.0f))) : 0;
     mr.is_retransmit = !fresh;
+    mr.loop_hold = hm.loopHold;
     mr.path = hm.path;
     if (has_rate && !hm.nx.empty())
         mr.nx = parse_nx_i8(hm.nx);
@@ -1533,6 +1518,24 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
                 {
                     ++s.hitN;
                     ++H.hits;
+                    if (C.nathit && s.uid != 0)
+                    {
+                        uint16_t hseq = static_cast<uint16_t>(s.hitN & 0xFFFFu);
+                        if (hseq == 0u)
+                            hseq = 1u;
+                        const s2r::bin::HitReactRec hr{
+                            s.uid, hseq, static_cast<uint8_t>(std::clamp(as.hitPart, 0, 255)),
+                            s2r::bin::clamp_i16(static_cast<int32_t>(std::lround(as.hitDir * 100.0f))),
+                            s2r::bin::clamp_i16(static_cast<int32_t>(std::lround(as.hitV * 100.0f)))};
+                        if (ascii_out)
+                        {
+                            s2r::bin::append_hit_csv(hr, mm);
+                        }
+                        else if (bin_out && bin_out->snap)
+                        {
+                            bin_out->snap->hits.push_back(hr);
+                        }
+                    }
                 }
                 s.hitPart = as.hitPart;
                 s.hitDir = as.hitDir;
@@ -1628,6 +1631,8 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
                             dst += ',';
                         }
                     }
+                    if (hm.loopHold)
+                        dst += "h1,";
                     dst += hm.path;
                     if (k == 0 && !hm.opath.empty())
                     {

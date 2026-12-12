@@ -8,7 +8,9 @@
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
 #include "nola_seh.h"
+#include "s2m_hitshield.h"
 #include "s2n_nat_internal.h"
+#include "s2n_stimm.h"
 
 extern "C" void s2n_nat_wshot_bullet_none(uint64_t, double, double, double, double, double, double)
 {
@@ -900,8 +902,7 @@ auto anim_state(UObject *ai, AnimSt &s) -> bool
 {
     if (!ai)
         return false;
-    int sd = off_of(ai, STR("StateData")), wd = off_of(ai, STR("WeaponData")), la = off_of(ai, STR("LookAtData")),
-        hd = off_of(ai, STR("HitData"));
+    int sd = off_of(ai, STR("StateData")), wd = off_of(ai, STR("WeaponData")), la = off_of(ai, STR("LookAtData"));
     auto *b = reinterpret_cast<const uint8_t *>(ai);
     if (sd >= 0)
     {
@@ -915,11 +916,16 @@ auto anim_state(UObject *ai, AnimSt &s) -> bool
     }
     if (la >= 0)
         s.ls = rd_u8_seh(b + la + 0x132);
-    if (hd >= 0)
+    if (const HitDataLayout *hl = hit_layout_of(ai))
     {
-        s.hitPart = rd_u8_seh(b + hd + 0x80);
-        s.hitDir = rd_f_seh(b + hd + 0x84);
-        s.hitV = rd_f_seh(b + hd + 0x8C);
+        int part = -1;
+        float dir = 0.f, hv = 0.f;
+        if (hit_read_seh(ai, hl, part, dir, hv))
+        {
+            s.hitPart = part;
+            s.hitDir = dir;
+            s.hitV = hv;
+        }
     }
     return true;
 }
@@ -982,6 +988,17 @@ auto mont_playing(UObject *ai, UObject *m) -> bool
     Call c(ai, STR("Montage_IsPlaying"));
     c.ob(STR("Montage"), m);
     return c.run() && c.rb();
+}
+auto mont_seq_len(UObject *m) -> float
+{
+    if (!m)
+        return -1.f;
+    static FastProp fpSeqLen;
+    const FastProp::Slot *sl = fpSeqLen.resolve(m, STR("SequenceLength"), false);
+    if (!sl || sl->off < 0 || sl->sz != 4)
+        return -1.f;
+    const float len = rd_f_seh(reinterpret_cast<const uint8_t *>(m) + sl->off);
+    return std::isfinite(len) && len > 0.f ? len : -1.f;
 }
 auto mont_play(UObject *ai, UObject *m, float at, bool stopAll, float rate) -> float
 {
@@ -3858,6 +3875,21 @@ auto cp_restore_seh(uint8_t *d, float keep, float keepArmor, float keepBleed, fl
     {
     }
 }
+__declspec(noinline) auto dd_src_ty_seh(const uint8_t *d, uint8_t &src, uint8_t &ty) -> bool
+{
+    if (!d)
+        return false;
+    __try
+    {
+        ty = d[s2n::off::kDdType];
+        src = d[s2n::off::kDdSrc];
+        return true;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
 void dd_detour(void *ent, void *dd, char p3)
 {
     if (g_ddShuttingDown.load(std::memory_order_acquire))
@@ -3866,19 +3898,36 @@ void dd_detour(void *ent, void *dd, char p3)
         return;
     }
     uintptr_t e = reinterpret_cast<uintptr_t>(ent);
-    if (t_killBypass > 0 && e && e == t_killEnt)
+    const bool killBypass = t_killBypass > 0 && e && e == t_killEnt;
+    if (killBypass)
     {
         InterlockedIncrement(&g_killBypassHit);
         reinterpret_cast<DmgFn>(g_ddTramp)(ent, dd, p3);
         return;
     }
-    if (e && g_dsOn && dd_id_seh(e) == pl_id())
+    if (e)
     {
-        ds_capture(reinterpret_cast<const uint8_t *>(dd));
-        if (ds_local_drop(reinterpret_cast<const uint8_t *>(dd)))
+        const uint32_t entId = dd_id_seh(e);
+        const bool shieldBlk = s2m::hitshield::g_shield.blocks(entId);
+        const bool isLocal = entId != 0u && entId == pl_id();
+        bool stimmBlk = false;
+        if (!shieldBlk && isLocal && dd && s2n_stimm::g_gate.expireMs_.load(std::memory_order_acquire) > 0)
         {
-            InterlockedIncrement(&g_dsDropped);
+            uint8_t dsrc = 0, dty = 0;
+            if (dd_src_ty_seh(reinterpret_cast<const uint8_t *>(dd), dsrc, dty))
+                stimmBlk = s2n_stimm::g_gate.blocks_now(dsrc, dty);
+        }
+        const s2n_vis::DdGateAction act = s2n_vis::dd_detour_gate(false, shieldBlk, isLocal, stimmBlk);
+        if (act == s2n_vis::DdGateAction::kBlockShield || act == s2n_vis::DdGateAction::kBlockStimm)
             return;
+        if (g_dsOn && isLocal)
+        {
+            ds_capture(reinterpret_cast<const uint8_t *>(dd));
+            if (ds_local_drop(reinterpret_cast<const uint8_t *>(dd)))
+            {
+                InterlockedIncrement(&g_dsDropped);
+                return;
+            }
         }
     }
     if (e)
@@ -3959,6 +4008,9 @@ auto dd_apply_seh(uint8_t *actor, const DRaw *a, uint32_t atk) -> int
     {
         uint8_t *ent = *reinterpret_cast<uint8_t **>(actor + s2n::off::kObjData);
         if (!ent)
+            return 0;
+        const uint32_t entId = *reinterpret_cast<const uint32_t *>(ent + s2n::off::kObjEntId);
+        if (s2n_vis::dd_apply_should_block(s2m::hitshield::g_shield.blocks(entId)))
             return 0;
         alignas(16) uint8_t bp[0x30] = {};
         std::memcpy(bp, a->f, s2n::off::kDdFloatsSize);

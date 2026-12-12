@@ -465,6 +465,7 @@ natgait	i	1			internal	0	0
 natgaitcp	i	1			internal	0	0
 natgenmk	i	1			internal	0	0
 natgenmre	i	1			internal	0	0
+nathit	i	1			internal	0	0
 nathotkeep	i	1			internal	0	0
 nathys	f	1.0			internal	0	0
 natidxlive	i	1			internal	0	0
@@ -496,6 +497,7 @@ natmovl	i	1			internal	0	0
 natmre	i	1			internal	0	0
 natmsec	i	1			internal	0	0
 natmsecq	i	1			internal	0	0
+natmshort	i	1			internal	0	0
 natmut	i	1			internal	0	0
 natmutlook	i	1			internal	0	0
 natnavw	i	1			internal	0	0

@@ -370,6 +370,8 @@ void tick100()
         cfg.nattrajown = NAT_FI("nattrajown", 1) == 1 ? 1 : 0;
         cfg.natcpvel = NAT_FI("natcpvel", 1) == 1 ? 1 : 0;
         cfg.natprops = NAT_FI("natprops", 1) == 1 ? 1 : 0;
+        cfg.natmshort = NAT_FI("natmshort", 1) == 1 ? 1 : 0;
+        cfg.nathit = NAT_FI("nathit", 1) == 1 ? 1 : 0;
         cfg.natdupfix = NAT_FI("natdupfix", 1) == 1 ? 1 : 0;
         cfg.natwpnlocal = NAT_FI("natwpnlocal", 1) == 1 ? 1 : 0;
         cfg.npcvis = NAT_FI("npcvis", 1) == 1 ? 1 : 0;

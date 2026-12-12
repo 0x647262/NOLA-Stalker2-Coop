@@ -191,6 +191,8 @@ struct Config
     int nattrajown = 1;
     int natcpvel = 1;
     int natprops = 1;
+    int natmshort = 1;
+    int nathit = 1;
     int natdupfix = 1;
     int natwpnlocal = 1;
     int npcvis = 1;

@@ -853,7 +853,11 @@ auto mont_set_tick(Ent &e, UObject *ai, int hs, double now) -> int
         double at = std::max(0.0, cm.pos + std::clamp(now - cm.recv, 0.0, 2.0) * rt);
         if (C.natmsec)
             at = msec_at(m, cm.pos, at, cm.nx);
-        if (mont_inst(ai, m) && mont_setpos(ai, m, (float)at))
+        const bool isPlay = C.natmshort ? mont_playing(ai, m) : false;
+        const bool isCur = mont_inst(ai, m) != nullptr;
+        const s2n_vis::ClientMontDecision dec =
+            s2n_vis::client_mont_action(C.natmshort != 0, cm.loopHold, isPlay, isCur, true, at);
+        if (dec.op == s2n_vis::ClientMontOp::kSetPos && mont_setpos(ai, m, dec.pos))
         {
             ++g_mSync;
             if (wj[w])
@@ -862,7 +866,7 @@ auto mont_set_tick(Ent &e, UObject *ai, int hs, double now) -> int
                 mont_msec(ai, m, cm.rate, cm.nx);
             continue;
         }
-        float len = mont_play(ai, m, (float)at, false, rt);
+        float len = mont_play(ai, m, dec.pos, false, rt);
         if (len > 0)
         {
             ++K.mPlay;
@@ -1309,6 +1313,23 @@ auto parse_nn(std::string_view s, double now) -> void
             wpn_rx(e, now);
             continue;
         }
+        if (!e.empty() && e[0] == 'j')
+        {
+            int ju = 0, jseq = 0, jpart = 0, jdir = 0, jv = 0;
+            if (sscanf_s(e.c_str() + 1, "%d,%d,%d,%d,%d", &ju, &jseq, &jpart, &jdir, &jv) == 5 && ju != 0 && jseq > 0 &&
+                jseq <= 65535 && jpart >= 0 && jpart <= 255)
+            {
+                auto it = K.E.find(ju);
+                if (it != K.E.end())
+                {
+                    it->second.hitRx.seq = static_cast<uint16_t>(jseq);
+                    it->second.hitRx.part = static_cast<uint8_t>(jpart);
+                    it->second.hitRx.dir = static_cast<float>(jdir) / 100.0f;
+                    it->second.hitRx.v = static_cast<float>(jv) / 100.0f;
+                }
+            }
+            continue;
+        }
         if (!e.empty() && e[0] == 'm')
         {
             int mu = 0, sq = 0, pm = 0, off = 0;
@@ -1323,14 +1344,17 @@ auto parse_nn(std::string_view s, double now) -> void
                     {
                         const char *pth = e.c_str() + 1 + off;
                         int rr = 0;
+                        bool lh = false;
                         std::vector<int> xv;
-                        while (*pth == 'r' || *pth == 'x')
+                        while (*pth == 'r' || *pth == 'x' || (pth[0] == 'h' && pth[1] == '1' && pth[2] == ','))
                         {
                             const char *c = strchr(pth, ',');
                             if (!c)
                                 break;
                             if (*pth == 'r')
                                 rr = atoi(pth + 1);
+                            else if (*pth == 'h')
+                                lh = true;
                             else
                                 for (const char *q = pth + 1; q < c;)
                                 {
@@ -1347,6 +1371,7 @@ auto parse_nn(std::string_view s, double now) -> void
                         cm.pos = pm / 1000.0;
                         cm.recv = recv;
                         cm.rate = rr;
+                        cm.loopHold = lh;
                         cm.nx = std::move(xv);
                     }
                 }
@@ -2864,6 +2889,12 @@ auto release(Ent &e, const char *why, double now) -> void
     mark_cp_nw_dirty();
     UObject *a = e.body.get();
     vend_restore_all(e, a);
+    e.heldPropN = 0;
+    for (auto &hp : e.heldProps)
+        hp = WRef{};
+    e.hitRx = {};
+    e.hitDoneHas = false;
+    e.hitDoneSeq = 0;
     if (e.rmPin)
     {
         e.rmPin = false;
@@ -3406,6 +3437,12 @@ auto park_enter(Ent &e, double now) -> void
     kin_release(e);
     UObject *a = e.body.get();
     vend_restore_all(e, a);
+    e.heldPropN = 0;
+    for (auto &hp : e.heldProps)
+        hp = WRef{};
+    e.hitRx = {};
+    e.hitDoneHas = false;
+    e.hitDoneSeq = 0;
     if (a && e.frcThr)
     {
         if (uint8_t *S = ai_s_of(a))
@@ -3448,6 +3485,12 @@ auto park_out(Ent &e, const char *why, double now) -> void
 {
     UObject *a = e.body.get();
     vend_restore_all(e, a);
+    e.heldPropN = 0;
+    for (auto &hp : e.heldProps)
+        hp = WRef{};
+    e.hitRx = {};
+    e.hitDoneHas = false;
+    e.hitDoneSeq = 0;
     if (a)
     {
         if (e.how == 4)
@@ -5122,6 +5165,11 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
     e.cbPrev = e.h.cb;
     sec_add(T_CMB, tq);
     UObject *insts[2] = {body_ai(e, a, now), weap_ai(e, a, now)};
+    if (C.nathit && insts[0] && s2n_vis::hit_seq_accept(e.hitRx.seq, e.hitDoneHas, e.hitDoneSeq))
+    {
+        if (const HitDataLayout *hl = hit_layout_of(insts[0]))
+            (void)hit_apply_seh(insts[0], hl, e.hitRx.part, e.hitRx.dir, e.hitRx.v);
+    }
     for (int k = 0; k < 2; ++k)
     {
         if ((e.h.cb & 32) != 0)
@@ -5312,14 +5360,19 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
             double at = std::max(0.0, e.mon[k].pos + std::clamp(now - e.mon[k].recv, 0.0, 2.0) * rt);
             if (C.natmsec)
                 at = msec_at(m, e.mon[k].pos, at, e.mon[k].nx);
-            if ((C.natcover || C.natmsec) && mont_cur(ai) == m && mont_setpos(ai, m, (float)at))
+            const bool isPlay = C.natmshort ? mont_playing(ai, m) : false;
+            const bool isCur = mont_cur(ai) == m;
+            const bool canSync = (C.natcover || C.natmsec) != 0;
+            const s2n_vis::ClientMontDecision dec =
+                s2n_vis::client_mont_action(C.natmshort != 0, e.mon[k].loopHold, isPlay, isCur, canSync, at);
+            if (dec.op == s2n_vis::ClientMontOp::kSetPos && mont_setpos(ai, m, dec.pos))
             {
                 ++g_mSync;
                 if (C.natmsec)
                     mont_msec(ai, m, e.mon[k].rate, e.mon[k].nx);
                 continue;
             }
-            float len = mont_play(ai, m, (float)at, k == 0 || !C.natmkeep, rt);
+            float len = mont_play(ai, m, dec.pos, k == 0 || !C.natmkeep, rt);
             if (len > 0)
             {
                 ++K.mPlay;
@@ -5492,15 +5545,57 @@ auto look_stop(Ent &e, UObject *a) -> void
     else
         ++K.lookStopFail;
 }
+auto props_clear_held(Ent &e) -> void
+{
+    e.heldPropN = 0;
+    for (auto &hp : e.heldProps)
+        hp = WRef{};
+}
+auto props_frame(Ent &e) -> void
+{
+    if (!s2n_vis::props_frame_should_run(C.natprops != 0, e.heldPropN))
+        return;
+    static FastFn ffSetRelLoc;
+    e.heldPropN = s2n_vis::compact_held_props(e.heldProps, e.heldPropN, [&](const WRef &wr) -> bool {
+        UObject *sc = wr.get();
+        if (!sc)
+            return false;
+        (void)ffSetRelLoc.call_set_rel_loc(sc, 0.0, 0.0, 0.0, false, true);
+        return true;
+    });
+}
 auto props_tick(Ent &e, UObject *a, double now) -> void
 {
-    if (!C.natprops || !e.h.ext || !(e.h.cb & kCbPropOk) || now - e.prAt < 0.25)
+    if (!C.natprops)
+    {
+        if (e.heldPropN > 0)
+            props_clear_held(e);
+        return;
+    }
+    if (!e.h.ext || !(e.h.cb & kCbPropOk) || !s2n_vis::props_refresh_due(now, e.prAt))
         return;
     e.prAt = now;
     std::vector<UObject *> v;
     int n = props_of(a, v);
-    if (n == 0 || (e.h.cb & kCbProp))
+    if (n == 0)
     {
+        props_clear_held(e);
+        e.prSince = -1;
+        return;
+    }
+    if (e.h.cb & kCbProp)
+    {
+        props_clear_held(e);
+        uint8_t cnt = 0;
+        for (UObject *x : v)
+        {
+            if (cnt >= s2n_vis::kMaxHeldProps)
+                break;
+            e.heldProps[cnt].set(x);
+            if (e.heldProps[cnt].raw)
+                ++cnt;
+        }
+        e.heldPropN = cnt;
         e.prSince = -1;
         return;
     }
@@ -5535,6 +5630,7 @@ auto props_tick(Ent &e, UObject *a, double now) -> void
         if (d.run())
             ++r;
     }
+    props_clear_held(e);
     g_prCut += r;
     g_prCutFail += n - r;
     ++g_prEv;
@@ -5690,13 +5786,18 @@ auto mut_tick(Ent &e, UObject *a, double now, bool kin) -> void
     double at = s2nmab::play_at(e.mon[0].pos, now - e.mon[0].recv, rt);
     if (C.natmsec)
         at = msec_at(m, e.mon[0].pos, at, e.mon[0].nx);
-    if (C.natmsec && mont_cur(ai) == m && mont_setpos(ai, m, (float)at))
+    const bool isPlay = C.natmshort ? mont_playing(ai, m) : false;
+    const bool isCur = mont_cur(ai) == m;
+    const s2n_vis::ClientMontDecision dec =
+        s2n_vis::client_mont_action(C.natmshort != 0, e.mon[0].loopHold, isPlay, isCur, C.natmsec != 0, at);
+    if (dec.op == s2n_vis::ClientMontOp::kSetPos && mont_setpos(ai, m, dec.pos))
     {
         ++g_mSync;
-        mont_msec(ai, m, e.mon[0].rate, e.mon[0].nx);
+        if (C.natmsec)
+            mont_msec(ai, m, e.mon[0].rate, e.mon[0].nx);
         return;
     }
-    float len = mont_play(ai, m, (float)at, true, rt);
+    float len = mont_play(ai, m, dec.pos, true, rt);
     if (len > 0)
     {
         ++g_mbPlay;
@@ -6485,6 +6586,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     sec_add(T_FORCE, tfc);
     combat_tick(e, a, now, hc);
     props_tick(e, a, now);
+    props_frame(e);
 }
 
 auto pl_resolve() -> void
@@ -9355,6 +9457,8 @@ void apply_config(const Config &cfg)
     C.nattrajown = cfg.nattrajown ? 1 : 0;
     C.natcpvel = cfg.natcpvel ? 1 : 0;
     C.natprops = cfg.natprops ? 1 : 0;
+    C.natmshort = cfg.natmshort ? 1 : 0;
+    C.nathit = cfg.nathit ? 1 : 0;
     C.natdupfix = cfg.natdupfix ? 1 : 0;
     C.natwpnlocal = cfg.natwpnlocal ? 1 : 0;
     C.npcvis = cfg.npcvis ? 1 : 0;

@@ -2,10 +2,13 @@
 #define NOMINMAX
 #endif
 #include "s2m_damage.h"
+#include "s2m_damage_dot_logic.h"
+#include "s2m_hitshield.h"
 #include "s2m_bodies.h"
 #include "s2m_lock.h"
 #include "s2m_session.h"
 #include "s2m_text.h"
+#include "s2n_stimm.h"
 #include "s2x_archetype.h"
 #include "s2x_ui.h"
 #include "s2n_rel_core.h"
@@ -51,17 +54,17 @@ x0::Flag F_dmgin("dmgin"), F_dmgtest("dmgtest"), F_dmgmode("dmgmode"), F_dmgap10
     F_dmgcap("dmgcap"), F_dmgspawn("dmgspawn"), F_dmgfloor("dmgfloor"), F_dmgdown("dmgdown"),
     F_dmgdeadhold("dmgdeadhold"), F_cine("cine"), F_lifeguard("lifeguard"), F_downhp("downhp"), F_downsecs("downsecs"),
     F_downfreeze("downfreeze"), F_revivehp("revivehp"), F_reviveradius("reviveradius"), F_revivesecs("revivesecs"),
-    F_downgod("downgod"), F_downdie("downdie"), F_reviveitem("reviveitem"), F_reviveheal("reviveheal"),
-    F_bothdie("bothdie"), F_lifegod("lifegod"), F_bothdown("bothdown"), F_dieload("dieload"), F_tgtsafe("tgtsafe"),
-    F_tgtdiag("tgtdiag"), F_shotdetect("shotdetect"), F_shotdmg("shotdmg"), F_shotlag("shotlag"), F_shotpad("shotpad"),
-    F_shotattr("shotattr"), F_repsync("repsync"), F_repfoe("repfoe"), F_repecho("repecho"), F_repechocd("repechocd"),
-    F_relfoe("relfoe"), F_relmir("relmir"), F_relmirs("relmirs"), F_relmirr("relmirr"), F_relmirtol("relmirtol"),
-    F_downnoweap("downnoweap"), F_revnobag("revnobag"), F_downcam("downcam"), F_downhands("downhands"),
-    F_downhold("downhold"), F_downfx("downfx"), F_friendlyfire("friendlyfire"), F_revwait("revwait", 3.3),
-    F_ffscale("ffscale"), F_ffswallow("ffswallow"), F_meleesync("meleesync"), F_mdprimary("mdprimary"),
-    F_mdwin("mdwin"), F_mdmaxr("mdmaxr"), F_deathneutral("deathneutral"), F_testgod("testgod"),
-    F_revmsg("revmsg", int64_t{1}), F_dmgchain("dmgchain", int64_t{1}), F_dmgfoco("dmgfoco", int64_t{0}),
-    F_revnative("revnative", int64_t{1});
+    F_downgod("downgod"), F_downdie("downdie"), F_downdot("downdot", int64_t{1}), F_reviveitem("reviveitem"),
+    F_reviveheal("reviveheal"), F_bothdie("bothdie"), F_lifegod("lifegod"), F_bothdown("bothdown"),
+    F_dieload("dieload"), F_tgtsafe("tgtsafe"), F_tgtdiag("tgtdiag"), F_shotdetect("shotdetect"), F_shotdmg("shotdmg"),
+    F_shotlag("shotlag"), F_shotpad("shotpad"), F_shotattr("shotattr"), F_repsync("repsync"), F_repfoe("repfoe"),
+    F_repecho("repecho"), F_repechocd("repechocd"), F_relfoe("relfoe"), F_relmir("relmir"), F_relmirs("relmirs"),
+    F_relmirr("relmirr"), F_relmirtol("relmirtol"), F_downnoweap("downnoweap"), F_revnobag("revnobag"),
+    F_downcam("downcam"), F_downhands("downhands"), F_downhold("downhold"), F_downfx("downfx"),
+    F_friendlyfire("friendlyfire"), F_revwait("revwait", 3.3), F_ffscale("ffscale"), F_ffswallow("ffswallow"),
+    F_meleesync("meleesync"), F_mdprimary("mdprimary"), F_mdwin("mdwin"), F_mdmaxr("mdmaxr"),
+    F_deathneutral("deathneutral"), F_testgod("testgod"), F_revmsg("revmsg", int64_t{1}),
+    F_dmgchain("dmgchain", int64_t{1}), F_dmgfoco("dmgfoco", int64_t{0}), F_revnative("revnative", int64_t{1});
 
 double md_win()
 {
@@ -430,6 +433,9 @@ struct Life
     int loadBuilds = 0;
     double loadToastAt = -1e9;
     double revGraceUntil = 0;
+    bool dotLoaded = false;
+    std::vector<s2m_dot::Rule> dotRules;
+    s2m_dot::DotThrottle dotThrottle;
 } LF;
 
 struct TestGod
@@ -1632,13 +1638,17 @@ bool shot_pend_add(const Ref &target, int64_t uid, int64_t attacker, int64_t sho
     p.bleed = bleed;
     p.chance = chance;
     p.bone = bone ? bone : L"None";
+    const int logView = p.view;
+    const int logSession = p.session;
+    const uint64_t logEpoch = p.epoch;
+    const int64_t logShotSeq = p.shotSeq;
     g_shotPend.push_back(std::move(p));
     RP.pend = false;
     static int keyLog = 0;
     if (keyLog++ < 20)
         x0::logf("damage.mdkey act=pending_shot uid=%lld attacker=%lld view=%d sid=%d epoch=%llu shot=%lld",
-                 (long long)uid, (long long)attacker, p.view, p.session, (unsigned long long)p.epoch,
-                 (long long)p.shotSeq);
+                 (long long)uid, (long long)attacker, logView, logSession, (unsigned long long)logEpoch,
+                 (long long)logShotSeq);
     return true;
 }
 void shot_pend_tick(double now)
@@ -3728,6 +3738,7 @@ void bleed_out(const Ref &pw, double now)
     LF.killAt = now + 1;
     LF.dying = true;
     rv_down_clear();
+    s2m::hitshield::g_shield.clear();
     god_drop(LF.both ? (multi() ? "gameover" : "both_down") : "timeout");
     double h0 = hp_of(pw, std::nan(""));
     bool ok = life_kill(pw);
@@ -3739,6 +3750,62 @@ void bleed_out(const Ref &pw, double now)
              alive_of(pw) ? 1 : 0, LF.kills);
 }
 
+void hitshield_arm_pawn(const Ref &pw)
+{
+    int64_t uid = 0;
+    if (guid_of(pw, uid) && uid > 0 && static_cast<uint64_t>(uid) < s2m::hitshield::kUidLimit)
+        s2m::hitshield::g_shield.arm(static_cast<uint32_t>(uid));
+}
+
+void stimm_ensure_loaded()
+{
+    if (s2n_stimm::g_gate.is_loaded())
+        return;
+    std::vector<x0::TsvRow> rows;
+    std::string err;
+    if (x0::data_tsv("revive_immune.tsv", rows, &err))
+        (void)s2n_stimm::g_gate.load_tsv(rows);
+}
+
+void downdot_step(const Ref &pw, double now)
+{
+    if (F_downdot.i() != 1)
+    {
+        LF.lastBleed = lnum(bleed_clear(pw));
+        return;
+    }
+    if (!LF.dotLoaded)
+    {
+        LF.dotLoaded = true;
+        std::vector<x0::TsvRow> rows;
+        std::string err;
+        if (x0::data_tsv("revive_dot.tsv", rows, &err))
+            LF.dotRules = s2m_dot::parse_tsv(rows);
+    }
+    if (LF.dotRules.empty())
+    {
+        LF.lastBleed = lnum(bleed_clear(pw));
+        return;
+    }
+    if (!LF.dotThrottle.due(now, true))
+        return;
+    for (const s2m_dot::Rule &r : LF.dotRules)
+    {
+        const std::wstring wGet(r.getFn.begin(), r.getFn.end());
+        const double cur = x0::call_d(pw, wGet.c_str(), -1.0);
+        if (r.id == "bleed")
+            LF.lastBleed = lnum(cur);
+        if (s2m_dot::should_clamp(r, cur))
+        {
+            const std::wstring wSet(r.setFn.begin(), r.setFn.end());
+            const std::wstring wParam(r.param.begin(), r.param.end());
+            Call c(pw, wSet.c_str());
+            c.f(wParam.c_str(), static_cast<float>(r.to));
+            c.run();
+        }
+    }
+}
+
 void life_reset()
 {
     DI.downUntil = 0;
@@ -3746,6 +3813,9 @@ void life_reset()
     LF.both = false;
     LF.revGraceUntil = 0;
     RV.wipeShown = false;
+    s2m::hitshield::g_shield.clear();
+    s2n_stimm::g_gate.disarm();
+    LF.dotThrottle.reset();
 }
 
 void load_guard(const Ref &pw)
@@ -3892,6 +3962,9 @@ void life_guard()
     {
         move_restore(pw ? "lifeguard_off" : "no_pawn");
         god_drop(pw ? "lifeguard_off" : "no_pawn");
+        s2m::hitshield::g_shield.clear();
+        s2n_stimm::g_gate.disarm();
+        LF.dotThrottle.due(now, false);
         LF.down = false;
         LF.frozen = false;
         LF.revGraceUntil = 0;
@@ -3909,6 +3982,9 @@ void life_guard()
             x0::logf("damage.life_died_downed hp=%s alive=%d down_s=%.1f bleed=%s",
                      std::isnan(hp) ? "nil" : lnum(hp).c_str(), alive ? 1 : 0, now - LF.at, LF.lastBleed.c_str());
         god_drop("dead");
+        s2m::hitshield::g_shield.clear();
+        s2n_stimm::g_gate.disarm();
+        LF.dotThrottle.due(now, false);
         if (LF.down || LF.dying)
             life_reset();
         LF.down = false;
@@ -3958,7 +4034,9 @@ void life_guard()
             LF.cause = lhAge <= 1.0 ? lhC : 0;
             force_hp(pw, F_downhp.d());
             god_take(pw, false);
-            LF.lastBleed = lnum(bleed_clear(pw));
+            hitshield_arm_pawn(pw);
+            LF.dotThrottle.reset();
+            downdot_step(pw, now);
             if (F_downfreeze.i() == 1 && move_off(pw))
             {
                 LF.frozen = true;
@@ -3987,7 +4065,8 @@ void life_guard()
     }
     if (hp < F_downhp.d())
         force_hp(pw, F_downhp.d());
-    LF.lastBleed = lnum(bleed_clear(pw));
+    hitshield_arm_pawn(pw);
+    downdot_step(pw, now);
     if (F_downfreeze.i() == 1)
     {
         Ref cm = movement_of(pw);
@@ -4179,6 +4258,10 @@ void life_guard()
             force_hp(pw, F_revivehp.d());
         if (!god_always())
             god_drop("stand_up");
+        s2m::hitshield::g_shield.clear();
+        stimm_ensure_loaded();
+        s2n_stimm::g_gate.arm_for_now(2500);
+        LF.dotThrottle.due(now, false);
         // F7: movement stays locked through DV.getup. dv_cam() starts the
         // stand-up in this same tick and move_restore() runs from dv_getup_end()
         // (or from downview_tick() when no getup starts), so WASD cannot come
@@ -4933,7 +5016,8 @@ void ff_send(double now, bool on)
         FF.q.push_back({now, s});
         FF.sent++;
         FF.sentT++;
-        if (++FF.logN <= 30 || FF.logN % 50 == 0)
+        const int ffLogN = ++FF.logN;
+        if (ffLogN <= 30 || ffLogN % 50 == 0)
             x0::logf("damage.ff_send seq=%lld pid=%d body=%s dmg=%.2f armor=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s "
                      "type=%d src=%d",
                      (long long)FF.seq, h.pid, h.puppet ? "puppet" : "target", h.f[0], h.f[1], h.f[2], h.f[3], h.f[4],
@@ -5047,7 +5131,8 @@ void ff_hit(const Ref &pw, int v, const FfHit &h0)
         FF.drop++;
         FF.dropT++;
         FF.why[why]++;
-        if (++FF.inLogN <= 30 || FF.inLogN % 50 == 0)
+        const int ffInLogN = ++FF.inLogN;
+        if (ffInLogN <= 30 || ffInLogN % 50 == 0)
             x0::logf("damage.ff_recv ok=0 why=%s pid=%d dmg=%.2f bone=%s", why, srcPid, h.f[0], h.bone.c_str());
         return;
     }
@@ -5058,7 +5143,8 @@ void ff_hit(const Ref &pw, int v, const FfHit &h0)
     if (!std::isnan(hp0) && !std::isnan(hp1) && hp0 > hp1)
         FF.hpLost += hp0 - hp1;
     bool lethal = !std::isnan(hp1) && hp1 <= F_downhp.d();
-    if (++FF.inLogN <= 30 || FF.inLogN % 50 == 0 || lethal)
+    const int ffInLogN = ++FF.inLogN;
+    if (ffInLogN <= 30 || ffInLogN % 50 == 0 || lethal)
         x0::logf("damage.ff_recv ok=1 pid=%d dmg=%.2f armor=%.2f ap=%.2f bone=%s type=%d src=%d hp_before=%s "
                  "hp_after=%s lethal=%d",
                  srcPid, h.f[0], h.f[1], h.f[2], h.bone.c_str(), h.ty, h.src,
@@ -5121,7 +5207,8 @@ void ff_in(double now)
                 FF.drop++;
                 FF.dropT++;
                 FF.why[why]++;
-                if (++FF.inLogN <= 30 || FF.inLogN % 50 == 0)
+                const int ffDropLogN = ++FF.inLogN;
+                if (ffDropLogN <= 30 || ffDropLogN % 50 == 0)
                     x0::logf("damage.ff_recv ok=0 why=%s seq=%lld pid=%d dmg=%.2f bone=%s", why, (long long)seq,
                              x0::view_pid(v), h.f[0], h.bone.c_str());
                 continue;
@@ -5268,7 +5355,8 @@ void md_send(double now, bool on)
                 calKey = g_lastCtxCalKey;
             }
             static int mdsLog = 0;
-            if (mdsLog++ < 64 || mdsLog % 50 == 0)
+            const int mdsCur = mdsLog++;
+            if (mdsCur < 64 || (mdsCur + 1) % 50 == 0)
                 x0::logf("damage.mdseq md=%lld shot=%lld candidates=%d consumed=%d age_ms=%.0f exact=%d ambiguous=%d "
                          "fifo=%d same_shot=%d context_consumed=%d",
                          (long long)(MD.seq + 1), (long long)h.shotSeq, cand, consumed, qage * 1000.0,
@@ -5346,7 +5434,8 @@ void md_send(double now, bool on)
         MD.q.push_back({now, s});
         MD.sent++;
         x0::io_urgent("md_out");
-        if (++MD.logN <= 30 || MD.logN % 50 == 0)
+        const int mdLogN = ++MD.logN;
+        if (mdLogN <= 30 || mdLogN % 50 == 0)
             x0::logf(
                 "damage.md_send seq=%lld uid=%lld dmg=%.2f armor=%.2f ap=%.2f bleed=%.2f/%.2f bone=%s type=%d src=%d%s",
                 (long long)MD.seq, (long long)h.uid, h.f[0], h.f[1], h.f[2], h.f[3], h.f[4], h.bone.c_str(), h.ty,
@@ -5407,7 +5496,8 @@ void md_refuse(const char *why, int v, const MdHit &h)
 {
     MD.drop++;
     MD.why[why]++;
-    if (++MD.inLogN <= 30 || MD.inLogN % 50 == 0)
+    const int mdInLogN = ++MD.inLogN;
+    if (mdInLogN <= 30 || mdInLogN % 50 == 0)
         x0::logf("damage.md_recv ok=0 why=%s pid=%d uid=%lld dmg=%.2f src=%d", why, x0::view_pid(v), (long long)h.uid,
                  h.f[0], h.src);
 }
@@ -5707,7 +5797,8 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
                            h1, dead ? 1 : 0, nola::time::st(x0::wall_ms()).c_str());
             });
     }
-    if (++MD.inLogN <= 30 || MD.inLogN % 50 == 0 || dead)
+    const int mdOkLogN = ++MD.inLogN;
+    if (mdOkLogN <= 30 || mdOkLogN % 50 == 0 || dead)
         x0::logf("damage.md_recv ok=1 pid=%d uid=%lld target=%s src=%d type=%d dmg=%.2f armor=%.2f bone=%s "
                  "credit_uid=%lld hp_before=%.1f hp_after=%.1f state=%s",
                  x0::view_pid(v), (long long)h.uid, sid.c_str(), h.src, h.ty, h.f[0], h.f[1], h.bone.c_str(),

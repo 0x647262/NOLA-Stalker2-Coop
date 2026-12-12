@@ -12,6 +12,7 @@
 #include "../../src/s2n_mc.h"
 #include "../../src/s2n_client_logic.h"
 #include "../../src/s2n_nd_logic.h"
+#include "../../src/s2n_visual_logic.h"
 #include "../../src/s2n_offsets.h"
 #include "../../src/s2m_cgcmc_logic.h"
 #include <fstream>
@@ -1855,11 +1856,142 @@ static void t_vendor_authority()
     }
 }
 
+static void t_visual_polish_and_gates()
+{
+    // 1. 4 Hz reflected props_frame: jnt_item socket match, refresh cadence, zero-work skip, dead-slot compaction.
+    {
+        CHECK(s2n_vis::is_item_socket("jnt_item") && s2n_vis::is_item_socket("JNT_ITEM"),
+              "props: jnt_item socket match is case-insensitive");
+        CHECK(!s2n_vis::is_item_socket("jnt_head") && !s2n_vis::is_item_socket("jnt_item_2") &&
+                  !s2n_vis::is_item_socket(""),
+              "props: non-jnt_item sockets rejected");
+        CHECK(!s2n_vis::props_refresh_due(10.10, 10.0) && !s2n_vis::props_refresh_due(10.24, 10.0),
+              "props: 4 Hz refresh throttled under 0.25 s");
+        CHECK(s2n_vis::props_refresh_due(10.25, 10.0) && s2n_vis::props_refresh_due(1.0, 10.0),
+              "props: 4 Hz refresh fires at 0.25 s and on clock rewind");
+        CHECK(!s2n_vis::props_frame_should_run(true, 0u) && !s2n_vis::props_frame_should_run(false, 2u),
+              "props: per-frame snap skips empty heldProps and natprops=0");
+        CHECK(s2n_vis::props_frame_should_run(true, 1u), "props: per-frame snap runs when natprops=1 and heldPropN>0");
+
+        struct FakeSlot
+        {
+            int id = 0;
+            bool alive = false;
+        };
+        FakeSlot slots[s2n_vis::kMaxHeldProps] = {{1, false}, {2, true}, {3, false}, {4, true}};
+        const uint8_t kept = s2n_vis::compact_held_props(slots, 4u, [](const FakeSlot &s) { return s.alive; });
+        CHECK(kept == 2u && slots[0].id == 2 && slots[1].id == 4 && slots[2].id == 0 && slots[3].id == 0,
+              "props: dead WRef slots compacted in-place with trailing slots cleared");
+    }
+
+    // 2. Throttled natmshort=1: host 20 Hz wrap -> <=4 Hz seq bump + loopHold; all 3 client play paths choose SetPos.
+    {
+        double lastEmit = 10.0;
+        bool hold = false;
+        int bumps = 0;
+        // Simulate 20 Hz wraps (50 ms apart) over 1.0 s on a 0.15 s short montage.
+        for (int i = 1; i <= 20; ++i)
+        {
+            const double t = 10.0 + i * 0.05;
+            const auto st = s2n_vis::host_mont_step(true, true, 0.14f, 0.01f, false, 0.15f, hold, t, lastEmit);
+            hold = st.loopHold;
+            if (st.bumpSeq)
+            {
+                ++bumps;
+                lastEmit = t;
+            }
+        }
+        CHECK(bumps == 4 && hold, "natmshort: 20 Hz short-montage wrap throttled to 4 Hz with loopHold=true (bumps=%d)",
+              bumps);
+
+        // Long montage (>= 0.25 s) or natmshort=0 still bumps immediately on wrap.
+        const auto longWrap = s2n_vis::host_mont_step(true, true, 0.30f, 0.01f, false, 0.35f, false, 10.05, 10.0);
+        CHECK(longWrap.bumpSeq && !longWrap.loopHold, "natmshort: normal montage >=0.25 s wraps immediately");
+        const auto offWrap = s2n_vis::host_mont_step(false, true, 0.14f, 0.01f, false, 0.15f, false, 10.05, 10.0);
+        CHECK(offWrap.bumpSeq && !offWrap.loopHold, "natmshort: natmshort=0 preserves immediate wrap");
+        const auto sw = s2n_vis::host_mont_step(true, false, 0.14f, 0.01f, false, 0.15f, true, 10.05, 10.0);
+        CHECK(sw.bumpSeq && !sw.loopHold, "natmshort: montage switch clears loopHold and emits immediately");
+
+        // All 3 client play paths (overlay, main, mutant): SetPos when natmshort && isPlaying, Play when !isPlaying.
+        using Op = s2n_vis::ClientMontOp;
+        const auto dOverlay = s2n_vis::client_mont_action(true, true, true, false, true, 0.12);
+        CHECK(dOverlay.op == Op::kSetPos && dOverlay.pos == 0.0f,
+              "natmshort: overlay path uses SetPos(0) on loopHold when already playing");
+        const auto dMain = s2n_vis::client_mont_action(true, false, true, false, false, 0.12);
+        CHECK(dMain.op == Op::kSetPos && dMain.pos > 0.11f && dMain.pos < 0.13f,
+              "natmshort: main path uses SetPos(at) when already playing even if not cur");
+        const auto dMut = s2n_vis::client_mont_action(true, true, false, false, false, 0.12);
+        CHECK(dMut.op == Op::kPlay, "natmshort: mutant/main/overlay path calls Play when not yet playing");
+        const auto dOff = s2n_vis::client_mont_action(false, true, true, false, false, 0.12);
+        CHECK(dOff.op == Op::kPlay, "natmshort: natmshort=0 restores legacy Play when not cur");
+    }
+
+    // 3. Zero-Realloc nathit ring write: append up to max, evict slot 0 when full, fail-soft on max==0/bad args.
+    {
+        constexpr size_t kStride = 16;
+        uint8_t buf[3 * kStride]{};
+        int32_t num = 0;
+        uint8_t elem[kStride]{};
+        for (uint8_t v = 1; v <= 3; ++v)
+        {
+            std::memset(elem, v, kStride);
+            const auto r = s2n_vis::hit_ring_write(buf, num, 3, kStride, elem);
+            CHECK(r.ok && !r.evicted && r.slot == static_cast<int32_t>(v - 1) && num == static_cast<int32_t>(v),
+                  "nathit: appends into free slot %u without eviction", (unsigned)(v - 1));
+        }
+        // Array full (num==3, max==3): 4th write must evict slot 0 (1), shifting [2,3] -> [2,3,4] with zero realloc!
+        std::memset(elem, 4, kStride);
+        const auto r4 = s2n_vis::hit_ring_write(buf, num, 3, kStride, elem);
+        CHECK(r4.ok && r4.evicted && r4.slot == 2 && num == 3 && buf[0] == 2 && buf[kStride] == 3 &&
+                  buf[2 * kStride] == 4,
+              "nathit: full Hits array evicts slot 0 in-place with zero realloc");
+
+        // max==1 overwrites slot 0 cleanly.
+        uint8_t b1[kStride]{};
+        int32_t n1 = 1;
+        b1[0] = 7;
+        std::memset(elem, 9, kStride);
+        const auto r1 = s2n_vis::hit_ring_write(b1, n1, 1, kStride, elem);
+        CHECK(r1.ok && r1.evicted && r1.slot == 0 && n1 == 1 && b1[0] == 9, "nathit: max==1 overwrites slot 0 cleanly");
+
+        // Fail-soft on zero capacity, null data, or out-of-range num/max.
+        int32_t n0 = 0;
+        CHECK(!s2n_vis::hit_ring_write(buf, n0, 0, kStride, elem).ok &&
+                  !s2n_vis::hit_ring_write(nullptr, n0, 3, kStride, elem).ok &&
+                  !s2n_vis::hit_ring_write(buf, n0, 65, kStride, elem).ok,
+              "nathit: rejects max==0, null buffer, and max>64 without allocation");
+
+        // Hit seq dedupe.
+        bool hasDone = false;
+        uint16_t doneSeq = 0;
+        CHECK(!s2n_vis::hit_seq_accept(0u, hasDone, doneSeq), "nathit: seq 0 ignored");
+        CHECK(s2n_vis::hit_seq_accept(1u, hasDone, doneSeq) && !s2n_vis::hit_seq_accept(1u, hasDone, doneSeq) &&
+                  s2n_vis::hit_seq_accept(2u, hasDone, doneSeq),
+              "nathit: applies each distinct non-zero hit seq once");
+    }
+
+    // 4. Damage hook gate ordering (dd_detour + dd_apply_seh): killBypass > hitshield > local-only stimm.
+    {
+        using A = s2n_vis::DdGateAction;
+        CHECK(s2n_vis::dd_detour_gate(true, true, true, true) == A::kKillBypass,
+              "dd_gate: killBypass takes priority over hitshield and stimm");
+        CHECK(s2n_vis::dd_detour_gate(false, true, true, true) == A::kBlockShield,
+              "dd_gate: hitshield blocks before stimm");
+        CHECK(s2n_vis::dd_detour_gate(false, false, true, true) == A::kBlockStimm,
+              "dd_gate: stimm blocks local player damage");
+        CHECK(s2n_vis::dd_detour_gate(false, false, false, true) == A::kAllow,
+              "dd_gate: stimm never blocks non-local entity damage");
+        CHECK(s2n_vis::dd_apply_should_block(true) && !s2n_vis::dd_apply_should_block(false),
+              "dd_gate: dd_apply_seh blocks when hitshield matches entity uid");
+    }
+}
+
 int main()
 {
     t_nd_per_view();
     t_client_hardening();
     t_vendor_authority();
+    t_visual_polish_and_gates();
     t_l1_rows();
     t_zomb_fake();
     t_deadpos();

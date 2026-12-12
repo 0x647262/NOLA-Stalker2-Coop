@@ -1605,6 +1605,132 @@ static void test_seat_bit_wakes_tier1()
     }
 }
 
+static void test_short_montage_and_hitreact_roundtrip()
+{
+    // 1. MontageRec::loop_hold (bit 5 = 0x20u) must stay distinct from is_retransmit (bit 6 = 0x40u) across
+    //    IPC serialize/deserialize, wire RecipientEncoder/NpcBinDecoder, and rendered #NN h1, token.
+    {
+        NpcSnapshot snap;
+        snap.host_ms = 550000;
+        snap.has_radius = true;
+        snap.host_r = 7000.0;
+        snap.hp_scale = 10000;
+        snap.npcs.push_back(make_npc(7101, 100, 200, 50, 45.0, 0, 0, kFlAlive, 10000, "HoldNpc"));
+        snap.npcs.push_back(make_npc(-7102, 150, 250, 50, 90.0, 0, 0, kFlAlive, 9000, "SynHitNpc"));
+
+        MontageRec mHold;
+        mHold.uid = 7101;
+        mHold.kind = 0;
+        mHold.seq = 12;
+        mHold.pos_ms = 20;
+        mHold.has_rate = true;
+        mHold.rate_milli = 1000;
+        mHold.is_retransmit = false;
+        mHold.loop_hold = true;
+        mHold.path = "bw/short_hold";
+        snap.montages.push_back(mHold);
+
+        MontageRec mRetx;
+        mRetx.uid = -7102;
+        mRetx.kind = 0;
+        mRetx.seq = 15;
+        mRetx.pos_ms = 300;
+        mRetx.has_rate = false;
+        mRetx.is_retransmit = true;
+        mRetx.loop_hold = false;
+        mRetx.path = "bw/normal_retx";
+        snap.montages.push_back(mRetx);
+
+        snap.hits.push_back(HitReactRec{7101, 7u, 3u, -4525, 1250});
+        snap.hits.push_back(HitReactRec{-7102, 9u, 1u, 18000, -3200});
+
+        // IPC serialize_snapshot / deserialize_snapshot round-trip.
+        const std::string ipc = serialize_snapshot(snap);
+        NpcSnapshot ipcOut;
+        check(deserialize_snapshot(ipc, ipcOut), "visual_bin: IPC deserialize_snapshot succeeds");
+        check(ipcOut.montages.size() == 2 && ipcOut.montages[0].loop_hold && !ipcOut.montages[0].is_retransmit &&
+                  !ipcOut.montages[1].loop_hold && ipcOut.montages[1].is_retransmit,
+              "visual_bin: IPC preserves loop_hold (0x20) distinct from is_retransmit (0x40)");
+        check(ipcOut.hits.size() == 2 && ipcOut.hits[0].uid == 7101 && ipcOut.hits[0].seq == 7u &&
+                  ipcOut.hits[0].part == 3u && ipcOut.hits[0].dir_cdeg == -4525 && ipcOut.hits[0].v_cdeg == 1250 &&
+                  ipcOut.hits[1].uid == -7102 && ipcOut.hits[1].seq == 9u && ipcOut.hits[1].dir_cdeg == 18000,
+              "visual_bin: IPC round-trips HitReactRec for positive and negative synthetic UIDs");
+
+        // Wire RecipientEncoder -> NpcBinDecoder -> BinDeltaBatch -> render -> parse_nn_nl.
+        StrInterner interner;
+        SharedSnapCache shared;
+        RecipientEncoder enc;
+        StrTable tab;
+        NpcBinDecoder dec;
+        prepare_shared_snap(ipcOut, interner, shared, nullptr);
+        check(shared.hits.size() == 2 && shared.hits[0].blob.size() == 12u,
+              "visual_bin: pre-encoded kSecHitReact blob is compact 12 B");
+
+        std::vector<std::string> p0, p1, p2;
+        enc.encode_shared(shared, -1, interner, 100, 200, 50, 550.0, p0, p1, p2);
+        auto feed_lane = [&](const std::vector<std::string> &v) {
+            for (const auto &dg : v)
+            {
+                uint8_t tp = 0;
+                if (!is_bin_pkt(dg, tp))
+                    continue;
+                if (tp == kTypeStr)
+                    check(tab.feed_defs(dg), "visual_bin: T_STR defs accepted");
+                else
+                    check(dec.feed(dg, tab, 550.0), "visual_bin: T_NPCB with loop_hold + kSecHitReact accepted");
+            }
+        };
+        feed_lane(p0);
+        feed_lane(p1);
+        feed_lane(p2);
+
+        BinDeltaBatch batch;
+        check(dec.extract_batch(batch), "visual_bin: extract_batch succeeds");
+        bool sawHold = false, sawNormal = false;
+        for (const auto &m : batch.montages)
+        {
+            if (m.uid == 7101 && m.seq == 12)
+                sawHold = m.loop_hold && m.has_rate && m.path == "bw/short_hold";
+            if (m.uid == -7102 && m.seq == 15)
+                sawNormal = !m.loop_hold && m.path == "bw/normal_retx";
+        }
+        check(sawHold && sawNormal, "visual_bin: wire round-trips loop_hold bit 0x20 cleanly");
+        check(batch.hits.size() == 2 && batch.hits[0].uid == 7101 && batch.hits[0].seq == 7u &&
+                  batch.hits[0].dir_cdeg == -4525 && batch.hits[1].uid == -7102 && batch.hits[1].seq == 9u,
+              "visual_bin: wire kSecHitReact=8 decodes positive and negative UID hits");
+
+        std::string nn, nl;
+        check(batch.render(nn, nl), "visual_bin: BinDeltaBatch::render succeeds");
+        check(nn.find("h1,bw/short_hold") != std::string::npos && nn.find("h1,bw/normal_retx") == std::string::npos,
+              "visual_bin: rendered #NN carries h1, only for loop_hold montage");
+        check(nn.find(";j7101,7,3,-4525,1250") != std::string::npos &&
+                  nn.find(";j-7102,9,1,18000,-3200") != std::string::npos,
+              "visual_bin: rendered #NN carries ;j hit reaction tokens");
+
+        NpcSnapshot parsed;
+        parse_nn_nl(nn.substr(4), "", parsed);
+        bool parsedHold = false;
+        for (const auto &m : parsed.montages)
+            if (m.uid == 7101 && m.seq == 12)
+                parsedHold = m.loop_hold && m.path == "bw/short_hold";
+        check(parsedHold && parsed.hits.size() == 2 && parsed.hits[0].uid == 7101 && parsed.hits[1].uid == -7102,
+              "visual_bin: parse_nn_nl recovers loop_hold and HitReactRec from rendered #NN");
+
+        // Oversized IPC hit count (> kMaxExtraVecCap) must fail deserialize_snapshot cleanly.
+        std::string badIpc = ipc;
+        if (badIpc.size() >= 2 + 2 * 11)
+        {
+            const size_t nHitsOff = badIpc.size() - 2 * 11 - 2;
+            const uint16_t over = static_cast<uint16_t>(kMaxExtraVecCap + 1);
+            badIpc[nHitsOff] = static_cast<char>(over & 0xFFu);
+            badIpc[nHitsOff + 1] = static_cast<char>((over >> 8) & 0xFFu);
+            NpcSnapshot badOut;
+            check(!deserialize_snapshot(badIpc, badOut),
+                  "visual_bin: deserialize_snapshot rejects n_hits > kMaxExtraVecCap");
+        }
+    }
+}
+
 int main()
 {
     test_quantization_and_delta_overflow();
@@ -1618,6 +1744,7 @@ int main()
     test_zomb_fake_pelvis_revive_roundtrip();
     test_negative_syn_uid_roundtrip();
     test_seat_bit_wakes_tier1();
+    test_short_montage_and_hitreact_roundtrip();
     std::printf("test_nat_bin: %s (%d failures)\n", g_fail == 0 ? "ALL PASS" : "FAIL", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

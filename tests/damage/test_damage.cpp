@@ -24,7 +24,7 @@ struct Obj
 {
     std::string id, full;
     int kind = 0;
-    double hp = 100, mx = 100, bleed = 0, x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, capr = 34, caph = 88;
+    double hp = 100, mx = 100, bleed = 0, rad = 0, x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, capr = 34, caph = 88;
     bool alive = true, wounded = false, live = true, pawn = false, god = false;
     int64_t uid = -1;
     int focus = -1, cm = -1, cap = -1, pwn = -1;
@@ -170,6 +170,13 @@ bool dispatch(int i, CD &c)
         c.rnum = o.bleed;
         return true;
     }
+    if (f == "GetRadiation")
+    {
+        if (!o.pawn)
+            return false;
+        c.rnum = o.rad;
+        return true;
+    }
     if (f == "IsWounded")
     {
         c.rbool = o.wounded;
@@ -215,6 +222,12 @@ bool dispatch(int i, CD &c)
     {
         o.bleed = c.num["Bleeding"];
         out("CALL " + o.id + " ForceSetBleeding " + f2("%.2f", o.bleed));
+        return true;
+    }
+    if (f == "ForceSetRadiation")
+    {
+        o.rad = c.num["Radiation"];
+        out("CALL " + o.id + " ForceSetRadiation " + f2("%.2f", o.rad));
         return true;
     }
     if (f == "StopMovementImmediately")
@@ -2595,6 +2608,86 @@ int main(int argc, char **argv)
             ck(thr.due(10.26, true), "downdot: re-entering downed fires immediately");
             ck(FL["downdot"].integer() == 1 && FL["lsrad"].integer() == 1,
                "flags: downdot=1 and lsrad=1 present in data/flags.tsv");
+        }
+
+        // Wired end-to-end life_guard() integration: downed arms hitshield + runs 5 Hz downdot clamp;
+        // stand-up clears hitshield and arms post-revive stimm gate; lifeguard=0 disarms both.
+        {
+            s2m::hitshield::g_shield.reset_for_test();
+            s2n_stimm::g_gate.reset_for_test();
+            ROLE = "client";
+            NVIEWS = 1;
+            HUB = false;
+            PEER.state = x0::Peer::up;
+            PEER.sessions = 1;
+            SNAP.ok = true;
+            NOW = 500.0;
+            SNAP.recv = NOW;
+            FL["lifeguard"] = x0::Val::I(1);
+            FL["downdot"] = x0::Val::I(1);
+            FL["downhp"] = x0::Val::I(5);
+            FL["downsecs"] = x0::Val::I(300);
+            FL["downfreeze"] = x0::Val::I(0);
+            FL["downgod"] = x0::Val::I(0);
+            FL["testgod"] = x0::Val::I(0);
+            FL["reviveitem"] = x0::Val::I(1);
+            FL["reviveheal"] = x0::Val::I(0);
+            FL["revivehp"] = x0::Val::I(30);
+            FL["bothdown"] = x0::Val::I(0);
+            ME = add("me_down", "BP_Stalker2Character_C /Game:PersistentLevel.me_down", true);
+            W[ME].uid = 7711;
+            W[ME].hp = 100.0;
+            W[ME].mx = 100.0;
+            W[ME].alive = true;
+            W[ME].bleed = 0.0;
+            W[ME].rad = 0.0;
+            FL["lifeguard"] = x0::Val::I(0);
+            ROWS["lifeGuard"]();
+            FL["lifeguard"] = x0::Val::I(1);
+            ROWS["lifeGuard"]();
+            ck(!s2m::hitshield::g_shield.blocks(7711u), "wired_life: hitshield unarmed while standing");
+
+            // Drop into downed state with bleeding + radiation above revive_dot.tsv thresholds.
+            W[ME].hp = 2.0;
+            W[ME].bleed = 0.5;
+            W[ME].rad = 45.0;
+            NOW = 501.0;
+            SNAP.recv = NOW;
+            ROWS["lifeGuard"]();
+            ck(s2m::hitshield::g_shield.blocks(7711u), "wired_life: downed entry arms global hitshield for pawn uid");
+            ck(W[ME].bleed == 0.0 && W[ME].rad == 10.0,
+               "wired_life: downed entry immediately clamps bleed (0.5->0) and rad (45->10) via revive_dot.tsv");
+
+            // 100 ms later (< 200 ms): throttled, rad spike not clamped yet; hitshield stays armed.
+            W[ME].rad = 40.0;
+            NOW = 501.10;
+            SNAP.recv = NOW;
+            ROWS["lifeGuard"]();
+            ck(W[ME].rad == 40.0, "wired_life: downdot throttles under 200 ms");
+            ck(s2m::hitshield::g_shield.blocks(7711u), "wired_life: hitshield stays armed while downed");
+
+            // 210 ms after entry (>= 200 ms): 5 Hz poll clamps rad back to 10.0.
+            NOW = 501.21;
+            SNAP.recv = NOW;
+            ROWS["lifeGuard"]();
+            ck(W[ME].rad == 10.0, "wired_life: downdot clamps again after 200 ms");
+
+            // Stand up (no_peer path): clears hitshield and arms post-revive stimm immunity gate.
+            PEER.state = x0::Peer::none;
+            NOW = 502.0;
+            ROWS["lifeGuard"]();
+            ck(!s2m::hitshield::g_shield.blocks(7711u), "wired_life: stand-up clears global hitshield");
+            ck(s2n_stimm::g_gate.is_loaded() && s2n_stimm::g_gate.blocks_now(2, 6),
+               "wired_life: stand-up loads revive_immune.tsv and arms stimm gate for Bullet/Strike");
+            ck(!s2n_stimm::g_gate.blocks_now(20, 9), "wired_life: armed stimm gate still excludes Emission (20,9)");
+
+            // Disabling lifeguard clears both shield and stimm gate.
+            FL["lifeguard"] = x0::Val::I(0);
+            NOW = 502.1;
+            ROWS["lifeGuard"]();
+            ck(!s2n_stimm::g_gate.blocks_now(2, 6), "wired_life: lifeguard=0 disarms stimm gate");
+            s2m::hitshield::g_shield.reset_for_test();
+            s2n_stimm::g_gate.reset_for_test();
         }
 
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);

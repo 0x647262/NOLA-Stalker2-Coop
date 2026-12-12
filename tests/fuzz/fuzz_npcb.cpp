@@ -74,6 +74,7 @@ void add_extras(Cursor &c, NpcSnapshot &snap)
             m.rate_milli = static_cast<int16_t>(c.u16());
             m.has_rate = (c.u8() & 1) != 0;
             m.is_retransmit = (c.u8() & 1) != 0;
+            m.loop_hold = (c.u8() & 1) != 0;
             const size_t nx = c.u8() % 40; // encoder caps the list at 32
             for (size_t q = 0; q < nx; ++q)
                 m.nx.push_back(static_cast<int8_t>(c.u8()));
@@ -157,6 +158,20 @@ void add_extras(Cursor &c, NpcSnapshot &snap)
         const size_t cnt = c.u16() % 300; // encoder caps the lost list at 256
         for (size_t k = 0; k < cnt; ++k)
             snap.lost_uids.push_back(uid(c.u8()));
+    }
+    if (gate & 0x80)
+    {
+        const size_t cnt = c.u8() % 5;
+        for (size_t k = 0; k < cnt; ++k)
+        {
+            HitReactRec hr;
+            hr.uid = uid(c.u8());
+            hr.seq = static_cast<uint16_t>(1u + (c.u16() % 65000u));
+            hr.part = c.u8();
+            hr.dir_cdeg = static_cast<int16_t>(c.u16());
+            hr.v_cdeg = static_cast<int16_t>(c.u16());
+            snap.hits.push_back(hr);
+        }
     }
 }
 

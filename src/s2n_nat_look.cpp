@@ -703,6 +703,8 @@ int g_faceFm = -1, g_faceCm = -1;
 
 std::unordered_map<void *, SeatFields> g_seatFields;
 bool g_seatMissLogged = false;
+std::unordered_map<void *, HitDataLayout> g_hitLayouts;
+bool g_hitMissLogged = false;
 
 auto clear_refl_caches() -> void
 {
@@ -716,6 +718,8 @@ auto clear_refl_caches() -> void
     g_stockOwnedCache.clear();
     g_seatFields.clear();
     g_seatMissLogged = false;
+    g_hitLayouts.clear();
+    g_hitMissLogged = false;
     g_faceLastCls = nullptr;
     g_faceFm = g_faceCm = -1;
     g_midCls = nullptr;
@@ -805,6 +809,129 @@ __declspec(noinline) auto seat_write_seh(UObject *ai, const SeatFields *sf, bool
         apply_one(sf->ctx);
         apply_one(sf->noLegIk);
         apply_one(sf->sitting);
+        return true;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+
+auto hit_layout_of(UObject *ai) -> const HitDataLayout *
+{
+    if (!ai)
+        return nullptr;
+    void *cls = ai->GetClassPrivate();
+    if (!cls)
+        return nullptr;
+    auto it = g_hitLayouts.find(cls);
+    if (it != g_hitLayouts.end() && it->second.gen == g_reflGen)
+        return it->second.ok ? &it->second : nullptr;
+
+    HitDataLayout hl;
+    hl.gen = g_reflGen;
+    FProperty *p = class_prop(ai, STR("HitData")).prop;
+    FStructProperty *sp = p ? CastField<FStructProperty>(p) : nullptr;
+    UScriptStruct *ss = sp ? static_cast<UScriptStruct *>(sp->GetStruct()) : nullptr;
+    if (ss)
+    {
+        const int base = p->GetOffset_Internal();
+        const int lim = base + p->GetSize();
+        hl.hitBase = base;
+        auto find_off = [&](UScriptStruct *st, int stBase, int stLim, const wchar_t *name, int expectSz) -> int {
+            FProperty *fp = st ? st->FindProperty(FName(name)) : nullptr;
+            if (!fp || fp->GetSize() != expectSz)
+                return -1;
+            const int off = stBase + fp->GetOffset_Internal();
+            return (off >= stBase && off + expectSz <= stLim) ? off : -1;
+        };
+        hl.partOff = find_off(ss, base, lim, STR("LastHittedBodyPart"), 1);
+        hl.dirOff = find_off(ss, base, lim, STR("HitDirection"), 4);
+        hl.calcDirOff = find_off(ss, base, lim, STR("CalculatedHitDirection"), 4);
+        hl.hasScalars = hl.partOff >= 0 && hl.dirOff >= 0 && hl.calcDirOff >= 0;
+
+        FProperty *hp = ss->FindProperty(FName(STR("Hits")));
+        FArrayProperty *ap = hp ? CastField<FArrayProperty>(hp) : nullptr;
+        FProperty *inProp = ap ? ap->GetInner() : nullptr;
+        FStructProperty *isp = inProp ? CastField<FStructProperty>(inProp) : nullptr;
+        UScriptStruct *iss = isp ? static_cast<UScriptStruct *>(isp->GetStruct()) : nullptr;
+        if (ap && inProp && iss && ap->GetSize() == 16)
+        {
+            const int aoff = base + ap->GetOffset_Internal();
+            const int stride = inProp->GetSize();
+            if (aoff >= base && aoff + 16 <= lim && stride > 0 &&
+                static_cast<size_t>(stride) <= s2n_vis::kHitElemMaxStride)
+            {
+                hl.hitsArrOff = aoff;
+                hl.hitStride = static_cast<size_t>(stride);
+                hl.elemPartOff = find_off(iss, 0, stride, STR("HitBodyPart"), 1);
+                if (hl.elemPartOff < 0)
+                    hl.elemPartOff = find_off(iss, 0, stride, STR("BodyPart"), 1);
+                hl.elemDirOff = find_off(iss, 0, stride, STR("HitDirection"), 4);
+                if (hl.elemDirOff < 0)
+                    hl.elemDirOff = find_off(iss, 0, stride, STR("Angle"), 4);
+                hl.elemCalcDirOff = find_off(iss, 0, stride, STR("CalculatedHitDirection"), 4);
+                if (hl.elemCalcDirOff < 0)
+                    hl.elemCalcDirOff = find_off(iss, 0, stride, STR("HitValue"), 4);
+                hl.hasHits = hl.elemPartOff >= 0 || hl.elemDirOff >= 0;
+            }
+        }
+        hl.ok = hl.hasScalars;
+    }
+    if (!hl.ok && !g_hitMissLogged)
+    {
+        g_hitMissLogged = true;
+        logl(x0::LogLevel::Warn, "npc.hit_refl ok=0 why=missing_hitdata_fields");
+    }
+    auto [ins, _] = g_hitLayouts.insert_or_assign(cls, hl);
+    return ins->second.ok ? &ins->second : nullptr;
+}
+
+__declspec(noinline) auto hit_read_seh(UObject *ai, const HitDataLayout *hl, int &part, float &dir, float &v) -> bool
+{
+    if (!ai || !hl || !hl->hasScalars)
+        return false;
+    __try
+    {
+        const auto *b = reinterpret_cast<const uint8_t *>(ai);
+        part = static_cast<int>(b[hl->partOff]);
+        std::memcpy(&dir, b + hl->dirOff, sizeof(float));
+        std::memcpy(&v, b + hl->calcDirOff, sizeof(float));
+        return true;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+
+__declspec(noinline) auto hit_apply_seh(UObject *ai, const HitDataLayout *hl, uint8_t part, float dir, float v) -> bool
+{
+    if (!ai || !hl || !hl->hasScalars)
+        return false;
+    __try
+    {
+        auto *b = reinterpret_cast<uint8_t *>(ai);
+        b[hl->partOff] = part;
+        std::memcpy(b + hl->dirOff, &dir, sizeof(float));
+        std::memcpy(b + hl->calcDirOff, &v, sizeof(float));
+        if (hl->hasHits && hl->hitsArrOff >= 0 && hl->hitStride > 0 && hl->hitStride <= s2n_vis::kHitElemMaxStride)
+        {
+            uint8_t *arr = b + hl->hitsArrOff;
+            uint8_t *data = *reinterpret_cast<uint8_t **>(arr);
+            int32_t num = *reinterpret_cast<int32_t *>(arr + 8);
+            const int32_t max = *reinterpret_cast<int32_t *>(arr + 12);
+            alignas(8) uint8_t elem[s2n_vis::kHitElemMaxStride]{};
+            if (hl->elemPartOff >= 0)
+                elem[hl->elemPartOff] = part;
+            if (hl->elemDirOff >= 0)
+                std::memcpy(elem + hl->elemDirOff, &dir, sizeof(float));
+            if (hl->elemCalcDirOff >= 0)
+                std::memcpy(elem + hl->elemCalcDirOff, &v, sizeof(float));
+            const s2n_vis::HitRingResult res = s2n_vis::hit_ring_write(data, num, max, hl->hitStride, elem);
+            if (res.ok)
+                *reinterpret_cast<int32_t *>(arr + 8) = num;
+        }
         return true;
     }
     __except (NOLA_SEH_FILTER(__func__))

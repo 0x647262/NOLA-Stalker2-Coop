@@ -92,6 +92,9 @@ constexpr uint8_t kSecCover = 4;
 constexpr uint8_t kSecLook = 5;
 constexpr uint8_t kSecNu = 6;
 constexpr uint8_t kSecLost = 7;
+constexpr uint8_t kSecHitReact = 8;
+
+constexpr size_t kMaxExtraVecCap = 512;
 
 // Client-side timeout helpers for tiered presence & kinematics (shared with s2n_nat.cpp)
 inline double tier_lost_timeout(uint8_t tier, double base_natlost, bool sleeping = false, bool settled = false)
@@ -778,9 +781,19 @@ struct MontageRec
     int16_t rate_milli = 0;
     bool has_rate = false;
     bool is_retransmit = false;
+    bool loop_hold = false;
     std::vector<int8_t> nx;
     std::string path;
     uint16_t path_id = 0;
+};
+
+struct HitReactRec
+{
+    int32_t uid = 0;
+    uint16_t seq = 0;
+    uint8_t part = 0;
+    int16_t dir_cdeg = 0;
+    int16_t v_cdeg = 0;
 };
 
 struct WeaponRec
@@ -838,6 +851,7 @@ struct NpcSnapshot
     std::vector<LookRec> looks;
     std::vector<NuRec> nu;
     std::vector<int32_t> lost_uids;
+    std::vector<HitReactRec> hits;
 };
 
 // Mirrors the host's look records into the cache and drops the look of every UID the host reports despawned, so a
@@ -1159,7 +1173,7 @@ inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &o
                 mr.kind = tk[0] == 'w' ? 1 : tk[0] == 'o' ? 2 : 0;
                 if (parse_i32_sv(tu, mr.uid) && parse_i32_sv(ts, mr.seq) && parse_i32_sv(tp, mr.pos_ms))
                 {
-                    while (p < e.size() && (e[p] == 'r' || e[p] == 'x'))
+                    while (p < e.size() && (e[p] == 'r' || e[p] == 'x' || e[p] == 'h'))
                     {
                         size_t cm = e.find(',', p);
                         if (cm == std::string_view::npos)
@@ -1173,6 +1187,13 @@ inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &o
                                 mr.rate_milli = clamp_i16(rv);
                                 mr.has_rate = true;
                             }
+                        }
+                        else if (opt[0] == 'h')
+                        {
+                            if (opt == "h1")
+                                mr.loop_hold = true;
+                            else
+                                break;
                         }
                         else if (opt[0] == 'x')
                         {
@@ -1196,6 +1217,37 @@ inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &o
                         out.montages.push_back(std::move(mr));
                     }
                 }
+            }
+            continue;
+        }
+        if (c0 == 'j')
+        {
+            // j<uid>,<seq>,<part>,<dir_cdeg>,<v_cdeg>
+            int32_t vals[5]{};
+            int k = 0;
+            size_t p = 1;
+            while (p < e.size() && k < 5)
+            {
+                size_t cm = e.find(',', p);
+                if (cm == std::string_view::npos)
+                    cm = e.size();
+                if (!parse_i32_sv(e.substr(p, cm - p), vals[k]))
+                {
+                    k = -1;
+                    break;
+                }
+                ++k;
+                p = cm + 1;
+            }
+            if (k == 5 && vals[0] != 0 && vals[1] > 0 && vals[1] <= 65535 && vals[2] >= 0 && vals[2] <= 255)
+            {
+                HitReactRec hr;
+                hr.uid = vals[0];
+                hr.seq = static_cast<uint16_t>(vals[1]);
+                hr.part = static_cast<uint8_t>(vals[2]);
+                hr.dir_cdeg = clamp_i16(vals[3]);
+                hr.v_cdeg = clamp_i16(vals[4]);
+                out.hits.push_back(hr);
             }
             continue;
         }
@@ -1409,8 +1461,8 @@ inline std::string serialize_snapshot(const NpcSnapshot &snap)
     {
         const MontageRec &m = snap.montages[i];
         w.i32(m.uid);
-        const uint8_t kf =
-            static_cast<uint8_t>((m.kind & 3u) | (m.has_rate ? 0x80u : 0u) | (m.is_retransmit ? 0x40u : 0u));
+        const uint8_t kf = static_cast<uint8_t>((m.kind & 3u) | (m.has_rate ? 0x80u : 0u) |
+                                                (m.is_retransmit ? 0x40u : 0u) | (m.loop_hold ? 0x20u : 0u));
         w.u8(kf);
         w.i32(m.seq);
         w.i32(m.pos_ms);
@@ -1492,6 +1544,18 @@ inline std::string serialize_snapshot(const NpcSnapshot &snap)
     for (uint16_t i = 0; i < n_lost; ++i)
         w.i32(snap.lost_uids[i]);
 
+    const uint16_t n_hits = static_cast<uint16_t>((std::min)(snap.hits.size(), kMaxExtraVecCap));
+    w.u16(n_hits);
+    for (uint16_t i = 0; i < n_hits; ++i)
+    {
+        const HitReactRec &hr = snap.hits[i];
+        w.i32(hr.uid);
+        w.u16(hr.seq);
+        w.u8(hr.part);
+        w.i16(hr.dir_cdeg);
+        w.i16(hr.v_cdeg);
+    }
+
     return out;
 }
 
@@ -1567,6 +1631,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
         m.kind = kf & 3u;
         m.has_rate = (kf & 0x80u) != 0;
         m.is_retransmit = (kf & 0x40u) != 0;
+        m.loop_hold = (kf & 0x20u) != 0;
         m.path.assign(psv);
         m.nx.resize(nxc);
         for (uint8_t q = 0; q < nxc; ++q)
@@ -1650,6 +1715,20 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     for (uint16_t i = 0; i < n_lost; ++i)
         if (!r.i32(out.lost_uids[i]))
             return false;
+
+    if (r.rem() > 0)
+    {
+        uint16_t n_hits = 0;
+        if (!r.u16(n_hits) || n_hits > kMaxExtraVecCap)
+            return false;
+        out.hits.resize(n_hits);
+        for (uint16_t i = 0; i < n_hits; ++i)
+        {
+            HitReactRec &hr = out.hits[i];
+            if (!r.i32(hr.uid) || !r.u16(hr.seq) || !r.u8(hr.part) || !r.i16(hr.dir_cdeg) || !r.i16(hr.v_cdeg))
+                return false;
+        }
+    }
 
     return true;
 }
@@ -2098,6 +2177,7 @@ struct SharedSnapCache
     std::vector<SharedExtraBlob> weapons;
     std::vector<SharedExtraBlob> covers;
     std::vector<SharedExtraBlob> looks;
+    std::vector<SharedExtraBlob> hits;
     std::vector<NuRec> nu;
     std::vector<int32_t> lost_uids;
     std::string lost_blob;
@@ -2119,6 +2199,7 @@ inline void prepare_shared_snap(const NpcSnapshot &snap, StrInterner &interner, 
     out.weapons.clear();
     out.covers.clear();
     out.looks.clear();
+    out.hits.clear();
     out.nu = snap.nu;
     out.lost_uids = snap.lost_uids;
     out.lost_blob.clear();
@@ -2230,7 +2311,7 @@ inline void prepare_shared_snap(const NpcSnapshot &snap, StrInterner &interner, 
         BufW w(eb.blob);
         w.u8(kSecMontage);
         w.i32(m.uid);
-        w.u8(static_cast<uint8_t>((m.kind & 3u) | (m.has_rate ? 0x80u : 0u)));
+        w.u8(static_cast<uint8_t>((m.kind & 3u) | (m.has_rate ? 0x80u : 0u) | (m.loop_hold ? 0x20u : 0u)));
         w.i32(m.seq);
         w.i32(m.pos_ms);
         w.i16(m.rate_milli);
@@ -2282,6 +2363,25 @@ inline void prepare_shared_snap(const NpcSnapshot &snap, StrInterner &interner, 
         w.u16(cnt);
         for (uint16_t q = 0; q < cnt; ++q)
             w.i32(snap.lost_uids[q]);
+    }
+
+    // Pre-encode HitReactions ONCE (12 B each on wire)
+    out.hits.reserve(snap.hits.size());
+    for (const auto &hr : snap.hits)
+    {
+        if (hr.uid == 0 || hr.seq == 0)
+            continue;
+        SharedExtraBlob eb;
+        eb.uid = hr.uid;
+        eb.blob.reserve(12);
+        BufW w(eb.blob);
+        w.u8(kSecHitReact);
+        w.i32(hr.uid);
+        w.u16(hr.seq);
+        w.u8(hr.part);
+        w.i16(hr.dir_cdeg);
+        w.i16(hr.v_cdeg);
+        out.hits.push_back(std::move(eb));
     }
 }
 
@@ -2897,6 +2997,17 @@ class RecipientEncoder
                 extra_blobs[kLaneP0].push_back(eb.blob);
         }
 
+        for (const auto &eb : cache.hits)
+        {
+            if (cur_uids.count(eb.uid) == 0)
+                continue;
+            uint8_t lane = kLaneP1;
+            auto sit = sent_.find(eb.uid);
+            if (sit != sent_.end() && sit->second.st.tier == 0)
+                lane = kLaneP0;
+            extra_blobs[lane].push_back(eb.blob);
+        }
+
         for (const auto &eb : cache.montages)
         {
             if (cur_uids.count(eb.uid) == 0)
@@ -3186,7 +3297,19 @@ inline void append_montage_csv(const MontageRec &m, std::string &nn)
         }
         nn.push_back(',');
     }
+    if (m.loop_hold)
+        nn.append("h1,");
     nn.append(m.path);
+}
+
+inline void append_hit_csv(const HitReactRec &hr, std::string &nn)
+{
+    if (hr.uid == 0 || hr.seq == 0)
+        return;
+    char hb[64];
+    std::snprintf(hb, sizeof hb, ";j%d,%u,%u,%d,%d", hr.uid, (unsigned)hr.seq, (unsigned)hr.part, (int)hr.dir_cdeg,
+                  (int)hr.v_cdeg);
+    nn.append(hb);
 }
 
 inline void append_nsid_csv(int32_t uid, const std::string &nsid, std::string &nn)
@@ -3310,6 +3433,9 @@ inline bool render_legacy_nn_nl(const NpcSnapshot &snap, int view_idx, std::stri
     for (const auto &br : snap.bullets)
         if (uids.count(br.uid) != 0)
             append_bullet_csv(br, nn);
+    for (const auto &hr : snap.hits)
+        if (uids.count(hr.uid) != 0)
+            append_hit_csv(hr, nn);
     for (const auto &n : snap.npcs)
         if (uids.count(n.uid) != 0 && !n.nsid.empty())
             append_nsid_csv(n.uid, n.nsid, nn);
@@ -3340,7 +3466,7 @@ inline bool render_legacy_nn_nl(const NpcSnapshot &snap, int view_idx, std::stri
 
 struct BinDeltaBatch
 {
-    static constexpr size_t kMaxVecCap = 512;
+    static constexpr size_t kMaxVecCap = kMaxExtraVecCap;
 
     bool reset_before = false;
     bool dirty = false;
@@ -3359,6 +3485,7 @@ struct BinDeltaBatch
     std::vector<LookRec> looks;
     std::vector<NuRec> nu;
     std::vector<int32_t> lost;
+    std::vector<HitReactRec> hits;
 
     bool empty() const
     {
@@ -3384,6 +3511,7 @@ struct BinDeltaBatch
         looks.clear();
         nu.clear();
         lost.clear();
+        hits.clear();
     }
 
     void merge(BinDeltaBatch &&rhs)
@@ -3447,6 +3575,7 @@ struct BinDeltaBatch
         append_cap(looks, rhs.looks);
         append_cap(nu, rhs.nu);
         append_cap(lost, rhs.lost);
+        append_cap(hits, rhs.hits);
     }
 
     // Non-destructive render to #NN:... and #NL:... for local Client s2n_nat.cpp consumption.
@@ -3578,6 +3707,8 @@ struct BinDeltaBatch
             append_cover_csv(cr, nn);
         for (const auto &br : bullets)
             append_bullet_csv(br, nn);
+        for (const auto &hr : hits)
+            append_hit_csv(hr, nn);
         for (const auto &[du, s] : dirty_rows)
             if (!s.nsid.empty())
                 append_nsid_csv(du, s.nsid, nn);
@@ -3663,6 +3794,7 @@ class NpcBinDecoder
         pending_looks_.clear();
         pending_nu_.clear();
         pending_lost_.clear();
+        pending_hits_.clear();
         pending_host_ms_ = 0;
         dirty_ = false;
     }
@@ -3937,6 +4069,7 @@ class NpcBinDecoder
                         return false;
                     mr.kind = kf & 3u;
                     mr.has_rate = (kf & 0x80u) != 0;
+                    mr.loop_hold = (kf & 0x20u) != 0;
                     mr.nx.resize(nxc);
                     for (uint8_t q = 0; q < nxc; ++q)
                         if (!r.i8(mr.nx[q]))
@@ -4049,6 +4182,17 @@ class NpcBinDecoder
                         any_applied = true;
                     }
                 }
+                else if (sec == kSecHitReact)
+                {
+                    HitReactRec hr;
+                    if (!r.i32(hr.uid) || !r.u16(hr.seq) || !r.u8(hr.part) || !r.i16(hr.dir_cdeg) || !r.i16(hr.v_cdeg))
+                        return false;
+                    if (hr.uid != 0 && hr.seq != 0 && pending_hits_.size() < kMaxExtraVecCap)
+                    {
+                        pending_hits_.push_back(hr);
+                        any_applied = true;
+                    }
+                }
                 else
                 {
                     return false;
@@ -4120,6 +4264,7 @@ class NpcBinDecoder
         out.looks = std::move(pending_looks_);
         out.nu = std::move(pending_nu_);
         out.lost = std::move(pending_lost_);
+        out.hits = std::move(pending_hits_);
         clear_pending();
         return true;
     }
@@ -4179,6 +4324,7 @@ class NpcBinDecoder
         out.looks = pending_looks_;
         out.nu = pending_nu_;
         out.lost = pending_lost_;
+        out.hits = pending_hits_;
     }
 
     std::array<uint32_t, 3> lane_seq_{};
@@ -4195,6 +4341,7 @@ class NpcBinDecoder
     std::vector<LookRec> pending_looks_;
     std::vector<NuRec> pending_nu_;
     std::vector<int32_t> pending_lost_;
+    std::vector<HitReactRec> pending_hits_;
     std::unordered_map<int32_t, uint16_t> pending_sid_ids_;
     std::unordered_map<int32_t, uint16_t> pending_nm_ids_;
     std::unordered_map<int32_t, uint16_t> pending_nsid_ids_;

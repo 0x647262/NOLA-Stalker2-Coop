@@ -14,6 +14,7 @@
 #include "s2n_mc.h"
 #include "s2n_client_logic.h"
 #include "s2n_nd_logic.h"
+#include "s2n_visual_logic.h"
 #include "s2n_offsets.h"
 #include "s2r_bin.h"
 #include "s2n_look.h"
@@ -182,6 +183,8 @@ struct Cfg
     double nattrajh = 1.0;
     double nattrajmin = 50;
     int natprops = 1;
+    int natmshort = 1;
+    int nathit = 1;
     int natdupfix = 1;
     int natwpnguard = 1;
     int montnull = 1;
@@ -451,6 +454,14 @@ struct Call
         FProperty *p = P(n);
         return (p && p->GetSize() == 8) ? *reinterpret_cast<UObject **>(b + p->GetOffset_Internal()) : nullptr;
     }
+    auto rname(const wchar_t *n = STR("ReturnValue")) -> FName
+    {
+        FProperty *p = P(n);
+        FName out{};
+        if (p && p->GetSize() >= 8)
+            std::memcpy(&out, b + p->GetOffset_Internal(), std::min<size_t>(sizeof out, (size_t)p->GetSize()));
+        return out;
+    }
     auto rv(double &x, double &y, double &z, const wchar_t *n = STR("ReturnValue")) -> bool
     {
         FProperty *p = P(n);
@@ -470,8 +481,12 @@ struct Call
         uint8_t *d = b + p->GetOffset_Internal();
         auto *data = *reinterpret_cast<UObject ***>(d);
         int32_t num = *reinterpret_cast<int32_t *>(d + 8);
-        for (int32_t k = 0; data && k < num && k < 256; ++k)
-            out.push_back(data[k]);
+        if (data && num > 0 && num <= 4096)
+        {
+            const int32_t lim = std::min<int32_t>(num, 256);
+            for (int32_t k = 0; k < lim; ++k)
+                out.push_back(data[k]);
+        }
         if (data)
             (*GMalloc)->Free(data);
         *reinterpret_cast<void **>(d) = nullptr;
@@ -669,6 +684,7 @@ struct Ent
         std::string path;
         double pos = 0, recv = -100;
         int rate = 0;
+        bool loopHold = false;
         std::vector<int> nx;
     } mon[3];
     int mDone[2] = {0, 0};
@@ -696,6 +712,17 @@ struct Ent
     double desyncAt = -100;
     double frcUntil = -100, frcAt = -1;
     double prAt = -100, prSince = -1;
+    WRef heldProps[s2n_vis::kMaxHeldProps]{};
+    uint8_t heldPropN = 0;
+    struct CHit
+    {
+        uint16_t seq = 0;
+        uint8_t part = 0;
+        float dir = 0.f;
+        float v = 0.f;
+    } hitRx{};
+    bool hitDoneHas = false;
+    uint16_t hitDoneSeq = 0;
     int frcIn = -1, frcCl = -1, frcRx = -1;
     bool covSrc = false, covLearned = false;
     s2n_cli::CoverNearGate covGate{};
@@ -1251,9 +1278,29 @@ struct SeatFields
     SeatBoolField noLegIk;
     SeatBoolField sitting;
 };
+struct HitDataLayout
+{
+    uint64_t gen = 0;
+    int hitBase = -1;
+    int partOff = -1;
+    int dirOff = -1;
+    int calcDirOff = -1;
+    int hitsArrOff = -1;
+    size_t hitStride = 0;
+    int elemPartOff = -1;
+    int elemDirOff = -1;
+    int elemCalcDirOff = -1;
+    bool hasScalars = false;
+    bool hasHits = false;
+    bool ok = false;
+};
+
 auto seat_fields_of(UObject *ai) -> const SeatFields *;
 auto seat_read_seh(UObject *ai, const SeatFields *sf) -> int;
 auto seat_write_seh(UObject *ai, const SeatFields *sf, bool on) -> bool;
+auto hit_layout_of(UObject *ai) -> const HitDataLayout *;
+auto hit_read_seh(UObject *ai, const HitDataLayout *hl, int &part, float &dir, float &v) -> bool;
+auto hit_apply_seh(UObject *ai, const HitDataLayout *hl, uint8_t part, float dir, float v) -> bool;
 auto proto_sid_of(UObject *o) -> std::string;
 auto cloak_apply_seh(uint8_t *ic, float v) -> int;
 auto cloak_rd_seh(const uint8_t *ic, float &cur, float &tgt) -> bool;
@@ -1336,7 +1383,9 @@ auto mont_inst(UObject *ai, UObject *m) -> uint8_t *;
 auto mont_msec(UObject *ai, UObject *m, int rate, const std::vector<int> &nx) -> void;
 auto mont_nx_raw(uint8_t *in, float &rate, int32_t *nx, int cap) -> int;
 auto mont_play(UObject *ai, UObject *m, float at, bool stopAll, float rate = 1.f) -> float;
+auto mont_playing(UObject *ai, UObject *m) -> bool;
 auto mont_pos(UObject *ai, UObject *m) -> float;
+auto mont_seq_len(UObject *m) -> float;
 auto mont_setpos(UObject *ai, UObject *m, float p) -> bool;
 auto mont_stop(UObject *ai, UObject *m, float blend) -> bool;
 auto msec_at(UObject *m, double pos, double at, const std::vector<int> &nx, double *loop_dur = nullptr,
@@ -1708,6 +1757,37 @@ struct FastFn
         return true;
     }
 
+    auto call_set_rel_loc(UObject *o, double x, double y, double z, bool sweep, bool teleport) -> bool
+    {
+        const Slot *sl = resolve(o, STR("K2_SetRelativeLocation"), Mode::SetLoc);
+        if (!sl)
+            return false;
+        alignas(16) uint8_t buf[0x200];
+        if (!sl->hasLoc || !sl->hasSwp || !sl->hasTel || sl->parmsSz > sizeof(buf))
+        {
+            Call c(o, STR("K2_SetRelativeLocation"));
+            c.vec(STR("NewLocation"), x, y, z).bl(STR("bSweep"), sweep).bl(STR("bTeleport"), teleport);
+            return c.run();
+        }
+        if (sl->parmsSz > 0)
+            std::memset(buf, 0, sl->parmsSz);
+        auto *q = reinterpret_cast<double *>(buf + sl->locOff);
+        q[0] = x;
+        q[1] = y;
+        q[2] = z;
+        if (sweep)
+            buf[sl->swpOff] |= sl->swpBit;
+        if (teleport)
+            buf[sl->telOff] |= sl->telBit;
+        if (!pe_seh(o, sl->fn, buf))
+        {
+            ++g_peFail;
+            pe_note(sl->fn);
+            return false;
+        }
+        return true;
+    }
+
     auto call_set_loc(UObject *o, double x, double y, double z, bool sweep, bool teleport) -> bool
     {
         const Slot *sl = resolve(o, STR("K2_SetActorLocation"), Mode::SetLoc);
@@ -2011,6 +2091,7 @@ struct HSel
         std::string path;
         double at = -100;
         float rate = 1.f;
+        bool loopHold = false;
         std::string nx;
         UObject *om = nullptr;
         float opos = 0;
