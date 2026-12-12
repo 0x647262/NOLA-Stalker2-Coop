@@ -3912,6 +3912,18 @@ int main(int argc, char **argv)
     t_round11b(dir);
     t_csave();
     t_flag_atomics_and_reentry();
+    // Peer world state follows the net side's iw flag: loading while iw=0, in-world again on iw=1, and neither once
+    // the peer is no longer live.
+    {
+        Bridge b;
+        b.vw[0].peer.p.live = true;
+        b.vw[0].peer.iw_loading = true;
+        check(b.iw_loading(0) && !b.iw_in_world(0), "iw: iw=0 reads as loading, not in-world");
+        b.vw[0].peer.iw_loading = false;
+        check(b.iw_in_world(0) && !b.iw_loading(0), "iw: iw=1 reads as in-world, not loading");
+        b.vw[0].peer.p.live = false;
+        check(!b.iw_in_world(0) && !b.iw_loading(0), "iw: a dropped peer is neither in-world nor loading");
+    }
     t_gt_assert();
     t_bridge_nonrecursive_mu();
     t_io_atomic(dir);

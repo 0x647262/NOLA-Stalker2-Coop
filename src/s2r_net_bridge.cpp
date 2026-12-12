@@ -40,6 +40,18 @@ void Net::set_link_metrics_port(uint16_t local_port, int ping_ms, float quality_
         SetEvent(p_->wake);
 }
 
+void Net::set_local_in_world(bool live)
+{
+    p_->local_in_world.store(live, std::memory_order_release);
+}
+
+void Net::mark_npc_bin_dirty()
+{
+    p_->bin_dirty_req.fetch_add(1, std::memory_order_acq_rel);
+    if (p_->wake)
+        SetEvent(p_->wake);
+}
+
 void Net::set_sx_ram_builder(SxBuildFn fn)
 {
     {

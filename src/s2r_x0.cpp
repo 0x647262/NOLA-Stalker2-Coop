@@ -36,6 +36,7 @@ extern "C"
     void s2m_menu_shutdown();
     void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_age, bool *sx_busy));
     void s2x_bridge_set_lanes_probe(bool (*fn)(int view));
+    void s2x_bridge_set_iw_probe(bool (*fn)(int view, bool *loading));
 }
 #pragma comment(linker, "/alternatename:s2n_join_shutdown=s2r_x0_no_void")
 #pragma comment(linker, "/alternatename:s2m_menu_shutdown=s2r_x0_no_void")
@@ -43,6 +44,7 @@ extern "C"
 #pragma comment(linker, "/alternatename:s2m_save_host_session_end=s2r_x0_no_void")
 #pragma comment(linker, "/alternatename:s2x_bridge_set_net_probe=s2r_x0_no_ptr")
 #pragma comment(linker, "/alternatename:s2x_bridge_set_lanes_probe=s2r_x0_no_ptr")
+#pragma comment(linker, "/alternatename:s2x_bridge_set_iw_probe=s2r_x0_no_ptr")
 
 namespace s2r
 {
@@ -111,6 +113,16 @@ bool bridge_lanes_probe(int view)
     if (!x0_stats(st) || view < 0 || view >= proto::MAXV)
         return false;
     return st.view_peer_lanes[view];
+}
+
+bool bridge_iw_probe(int view, bool *loading)
+{
+    Stats st;
+    if (!x0_stats(st) || view < 0 || view >= proto::MAXV)
+        return false;
+    if (loading)
+        *loading = st.view_peer_loading[view];
+    return true;
 }
 
 void refresh_wire_cfg()
@@ -756,6 +768,20 @@ void x0_set_link_metrics_port(uint16_t local_port, int ping_ms, float quality_mi
         g_net->set_link_metrics_port(local_port, ping_ms, quality_min, proxy_active);
 }
 
+void x0_set_local_in_world(bool live)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    if (g_net && g_net->running())
+        g_net->set_local_in_world(live);
+}
+
+void x0_mark_npc_bin_dirty()
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    if (g_net && g_net->running())
+        g_net->mark_npc_bin_dirty();
+}
+
 void x0_set_sx_ram_builder(SxBuildFn fn)
 {
     std::lock_guard<std::mutex> g(g_mu);
@@ -849,6 +875,7 @@ void x0_init()
         g_hooked = true;
         s2x_bridge_set_net_probe(&bridge_net_probe);
         s2x_bridge_set_lanes_probe(&bridge_lanes_probe);
+        s2x_bridge_set_iw_probe(&bridge_iw_probe);
         x0::hot::handoff::register_capturer([](x0::hot::HotSessionHandoff &h) {
             std::lock_guard<std::mutex> g(g_mu);
             if (g_mode != SessionMode::Off)
@@ -926,3 +953,15 @@ void reg_init()
 ::x0::ModReg g_reg(::x0::Mod::x0, "net", &reg_init);
 } // namespace
 } // namespace s2r
+
+namespace x0
+{
+void set_local_in_world(bool live)
+{
+    s2r::x0_set_local_in_world(live);
+}
+void mark_npc_bin_dirty()
+{
+    s2r::x0_mark_npc_bin_dirty();
+}
+} // namespace x0

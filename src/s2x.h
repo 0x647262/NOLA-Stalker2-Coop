@@ -391,6 +391,14 @@ bool hub();
 const Roster &roster();
 const Snap &remote(int view);
 const Peer &peer(int view);
+// Peer state from its latest header: connected and in-world, or connected and loading (iw=0). Peers that omit iw
+// count as in-world. A view with no live peer is neither.
+bool peer_in_world(int view = 0);
+bool peer_loading(int view = 0);
+// Host gameplay state for the next header: false while the local pawn is loading.
+void set_local_in_world(bool live);
+// Full re-emit of every NPC row on the next receiver snapshot.
+void mark_npc_bin_dirty();
 bool rpart(std::string_view tag, std::string &out, int view);
 int view_pid(int view);
 int view_of_pid(int pid);

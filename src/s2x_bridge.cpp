@@ -1075,6 +1075,8 @@ using NetProbeFn = bool (*)(int view, double *last_rx_age, bool *sx_busy);
 std::atomic<NetProbeFn> g_netProbe{nullptr};
 using LanesProbeFn = bool (*)(int view);
 std::atomic<LanesProbeFn> g_lanesProbe{nullptr};
+using IwProbeFn = bool (*)(int view, bool *loading);
+std::atomic<IwProbeFn> g_iwProbe{nullptr};
 
 struct PeerAux
 {
@@ -1159,6 +1161,12 @@ void PeerMirror::on_local_end(double now)
 
 void PeerMirror::update(const Snap &sn, double now, double silent_s, double left_s, const std::string &my_nonce)
 {
+    // The loading flag rides on the peer's header; the net side reports it per view before the freshness check.
+    if (IwProbeFn iwp = g_iwProbe.load(std::memory_order_acquire))
+    {
+        bool loading = false;
+        iw_loading = iwp(view_of_peer_mirror(this), &loading) && loading;
+    }
     double dt = 0.0;
     if (PeerAuxStore::life_state().load(std::memory_order_acquire) != 2)
     {
@@ -3045,6 +3053,14 @@ int views()
 {
     return in::bridge().views_n();
 }
+bool peer_in_world(int view)
+{
+    return in::bridge().iw_in_world(view);
+}
+bool peer_loading(int view)
+{
+    return in::bridge().iw_loading(view);
+}
 int max_clients()
 {
     auto &B = in::bridge();
@@ -3427,4 +3443,8 @@ extern "C" void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_ag
 extern "C" void s2x_bridge_set_lanes_probe(bool (*fn)(int view))
 {
     x0::in::g_lanesProbe.store(fn, std::memory_order_release);
+}
+extern "C" void s2x_bridge_set_iw_probe(bool (*fn)(int view, bool *loading))
+{
+    x0::in::g_iwProbe.store(fn, std::memory_order_release);
 }

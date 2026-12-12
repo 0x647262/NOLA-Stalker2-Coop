@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
@@ -2316,6 +2317,129 @@ int main()
         run_ram_sx(1, "T16c_1v1");
         run_ram_sx(2, "T16c_hub");
     }
+    // Save-transfer pacing: a routed VPN is WAN, a direct private link is LAN, and loss or resends mark it degraded.
+    {
+        proto::LinkMetrics vpn;
+        vpn.lan_addr = true;
+        vpn.rtt_ms = 70.0;
+        vpn.rtt_min_ms = 65.0;
+        check(!vpn.is_lan(), "vpn: routed private-address peer with a 65 ms floor is WAN");
+
+        proto::LinkMetrics direct;
+        direct.lan_addr = true;
+        direct.rtt_ms = 3.0;
+        direct.rtt_min_ms = 2.0;
+        check(direct.is_lan(), "vpn: direct private-address peer with a 2 ms floor is LAN");
+
+        proto::LinkMetrics lossy = direct;
+        lossy.udp_loss_pct = 2.0;
+        check(lossy.is_degraded(), "loss: 2% header loss marks the link degraded");
+        check(proto::sx_pace(lossy, 256).rate_bps == 875.0 * 1024.0, "loss: degraded LAN halves the LAN rate");
+
+        proto::LinkMetrics resent = direct;
+        resent.sx_retry_win = 2;
+        check(resent.is_degraded(), "loss: two resent chunks in a window mark the link degraded");
+        proto::LinkMetrics clean = direct;
+        clean.udp_loss_pct = 1.9;
+        check(!clean.is_degraded(), "loss: under 2% loss and no resends is not degraded");
+
+        // AIMD on a WAN path with an 80 ms floor: a clean window adds 32 KiB/s, a resent chunk cuts to 70%, the
+        // floor holds and the ceiling is four times the configured 256 KiB/s.
+        proto::LinkMetrics wan;
+        wan.rtt_ms = 80.0;
+        wan.rtt_min_ms = 80.0;
+        proto::SxAimd aimd;
+        aimd.on_window(wan, 256, 0, 1.0);
+        check(std::fabs(aimd.rate_bps - 288.0 * 1024.0) < 1e-6, "aimd: first clean window seeds from the WAN rate");
+        const double before_cut = aimd.rate_bps;
+        aimd.on_window(wan, 256, 3, 2.0);
+        check(std::fabs(aimd.rate_bps - before_cut * 0.7) < 1e-6, "aimd: a resent chunk cuts the rate to 70%");
+        const double after_cut = aimd.rate_bps;
+        aimd.on_window(wan, 256, 0, 3.0);
+        check(std::fabs(aimd.rate_bps - (after_cut + 32.0 * 1024.0)) < 1e-6, "aimd: a clean window adds 32 KiB/s");
+        for (int i = 0; i < 200; ++i)
+            aimd.on_window(wan, 256, 0, 4.0 + i);
+        check(std::fabs(aimd.rate_bps - 1024.0 * 1024.0) < 1e-6, "aimd: clean windows stop at the WAN ceiling");
+        for (int i = 0; i < 50; ++i)
+            aimd.on_window(wan, 256, 1, 300.0 + i);
+        check(std::fabs(aimd.rate_bps - 16.0 * 1024.0) < 1e-6, "aimd: repeated resends stop at the 16 KiB/s floor");
+        check(aimd.cap(100000.0) == aimd.rate_bps && aimd.cap(1.0) == 1.0,
+              "aimd: cap takes the lower of pool and AIMD");
+    }
+
+    // Cache-hit acks are keyed by the client's hash, so one client's ack never answers another client's request.
+    {
+        const std::string hit = "S2SX1 id=5001 guid=g size=10 hash=00000000000000aa kh=-1 cid=- ap=0 hit=1\n";
+        const std::string full = "S2SX1 id=5001 guid=g size=10 hash=00000000000000aa kh=-1 cid=- ap=0\nbody";
+        std::string hit_hash, full_hash;
+        check(proto::sx_pkg_hit_hash(hit, hit_hash) && hit_hash == "00000000000000aa",
+              "hit: a cache-hit ack exposes the client's hash");
+        check(!proto::sx_pkg_hit_hash(full, full_hash), "hit: a full package is not keyed as a cache-hit ack");
+        check(proto::sx_hit_key("5001", hit_hash) != std::string("5001"),
+              "hit: a cache-hit ack is keyed apart from the bare wid");
+        check(proto::sx_hit_key("5001", "00000000000000bb") != proto::sx_hit_key("5001", hit_hash),
+              "hit: two clients' acks for one wid get distinct keys");
+        check(proto::sx_hit_key("5001", std::string()).empty(), "hit: a client without a cache has no hit key");
+    }
+
+    // T_HDR iw: 0 marks the peer loading, 1 restores in-world, and a header without the key counts as in-world.
+    {
+        proto::Assembler rx;
+        std::string msg;
+        js::V h = js::V::Object();
+        h.set("sid", js::V::Str("iw-sid"));
+        js::V h0 = h;
+        h0.set("iw", js::V::Int(0));
+        js::V h1 = h;
+        h1.set("iw", js::V::Int(1));
+        check(rx.feed(proto::pack(proto::T_HDR, h), 1.0, msg) == proto::Assembler::Err::none && rx.peer_in_world() &&
+                  !rx.peer_loading(),
+              "iw: a header without the key is in-world");
+        check(rx.feed(proto::pack(proto::T_HDR, h0), 1.1, msg) == proto::Assembler::Err::none && rx.peer_loading() &&
+                  !rx.peer_in_world(),
+              "iw: iw=0 marks the peer loading");
+        check(rx.feed(proto::pack(proto::T_HDR, h1), 1.2, msg) == proto::Assembler::Err::none && rx.peer_in_world() &&
+                  !rx.peer_loading(),
+              "iw: iw=1 restores in-world");
+    }
+
+    // mark_all_dirty re-queues every cached NPC row, so a receiver can re-emit the whole cache after a reset.
+    {
+        bin::StrInterner interner;
+        bin::RecipientEncoder enc;
+        bin::StrTable cli;
+        bin::NpcBinDecoder dec;
+        bin::NpcSnapshot snap;
+        snap.host_ms = 100000;
+        for (int32_t uid = 201; uid <= 203; ++uid)
+        {
+            bin::NpcState n;
+            n.uid = uid;
+            n.pid = 7;
+            n.nm = "npc" + std::to_string(uid);
+            n.x = 100 * uid;
+            n.y = 50;
+            n.hp = 100;
+            n.fl = 1;
+            n.sid = "Bandit_" + std::to_string(uid);
+            snap.npcs.push_back(n);
+        }
+        std::vector<std::string> p0, p1, p2;
+        enc.encode(snap, interner, 0, 0, 0, 1.0, p0, p1, p2);
+        for (const auto &d : p0)
+            if (!dec.feed(d, cli, 1.0))
+                cli.feed_defs(d);
+        bin::BinDeltaBatch drained;
+        dec.extract_batch(drained);
+        bin::BinDeltaBatch none;
+        check(!dec.extract_batch(none) && dec.npc_count() == 3,
+              "mark_all_dirty: a drained keyframe leaves nothing dirty");
+        dec.mark_all_dirty();
+        bin::BinDeltaBatch again;
+        check(dec.extract_batch(again) && again.dirty_rows.size() == 3 && again.dirty_rows.count(202) == 1,
+              "mark_all_dirty: every cached NPC row is queued for re-emit");
+    }
+
     fs::remove_all(d, ec);
     std::printf("%s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;

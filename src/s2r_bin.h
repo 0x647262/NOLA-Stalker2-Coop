@@ -837,6 +837,16 @@ struct NpcSnapshot
     std::vector<int32_t> lost_uids;
 };
 
+// Mirrors the host's look records into the cache and drops the look of every UID the host reports despawned, so a
+// UID reused by a new NPC never re-seeds the previous occupant's look.
+inline void update_look_cache(std::unordered_map<int32_t, std::string> &cache, const NpcSnapshot &snap)
+{
+    for (int32_t uid : snap.lost_uids)
+        cache.erase(uid);
+    for (const LookRec &lr : snap.looks)
+        cache[lr.uid] = lr.look;
+}
+
 // ============================================================================
 // #NN: and #NL: Extractor / Parser / Renderer
 // ============================================================================
@@ -3526,6 +3536,15 @@ class NpcBinDecoder
         pending_look_ids_.clear();
         pending_wpn_ids_.clear();
         pending_mon_ids_.clear();
+    }
+
+    // Marks every cached NPC row for full re-emit on the next extract.
+    void mark_all_dirty()
+    {
+        for (const auto &kv : baselines_)
+            dirty_uids_.insert(kv.first);
+        if (!baselines_.empty())
+            dirty_ = true;
     }
 
     void clear_pending()

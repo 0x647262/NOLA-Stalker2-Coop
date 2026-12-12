@@ -205,6 +205,7 @@ void Net::Impl::run()
             return true;
         };
         proto::Sender snd;
+        snd.local_in_world = &local_in_world;
         proto::Assembler asmb;
         proto::SaveXfer sx(cfg.dir, say);
         frag_rx.reset();
@@ -379,6 +380,7 @@ void Net::Impl::run()
         if (hub_on)
         {
             hub = std::make_unique<Hub>(cfg);
+            hub->iw_flag = &local_in_world;
             hub->send = [&](const std::string &dg, const sockaddr_in &to) {
                 if (!s.valid())
                     return false;
@@ -419,6 +421,9 @@ void Net::Impl::run()
         double loop_max_ms = 0.0;
         uint64_t applied_sx_builder_seq = 0;
         uint64_t applied_sx_raw_seq = 0;
+        uint64_t applied_bin_dirty = 0;
+        proto::SxAimd sx_aimd;
+        double sx_win_at = -1e9;
         while (!stop)
         {
             double now = clock_s();
@@ -491,6 +496,21 @@ void Net::Impl::run()
                     {
                         sx.clear_raw_want();
                     }
+                }
+            }
+            {
+                const uint64_t dirty = bin_dirty_req.load(std::memory_order_acquire);
+                if (dirty != applied_bin_dirty)
+                {
+                    applied_bin_dirty = dirty;
+                    if (hub)
+                    {
+                        for (auto &k : hub->c)
+                            if (k.used)
+                                k.asmb.mark_bin_dirty();
+                    }
+                    else
+                        asmb.mark_bin_dirty();
                 }
             }
             {
@@ -763,8 +783,7 @@ void Net::Impl::run()
                                     hdr_pos(asmb.hdr(), rx, ry, rz);
                                     if (has_parsed_bin_1v1)
                                     {
-                                        for (const auto &lr : parsed_bin_1v1.looks)
-                                            look_cache[lr.uid] = lr.look;
+                                        bin::update_look_cache(look_cache, parsed_bin_1v1);
                                         bin::prepare_shared_snap(parsed_bin_1v1, bin_str, shared_snap, &look_cache);
                                         std::vector<std::string> p0, p1, p2;
                                         bin_enc.encode_shared(shared_snap, -1, bin_str, rx, ry, rz, now, p0, p1, p2,
@@ -935,11 +954,12 @@ void Net::Impl::run()
                         {
                             if (wg1v1.allow_data(cfg))
                                 last_rx = now;
-                            handle_ping_pkt(pkt, now, link_metrics, [&](const std::string &reply_dg) {
-                                if (s.valid() && peer_ok)
-                                    sendto(s.get(), reply_dg.data(), (int)reply_dg.size(), 0,
-                                           reinterpret_cast<sockaddr *>(&peer), sizeof(peer));
-                            });
+                            handle_ping_pkt(pkt, now, link_metrics, asmb, local_in_world.load(),
+                                            [&](const std::string &reply_dg) {
+                                                if (s.valid() && peer_ok)
+                                                    sendto(s.get(), reply_dg.data(), (int)reply_dg.size(), 0,
+                                                           reinterpret_cast<sockaddr *>(&peer), sizeof(peer));
+                                            });
                             return;
                         }
                         if (pkt.size() >= 4 && pkt[0] == 'S' && pkt[1] == '2' && (uint8_t)pkt[2] == proto::PROTO &&
@@ -993,7 +1013,7 @@ void Net::Impl::run()
                             {
                                 link_metrics.ping_sent_initial = true;
                                 link_metrics.last_ping_at = now;
-                                std::string pdg = pack_ping_ts(now);
+                                std::string pdg = pack_ping_ts(now, local_in_world.load());
                                 sendto(s.get(), pdg.data(), (int)pdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
                                        sizeof(peer));
                             }
@@ -1063,7 +1083,7 @@ void Net::Impl::run()
                                 {
                                     link_metrics.ping_sent_initial = true;
                                     link_metrics.last_ping_at = now;
-                                    std::string pdg = pack_ping_ts(now);
+                                    std::string pdg = pack_ping_ts(now, local_in_world.load());
                                     sendto(s.get(), pdg.data(), (int)pdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
                                            sizeof(peer));
                                 }
@@ -1290,7 +1310,7 @@ void Net::Impl::run()
                     {
                         ping_at = now;
                         link_metrics.last_ping_at = now;
-                        std::string pdg = pack_ping_ts(now);
+                        std::string pdg = pack_ping_ts(now, local_in_world.load());
                         sendto(s.get(), pdg.data(), (int)pdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
                                sizeof(peer));
                     }
@@ -1306,7 +1326,8 @@ void Net::Impl::run()
                         }
                     }
                 }
-                if (was_netbin && peer_lanes && s.valid() && peer_ok)
+                // A loading peer and a save transfer take the bandwidth: lane retransmits wait until both clear.
+                if (was_netbin && peer_lanes && s.valid() && peer_ok && asmb.peer_in_world() && !sx_cursor.active())
                 {
                     std::string rpkt;
                     if (lane_tx[0].poll_retransmit(now, link_metrics.rtt_s(), rpkt))
@@ -1330,9 +1351,16 @@ void Net::Impl::run()
                 }
                 if (sx_cursor.active() && s.valid() && peer_ok)
                 {
+                    if (now - sx_win_at >= 1.0)
+                    {
+                        sx_win_at = now;
+                        link_metrics.sx_retry_win = sx_cursor.take_retx();
+                        sx_aimd.on_window(link_metrics, cfg.sx_wan_kbps, link_metrics.sx_retry_win, now);
+                    }
                     const proto::SxPace pace = proto::sx_pace(link_metrics, cfg.sx_wan_kbps);
+                    const double rate_bps = sx_aimd.cap(pace.rate_bps);
                     const uint64_t s0 = sx.stats.sent;
-                    sx_cursor.drain(now, pace.rate_bps, pace.burst_b, sx_send, sx.stats);
+                    sx_cursor.drain(now, rate_bps, proto::sx_burst_b(rate_bps), sx_send, sx.stats);
                     if (sx.stats.sent > s0)
                         tot_sent += (sx.stats.sent - s0);
                 }
@@ -1399,6 +1427,8 @@ void Net::Impl::run()
                 uint64_t rx_max_b_w = hub ? 0 : rxmax_peer;
                 double iat_max_w = asmb.hdr_iat_max_ms, jit_w = asmb.hdr_jitter_ms, txgap_w = asmb.hdr_tx_gap_max_ms;
                 if (!hub)
+                    link_metrics.udp_loss_pct = proto::loss_pct(asmb.hdr_lost, asmb.hdr_win);
+                if (!hub)
                     asmb.reset_win_metrics();
                 if (hub)
                 {
@@ -1429,6 +1459,7 @@ void Net::Impl::run()
                                 txgap_w = k.asmb.hdr_tx_gap_max_ms;
                             if (k.asmb.hdr_jitter_ms > jit_w)
                                 jit_w = k.asmb.hdr_jitter_ms;
+                            k.metrics.udp_loss_pct = proto::loss_pct(k.asmb.hdr_lost, k.asmb.hdr_win);
                             k.asmb.reset_win_metrics();
                         }
                 }
@@ -1688,6 +1719,7 @@ void Net::Impl::run()
                     pub.x1budget[i] = 0;
                     pub.view_last_rx_age[i] = -1.0;
                     pub.view_peer_lanes[i] = false;
+                    pub.view_peer_loading[i] = false;
                 }
                 if (hub)
                 {
@@ -1728,6 +1760,7 @@ void Net::Impl::run()
                         if (k.last_rx >= 0.0)
                             pub.view_last_rx_age[i] = std::max(0.0, now - k.last_rx);
                         pub.view_peer_lanes[i] = netbin_on.load() && k.peer_lanes;
+                        pub.view_peer_loading[i] = k.asmb.peer_loading();
                     }
                 }
                 else
@@ -1735,6 +1768,7 @@ void Net::Impl::run()
                     pub.rtt_ms = link_metrics.rtt_ms;
                     pub.sx_busy = sx.busy(now) || sx_cursor.active();
                     pub.view_peer_lanes[0] = netbin_on.load() && peer_lanes;
+                    pub.view_peer_loading[0] = asmb.peer_loading();
                     pub.wire_mismatch = wg1v1.mismatch;
                     pub.wire_retrying = wg1v1.retrying;
                     pub.wire_hello_ok = wg1v1.allow_data(cfg);

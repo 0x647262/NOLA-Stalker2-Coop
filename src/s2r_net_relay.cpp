@@ -2621,6 +2621,7 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
     m.set("frag", V::Int(netbin_cap ? 4 : 1));
     std::vector<std::string> present_tags;
     bool have_present = false;
+    const bool iw = in_world();
     for (size_t hi = 0; hi < haves.size(); ++hi)
     {
         const AppCache *have = haves[hi];
@@ -2642,11 +2643,15 @@ Sender::Err Sender::split_n(std::string_view txt, double now, const std::vector<
         }
         // Mutate per-view fields in-place on `m` (zero V AST deep-copy across views).
         m.set("need", V::Str(std::move(joined)));
+        if (iw)
+            m.pop("iw", nullptr);
+        else
+            m.set("iw", V::Int(0));
         if (hi < (size_t)MAXV && cur_wseq[hi] > 0)
             m.set("ws", V::Int((int64_t)cur_wseq[hi]));
         else
             m.pop("ws", nullptr);
-        if (use_lanes && ack_seqs && hi < ack_seqs->size())
+        if (iw && use_lanes && ack_seqs && hi < ack_seqs->size())
         {
             const uint32_t ap1 = (*ack_seqs)[hi].first;
             const uint32_t ap2 = (*ack_seqs)[hi].second;
@@ -2994,6 +2999,9 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
             py_int(*fv, frag_v);
         hdr_ = std::move(obj);
         has_hdr_ = true;
+        // iw=0 means the peer is loading; a header without the key is from an older peer and counts as in-world.
+        apply_iw(hdr_.get("iw"));
+        hdr_.pop("iw", nullptr);
         if (frag_v >= 4)
         {
             if (const V *xv = hdr_.get("x1"); xv && xv->t == V::string)
@@ -3007,6 +3015,7 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
             reset_lanes();
         }
         ++hdr_n;
+        ++hdr_win;
     }
     else if (typ == T_NPC)
     {
@@ -3344,6 +3353,37 @@ std::string sx_pkg_key(const std::string &wid, const std::string &base_hguid)
     return base_hguid.empty() ? wid : (wid + "|" + lower_ascii(base_hguid));
 }
 
+std::string sx_client_hash(const V &obj)
+{
+    const V *hv = obj.get("hash");
+    if (!hv || hv->t != V::string || hv->s.size() > 16 || !is_hex_tok(hv->s))
+        return {};
+    return lower_ascii(hv->s);
+}
+
+std::string sx_hit_key(const std::string &wid, const std::string &client_hash)
+{
+    return client_hash.empty() ? std::string() : wid + "|h:" + client_hash;
+}
+
+bool sx_pkg_hit_hash(std::string_view pkg, std::string &hash_out)
+{
+    constexpr std::string_view kMagic = "S2SX1 ";
+    const std::string_view head = pkg.substr(0, pkg.find('\n'));
+    if (head.compare(0, kMagic.size(), kMagic) != 0 || head.find(" hit=1") == std::string_view::npos)
+        return false;
+    const size_t hp = head.find(" hash=");
+    if (hp == std::string_view::npos)
+        return false;
+    const size_t s = hp + 6;
+    const size_t e = head.find(' ', s);
+    const std::string_view v = head.substr(s, e == std::string_view::npos ? std::string_view::npos : e - s);
+    if (v.empty() || v.size() > 16 || !is_hex_tok(v))
+        return false;
+    hash_out = lower_ascii(v);
+    return true;
+}
+
 std::string build_sx_req_line(const std::string &wid, const V &obj)
 {
     std::string line = wid;
@@ -3642,6 +3682,8 @@ void SxSendCursor::reset()
     total_chunks = 0;
     pending.clear();
     queued_bm.clear();
+    sent_bm.clear();
+    retx_n = 0;
     until_at = 0.0;
     backoff_s = 0.0;
     last_want_at = -1e9;
@@ -3664,6 +3706,7 @@ bool SxSendCursor::enqueue(const std::string &w, std::shared_ptr<const std::stri
         total_chunks = n;
         pending.clear();
         queued_bm.assign((size_t)std::min<uint64_t>(n, (uint64_t)SX_MAX_N), 0);
+        sent_bm.assign(queued_bm.size(), 0);
         until_at = 0.0;
         backoff_s = 0.0;
     }
@@ -3760,6 +3803,12 @@ void SxSendCursor::drain(double now, double rate_bps, double max_burst_b, const 
         pending.pop_front();
         if (i < queued_bm.size())
             queued_bm[i] = 0;
+        if (i < sent_bm.size())
+        {
+            if (sent_bm[i])
+                ++retx_n;
+            sent_bm[i] = 1;
+        }
         tokens_b = std::max(0.0, tokens_b - (double)wire_sz);
         backoff_s = 0.0;
         until_at = 0.0;
@@ -4474,17 +4523,14 @@ void SaveXfer::tick_checked(double now, const SendOk &send)
             pr.a.push_back(V::Int(SX_WIN_MIN - 1));
             r.a.push_back(std::move(pr));
             o.set("r", std::move(r));
-            if (!raw_want_active_)
+            std::string chash, csha256;
+            int64_t csize = 0;
+            if (read_wp_cache_meta(p(L"wp_cache.txt"), p(L"wp_cache.sav"), chash, csize, csha256))
             {
-                std::string chash, csha256;
-                int64_t csize = 0;
-                if (read_wp_cache_meta(p(L"wp_cache.txt"), p(L"wp_cache.sav"), chash, csize, csha256))
-                {
-                    o.set("hash", V::Str(chash));
-                    o.set("size", V::Int(csize));
-                    if (!csha256.empty())
-                        o.set("sha256", V::Str(csha256));
-                }
+                o.set("hash", V::Str(chash));
+                o.set("size", V::Int(csize));
+                if (!csha256.empty())
+                    o.set("sha256", V::Str(csha256));
             }
             if (send(pack(T_SXW, o)))
             {

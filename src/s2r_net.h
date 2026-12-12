@@ -1,5 +1,6 @@
 #pragma once
 #include "s2r_bin.h"
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -289,6 +290,12 @@ class Sender
     {
         return host_z_;
     }
+    // Host gameplay state; false while the local pawn is loading. Net sets it before each send so the header says iw=0.
+    const std::atomic<bool> *local_in_world = nullptr;
+    bool in_world() const
+    {
+        return local_in_world == nullptr || local_in_world->load(std::memory_order_acquire);
+    }
 
     // Diagnostic only (P1.1a): x1 lengths and per-tag payload maxima per header index.
     size_t x1_len(int i) const
@@ -357,6 +364,8 @@ struct LinkMetrics
     double metrics_at = -1e9;
     bool ping_sent_initial = false;
     double last_ping_at = -1e9;
+    double udp_loss_pct = 0.0; // receiver-measured header loss over the last stat window, percent
+    uint32_t sx_retry_win = 0; // save-transfer chunks resent in the last pacing window
 
     double rtt_s() const
     {
@@ -375,7 +384,12 @@ struct LinkMetrics
         // A peer on an unrouted address with no loss signal is therefore LAN
         // speed; real loss still halves or cuts the rate through the bucket.
         if (!proxy_active && lan_addr && (quality_min < 0.0f || quality_min >= 0.98f))
-            return true;
+        {
+            // A routed VPN also uses private addresses but keeps its path latency in the RTT floor.
+            if (rtt_min_ms >= 0.0)
+                return rtt_min_ms <= 20.0;
+            return rtt_ms < 0.0 || rtt_ms <= 40.0;
+        }
         // Fall back to the RTT floor for links that carry no address hint (the
         // one-to-one path): two app ticks of batching still sit under 40 ms,
         // while a routed path keeps its propagation delay in the floor.
@@ -385,7 +399,7 @@ struct LinkMetrics
     }
     bool is_degraded() const
     {
-        return quality_min > 0.0f && quality_min < 0.90f;
+        return (quality_min > 0.0f && quality_min < 0.90f) || udp_loss_pct >= 2.0 || sx_retry_win >= 2;
     }
     void record_rtt_sample(double sample_ms)
     {
@@ -433,6 +447,53 @@ inline SxPace sx_pace(const LinkMetrics &lm, int wan_kbps)
     p.burst_b = sx_burst_b(p.rate_bps);
     return p;
 }
+
+// Percent of headers lost in a window, from the receiver's sequence gaps.
+inline double loss_pct(uint64_t lost, uint64_t got)
+{
+    const uint64_t n = lost + got;
+    return n > 0 ? 100.0 * static_cast<double>(lost) / static_cast<double>(n) : 0.0;
+}
+
+// Save-transfer rate for one peer. A window with a resent chunk, a rising RTT or a weak quality signal cuts the
+// rate toward the floor; a clean window adds a fixed step back up to the link ceiling.
+struct SxAimd
+{
+    double rate_bps = 0.0;
+    double rtt_base_ms = -1.0;
+    int clean_ticks = 0;
+    double window_at = -1e9;
+
+    // The drain may use the pool share, capped by the AIMD rate once a window has set it.
+    double cap(double pool_bps) const
+    {
+        return rate_bps > 0.0 ? std::min(pool_bps, rate_bps) : pool_bps;
+    }
+    void on_window(const LinkMetrics &lm, int wan_kbps, uint32_t retries, double now)
+    {
+        const double floor_bps = 16.0 * 1024.0;
+        const double ceil_bps =
+            lm.is_lan() ? 1750.0 * 1024.0 : std::max(64.0 * 1024.0, std::clamp(wan_kbps, 8, 100000) * 1024.0 * 4.0);
+        if (rate_bps <= 0.0)
+            rate_bps = sx_pace(lm, wan_kbps).rate_bps;
+        if (lm.rtt_min_ms > 0.0 && (rtt_base_ms < 0.0 || lm.rtt_min_ms < rtt_base_ms))
+            rtt_base_ms = lm.rtt_min_ms;
+        const bool rtt_up = lm.rtt_ms > 0.0 && rtt_base_ms > 0.0 && lm.rtt_ms > rtt_base_ms * 1.5 + 25.0;
+        const bool quality_low = lm.quality_min > 0.0f && lm.quality_min < 0.95f;
+        window_at = now;
+        if (retries > 0 || rtt_up || quality_low)
+        {
+            clean_ticks = 0;
+            rate_bps = std::max(floor_bps, rate_bps * 0.7);
+        }
+        else
+        {
+            ++clean_ticks;
+            rate_bps = std::min(ceil_bps, rate_bps + 32.0 * 1024.0);
+        }
+        rate_bps = std::clamp(rate_bps, floor_bps, ceil_bps);
+    }
+};
 
 struct LaneDeltaTx
 {
@@ -491,6 +552,25 @@ class Assembler
     {
         return bin_dec_;
     }
+    // Peer state from its latest header: iw=0 means the peer is loading. Defaults to in-world for older peers.
+    bool peer_in_world() const
+    {
+        return iw_in_world_;
+    }
+    bool peer_loading() const
+    {
+        return iw_loading_;
+    }
+    void mark_bin_dirty()
+    {
+        bin_dec_.mark_all_dirty();
+    }
+    // Applies the iw key of a header or ping: iw=0 is a loading peer; an absent key is an older peer and is in-world.
+    void apply_iw(const js::V *iwv)
+    {
+        iw_loading_ = iwv && iwv->is_num() && iwv->num() == 0.0;
+        iw_in_world_ = !iw_loading_;
+    }
     const bin::StrTable &bin_str() const
     {
         return bin_str_;
@@ -507,12 +587,14 @@ class Assembler
     uint64_t stale = 0;
     uint64_t hdr_n = 0;
     uint64_t hdr_lost = 0;
+    uint64_t hdr_win = 0; // headers accepted in the current stat window
     double hdr_iat_max_ms = 0;
     double hdr_tx_gap_max_ms = 0;
     double hdr_jitter_ms = 0;
     void reset_win_metrics()
     {
         hdr_lost = 0;
+        hdr_win = 0;
         hdr_iat_max_ms = 0;
         hdr_tx_gap_max_ms = 0;
     }
@@ -541,6 +623,8 @@ class Assembler
     bin::StrTable bin_str_;
     bin::NpcBinDecoder bin_dec_;
     bool bin_reset_pending_ = false;
+    bool iw_in_world_ = true;
+    bool iw_loading_ = false;
 };
 
 struct SxStats
@@ -555,6 +639,11 @@ struct SxStats
 };
 
 struct SxSendCursor;
+
+// A cache-hit ack answers one client's cached copy, so it is keyed by that client's hash and never shared.
+std::string sx_client_hash(const js::V &obj);
+std::string sx_hit_key(const std::string &wid, const std::string &client_hash);
+bool sx_pkg_hit_hash(std::string_view pkg, std::string &hash_out);
 
 class SaveXfer
 {
@@ -675,6 +764,14 @@ struct SxSendCursor
     double until_at = 0.0;
     double backoff_s = 0.0;
     double last_want_at = -1e9;
+    std::vector<uint8_t> sent_bm; // chunks already sent once: a second send is a resend
+    uint32_t retx_n = 0;          // resent chunks since the last take_retx()
+    uint32_t take_retx()
+    {
+        const uint32_t n = retx_n;
+        retx_n = 0;
+        return n;
+    }
 
     void reset();
     bool active() const
@@ -766,6 +863,7 @@ struct Stats
     double last_in = -1;
     double view_last_rx_age[proto::MAXV] = {-1, -1, -1, -1};
     bool view_peer_lanes[proto::MAXV] = {};
+    bool view_peer_loading[proto::MAXV] = {};
     bool sx_busy = false;
     bool wire_mismatch = false;
     bool wire_retrying = false;
@@ -814,6 +912,8 @@ class Net
     void set_sx_raw_want(std::string wid, std::string base_hguid, SxRecvFn on_done);
     void clear_sx_raw_want();
     void clear_sx_pending();
+    void set_local_in_world(bool live);
+    void mark_npc_bin_dirty();
 
   private:
     struct Impl;

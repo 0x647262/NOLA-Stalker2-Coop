@@ -192,6 +192,7 @@ struct PeerMirror
     double first_t = 0;
     bool bye_has = false;
     std::string bye_sid;
+    bool iw_loading = false; // the view's peer last sent iw=0 (loading); set from the net side each update
     void update(const Snap &s, double now, double silent_s, double left_s, const std::string &my_nonce);
     void on_bye(double now, const std::string &sid, bool real);
     void on_local_end(double now);
@@ -545,6 +546,15 @@ struct Bridge
     uint64_t &bye_seen = vw[0].bye_seen;
     std::string &mb_last = vw[0].mb_last;
     int views_n() const;
+    // A view with no live peer is neither in-world nor loading.
+    bool iw_in_world(int view) const
+    {
+        return view >= 0 && view < views_n() && vw[(size_t)view].peer.p.live && !vw[(size_t)view].peer.iw_loading;
+    }
+    bool iw_loading(int view) const
+    {
+        return view >= 0 && view < views_n() && vw[(size_t)view].peer.p.live && vw[(size_t)view].peer.iw_loading;
+    }
     bool hub_host() const;
     int view_pid(int v) const;
     void roster_step(double now);

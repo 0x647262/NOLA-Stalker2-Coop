@@ -175,21 +175,25 @@ bool direct_lan_addr(const sockaddr_in &a)
     return (v >> 24) == 127 || (v >> 24) == 10 || (v >> 20) == 0xAC1 || (v >> 16) == 0xC0A8 || (v >> 16) == 0xA9FE;
 }
 
-std::string pack_ping_ts(double now)
+std::string pack_ping_ts(double now, bool in_world)
 {
     V o = V::Object();
     o.set("ts", V::Real(now * 1000.0));
+    o.set("iw", V::Int(in_world ? 1 : 0));
     return proto::pack(proto::T_PING, o);
 }
 
+// A ping or pong carries the sender's iw flag, so a loading peer reaches the host without a gameplay header.
 template <class ReplyFn>
-void handle_ping_pkt(std::string_view pkt, double now, proto::LinkMetrics &metrics, ReplyFn &&reply)
+void handle_ping_pkt(std::string_view pkt, double now, proto::LinkMetrics &metrics, proto::Assembler &asmb,
+                     bool in_world, ReplyFn &&reply)
 {
     uint8_t pt = 0;
     V po;
     std::string perr;
     if (proto::unpack(pkt, pt, po, perr) != proto::Unpack::ok || po.t != V::object)
         return;
+    asmb.apply_iw(po.get("iw"));
     if (const V *tsv = po.get("ts"); tsv && tsv->is_num())
     {
         const V *pv = po.get("pong");
@@ -202,6 +206,7 @@ void handle_ping_pkt(std::string_view pkt, double now, proto::LinkMetrics &metri
             V ro = V::Object();
             ro.set("ts", *tsv);
             ro.set("pong", V::Int(1));
+            ro.set("iw", V::Int(in_world ? 1 : 0));
             reply(proto::pack(proto::T_PING, ro));
         }
     }
@@ -478,6 +483,8 @@ struct Hub
         proto::LaneDeltaTx lane_tx[2];
         proto::LinkMetrics metrics;
         proto::SxSendCursor sx_cursor;
+        proto::SxAimd sx_aimd;
+        double sx_win_at = -1e9;
         double last_str_req_at = -1e9;
     };
     struct PreFrag
@@ -512,6 +519,7 @@ struct Hub
     struct SxReq
     {
         std::string id;
+        std::string key; // wid plus the client's cache hash; the bare wid when the client has no cache
         std::string line;
     };
     std::map<std::string, Pkg> pkgs;
@@ -531,6 +539,12 @@ struct Hub
     bool was_netbin = false;
     bool hot_retry_on = false;
     double ping_at = -1e9;
+    // Host gameplay state for pings and headers; unset in tests, where every peer counts as in-world.
+    const std::atomic<bool> *iw_flag = nullptr;
+    bool local_iw() const
+    {
+        return iw_flag == nullptr || iw_flag->load(std::memory_order_acquire);
+    }
     std::map<std::string, WireGate> gates;
     double expired_mismatch_at = -1e9;
     std::string expired_wire_peer;
@@ -611,7 +625,7 @@ struct Hub
         roster_dirty = true;
         k.metrics.ping_sent_initial = true;
         k.metrics.last_ping_at = now;
-        send(pack_ping_ts(now), from);
+        send(pack_ping_ts(now, local_iw()), from);
         say(fmt("net.hub act=admit pid=%d addr=%s sid=%s players=%d max=%d", k.pid, ak.c_str(),
                 peer_sid.empty() ? "-" : peer_sid.c_str(), count(), max));
     }
@@ -847,7 +861,7 @@ struct Hub
                 {
                     kc.metrics.ping_sent_initial = true;
                     kc.metrics.last_ping_at = now;
-                    send(pack_ping_ts(now), from);
+                    send(pack_ping_ts(now, local_iw()), from);
                 }
             }
             return;
@@ -972,7 +986,8 @@ struct Hub
         }
         if (typ == proto::T_PING)
         {
-            handle_ping_pkt(data, now, k.metrics, [&](const std::string &rdg) { send(rdg, k.addr); });
+            handle_ping_pkt(data, now, k.metrics, k.asmb, local_iw(),
+                            [&](const std::string &rdg) { send(rdg, k.addr); });
             return;
         }
         if (typ == proto::T_SXI || typ == proto::T_SXC || typ == proto::T_PEER || typ == proto::T_ROSTER ||
@@ -1118,7 +1133,7 @@ struct Hub
         {
             k.metrics.ping_sent_initial = true;
             k.metrics.last_ping_at = now;
-            send(pack_ping_ts(now), k.addr);
+            send(pack_ping_ts(now, local_iw()), k.addr);
         }
         uint8_t t2 = 0;
         V obj;
@@ -1148,7 +1163,11 @@ struct Hub
         if (const V *bhv = obj.get("base_hguid"); bhv && bhv->t == V::string && proto::is_hex32(bhv->s))
             base_hguid = bhv->s;
         const std::string key = proto::sx_pkg_key(wid, base_hguid);
-        auto rpi = ram_pkgs.find(key);
+        const std::string client_hash = proto::sx_client_hash(obj);
+        const std::string hkey = proto::sx_hit_key(wid, client_hash);
+        auto rpi = hkey.empty() ? ram_pkgs.end() : ram_pkgs.find(hkey);
+        if (rpi == ram_pkgs.end())
+            rpi = ram_pkgs.find(key);
         if (rpi == ram_pkgs.end() && ram_builder)
         {
             std::string rbuf;
@@ -1176,7 +1195,9 @@ struct Hub
             return;
         }
         pkg_scan(now);
-        auto it = pkgs.find(wid);
+        auto it = hkey.empty() ? pkgs.end() : pkgs.find(hkey);
+        if (it == pkgs.end())
+            it = pkgs.find(wid);
         if (it != pkgs.end() && it->second.data)
         {
             it->second.used = now;
@@ -1185,10 +1206,11 @@ struct Hub
             return;
         }
         std::string req_line = proto::build_sx_req_line(wid, obj);
-        auto qi = std::find_if(q.begin(), q.end(), [&](const SxReq &r) { return r.id == wid; });
+        const std::string qkey = hkey.empty() ? wid : hkey;
+        auto qi = std::find_if(q.begin(), q.end(), [&](const SxReq &r) { return r.key == qkey; });
         if (qi == q.end())
         {
-            q.push_back(SxReq{wid, std::move(req_line)});
+            q.push_back(SxReq{wid, qkey, std::move(req_line)});
             sxs.req++;
             say(fmt("net.sx act=hub_ask pid=%d req=%s queue=%d", k.pid, wid.c_str(), (int)q.size()));
         }
@@ -1206,7 +1228,9 @@ struct Hub
     void put_ram_pkg(const std::string &wid, std::string data, const std::string &base_hguid = {}, double now = 0.0)
     {
         const std::string bh = proto::is_hex32(base_hguid) ? std::string(base_hguid) : std::string();
-        const std::string key = proto::sx_pkg_key(wid, bh);
+        std::string hit_hash;
+        const std::string key =
+            proto::sx_pkg_hit_hash(data, hit_hash) ? proto::sx_hit_key(wid, hit_hash) : proto::sx_pkg_key(wid, bh);
         Pkg &g = ram_pkgs[key];
         g.crc = z::crc32(data);
         g.data = std::make_shared<const std::string>(std::move(data));
@@ -1242,13 +1266,15 @@ struct Hub
         std::string id;
         if (!proto::pkg_id_of(b, id))
             return;
-        Pkg &g = pkgs[id];
+        std::string hit_hash;
+        const bool hit = proto::sx_pkg_hit_hash(b, hit_hash);
+        const std::string key = hit ? proto::sx_hit_key(id, hit_hash) : id;
+        Pkg &g = pkgs[key];
         g.crc = z::crc32(b);
         g.data = std::make_shared<const std::string>(std::move(b));
         g.used = now;
-        auto qi = std::find_if(q.begin(), q.end(), [&](const SxReq &r) { return r.id == id; });
-        if (qi != q.end())
-            q.erase(qi);
+        q.erase(std::remove_if(q.begin(), q.end(), [&](const SxReq &r) { return hit ? r.key == key : r.id == id; }),
+                q.end());
         int asking = 0;
         for (auto &k : c)
             if (k.used && k.want_id == id)
@@ -1445,8 +1471,7 @@ struct Hub
         bool shared_ready = false;
         if (netbin_on && has_parsed_bin && !p0_only)
         {
-            for (const auto &lr : parsed_bin.looks)
-                look_cache[lr.uid] = lr.look;
+            bin::update_look_cache(look_cache, parsed_bin);
             bin::prepare_shared_snap(parsed_bin, bin_str, shared_snap, &look_cache);
             shared_ready = true;
         }
@@ -1765,7 +1790,8 @@ struct Hub
             Conn &k = c[(size_t)i];
             if (!k.used)
                 continue;
-            if (was_netbin && k.peer_lanes)
+            // A loading peer and a save transfer take the bandwidth: lane retransmits wait until both clear.
+            if (was_netbin && k.peer_lanes && k.asmb.peer_in_world() && !k.sx_cursor.active())
             {
                 std::string rpkt;
                 if (k.lane_tx[0].poll_retransmit(now, k.metrics.rtt_s(), rpkt))
@@ -1788,7 +1814,13 @@ struct Hub
             }
             if (k.sx_cursor.active())
             {
-                const double rate_bps = wan_pool_rate_for(k, now);
+                if (now - k.sx_win_at >= 1.0)
+                {
+                    k.sx_win_at = now;
+                    k.metrics.sx_retry_win = k.sx_cursor.take_retx();
+                    k.sx_aimd.on_window(k.metrics, cfg.sx_wan_kbps, k.metrics.sx_retry_win, now);
+                }
+                const double rate_bps = k.sx_aimd.cap(wan_pool_rate_for(k, now));
                 const uint64_t s0 = sxs.sent;
                 k.sx_cursor.drain(
                     now, rate_bps, proto::sx_burst_b(rate_bps),
@@ -1849,7 +1881,7 @@ struct Hub
         if (now - ping_at >= 2.0)
         {
             ping_at = now;
-            std::string ping_dg = pack_ping_ts(now);
+            std::string ping_dg = pack_ping_ts(now, local_iw());
             for (auto &k : c)
                 if (k.used)
                 {
@@ -2219,6 +2251,8 @@ struct Net::Impl
     std::string sx_raw_wid;
     std::string sx_raw_base_hguid;
     SxRecvFn sx_raw_cb;
+    std::atomic<bool> local_in_world{true};
+    std::atomic<uint64_t> bin_dirty_req{0};
     void run();
 };
 } // namespace s2r

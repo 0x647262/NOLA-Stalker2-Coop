@@ -1430,6 +1430,8 @@ X0_MODULE(session)
         dg->settle.reset();
     });
     x0::every(x0::Mod::session, "session100", x0::Rate::t100, [s] {
+        uintptr_t pawn = 0;
+        x0::set_local_in_world(g_env.ioPawn(pawn) && !s2m_lshold_busy());
         if (x0::port(x0::Mod::session))
             s->tick100();
     });
