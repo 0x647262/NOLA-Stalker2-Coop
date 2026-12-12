@@ -5,6 +5,7 @@
 #include "nola_diag.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -136,6 +137,30 @@ struct Dlg
     double held_at = 0;
     double cl = -99;
     int tries = 0;
+    bool ds_saw_remote = false;
+    bool ds_sh = false;
+    bool ds_grace = false;
+    double ds_grace_until = 0;
+    int ds_owner_pid = -1;
+};
+
+struct DsKey
+{
+    int32_t pid = -1;
+    int64_t ep = 0;
+    int32_t seq = 0;
+    bool operator==(const DsKey &o) const
+    {
+        return pid == o.pid && ep == o.ep && seq == o.seq;
+    }
+};
+
+struct DsEntry
+{
+    int32_t seq = 0;
+    uint32_t npc = 0;
+    std::string phrase;
+    double at = 0;
 };
 
 struct KillCache
@@ -206,6 +231,14 @@ struct Engine::Impl
     std::vector<double> led_passes;
 
     VendTrade vt;
+
+    int64_t ds_ep = 0;
+    int32_t ds_seq = 0;
+    std::array<DsEntry, 16> ds_ring{};
+    size_t ds_head = 0;
+    size_t ds_count = 0;
+    double ds_tail_until = 0;
+    std::vector<DsKey> ds_done;
 
     explicit Impl(World &w) : W(w)
     {
@@ -649,6 +682,192 @@ struct Engine::Impl
         }
     }
 
+    static bool ds_phrase_ok(std::string_view s)
+    {
+        if (s.empty() || s.size() > 200)
+            return false;
+        for (char c : s)
+        {
+            const unsigned char u = static_cast<unsigned char>(c);
+            if (u < 0x21 || u > 0x7e || c == ',' || c == '|' || c == ';' || c == '#')
+                return false;
+        }
+        return true;
+    }
+
+    bool ds_is_done(const DsKey &k) const
+    {
+        return std::find(ds_done.begin(), ds_done.end(), k) != ds_done.end();
+    }
+
+    void ds_mark_done(const DsKey &k)
+    {
+        if (ds_is_done(k))
+            return;
+        if (ds_done.size() >= 64)
+            ds_done.erase(ds_done.begin());
+        ds_done.push_back(k);
+    }
+
+    void ds_clear_mine()
+    {
+        ds_head = 0;
+        ds_count = 0;
+        ds_tail_until = 0;
+    }
+
+    void dlg_answer(std::string_view phrase_sid)
+    {
+        if (fint("lead", 0) != 1 || fint("dsync", 1) != 1)
+            return;
+        if (!dlg || dlg->mode != "lead" || !ld_mine() || !mine || mine->why != "dlg")
+            return;
+        if (!ds_phrase_ok(phrase_sid))
+            return;
+        if (ds_ep <= 0)
+            ds_ep = std::max<int64_t>(1, x0::wall_ms() / 1000);
+        uint32_t npc = 0;
+        Ref vw = W.dialog_view();
+        if (has(vw))
+            npc = W.dialog_npc_uid(vw);
+        const double now = x0::now();
+        const int32_t nextSeq = ++ds_seq;
+        DsEntry e{nextSeq, npc, std::string(phrase_sid), now};
+        if (ds_count < ds_ring.size())
+        {
+            ds_ring[(ds_head + ds_count) % ds_ring.size()] = std::move(e);
+            ++ds_count;
+        }
+        else
+        {
+            ds_ring[ds_head] = std::move(e);
+            ds_head = (ds_head + 1) % ds_ring.size();
+        }
+        ds_tail_until = now + fnum("dstail", 2.0);
+        x0::log(sf("lock.ds_tx seq=%d npc=%u phrase=%s", nextSeq, npc, lf_q(std::string(phrase_sid)).c_str()));
+    }
+
+    std::string ds_out()
+    {
+        if (fint("lead", 0) != 1 || fint("dsync", 1) != 1 || ds_count == 0)
+            return {};
+        const double now = x0::now();
+        const bool activeLead = dlg && dlg->mode == "lead" && ld_mine() && mine && mine->why == "dlg";
+        if (!activeLead && now > ds_tail_until)
+        {
+            ds_clear_mine();
+            return {};
+        }
+        std::string out = sf("#DS:%d,%lld;", x0::my_pid(), static_cast<long long>(ds_ep));
+        const size_t keep = std::min<size_t>(ds_count, 8);
+        const size_t start = ds_count - keep;
+        for (size_t i = 0; i < keep; ++i)
+        {
+            const DsEntry &e = ds_ring[(ds_head + start + i) % ds_ring.size()];
+            if (i > 0)
+                out += '|';
+            out += sf("%d,%u,%s", e.seq, e.npc, e.phrase.c_str());
+        }
+        return out;
+    }
+
+    bool ds_read_raw(int ownerPid, std::string &out) const
+    {
+        out.clear();
+        const int nv = std::max(1, x0::views());
+        if (ownerPid >= 0)
+        {
+            for (int v = 0; v < nv; ++v)
+            {
+                if (x0::view_pid(v) == ownerPid && x0::rpart("DS", out, v) && !out.empty())
+                    return true;
+            }
+        }
+        if (x0::rpart("DS", out) && !out.empty())
+            return true;
+        for (int v = 0; v < nv; ++v)
+        {
+            if (x0::rpart("DS", out, v) && !out.empty())
+                return true;
+        }
+        return false;
+    }
+
+    bool ds_tick(double now, const Ref &vw, Dlg &d, int ownerPid)
+    {
+        (void)now;
+        if (fint("dsync", 1) != 1)
+            return false;
+        std::string raw;
+        if (!ds_read_raw(ownerPid, raw))
+            return false;
+        const size_t semi = raw.find(';');
+        if (semi == std::string::npos || semi == 0 || semi + 1 >= raw.size())
+            return false;
+        auto hdr = x0::split(std::string_view(raw).substr(0, semi), ',', true);
+        if (hdr.size() != 2)
+            return false;
+        const int32_t pid = static_cast<int32_t>(std::strtol(hdr[0].c_str(), nullptr, 10));
+        const int64_t ep = std::strtoll(hdr[1].c_str(), nullptr, 10);
+        if (pid < 0 || ep <= 0)
+            return false;
+        if (ownerPid >= 0 && pid != ownerPid)
+            return false;
+        d.ds_saw_remote = true;
+        d.ds_owner_pid = pid;
+
+        std::vector<DsEntry> entries;
+        for (const std::string &tok : x0::split(std::string_view(raw).substr(semi + 1), '|', false))
+        {
+            const size_t c1 = tok.find(',');
+            const size_t c2 = c1 == std::string::npos ? std::string::npos : tok.find(',', c1 + 1);
+            if (c1 == std::string::npos || c2 == std::string::npos || c2 + 1 >= tok.size())
+                continue;
+            DsEntry e;
+            e.seq = static_cast<int32_t>(std::strtol(tok.substr(0, c1).c_str(), nullptr, 10));
+            e.npc = static_cast<uint32_t>(std::strtoul(tok.substr(c1 + 1, c2 - c1 - 1).c_str(), nullptr, 10));
+            e.phrase = tok.substr(c2 + 1);
+            if (e.seq > 0 && ds_phrase_ok(e.phrase))
+                entries.push_back(std::move(e));
+        }
+        if (entries.empty())
+            return false;
+
+        bool anyPending = false;
+        for (const DsEntry &e : entries)
+        {
+            if (!ds_is_done(DsKey{pid, ep, e.seq}))
+            {
+                anyPending = true;
+                break;
+            }
+        }
+        if (!anyPending)
+            return false;
+        if (W.qb_pick_busy())
+            return true;
+
+        const uint32_t localNpc = W.dialog_npc_uid(vw);
+        for (const DsEntry &e : entries)
+        {
+            const DsKey key{pid, ep, e.seq};
+            if (ds_is_done(key))
+                continue;
+            if (localNpc != 0 && e.npc != 0 && localNpc != e.npc)
+                continue;
+            if (!W.qb_has_phrase(e.phrase))
+                return true;
+            if (W.qb_pick_phrase(e.phrase))
+            {
+                ds_mark_done(key);
+                x0::log(sf("lock.ds_rx act=pick pid=%d seq=%d npc=%u phrase=%s", pid, e.seq, localNpc,
+                           lf_q(e.phrase).c_str()));
+            }
+            return true;
+        }
+        return false;
+    }
+
     void ld_dlg(double now)
     {
         Ref vw = W.dialog_view();
@@ -663,6 +882,8 @@ struct Engine::Impl
                 {
                     d.has_close = true;
                     d.close_at = now;
+                    if (ds_count > 0)
+                        ds_tail_until = std::max(ds_tail_until, now + fnum("dstail", 2.0));
                 }
                 if (now - d.close_at < fnum("ldhold", 1))
                     return;
@@ -736,6 +957,7 @@ struct Engine::Impl
             {
                 d.mode = "held";
                 d.held_at = now;
+                d.ds_owner_pid = ld_owner_pid();
                 x0::log(sf("lock.dlg_open mode=held peer_why=%s peer_seq=%d", lf_q(p.why).c_str(), p.seq));
             }
             else if (!x0::is_host() && fint("qbranch", 1) == 1 && fint("qclivendonly", 0) == 1)
@@ -746,6 +968,14 @@ struct Engine::Impl
             }
             else
             {
+                if (fint("ldown", 1) == 1)
+                {
+                    const int64_t endMs = W.solo_scene_end_ms();
+                    const int64_t coolMs = fint("ldownms", 3000);
+                    const int64_t ageMs = x0::wall_ms() - endMs;
+                    if (endMs > 0 && ageMs >= 0 && ageMs < coolMs)
+                        return;
+                }
                 Vec3 pp = d.has_q ? d.q : Vec3{};
                 if (ld_take("dlg", pp.x, pp.y, pp.z, false, 0))
                     d.mode = "lead";
@@ -756,6 +986,27 @@ struct Engine::Impl
             LockView p;
             if (!ld_peer(p))
             {
+                if (fint("dsync", 1) == 1 && d.ds_saw_remote)
+                {
+                    const bool pending = ds_tick(now, vw, d, d.ds_owner_pid);
+                    if (!d.ds_grace)
+                    {
+                        d.ds_grace = true;
+                        d.ds_grace_until = now + fnum("dsend", 3.5);
+                    }
+                    if (pending && now < d.ds_grace_until)
+                    {
+                        ld_hide(vw, true, "ds_grace");
+                        d.ds_sh = true;
+                        return;
+                    }
+                    ld_hide(vw, false, pending ? "ds_timeout" : "ds_drained");
+                    d.ds_grace = false;
+                    d.ds_saw_remote = false;
+                    d.ds_sh = false;
+                    d.mode.clear();
+                    return;
+                }
                 if (nola::diag::enabled())
                     nola::diag::note(
                         "L2|dlg", "released-no-close/av=" + (has_av ? std::to_string(av) : std::string("-")), now, [&] {
@@ -763,11 +1014,16 @@ struct Engine::Impl
                                       has_av ? std::to_string(av).c_str() : "nil");
                         });
                 ld_hide(vw, false, "peer_released");
+                d.ds_sh = false;
                 d.mode.clear();
                 return;
             }
+            d.ds_grace = false;
+            d.ds_owner_pid = ld_owner_pid();
+            ds_tick(now, vw, d, d.ds_owner_pid);
             ld_hide(vw, true, "peer_leads");
-            if (now - d.held_at >= fnum("ldclose", 4) && now - d.cl >= 0.5)
+            d.ds_sh = true;
+            if (!d.ds_saw_remote && now - d.held_at >= fnum("ldclose", 4) && now - d.cl >= 0.5)
             {
                 d.cl = now;
                 ++d.tries;
@@ -801,6 +1057,8 @@ struct Engine::Impl
         {
             lo.reset();
             lo_first.clear();
+            ds_clear_mine();
+            ds_done.clear();
             if (mine || dlg || has_av)
             {
                 bool had = mine || dlg || pk;
@@ -1503,6 +1761,10 @@ struct Engine::Impl
         kc.clear();
         ch_log_at.clear();
         offk.clear();
+        ds_clear_mine();
+        ds_done.clear();
+        ds_ep = 0;
+        ds_seq = 0;
         reload_ledger();
         g_mq = MqSeen{};
     }
@@ -1611,6 +1873,14 @@ std::string Engine::ld_out()
 std::string Engine::lo_out()
 {
     return p_->lo_out();
+}
+std::string Engine::ds_out()
+{
+    return p_->ds_out();
+}
+void Engine::dlg_answer(std::string_view phrase_sid)
+{
+    p_->dlg_answer(phrase_sid);
 }
 int Engine::owner_pid()
 {
@@ -1864,9 +2134,15 @@ void reload_ledger()
     if (live())
         g_eng->reload_ledger();
 }
+void dlg_answer(std::string_view phrase_sid)
+{
+    if (live())
+        g_eng->dlg_answer(phrase_sid);
+}
 } // namespace s2m_lock
 
 #ifndef S2M_LOCK_TEST
+#include "nola_seh.h"
 #include "nola_time.h"
 #include "s2m_ixtap.h"
 #include "s2m_qbranch.h"
@@ -2058,6 +2334,91 @@ struct ProdWorld : World
     bool scene_take() override
     {
         return s2m_solo_scene_take();
+    }
+
+    static uint32_t read_folder_npc_uid_seh(uintptr_t viewAddr, int64_t folderOff) noexcept
+    {
+        constexpr uintptr_t kDlgFolderNpcUidOff = 0x328;
+        __try
+        {
+            const uint8_t *arr = reinterpret_cast<const uint8_t *>(viewAddr + static_cast<uintptr_t>(folderOff));
+            uintptr_t data = 0;
+            int32_t num = 0;
+            int32_t max = 0;
+            std::memcpy(&data, arr, sizeof(data));
+            std::memcpy(&num, arr + 8, sizeof(num));
+            std::memcpy(&max, arr + 12, sizeof(max));
+            if (data < 0x10000 || num <= 0 || num > 32 || max < num)
+                return 0;
+            for (int32_t i = 0; i < num; ++i)
+            {
+                uintptr_t elem = 0;
+                std::memcpy(&elem, reinterpret_cast<const void *>(data + static_cast<uintptr_t>(i) * 8), sizeof(elem));
+                if (elem < 0x10000)
+                    continue;
+                uint32_t uid = 0;
+                std::memcpy(&uid, reinterpret_cast<const void *>(elem + kDlgFolderNpcUidOff), sizeof(uid));
+                if (uid != 0)
+                    return uid;
+            }
+            return 0;
+        }
+        __except (NOLA_SEH_FILTER("lock.dlg_npc_uid"))
+        {
+            return 0;
+        }
+    }
+
+    uint32_t dialog_npc_uid(const Ref &view) override
+    {
+        if (!view)
+            return 0;
+        const uint64_t gen = x0::cache_gen();
+        const std::string cls = x0::class_name(view);
+        if (cls.empty())
+            return 0;
+        static uint64_t s_gen = 0;
+        static std::unordered_map<std::string, int64_t> s_off;
+        if (s_gen != gen)
+        {
+            s_gen = gen;
+            s_off.clear();
+        }
+        auto it = s_off.find(cls);
+        int64_t off = -1;
+        if (it == s_off.end())
+        {
+            off = x0::prop_off(view, "FolderWidgets");
+            s_off.emplace(cls, off);
+        }
+        else
+        {
+            off = it->second;
+        }
+        if (off < 0)
+            return 0;
+        return read_folder_npc_uid_seh(static_cast<uintptr_t>(view.address()), off);
+    }
+
+    bool qb_pick_busy() override
+    {
+        return s2m_qbranch::pick_busy();
+    }
+
+    bool qb_has_phrase(std::string_view sid) override
+    {
+        return s2m_qbranch::has(std::string(sid));
+    }
+
+    bool qb_pick_phrase(std::string_view sid) override
+    {
+        std::string err;
+        return s2m_qbranch::pick(std::string(sid), err);
+    }
+
+    int64_t solo_scene_end_ms() override
+    {
+        return s2m_solo_scene_end_ms();
     }
 
     bool open_trade(const Ref &view, bool upgrade) override
@@ -2438,6 +2799,7 @@ X0_MODULE(lock)
     });
     x0::own_tag(Mod::lock, "LK", [] { return s2m_lock::g_engine->ld_out(); });
     x0::own_tag(Mod::lock, "LO", [] { return s2m_lock::g_engine->lo_out(); });
+    x0::own_tag(Mod::lock, "DS", [] { return s2m_lock::g_engine->ds_out(); });
     x0::iface().story_locked = [] { return s2m_lock::peer_leads(); };
     x0::iface().lead_owner = [] { return s2m_lock::g_engine->owner(); };
     s2m_ixtap::skip_gate([]() -> bool {

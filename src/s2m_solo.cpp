@@ -269,6 +269,7 @@ bool g_snLogged = false;
 volatile LONG g_scHost = 0, g_scActive = 0, g_scHostOpen = 0, g_snSeen = 0;
 // Client-side: set while a kind 'V' scene is open and the host still reports alive=1.
 volatile LONG g_scVidHold = 0;
+std::atomic<int64_t> g_scEndMs{0};
 
 bool report_node(const std::wstring &s)
 {
@@ -957,50 +958,9 @@ void scene_retry_clear()
 
 void scene_end(const char *why)
 {
-    if (!g_sc.node.empty())
-    {
-        x0::Ref aa = x0::first_of(L"CustomConsoleManagerAA");
-        bool ok = false;
-        if (aa)
-        {
-            x0::Call c(aa, L"XEndQuestNodeBySID");
-            c.s(L"SID", g_sc.node);
-            ok = c.run();
-        }
-        x0::logf("solo.scene_end ok=%d why=%s node=%s", ok ? 1 : 0, why, lf_q(w2u_solo(g_sc.node)).c_str());
-        // A superseded scene can leave its dialog widget behind while the qbranch tracker
-        // no longer reports the dialog (close_dlg=skip): close those residual widgets so a
-        // loudspeaker/NPC line does not play over the new scene. Activity is sampled once
-        // so the teardown never half-runs between two differing evaluations.
-        const bool superseded = std::strcmp(why, "host_new_scene") == 0;
-        const bool dlgActive = s2m_qbranch_dlg_active();
-        if (!g_sc.vid && (dlgActive || superseded) && std::strcmp(why, "start_failed") != 0 && !s2m_lock_in_vendor() &&
-            !s2m_travel_cine_on())
-        {
-            bool clrOk = aa && x0::call0(aa, L"XClearDialogQueue");
-            bool triedClose = false;
-            bool closeOk = false;
-            if (dlgActive)
-            {
-                triedClose = true;
-                closeOk = s2m_qbranch_close_active_dlg();
-            }
-            int uiViews = 0;
-            bool uiCloseOk = false;
-            for (const x0::Ref &w : x0::all_of(L"W_DialogueView_C", 0.2))
-            {
-                if (x0::call_b(w, L"IsInViewport", false))
-                {
-                    ++uiViews;
-                    if (x0::call0(w, L"UIDialogClose"))
-                        uiCloseOk = true;
-                }
-            }
-            x0::logf("solo.scene_teardown why=%s clear_q=%d close_dlg=%s ui_close=%s views=%d dlg_after=%d", why,
-                     clrOk ? 1 : 0, triedClose ? (closeOk ? "ok" : "fail") : "skip",
-                     uiViews ? (uiCloseOk ? "ok" : "fail") : "none", uiViews, s2m_qbranch_dlg_active() ? 1 : 0);
-        }
-    }
+    const std::wstring endedNode = g_sc.node;
+    const bool wasVid = g_sc.vid;
+    const std::string_view whySv = why ? std::string_view(why) : std::string_view{};
     g_sc.node.clear();
     g_sc.at = 0;
     g_sc.sawOpen = false;
@@ -1017,6 +977,62 @@ void scene_end(const char *why)
     InterlockedExchange(&g_scActive, 0);
     InterlockedExchange(&g_scHostOpen, 0);
     InterlockedExchange(&g_scVidHold, 0);
+
+    if (!endedNode.empty())
+    {
+        if (solo::scene_should_stamp_end(wasVid, whySv))
+            g_scEndMs.store(x0::wall_ms(), std::memory_order_release);
+        x0::Ref aa = x0::first_of(L"CustomConsoleManagerAA");
+        bool ok = false;
+        if (aa)
+        {
+            x0::Call c(aa, L"XEndQuestNodeBySID");
+            c.s(L"SID", endedNode);
+            ok = c.run();
+        }
+        x0::logf("solo.scene_end ok=%d why=%s node=%s", ok ? 1 : 0, why ? why : "", lf_q(w2u_solo(endedNode)).c_str());
+        // Try surgical active-dialog close first; fall back to XClearDialogQueue only when
+        // surgical close fails, a dialog remains active, or the scene was superseded.
+        const bool superseded = whySv == "host_new_scene";
+        const bool dlgActive = s2m_qbranch_dlg_active();
+        const bool qsceneClose = SOLO_FI("qsceneclose", 1) == 1;
+        const solo::SceneTeardownPlan plan =
+            solo::scene_teardown_plan(wasVid, dlgActive, superseded, whySv, s2m_lock_in_vendor(), s2m_travel_cine_on(),
+                                      !scene_active_low().empty(), qsceneClose);
+        if (plan.run)
+        {
+            bool triedClose = false;
+            bool closeOk = false;
+            if (plan.tryCloseFirst)
+            {
+                triedClose = true;
+                closeOk = s2m_qbranch_close_active_dlg();
+            }
+            const bool dlgMid = s2m_qbranch_dlg_active();
+            bool clrOk = false;
+            bool ranClear = false;
+            if (solo::scene_fallback_clear_queue(superseded, closeOk, dlgMid))
+            {
+                ranClear = true;
+                clrOk = aa && x0::call0(aa, L"XClearDialogQueue");
+            }
+            int uiViews = 0;
+            bool uiCloseOk = false;
+            for (const x0::Ref &w : x0::all_of(L"W_DialogueView_C", 0.2))
+            {
+                if (x0::call_b(w, L"IsInViewport", false))
+                {
+                    ++uiViews;
+                    if (x0::call0(w, L"UIDialogClose"))
+                        uiCloseOk = true;
+                }
+            }
+            x0::logf("solo.scene_teardown why=%s clear_q=%s close_dlg=%s ui_close=%s views=%d dlg_after=%d",
+                     why ? why : "", ranClear ? (clrOk ? "1" : "0") : "skip",
+                     triedClose ? (closeOk ? "ok" : "fail") : "skip", uiViews ? (uiCloseOk ? "ok" : "fail") : "none",
+                     uiViews, s2m_qbranch_dlg_active() ? 1 : 0);
+        }
+    }
 }
 
 void scene_tick()
@@ -1480,6 +1496,11 @@ extern "C" bool s2m_solo_quest_hostonly(const char *quest)
 extern "C" bool s2m_solo_scene_take()
 {
     return g_scActive != 0;
+}
+
+extern "C" int64_t s2m_solo_scene_end_ms()
+{
+    return g_scEndMs.load(std::memory_order_acquire);
 }
 
 extern "C" bool s2m_solo_scene_video_hold()

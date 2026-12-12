@@ -218,6 +218,38 @@ static void test_vendor_dialog_sid()
     CHECK(solo::is_vendor_dialog_sid(L"npc_hellotopic_1"));
 }
 
+static void test_scene_teardown_and_end_stamp()
+{
+    // scene_should_stamp_end stamps only on non-video scenes that actually ran (not start_failed).
+    CHECK(solo::scene_should_stamp_end(false, "done"));
+    CHECK(solo::scene_should_stamp_end(false, "timeout"));
+    CHECK(solo::scene_should_stamp_end(false, "superseded"));
+    CHECK(!solo::scene_should_stamp_end(true, "done"));
+    CHECK(!solo::scene_should_stamp_end(false, "start_failed"));
+    CHECK(!solo::scene_should_stamp_end(false, ""));
+
+    // Normal close with qsceneclose=1 tries surgical close_active_dlg first and skips XClearDialogQueue when clean.
+    {
+        auto p = solo::scene_teardown_plan(false, true, false, "done", false, false, false, true);
+        CHECK(p.run && p.tryCloseFirst && !p.clearQueue);
+        CHECK(!solo::scene_fallback_clear_queue(false, true, false));
+    }
+    // If surgical close fails, dialog stays active, or scene was superseded, falls back to XClearDialogQueue.
+    {
+        CHECK(solo::scene_fallback_clear_queue(false, false, false));
+        CHECK(solo::scene_fallback_clear_queue(false, true, true));
+        CHECK(solo::scene_fallback_clear_queue(true, true, false));
+    }
+    // Vendor, active travel cinematic, active scene, or qsceneclose=0 skips teardown.
+    {
+        CHECK(!solo::scene_teardown_plan(false, true, false, "done", true, false, false, true).run);
+        CHECK(!solo::scene_teardown_plan(false, true, false, "done", false, true, false, true).run);
+        CHECK(!solo::scene_teardown_plan(false, true, false, "done", false, false, true, true).run);
+        auto pOff = solo::scene_teardown_plan(false, true, false, "done", false, false, false, false);
+        CHECK(!pOff.run && !pOff.tryCloseFirst && !pOff.clearQueue);
+    }
+}
+
 int main()
 {
     test_chained_dialog();
@@ -228,6 +260,7 @@ int main()
     test_cutscene_helpers();
     test_spawner_signals();
     test_vendor_dialog_sid();
+    test_scene_teardown_and_end_stamp();
     std::printf("solo_logic: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

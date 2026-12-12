@@ -233,6 +233,12 @@ sLO	sscope	s	host
 sLO	srelay	i	0
 sLO	srule	s	lead_owner_pid
 sLO	slane	i	1
+sDS	smodule	s	lock
+sDS	sfrom	s	both
+sDS	sscope	s	peer
+sDS	srelay	i	1
+sDS	srule	s	dlg_sync_answers
+sDS	slane	i	1
 sQN	smodule	s	quest
 sQN	sfrom	s	client
 sQN	sscope	s	host

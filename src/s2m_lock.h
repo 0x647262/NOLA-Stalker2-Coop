@@ -36,6 +36,7 @@ bool mq_sid(std::string_view sid);
 std::string story_guid(const x0::Ref &npc);
 void set_beds_blocked_probe(std::function<bool()> fn);
 void reload_ledger();
+void dlg_answer(std::string_view phrase_sid);
 
 namespace detail
 {
@@ -100,6 +101,26 @@ struct World
     {
         return false;
     }
+    virtual uint32_t dialog_npc_uid(const x0::Ref &)
+    {
+        return 0;
+    }
+    virtual bool qb_pick_busy()
+    {
+        return false;
+    }
+    virtual bool qb_has_phrase(std::string_view)
+    {
+        return false;
+    }
+    virtual bool qb_pick_phrase(std::string_view)
+    {
+        return false;
+    }
+    virtual int64_t solo_scene_end_ms()
+    {
+        return 0;
+    }
 };
 
 class Engine
@@ -116,6 +137,8 @@ class Engine
     void lg_tick();
     std::string ld_out();
     std::string lo_out();
+    std::string ds_out();
+    void dlg_answer(std::string_view phrase_sid);
     int owner_pid();
     bool mine();
     bool mine_dlg();

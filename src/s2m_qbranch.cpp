@@ -18,6 +18,7 @@
 #include "s2x_hot.h"
 
 #include "s2m_qbranch.h"
+#include "s2m_lock.h"
 #include "s2m_quest.h"
 #include "s2n_equip_raw.h"
 #include "s2x.h"
@@ -445,11 +446,14 @@ void ans_detour(uint64_t mgr, uint32_t *h)
         return;
     }
     std::string ph;
-    if (h && *h && live() && sid_str(*h, ph) && !s2m_quest::qb_answer(ph))
+    const bool hasPh = h && *h && x0::on_game_thread() && !g_shuttingDown && sid_str(*h, ph);
+    if (hasPh && live() && !s2m_quest::qb_answer(ph))
     {
         release(h);
         return;
     }
+    if (hasPh && x0::coop())
+        s2m_lock::dlg_answer(ph);
     uint64_t d = cur_dlg();
     if (g_sim.active && (!d || g_sim.dlg == d))
         sim_clear();
@@ -462,7 +466,8 @@ void show_detour(uint64_t w, uint64_t owner, int *e, uint64_t st)
     reinterpret_cast<ShowFn>(g_showTr)(w, owner, e, st);
     uint32_t h = 0;
     std::string ph;
-    if (!e || !live() || !rd_seh(e, &h, 4) || !sid_str(h, ph))
+    if (!e || !x0::on_game_thread() || g_shuttingDown || (!x0::coop() && !s2m_quest::qb_on()) || !rd_seh(e, &h, 4) ||
+        !sid_str(h, ph))
         return;
     double t = x0::now();
     if (g_shown.size() > 64)
@@ -482,7 +487,8 @@ void show_detour(uint64_t w, uint64_t owner, int *e, uint64_t st)
     s.s = ph;
     s.dlg = cur_dlg();
     s.t = t;
-    s2m_quest::qb_on_show(ph);
+    if (live())
+        s2m_quest::qb_on_show(ph);
 }
 
 Hook g_hEnd{"EndQuestNode",
@@ -905,7 +911,7 @@ bool parse_guid(const std::string &s, uint32_t g[4])
         uint32_t v = 0;
         for (int i = 0; i < 8; ++i)
         {
-            char ch = s[size_t(k * 8 + i)];
+            char ch = s[static_cast<size_t>(k) * 8 + static_cast<size_t>(i)];
             int d = ch >= '0' && ch <= '9'   ? ch - '0'
                     : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10
                     : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
@@ -1121,6 +1127,11 @@ void trig_hold_set(const std::set<std::string> &guids)
 bool dlg_active()
 {
     return cur_dlg() != 0;
+}
+
+bool pick_busy()
+{
+    return g_sim.active || g_simInConfirm;
 }
 
 bool close_active_dlg()

@@ -392,4 +392,36 @@ inline bool is_vendor_dialog_sid(std::wstring_view sid)
     }
     return false;
 }
+
+inline bool scene_should_stamp_end(bool vid, std::string_view why)
+{
+    return !vid && !why.empty() && why != "start_failed";
+}
+
+struct SceneTeardownPlan
+{
+    bool run = false;
+    bool tryCloseFirst = false;
+    bool clearQueue = false;
+};
+
+inline SceneTeardownPlan scene_teardown_plan(bool vid, bool dlgActive, bool superseded, std::string_view why,
+                                             bool inVendor, bool cineOn, bool sceneActive, bool qsceneClose)
+{
+    SceneTeardownPlan p;
+    if (!qsceneClose || vid || (!dlgActive && !superseded) || why == "start_failed" || inVendor || cineOn ||
+        sceneActive)
+    {
+        return p;
+    }
+    p.run = true;
+    p.tryCloseFirst = dlgActive;
+    p.clearQueue = false;
+    return p;
+}
+
+inline bool scene_fallback_clear_queue(bool superseded, bool closeOk, bool dlgAfter)
+{
+    return superseded || !closeOk || dlgAfter;
+}
 } // namespace solo

@@ -29,6 +29,9 @@ bool g_mcnet = false;
 std::map<int, std::string> g_vlk;
 std::string g_lo;
 bool g_lo_set = false;
+std::string g_ds;
+bool g_ds_set = false;
+std::map<int, std::string> g_vds;
 
 void emit(const std::string &s)
 {
@@ -210,6 +213,13 @@ bool log_n(LogLevel, int &c, int m, std::string_view t)
 }
 bool rpart(std::string_view tag, std::string &out)
 {
+    if (tag == "DS")
+    {
+        if (!g_ds_set)
+            return false;
+        out = g_ds;
+        return true;
+    }
     if (tag != "LK" || !g_peer_set)
         return false;
     out = g_peer;
@@ -229,6 +239,14 @@ bool rpart(std::string_view tag, std::string &out, int view)
             return true;
         }
         return rpart(tag, out);
+    }
+    if (tag == "DS")
+    {
+        auto it = g_vds.find(view);
+        if (it == g_vds.end())
+            return false;
+        out = it->second;
+        return true;
     }
     auto it = g_vlk.find(view);
     if (tag != "LK" || it == g_vlk.end())
@@ -417,6 +435,35 @@ struct FakeWorld : s2m_lock::detail::World
     std::map<std::string, std::string> ph;
     int beds_total = 0, beds_off = 0;
     int next_idx = 10;
+    uint32_t dlg_npc_uid = 0;
+    bool pick_busy = false;
+    std::vector<std::string> phrases;
+    std::vector<std::string> picked;
+    int64_t scene_end_ms = 0;
+
+    uint32_t dialog_npc_uid(const Ref &) override
+    {
+        return dlg_npc_uid;
+    }
+    bool qb_pick_busy() override
+    {
+        return pick_busy;
+    }
+    bool qb_has_phrase(std::string_view sid) override
+    {
+        return std::find(phrases.begin(), phrases.end(), std::string(sid)) != phrases.end();
+    }
+    bool qb_pick_phrase(std::string_view sid) override
+    {
+        if (!qb_has_phrase(sid))
+            return false;
+        picked.push_back(std::string(sid));
+        return true;
+    }
+    int64_t solo_scene_end_ms() override
+    {
+        return scene_end_ms;
+    }
 
     Ref view_ref()
     {
@@ -1035,6 +1082,121 @@ int run_self_tests()
         chk(s2m_lock::detail::ld_blk_aim_hit(eng, orig, toward, &w.ppos, 50.0), "10E_ld_blk_aim_hit_toasts");
         chk(!s2m_lock::detail::ld_blk_aim_hit(eng, orig, toward, &w.ppos, 51.5), "10E_ld_blk_debounced_within_3s");
         chk(s2m_lock::detail::ld_blk_aim_hit(eng, orig, toward, &w.ppos, 53.1), "10E_ld_blk_fires_again_after_3s");
+    }
+
+    // 6. Dialogue answer sync (#DS): leader emits, follower replays (including modded phrase SID),
+    // respects qb_pick_busy serialization, handles ds_npc==0 fail-soft, and drains/exits cleanly on leader drop.
+    {
+        g_flags.clear();
+        g_flags["lead"] = x0::Val::I(1);
+        g_flags["dsync"] = x0::Val::I(1);
+        g_flags["dsend"] = x0::Val::F(3.5);
+        g_flags["dstail"] = x0::Val::F(2.0);
+        g_ds_set = false;
+        g_ds.clear();
+        g_vds.clear();
+        g_peer_set = false;
+        g_lo_set = false;
+        g_mcnet = false;
+
+        // Leader side emits #DS when dialog is active and dlg_answer is called.
+        g_host = true;
+        g_ms = 10000;
+        FakeWorld wl;
+        wl.view_on = true;
+        wl.has_q = true;
+        wl.q = Vec3{100, 100, 0};
+        wl.dlg_npc_uid = 4242;
+        s2m_lock::detail::Engine leader(wl);
+        s2m_lock::detail::bind(&leader);
+        leader.ld_tick();
+        leader.dlg_answer("ModCustom_Phrase_Choice_1");
+        std::string dsWire = leader.ds_out();
+        chk(dsWire.find("#DS:") == 0 && dsWire.find("ModCustom_Phrase_Choice_1") != std::string::npos,
+            "ds_leader_emits_modded_phrase");
+
+        // Follower side receives leader lock + #DS, waits while pick_busy, then replays once clear,
+        // and does not duplicate on repeated ticks with the same #DS payload.
+        g_host = false;
+        std::string lkWire = leader.ld_out();
+        if (lkWire.rfind("#LK:", 0) == 0)
+            lkWire = lkWire.substr(4);
+        std::string dsBody = dsWire.rfind("#DS:", 0) == 0 ? dsWire.substr(4) : dsWire;
+        g_peer_set = true;
+        g_peer = lkWire;
+        g_ds_set = true;
+        g_ds = dsBody;
+
+        FakeWorld wf;
+        wf.vis = 0;
+        wf.view_on = true;
+        wf.has_q = true;
+        wf.q = Vec3{100, 100, 0};
+        wf.dlg_npc_uid = 0; // fail-soft when FolderWidgets UID unavailable
+        wf.pick_busy = true;
+        wf.phrases = {"ModCustom_Phrase_Choice_1"};
+        s2m_lock::detail::Engine follower(wf);
+        s2m_lock::detail::bind(&follower);
+
+        g_ms += 100;
+        follower.ld_tick();
+        chk(wf.picked.empty(), "ds_follower_waits_while_qb_pick_busy");
+
+        wf.pick_busy = false;
+        g_ms += 100;
+        follower.ld_tick();
+        chk(wf.picked.size() == 1 && wf.picked[0] == "ModCustom_Phrase_Choice_1",
+            "ds_follower_replays_when_clear_and_npc_uid_failsoft");
+
+        g_ms += 100;
+        follower.ld_tick();
+        chk(wf.picked.size() == 1, "ds_follower_dedups_same_key");
+
+        // Leader drops while follower is in held mode with pending phrase: grace window keeps held until
+        // drained or dsend timeout, then exits cleanly even when ds_sh is false.
+        g_host = true;
+        leader.dlg_answer("ModCustom_Phrase_Choice_2");
+        dsWire = leader.ds_out();
+        g_host = false;
+        dsBody = dsWire.rfind("#DS:", 0) == 0 ? dsWire.substr(4) : dsWire;
+        g_ds = dsBody;
+        g_peer_set = false; // leader disconnected / released lock
+        g_ms += 100;
+        follower.ld_tick();
+        chk(wf.vis == 1, "ds_follower_holds_during_dsend_grace_on_leader_drop");
+        g_ms += 3600;
+        follower.ld_tick();
+        chk(wf.vis == 0, "ds_follower_restores_cleanly_after_dsend_timeout");
+        g_ds_set = false;
+    }
+
+    // 7. ldown=1 suppresses acquiring a fresh dialog lock within ldownms of solo_scene_end_ms().
+    {
+        g_flags.clear();
+        g_flags["lead"] = x0::Val::I(1);
+        g_flags["ldown"] = x0::Val::I(1);
+        g_flags["ldownms"] = x0::Val::I(3000);
+        g_host = false;
+        g_peer_set = false;
+        g_ds_set = false;
+        g_lo_set = false;
+        g_mcnet = false;
+        g_ms = 20000;
+
+        FakeWorld w;
+        w.view_on = true;
+        w.has_q = true;
+        w.q = Vec3{200, 200, 0};
+        w.scene_end_ms = x0::wall_ms() - 500;
+        s2m_lock::detail::Engine eng(w);
+        s2m_lock::detail::bind(&eng);
+
+        eng.ld_tick();
+        chk(!eng.mine(), "ldown_suppresses_lock_within_cooldown");
+
+        g_ms += 3100;
+        eng.ld_tick();
+        chk(eng.mine(), "ldown_allows_lock_after_cooldown");
     }
     return fails ? 1 : 0;
 }
