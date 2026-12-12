@@ -297,27 +297,35 @@ template <class F> inline void nu_each(const std::string &e, size_t from, F f)
     }
 }
 
-template <class MU, class MQ, class UidOf, class OtherRow>
+template <class MU, class MQ, class UidOf, class OtherRow, class CandOk>
 inline typename MU::mapped_type local_pick(int32_t uid, const std::string &qg, bool on, const MU &byUid, const MQ &byQg,
-                                           UidOf uidOf, OtherRow otherRow, bool &viaQg)
+                                           UidOf uidOf, OtherRow otherRow, bool &viaQg, CandOk candOk)
 {
     viaQg = false;
     if (uid)
     {
         auto it = byUid.find(uid);
-        if (it != byUid.end() && it->second)
+        if (it != byUid.end() && it->second && candOk(it->second))
             return it->second;
     }
     if (!on || !qg_ok(qg))
         return typename MU::mapped_type{};
     auto q = byQg.find(qg);
-    if (q == byQg.end() || !q->second)
+    if (q == byQg.end() || !q->second || !candOk(q->second))
         return typename MU::mapped_type{};
     int32_t lu = uidOf(q->second);
     if (lu && lu != uid && otherRow(lu))
         return typename MU::mapped_type{};
     viaQg = true;
     return q->second;
+}
+
+template <class MU, class MQ, class UidOf, class OtherRow>
+inline typename MU::mapped_type local_pick(int32_t uid, const std::string &qg, bool on, const MU &byUid, const MQ &byQg,
+                                           UidOf uidOf, OtherRow otherRow, bool &viaQg)
+{
+    return local_pick(uid, qg, on, byUid, byQg, uidOf, otherRow, viaQg,
+                      [](const typename MU::mapped_type &) { return true; });
 }
 
 struct Chunk
@@ -776,8 +784,8 @@ inline bool cli_gone(bool rhost, bool full, int gen, int nnGen, bool listed)
 // One host UID can be carried by more than one local actor: the native
 // corpse the save left behind and the live copy the host now reports. A
 // client keyed by UID must never let the dead row overwrite the live one.
-// Prefer the live row; among equals keep the nearest. uid <= 0 means the
-// row has no host identity and is left alone.
+// Prefer the live row; among equals keep the nearest. uid == 0 means the
+// row has no host identity and is left alone (negative synthetic UIDs deduplicate normally).
 struct HostRowKey
 {
     int32_t uid = 0;
@@ -791,7 +799,7 @@ inline std::vector<size_t> unique_host_rows(const std::vector<HostRowKey> &rows)
     for (size_t i = 0; i < rows.size(); ++i)
     {
         const HostRowKey &r = rows[i];
-        if (r.uid <= 0)
+        if (r.uid == 0)
             continue;
         auto it = win.find(r.uid);
         if (it == win.end())
@@ -807,7 +815,7 @@ inline std::vector<size_t> unique_host_rows(const std::vector<HostRowKey> &rows)
     out.reserve(rows.size());
     for (size_t i = 0; i < rows.size(); ++i)
     {
-        if (rows[i].uid <= 0)
+        if (rows[i].uid == 0)
         {
             out.push_back(i);
             continue;

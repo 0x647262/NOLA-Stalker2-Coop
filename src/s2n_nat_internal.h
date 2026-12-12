@@ -12,6 +12,7 @@
 #include "s2n_gait.h"
 #include "s2n_mab.h"
 #include "s2n_mc.h"
+#include "s2n_client_logic.h"
 #include "s2n_nd_logic.h"
 #include "s2n_offsets.h"
 #include "s2r_bin.h"
@@ -488,6 +489,15 @@ auto pooled(double x, double y) -> bool;
 auto tk_probe_step(const char *role, UObject *mut, int mutUid, const std::string &mcls, double mx, double my, double mz,
                    double now) -> void;
 auto tk_probe_disarm(const char *role) -> void;
+auto local_garbage(UObject *r) -> bool;
+auto wref_live_seh(UObject *o, const FName &nm) -> bool;
+auto wref_alloc_serial_seh(int32_t idx) -> int32_t;
+auto idx_actor_live(UObject *o) -> bool;
+auto actor_spawn_ready_seh(UObject *o) -> bool;
+auto spawn_wait_filter_skip(UObject *o) -> bool;
+auto spawn_wait_note_scan(int scanned, int skipped, UObject *localPawn) -> void;
+extern s2n_cli::SpawnWaitGuard g_spawnWait;
+
 struct WRef
 {
     UObject *raw = nullptr;
@@ -500,12 +510,19 @@ struct WRef
         if (!o)
             return;
         int32_t i = o->GetInternalIndex();
+        if (i < 0 || i >= FUObjectArray::GetNumElements())
+            return;
         FUObjectItem *it = FUObjectArray::IndexToObject(i);
         if (!it || it->GetUObject() != o)
             return;
+        if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21))))
+            return;
+        int32_t ser = it->GetSerialNumber();
+        if (ser == 0 && x0::fi("natidxlive", 1) == 1 && x0::on_game_thread() && !local_garbage(o))
+            ser = wref_alloc_serial_seh(i);
         raw = o;
         idx = i;
-        serial = it->GetSerialNumber();
+        serial = ser;
         nm = o->GetNamePrivate();
     }
     auto reset() -> void
@@ -517,7 +534,7 @@ struct WRef
     }
     auto get() const -> UObject *
     {
-        if (!raw || idx < 0)
+        if (!raw || idx < 0 || idx >= FUObjectArray::GetNumElements())
             return nullptr;
         FUObjectItem *it = FUObjectArray::IndexToObject(idx);
         if (!it || it->GetUObject() != raw)
@@ -526,7 +543,7 @@ struct WRef
             return nullptr;
         if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21))))
             return nullptr;
-        if (!(raw->GetNamePrivate() == nm))
+        if (!wref_live_seh(raw, nm))
             return nullptr;
         return raw;
     }
@@ -577,6 +594,7 @@ struct HRec
     int hp = 10000;
     int hpS = 100;
     double recv = -100;
+    double arr = -100;
     double presAt = -100;
     uint8_t tier = 0;
     bool sleeping = false;
@@ -675,6 +693,7 @@ struct Ent
     double prAt = -100, prSince = -1;
     int frcIn = -1, frcCl = -1, frcRx = -1;
     bool covSrc = false, covLearned = false;
+    s2n_cli::CoverNearGate covGate{};
     uintptr_t covKey = 0;
     int covMm0 = -1, covCm0 = 0;
     bool lookOn = false;
@@ -2189,6 +2208,7 @@ struct CliSt
     bool stLogged = false;
     double inertAt = -100;
     double offWin = 1e9, offMin = 1e9, offAt = 0;
+    s2n_cli::ClockFallback clockFb{};
     bool sameClock = true, hasStamp = false;
     int clockMode = 0; // 0=same-clock wall, 1=rolling-min wall, 2=sentinel (#CK/#CR)
     int ageH[101] = {}, ageN = 0, latH[31] = {}, latN = 0, latCap = 0, ratN = 0, nudges = 0, vendPause = 0,

@@ -436,12 +436,29 @@ auto host_keep(UObject *o, int ci, bool alive, double d2, double now, std::unord
     return true;
 }
 
-// One UID may be carried by the native corpse and by the live actor (or by
-// a freshly spawned copy). Sending both makes the client keyed by UID flip
-// between dead and alive, which is the L1 latch. Keep one row per UID,
-// preferring the live one, then the nearest.
+// One UID may be carried by a native corpse and by a live actor (or by a
+// freshly spawned copy). Split dead->alive UID reuse onto a deterministic
+// negative synthetic UID (64->31-bit FNV1a) BEFORE deduplicating so old corpses
+// remain lootable without colliding with live actors or look_cache. Same-state
+// collisions still deduplicate to the nearest row.
 auto dedupe_host_uid(std::unordered_map<UObject *, HSel> &sel, std::vector<UObject *> &ord) -> int
 {
+    std::unordered_set<int32_t> liveUids;
+    for (UObject *o : ord)
+    {
+        auto it = sel.find(o);
+        if (it != sel.end() && it->second.uid > 0 && !it->second.dead && alive_of(o))
+            liveUids.insert(it->second.uid);
+    }
+    for (UObject *o : ord)
+    {
+        auto it = sel.find(o);
+        if (it == sel.end() || it->second.uid <= 0)
+            continue;
+        const bool isLive = !it->second.dead && alive_of(o);
+        if (!isLive && liveUids.count(it->second.uid) > 0)
+            it->second.uid = s2n_cli::syn_uid_from_name(it->second.nm);
+    }
     std::vector<s2nmc::HostRowKey> rows;
     rows.reserve(ord.size());
     for (UObject *o : ord)
@@ -1198,7 +1215,7 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
         {
             if (ascii_out)
                 ascii_out->noData = true;
-            if (bin_out && bin_out->snap && s.uid > 0)
+            if (bin_out && bin_out->snap && s.uid != 0)
                 bin_out->snap->lost_uids.push_back(s.uid);
             return;
         }
@@ -1907,7 +1924,7 @@ auto append_nu_to_bin(const std::string &nu_str, uint8_t view_mask, std::unorder
     if (nu_str.empty())
         return;
     s2nmc::nu_each(nu_str, 0, [&](int32_t u, const std::string &g) {
-        if (u <= 0)
+        if (u == 0)
             return;
         auto it = idx_by_uid.find(u);
         if (it != idx_by_uid.end())
@@ -2199,6 +2216,7 @@ auto host_world_reset(UObject *me, uintptr_t meU) -> void
     }
     H.qgc.clear();
     H.vend.clear();
+    g_spawnWait.reset();
     g_wsHost.clear();
     H.listAt = -100;
     tk_reset();

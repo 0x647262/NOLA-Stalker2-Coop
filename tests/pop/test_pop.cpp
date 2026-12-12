@@ -44,7 +44,18 @@ struct Fake : Env
     bool inertOk = true;
     int inOff = 0;
     int humanPawnCalls = 0;
+    int hostLinkVal = 1;
+    Id interactedId = 0;
     std::vector<std::vector<long long>> blockSyncs;
+
+    int hostLink() override
+    {
+        return hostLinkVal;
+    }
+    Id interactedActor() override
+    {
+        return interactedId;
+    }
 
     void syncBlockUids(const std::vector<long long> &uids) override
     {
@@ -1258,6 +1269,125 @@ int main(int argc, char **argv)
         tickAlifeFast();
         tickAlifeFast();
         check(hf.blockSyncs.empty(), "11E-pop: Host never populates Client blockUids");
+    }
+
+    // Quest-safe alifedeadown & alifedeadtwin: hide unclaimed local corpses after 15 s within 50 m and dead twins,
+    // exempting natStory, storyNpc (alifekeepquest=1), and interactedActor(), gated on hostLink==1 and loadGrace.
+    {
+        Fake f;
+        f.host = false;
+        f.flags["alifeoff"] = 1;
+        f.flags["alifekeepnat"] = 0;
+        f.flags["alifekeepquest"] = 1;
+        f.flags["alifedeadown"] = 1;
+        f.flags["alifedeadtwin"] = 1;
+        f.flags["alifedeadr"] = 5000;
+        f.flags["alifedeadage"] = 15;
+        f.flags["alifeloadgrace"] = 4;
+
+        f.ps[1] = P();
+        f.ps[1].name = "BP_Player_1";
+        f.ps[1].at = {0, 0, 0};
+
+        // Common local unclaimed corpse within 50 m
+        P commonDead;
+        commonDead.alive = false;
+        commonDead.name = "Corpse_Common";
+        commonDead.at = {1000, 0, 0};
+        commonDead.uid = 5001;
+        f.ps[10] = commonDead;
+
+        // Story corpse (storyNpc) within 50 m -> MUST stay visible
+        P storyDead = commonDead;
+        storyDead.name = "Corpse_Story";
+        storyDead.uid = 5002;
+        storyDead.story = "GUID_STORY_QUEST";
+        f.ps[11] = storyDead;
+
+        // natStory corpse within 50 m -> MUST stay visible
+        P natStoryDead = commonDead;
+        natStoryDead.name = "Corpse_NatStory";
+        natStoryDead.uid = 5003;
+        natStoryDead.natstory = true;
+        f.ps[12] = natStoryDead;
+
+        // Actively-looted corpse (GetInteractedActor) -> MUST stay visible
+        P lootedDead = commonDead;
+        lootedDead.name = "Corpse_Looted";
+        lootedDead.uid = 5004;
+        f.ps[13] = lootedDead;
+        f.interactedId = 13;
+
+        // Dead local twin of a host-listed NPC (alifedeadtwin) -> hidden immediately once past loadGrace
+        P twinDead = commonDead;
+        twinDead.name = "Corpse_Twin";
+        twinDead.uid = 5005;
+        f.ps[14] = twinDead;
+        f.listedUid.insert(5005);
+
+        init(&f);
+        // Establish initial pawn (lp=1), then swap to lp=2 at t=1 to arm 4 s loadGraceUntil=5
+        f.t = 0.5;
+        tickAlifeFast();
+        f.ps[2] = P();
+        f.ps[2].name = "BP_Player_2";
+        f.ps[2].at = {0, 0, 0};
+        f.lp = 2;
+        f.t = 1.0;
+        tickAlifeFast();
+        check(!f.ps[10].hidden && !f.ps[14].hidden, "alifedead: loadGrace suppresses dead hiding");
+
+        // Tick past loadGrace (t=6) with hostLink=0: gated off
+        f.hostLinkVal = 0;
+        f.t = 6.0;
+        tickAlifeFast();
+        check(!f.ps[10].hidden && !f.ps[14].hidden, "alifedead: hostLink != 1 suppresses dead hiding");
+
+        // Host link up (t=6.5): twinDead hides immediately; commonDead starts 15 s age timer
+        f.hostLinkVal = 1;
+        f.t = 6.5;
+        tickAlifeFast();
+        check(!f.ps[10].hidden && f.ps[14].hidden,
+              "alifedead: dead twin hides immediately; common corpse waits for 15 s age");
+
+        // At t=22 (> 6.5 + 15): commonDead hides; story, natStory, and actively-looted corpses stay visible!
+        f.t = 22.0;
+        tickAlifeFast();
+        check(f.ps[10].hidden, "alifedeadown: common corpse hidden after 15 s within 50 m");
+        check(!f.ps[11].hidden, "alifedeadown: storyNpc corpse exempt when alifekeepquest=1");
+        check(!f.ps[12].hidden, "alifedeadown: natStory corpse exempt");
+        check(!f.ps[13].hidden, "alifedeadown: actively-looted GetInteractedActor corpse exempt");
+
+        // Symmetric un-hide when player starts looting a previously hidden corpse
+        f.interactedId = 10;
+        f.t = 23.0;
+        tickAlifeFast();
+        check(!f.ps[10].hidden && f.ps[10].coll, "alifedeadown: symmetric un-hide when corpse becomes interacted");
+
+        // Re-hide once interaction ends, then symmetric un-hide when hostLink drops
+        f.interactedId = 0;
+        f.t = 24.0;
+        tickAlifeFast();
+        f.t = 40.0;
+        tickAlifeFast();
+        check(f.ps[10].hidden, "alifedeadown: corpse re-hides after interaction ends and age elapses");
+        f.hostLinkVal = 0;
+        f.t = 41.0;
+        tickAlifeFast();
+        check(!f.ps[10].hidden && !f.ps[14].hidden, "alifedead: symmetric un-hide when hostLink drops");
+
+        // Symmetric un-hide & counter reset on pawnChanged
+        f.hostLinkVal = 1;
+        f.t = 42.0;
+        tickAlifeFast();
+        check(f.ps[14].hidden, "alifedead: twin re-hides once hostLink returns");
+        f.ps[3] = P();
+        f.ps[3].name = "BP_Player_3";
+        f.ps[3].at = {0, 0, 0};
+        f.lp = 3;
+        f.t = 43.0;
+        tickAlifeFast();
+        check(!f.ps[14].hidden, "alifedead: pawnChanged symmetrically un-hides dnHid and re-arms loadGrace");
     }
 
     std::printf("%s (%d failures)\n", fails ? "FAILED" : "ALL PASS", fails);

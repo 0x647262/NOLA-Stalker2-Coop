@@ -9,6 +9,10 @@ namespace s2n::off
 inline constexpr uintptr_t kMinValidPtr = 0x10000;
 inline constexpr uint32_t kUidInvalidMin = 0xfffffff0u;
 
+// AActor native bitfield (bActorInitialized / spawn-ready bit, guarded by runtime self-checks)
+inline constexpr uintptr_t kActorSpawnBitOff = 0x5c;
+inline constexpr uint8_t kActorSpawnBitMask = 0x01;
+
 // AObj -> ObjData -> Equipment/Inventory -> Backpack ItemContainer
 inline constexpr uintptr_t kObjData = 0x650;
 inline constexpr uintptr_t kObjEntId = 0x10;

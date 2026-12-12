@@ -1379,6 +1379,92 @@ static void test_zomb_fake_pelvis_revive_roundtrip()
           "R7.3 roundtrip tick 3: revived zombie clears kFlZombFake and restores standing coords");
 }
 
+static void test_negative_syn_uid_roundtrip()
+{
+    const int32_t synUid = -135792468;
+    const int32_t liveUid = 4401;
+
+    StrInterner interner;
+    RecipientEncoder enc;
+    SharedSnapCache shared;
+    StrTable cstr;
+    NpcBinDecoder dec;
+
+    auto feed_step = [&](NpcSnapshot &snap, double t, BinDeltaBatch &batch, std::string &nn, std::string &nl) {
+        snap.host_ms = static_cast<int64_t>(t * 1000.0);
+        prepare_shared_snap(snap, interner, shared, nullptr);
+        std::vector<std::string> p0, p1, p2;
+        enc.encode_shared(shared, -1, interner, 1000, 2000, 100, t, p0, p1, p2);
+        auto consume = [&](const std::vector<std::string> &v) {
+            for (const auto &d : v)
+            {
+                uint8_t tp = 0;
+                if (!is_bin_pkt(d, tp))
+                    continue;
+                if (tp == kTypeStr)
+                    (void)cstr.feed_defs(d);
+                else
+                    (void)dec.feed(d, cstr, t);
+            }
+        };
+        consume(p0);
+        consume(p1);
+        consume(p2);
+        dec.take_rendered_tags(nn, nl);
+        dec.extract_batch(batch);
+    };
+
+    NpcSnapshot snap;
+    snap.has_radius = true;
+    snap.host_r = 12000.0;
+    snap.hp_scale = 10000;
+    NpcState live = make_npc(liveUid, 1000, 2000, 100, 45.0, 0, 0, kFlAlive, 10000, "Bandit");
+    NpcState corpse = make_npc(synUid, 1200, 2100, 95, 10.0, 0, 0, 0, 0, "Bandit");
+    snap.npcs.push_back(live);
+    snap.npcs.push_back(corpse);
+    NuRec nr;
+    nr.uid = synUid;
+    nr.view_mask = 0xFFu;
+    snap.nu.push_back(nr);
+    snap.lost_uids.push_back(synUid);
+
+    std::string blob = serialize_snapshot(snap);
+    NpcSnapshot decSnap;
+    check(deserialize_snapshot(blob, decSnap) && decSnap.npcs.size() == 2 && decSnap.npcs[1].uid == synUid,
+          "neg_uid: snapshot serialize/deserialize preserves negative syn uid");
+
+    BinDeltaBatch b1;
+    std::string nn1, nl1;
+    feed_step(decSnap, 10.0, b1, nn1, nl1);
+    check(shared.npcs.size() == 2 && shared.npcs[1].st.uid == synUid,
+          "neg_uid: prepare_shared_snap retains negative syn uid");
+    const NpcState *rSyn = dec.find(synUid);
+    check(rSyn != nullptr && rSyn->uid == synUid && rSyn->x == 1200 && rSyn->y == 2100,
+          "neg_uid: decoder baseline tracks negative syn uid independently of live uid");
+    check(nn1.find(std::to_string(synUid) + ",") != std::string::npos,
+          "neg_uid: rendered #NN contains negative syn uid row");
+
+    // Tick 2: delta update on negative syn uid
+    snap.npcs[1].x = 1235;
+    snap.npcs[1].y = 2140;
+    snap.nu.clear();
+    snap.lost_uids.clear();
+    BinDeltaBatch b2;
+    std::string nn2, nl2;
+    feed_step(snap, 10.2, b2, nn2, nl2);
+    const NpcState *rSyn2 = dec.find(synUid);
+    check(rSyn2 != nullptr && rSyn2->x == 1235 && rSyn2->y == 2140, "neg_uid: delta updates negative syn uid coords");
+
+    // Tick 3: parse_nn_nl accepts negative syn uid + #NU + lost tokens
+    NpcSnapshot textSnap;
+    std::string rawNn = "t50300;r12000;l" + std::to_string(synUid) + ";u" + std::to_string(synUid) + ";" +
+                        std::to_string(synUid) + ",1,2147384852,1235,2140,95,10,0,0,0,0,0";
+    parse_nn_nl(rawNn, "", textSnap);
+    check(textSnap.npcs.size() == 1 && textSnap.npcs[0].uid == synUid && textSnap.lost_uids.size() == 1 &&
+              textSnap.lost_uids[0] == synUid && textSnap.nu.size() == 1 && textSnap.nu[0].uid == synUid,
+          "neg_uid: parse_nn_nl parses negative syn uid in row, lost, and nu tokens");
+}
+
 int main()
 {
     test_quantization_and_delta_overflow();
@@ -1390,6 +1476,7 @@ int main()
     test_audit_regressions();
     test_encode_shared_sleep_and_settled_corpse();
     test_zomb_fake_pelvis_revive_roundtrip();
+    test_negative_syn_uid_roundtrip();
     std::printf("test_nat_bin: %s (%d failures)\n", g_fail == 0 ? "ALL PASS" : "FAIL", g_fail);
     return g_fail == 0 ? 0 : 1;
 }

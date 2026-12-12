@@ -986,12 +986,9 @@ auto reset_identity(int32_t oldKey, Ent &e, int32_t oldUid, const std::string &o
 }
 auto ent_key(int32_t uid, const std::string &nm) -> int32_t
 {
-    if (uid)
+    if (uid != 0)
         return uid;
-    int32_t v = 0;
-    for (char ch : nm)
-        v = v * 10 + (ch - '0');
-    return -std::max(1, v);
+    return s2n_cli::syn_uid_from_name(nm);
 }
 
 auto stamp_age(int64_t ht, double now) -> double
@@ -1008,13 +1005,6 @@ auto stamp_age(int64_t ht, double now) -> double
     else
     {
         double raw = (double)(lw - ht) / 1000.0;
-        K.offWin = std::min(K.offWin, raw);
-        if (now - K.offAt >= 10)
-        {
-            K.offMin = K.offWin;
-            K.offWin = 1e9;
-            K.offAt = now;
-        }
         if (raw > -0.05 && raw < 3.0)
         {
             age = std::max(0.0, raw);
@@ -1023,8 +1013,7 @@ auto stamp_age(int64_t ht, double now) -> double
         }
         else
         {
-            double base = std::min(K.offMin, K.offWin);
-            age = std::clamp(raw - base + 0.03, 0.0, 3.0);
+            age = K.clockFb.push_and_age(now, raw);
             K.sameClock = false;
             K.clockMode = 1;
         }
@@ -1093,10 +1082,10 @@ auto cli_lost(const HRec &h, double now) -> bool
     {
         if (h.uid != 0 && K.despawned.count(h.uid) > 0)
             return true;
-        const double lastSeen = std::max(h.recv, h.presAt);
+        const double lastSeen = std::max(h.arr, h.presAt);
         return now - lastSeen > s2r::bin::tier_lost_timeout(h.tier, C.natlost, h.sleeping, h.settled);
     }
-    return now - h.recv > C.natlost ||
+    return now - h.arr > C.natlost ||
            s2nmc::cli_gone(C.natrhost != 0, K.nnFull, h.gen, K.nnGen, K.lostSeen.has(K.nnGen, h.uid));
 }
 auto parse_nn(std::string_view s, double now) -> void
@@ -1140,7 +1129,7 @@ auto parse_nn(std::string_view s, double now) -> void
                 if (cm == std::string::npos)
                     cm = e.size();
                 int32_t u = (int32_t)std::strtol(e.substr(q, cm - q).c_str(), nullptr, 10);
-                if (u > 0)
+                if (u != 0)
                 {
                     K.despawned.insert(u);
                     batchDesp.insert(u);
@@ -1161,7 +1150,7 @@ auto parse_nn(std::string_view s, double now) -> void
                 std::string tok = e.substr(q, cm - q);
                 size_t col = tok.find(':');
                 int32_t u = (int32_t)std::strtol(tok.c_str(), nullptr, 10);
-                if (u > 0)
+                if (u != 0)
                 {
                     if (isPres && batchDesp.count(u) == 0)
                         K.despawned.erase(u);
@@ -1229,7 +1218,7 @@ auto parse_nn(std::string_view s, double now) -> void
         if (!e.empty() && e[0] == 'l')
         {
             s2nmc::nu_each(e, 1, [&](int32_t u, const std::string &) {
-                if (u > 0)
+                if (u != 0)
                     K.lostSeen.add(K.nnGen, u);
             });
             continue;
@@ -1239,9 +1228,9 @@ auto parse_nn(std::string_view s, double now) -> void
             K.nuAt = now;
             ++K.nuRx;
             s2nmc::nu_each(e, 1, [&](int32_t u, const std::string &g) {
-                if (u > 0)
+                if (u != 0)
                     K.hu[u] = now;
-                if (u > 0 && C.natqg && !g.empty())
+                if (u != 0 && C.natqg && !g.empty())
                     K.hq[g] = now;
             });
             for (auto it = K.hu.begin(); it != K.hu.end();)
@@ -1398,12 +1387,13 @@ auto parse_nn(std::string_view s, double now) -> void
         E.h.hpS = K.hpScale;
         E.h.lk = lk;
         E.h.recv = recv;
+        E.h.arr = now;
         E.h.presAt = now;
         E.h.sleeping = false;
         E.h.settled = false;
         E.h.gen = K.nnGen;
         sawRow = true;
-        if (uid > 0)
+        if (uid != 0)
             K.despawned.erase(uid);
         if (E.kn == 0 || recv > E.ks[E.kn - 1].t + 0.001)
         {
@@ -1947,11 +1937,13 @@ auto cover_clear(Ent &e, UObject *a, uint8_t *S) -> void
     {
     }
 }
-auto cover_tick(Ent &e, UObject *a) -> bool
+auto cover_tick(Ent &e, UObject *a, double dxy, double absDz, double now) -> bool
 {
-    bool on = C.natcover && e.h.ext &&
-              (K.nnPartial ? (e.h.covRecv > 0 && (e.h.recv - e.h.covRecv) <= 0.35) : (e.h.covRecv == e.h.recv)) &&
-              !e.vend && e.how != 3;
+    const bool fresh =
+        C.natcover && e.h.ext &&
+        (K.nnPartial ? (e.h.covRecv > 0 && (e.h.recv - e.h.covRecv) <= 0.35) : (e.h.covRecv == e.h.recv)) && !e.vend &&
+        e.how != 3;
+    const bool on = e.covGate.step(fresh, dxy, absDz, now, x0::fd("natcovr", 60.0));
     uint8_t *S = a ? ai_s_of(a) : nullptr;
     if (S)
         cover_learn(e, a, S);
@@ -2150,7 +2142,7 @@ auto is_vend_inline(UObject *a) -> bool
         bool closer = false;
         for (UObject *o : K.idxList)
         {
-            if (!o || o == a || local_garbage(o) || is_pl(o))
+            if (!o || o == a || !idx_actor_live(o) || local_garbage(o) || is_pl(o))
                 continue;
             uintptr_t oa = reinterpret_cast<uintptr_t>(o);
             if (oa == g_inMe || oa == g_inPup || oa == g_inTgt)
@@ -2741,7 +2733,8 @@ auto hide_stale_corpses(int32_t uid, UObject *keep, UObject *me, UObject *pup, U
     int n = 0;
     for (UObject *o : it->second)
     {
-        if (!o || o == keep || o == me || o == pup || o == tgt || is_ours(o) || local_garbage(o) || is_pl(o))
+        if (!o || o == keep || o == me || o == pup || o == tgt || is_ours(o) || !idx_actor_live(o) ||
+            local_garbage(o) || is_pl(o))
             continue;
         if (alive_of(o) || prop_bool(o, STR("bHidden"), false))
             continue;
@@ -3292,7 +3285,7 @@ auto inert_api(uintptr_t a, int32_t uid, int on) -> bool
 }
 auto host_knows(int32_t uid) -> bool
 {
-    if (uid <= 0)
+    if (uid == 0)
         return false;
     auto it = K.hu.find(uid);
     return it != K.hu.end() && now_s() - it->second <= std::max(1.0, C.natparkage);
@@ -3432,7 +3425,7 @@ auto twin_tick(double now) -> void
 }
 auto twin_park(uintptr_t ad, int32_t uid, uint32_t actorGen) -> bool
 {
-    if (!ad || uid <= 0)
+    if (!ad || uid == 0)
         return false;
     if (K.twin.count(ad))
         return true;
@@ -3446,11 +3439,13 @@ auto twin_park(uintptr_t ad, int32_t uid, uint32_t actorGen) -> bool
             a = o;
             break;
         }
+    if (!a || !idx_actor_live(a))
+        return false;
     std::string qg = qg_idx(a);
     bool byQg = ln == 1 && !host_knows(uid) && host_knows_qg(qg);
     if (ln == 1 && !host_knows(uid) && !byQg)
         return false;
-    if (!a || local_garbage(a) || !alive_of(a) || guid_of(a) != uid)
+    if (local_garbage(a) || !alive_of(a) || guid_of(a) != uid)
         return false;
     if (byQg)
         ++K.qgTwin;
@@ -3527,6 +3522,8 @@ auto release_all(const char *why, double now) -> void
     K.lastNL.clear();
     K.nnPartial = false;
     K.despawned.clear();
+    K.clockFb.reset();
+    g_spawnWait.reset();
 }
 
 auto hot_out() -> void
@@ -3587,22 +3584,36 @@ auto hot_body(const s2nmc::HotDead &h) -> UObject *
     r.raw = reinterpret_cast<UObject *>(h.raw);
     r.idx = h.idx;
     r.serial = h.serial;
-    if (!r.raw || r.idx < 0)
+    if (!r.raw || r.idx < 0 || r.idx >= FUObjectArray::GetNumElements())
         return nullptr;
     FUObjectItem *it = FUObjectArray::IndexToObject(r.idx);
     if (!it || it->GetUObject() != r.raw || (r.serial != 0 && it->GetSerialNumber() != r.serial))
         return nullptr;
     if (it->HasAnyFlags(static_cast<EInternalObjectFlags>((1 << 28) | (1 << 21))))
         return nullptr;
+    if (!idx_actor_live(r.raw))
+        return nullptr;
     if (h.luid && guid_of(r.raw) != h.luid)
         return nullptr;
     return r.raw;
 }
 
+auto cand_class_ok(const Ent &e, UObject *r) -> bool
+{
+    if (!r || !idx_actor_live(r) || local_garbage(r))
+        return false;
+    if (x0::fi("natclsbind", 1) != 1)
+        return true;
+    const int ci = cls_of(r);
+    if (ci < 0)
+        return false;
+    return s2nat::pick_species_ok(e.h.mut(), e.h.sid, cls_mut(ci), w2u(cls_sid(ci)));
+}
+
 auto hot_adopt(Ent &e, const s2nmc::HotDead &h, double now) -> bool
 {
     UObject *a = hot_body(h);
-    if (!a || alive_of(a))
+    if (!a || alive_of(a) || !cand_class_ok(e, a))
     {
         ++K.hotBad;
         return false;
@@ -3737,13 +3748,24 @@ auto local_of(const Ent &e, bool &viaQg) -> UObject *
             auto ix = K.idx.find(o);
             return ix != K.idx.end() ? ix->second.uid : 0;
         },
-        [](int32_t u) { return K.E.count(u) > 0; }, viaQg);
+        [](int32_t u) { return K.E.count(u) > 0; }, viaQg,
+        [&](UObject *cand) {
+            if (!idx_actor_live(cand) || local_garbage(cand))
+                return false;
+            if (x0::fi("natclsbind", 1) == 1)
+            {
+                const int ci = cls_of(cand);
+                if (ci < 0 || !s2nat::pick_species_ok(e.h.mut(), e.h.sid, cls_mut(ci), w2u(cls_sid(ci))))
+                    return false;
+            }
+            return true;
+        });
 }
 
 auto local_garbage(UObject *r) -> bool
 {
     int32_t idx = -1;
-    if (!obj_index_seh(r, idx))
+    if (!obj_index_seh(r, idx) || idx < 0 || idx >= FUObjectArray::GetNumElements())
         return true;
     FUObjectItem *it = FUObjectArray::IndexToObject(idx);
     if (!it || it->GetUObject() != r)
@@ -3900,7 +3922,7 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
     {
         bool vq = false;
         UObject *lr = local_of(e, vq);
-        if (lr && K.twin.count(reinterpret_cast<uintptr_t>(lr)))
+        if (lr && K.twin.count(reinterpret_cast<uintptr_t>(lr)) && cand_class_ok(e, lr))
             twin_take(lr);
         UObject *a = nullptr;
         float mh = 0;
@@ -4003,8 +4025,9 @@ auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *p
         double bd = C.natkeptr * C.natkeptr;
         for (UObject *o : K.idxList)
         {
-            if (!o || local_garbage(o) || is_ours(o) || o == me || o == pup || o == tgt || is_pl(o) ||
-                K.twin.count(reinterpret_cast<uintptr_t>(o)) || K.noAdoptAddr.count(reinterpret_cast<uintptr_t>(o)))
+            if (!o || !idx_actor_live(o) || local_garbage(o) || is_ours(o) || o == me || o == pup || o == tgt ||
+                is_pl(o) || K.twin.count(reinterpret_cast<uintptr_t>(o)) ||
+                K.noAdoptAddr.count(reinterpret_cast<uintptr_t>(o)))
                 continue;
             auto ix = K.idx.find(o);
             if (ix == K.idx.end() || ix->second.pid != e.h.pid || ix->second.uid == e.h.uid ||
@@ -4274,7 +4297,8 @@ auto pend_tick(double now, UObject *me, UObject *pup, UObject *tgt, const std::v
     else
     {
         for (UObject *o : K.idxList)
-            checkCand(o);
+            if (idx_actor_live(o))
+                checkCand(o);
     }
     if (best)
     {
@@ -4337,9 +4361,22 @@ auto pend_fast_scan(double now, UObject *me, UObject *pup, UObject *tgt) -> void
     std::vector<x0::Ref> refs = x0::all_of(clsName, 0.0);
     std::vector<UObject *> cands;
     cands.reserve(refs.size());
+    int scanned = 0;
+    int skipped = 0;
     for (const x0::Ref &r : refs)
-        if (UObject *o = r.get(); o && !o->HasAnyFlags(RF_ClassDefaultObject) && !local_garbage(o))
-            cands.push_back(o);
+    {
+        UObject *o = r.get();
+        if (!o || o->HasAnyFlags(RF_ClassDefaultObject) || local_garbage(o))
+            continue;
+        ++scanned;
+        if (o != me && spawn_wait_filter_skip(o))
+        {
+            ++skipped;
+            continue;
+        }
+        cands.push_back(o);
+    }
+    spawn_wait_note_scan(scanned, skipped, me);
     pend_tick(now, me, pup, tgt, &cands);
 }
 
@@ -5914,7 +5951,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
     e.err = err;
     if (err > 150)
         rm_off(e, a, now, false);
-    bool inCov = !mut && cover_tick(e, a);
+    bool inCov = !mut && cover_tick(e, a, err, std::fabs(z - (e.h.zg + e.hh)), now);
     if (inCov)
         ++g_covHold;
     if (!kin && !standUpHold && err > C.natsnap)
@@ -6575,8 +6612,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             for (UObject *o : K.idxList)
             {
                 double x, y, z;
-                if (!o || o == me || o == pup || o == tgt || is_pl(o) || !loc_of(o, x, y, z) || pooled(x, y) ||
-                    alive_of(o) || prop_bool(o, STR("bHidden"), false))
+                if (!o || o == me || o == pup || o == tgt || !idx_actor_live(o) || is_pl(o) || !loc_of(o, x, y, z) ||
+                    pooled(x, y) || alive_of(o) || prop_bool(o, STR("bHidden"), false))
                     continue;
                 if (me_dist(me, x, y) > dr)
                     continue;
@@ -6685,8 +6722,9 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                     for (UObject *o : K.idxList)
                     {
                         double x, y, z;
-                        if (!o || o == me || o == pup || o == tgt || is_pl(o) || cls_mut(cls_of(o)) ||
-                            c_bool(o, STR("IsInThreat"), false) || !loc_of(o, x, y, z) || pooled(x, y))
+                        if (!o || o == me || o == pup || o == tgt || !idx_actor_live(o) || is_pl(o) ||
+                            cls_mut(cls_of(o)) || c_bool(o, STR("IsInThreat"), false) || !loc_of(o, x, y, z) ||
+                            pooled(x, y))
                             continue;
                         if ((x - mx) * (x - mx) + (y - my) * (y - my) > R2 || !alive_of(o))
                             continue;
@@ -6816,7 +6854,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             }
             if (e.st == LIVE || e.st == DEAD)
             {
-                const double lastSeen = K.nnPartial ? std::max(e.h.recv, e.h.presAt) : e.h.recv;
+                const double lastSeen = K.nnPartial ? std::max(e.h.arr, e.h.presAt) : e.h.arr;
                 const double lim = K.nnPartial
                                        ? s2r::bin::tier_lost_timeout(e.h.tier, C.natlost, e.h.sleeping, e.h.settled)
                                        : C.natlost;
@@ -6833,7 +6871,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 K.pending = false;
             }
             unhide_local_uid(e.h.uid);
-            if (e.h.uid > 0)
+            if (e.h.uid != 0)
             {
                 K.despawned.erase(e.h.uid);
                 g_eqGate.erase(e.h.uid);
@@ -9456,7 +9494,7 @@ uint64_t md_find(int32_t uid)
 }
 bool replicated_to(int view, int32_t uid)
 {
-    if (uid <= 0)
+    if (uid == 0)
         return false;
     auto it = H.byUid.find(uid);
     if (it == H.byUid.end() || !it->second)

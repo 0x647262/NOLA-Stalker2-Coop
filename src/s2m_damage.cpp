@@ -1549,7 +1549,7 @@ bool shot_pend_add(const Ref &target, int64_t uid, int64_t attacker, int64_t sho
         return false;
     }
     uint64_t ep = world_epoch();
-    if (!x0::is_host() || !target.valid() || uid <= 0 || ep == kEpochUnknown)
+    if (!x0::is_host() || !target.valid() || uid == 0 || ep == kEpochUnknown)
     {
         if (ep == kEpochUnknown)
             x0::logf("damage.shotfallback ok=0 why=epoch_unknown uid=%lld legacy=table", (long long)uid);
@@ -5395,7 +5395,7 @@ bool md_parse(const std::string &e, int64_t &seq, MdHit &h)
             return false;
         h.shotSeq = (int64_t)sq;
     }
-    return h.uid > 0;
+    return h.uid != 0;
 }
 
 bool md_bullet_src(int s)

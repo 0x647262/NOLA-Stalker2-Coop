@@ -399,17 +399,118 @@ auto nat_cli_r() -> double
     static const x0::Flag f_natclir{"natclir", int64_t(18000)};
     return static_cast<double>(f_natclir.i());
 }
+s2n_cli::SpawnWaitGuard g_spawnWait{};
+
+auto wref_live_seh(UObject *o, const FName &nm) -> bool
+{
+    __try
+    {
+        if (!o || o->HasAnyFlags(static_cast<EObjectFlags>(0x18000)) || !o->GetClassPrivate())
+            return false;
+        return o->GetNamePrivate() == nm;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+
+auto wref_alloc_serial_seh(int32_t idx) -> int32_t
+{
+    uintptr_t pf0 = s2n_pf::save();
+    __try
+    {
+        return FUObjectArray::AllocateSerialNumber(idx);
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        s2n_pf::fix(pf0);
+        return 0;
+    }
+}
+
+auto idx_actor_live(UObject *o) -> bool
+{
+    if (!o)
+        return false;
+    if (x0::fi("natidxlive", 1) != 1)
+        return true;
+    if (!is_real_fast(o))
+        return false;
+    __try
+    {
+        return !o->HasAnyFlags(static_cast<EObjectFlags>(0x18000)) && o->GetClassPrivate() != nullptr;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+
+auto actor_spawn_ready_seh(UObject *o) -> bool
+{
+    __try
+    {
+        if (!o)
+            return false;
+        const uint8_t b = *(reinterpret_cast<const uint8_t *>(o) + s2n::off::kActorSpawnBitOff);
+        return (b & s2n::off::kActorSpawnBitMask) != 0;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return true; // fail-open on SEH fault
+    }
+}
+
+auto spawn_wait_filter_skip(UObject *o) -> bool
+{
+    const bool flagOn = x0::fi("natspawnwait", 1) == 1;
+    if (!g_spawnWait.active(flagOn))
+        return false;
+    return g_spawnWait.should_skip(flagOn, actor_spawn_ready_seh(o));
+}
+
+auto spawn_wait_note_scan(int scanned, int skipped, UObject *localPawn) -> void
+{
+    const bool flagOn = x0::fi("natspawnwait", 1) == 1;
+    if (!g_spawnWait.active(flagOn))
+        return;
+    if (localPawn)
+    {
+        if (g_spawnWait.check_bhidden_canary(flagOn, off_of(localPawn, STR("bHidden"))))
+            logl(x0::LogLevel::Warn, "natspawnwait.canary_fail act=auto_disable");
+        if (g_spawnWait.check_local_pawn(flagOn, actor_spawn_ready_seh(localPawn)))
+            logl(x0::LogLevel::Warn, "natspawnwait.offset_shift act=auto_disable");
+    }
+    if (g_spawnWait.note_scan(flagOn, scanned, skipped))
+        logl(x0::LogLevel::Warn, "natspawnwait.fail_open act=auto_disable scanned=" + std::to_string(scanned) +
+                                     " skipped=" + std::to_string(skipped));
+}
+
 auto pawn_scan_cached(std::vector<UObject *> &out) -> void
 {
     out.clear();
     std::vector<x0::Ref> refs = x0::all_of(L"Pawn", nat_list_gap_s());
     out.reserve(refs.size());
+    UObject *lp = H.me.r.get();
+    if (!lp)
+        lp = K.me.r.get();
+    int scanned = 0;
+    int skipped = 0;
     for (const x0::Ref &r : refs)
     {
         UObject *o = r.get();
-        if (o && !o->HasAnyFlags(RF_ClassDefaultObject) && !local_garbage(o))
-            out.push_back(o);
+        if (!o || o->HasAnyFlags(RF_ClassDefaultObject) || local_garbage(o))
+            continue;
+        ++scanned;
+        if (o != lp && spawn_wait_filter_skip(o))
+        {
+            ++skipped;
+            continue;
+        }
+        out.push_back(o);
     }
+    spawn_wait_note_scan(scanned, skipped, lp);
 }
 auto cls_all(std::vector<UObject *> &out, std::vector<UObject *> *rawPawns) -> void
 {

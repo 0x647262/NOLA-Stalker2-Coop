@@ -1025,7 +1025,7 @@ inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &o
                 std::string_view tok = e.substr(q, cm - q);
                 size_t sl = tok.find('/');
                 int32_t u = 0;
-                if (parse_i32_sv(sl == std::string_view::npos ? tok : tok.substr(0, sl), u) && u > 0)
+                if (parse_i32_sv(sl == std::string_view::npos ? tok : tok.substr(0, sl), u) && u != 0)
                     out.lost_uids.push_back(u);
                 q = cm + 1;
             }
@@ -1042,7 +1042,7 @@ inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &o
                 std::string_view tok = e.substr(q, cm - q);
                 size_t sl = tok.find('/');
                 int32_t u = 0;
-                if (parse_i32_sv(sl == std::string_view::npos ? tok : tok.substr(0, sl), u) && u > 0)
+                if (parse_i32_sv(sl == std::string_view::npos ? tok : tok.substr(0, sl), u) && u != 0)
                 {
                     NuRec nr;
                     nr.uid = u;
@@ -1229,7 +1229,7 @@ inline void parse_nn_nl(std::string_view nn, std::string_view nl, NpcSnapshot &o
             continue;
         NpcState s;
         int32_t yaw_i = 0, vx_i = 0, vy_i = 0, hp_i = 0;
-        if (!parse_i32_sv(f[0], s.uid) || s.uid <= 0 || !parse_i32_sv(f[1], s.pid) || !parse_i32_sv(f[3], s.x) ||
+        if (!parse_i32_sv(f[0], s.uid) || s.uid == 0 || !parse_i32_sv(f[1], s.pid) || !parse_i32_sv(f[3], s.x) ||
             !parse_i32_sv(f[4], s.y) || !parse_i32_sv(f[5], s.zg) || !parse_i32_sv(f[6], yaw_i) ||
             !parse_i32_sv(f[7], vx_i) || !parse_i32_sv(f[8], vy_i) || !parse_u32_sv(f[9], s.fl, 10) ||
             !parse_i32_sv(f[10], hp_i) || !parse_u32_sv(f[11], s.lk, 16))
@@ -1795,7 +1795,7 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
     auto bit = baselines.find(uid);
     NpcState st;
     bool have_base = (bit != baselines.end());
-    bool skip_apply = (uid <= 0);
+    bool skip_apply = (uid == 0);
     if (!skip_apply && have_base && pkt_host_ms > 0 && bit->second.last_host_ms > 0 &&
         pkt_host_ms < bit->second.last_host_ms)
         skip_apply = true;
@@ -1960,7 +1960,7 @@ inline bool decode_npc_record(BufR &r, StrTable &str_tab, std::unordered_map<int
 
     if (skip_apply || (!meta.full_reset && !have_base))
     {
-        // Stale cross-lane record, invalid uid <= 0, or orphan delta without baseline:
+        // Stale cross-lane record, invalid uid == 0, or orphan delta without baseline:
         // binary reader has cleanly advanced; skip modifying baselines_.
         meta.ok = false;
         return true;
@@ -2087,7 +2087,7 @@ inline void prepare_shared_snap(const NpcSnapshot &snap, StrInterner &interner, 
     out.npcs.reserve(snap.npcs.size());
     for (const NpcState &n : snap.npcs)
     {
-        if (n.uid <= 0)
+        if (n.uid == 0)
             continue;
         SharedNpcRec rec;
         rec.st = n;
@@ -2372,7 +2372,7 @@ class RecipientEncoder
         cur_uids.reserve(cache.npcs.size() * 2 + 8);
         for (const auto &srec : cache.npcs)
         {
-            if (srec.st.uid > 0 && in_view(srec.st.view_mask))
+            if (srec.st.uid != 0 && in_view(srec.st.view_mask))
                 cur_uids.insert(srec.st.uid);
         }
 
@@ -2432,7 +2432,7 @@ class RecipientEncoder
         for (const SharedNpcRec &srec : cache.npcs)
         {
             const NpcState &n = srec.st;
-            if (n.uid <= 0 || !in_view(n.view_mask))
+            if (n.uid == 0 || !in_view(n.view_mask))
                 continue;
 
             const double dx = static_cast<double>(n.x) - rx;
@@ -3164,7 +3164,7 @@ inline bool render_legacy_nn_nl(const NpcSnapshot &snap, int view_idx, std::stri
     bool any_body = false;
     for (const NpcState &s : snap.npcs)
     {
-        if (s.uid <= 0 || !in_view(s.view_mask))
+        if (s.uid == 0 || !in_view(s.view_mask))
             continue;
         uids.insert(s.uid);
         append_npc_csv_row(s, nn);

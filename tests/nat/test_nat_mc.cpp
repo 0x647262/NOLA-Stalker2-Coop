@@ -10,6 +10,7 @@
 #include <unordered_set>
 #include <vector>
 #include "../../src/s2n_mc.h"
+#include "../../src/s2n_client_logic.h"
 #include "../../src/s2n_nd_logic.h"
 #include "../../src/s2n_offsets.h"
 #include "../../src/s2m_cgcmc_logic.h"
@@ -1687,9 +1688,109 @@ static void t_nd_per_view()
           "nd: src/s2n_nat_hooks.cpp uses centralized kGlobPlayerId under rd_val SEH and lock-free g_dd");
 }
 
+static void t_client_hardening()
+{
+    // 1. SpawnWaitGuard: normal skip, localPawn bit-0 auto-disable, bHidden canary, 3-scan fail-open.
+    CHECK(s2n::off::kActorSpawnBitOff == 0x5c && s2n::off::kActorSpawnBitMask == 0x01,
+          "spawnwait: centralized AActor spawn bit offset & mask");
+    {
+        s2n_cli::SpawnWaitGuard g;
+        CHECK(g.should_skip(true, false) && !g.should_skip(true, true) && !g.should_skip(false, false),
+              "spawnwait: skips unspawned actors only when flag on");
+        CHECK(!g.check_bhidden_canary(true, 0x5c), "spawnwait: valid bHidden canary keeps guard active");
+        CHECK(!g.check_local_pawn(true, true), "spawnwait: live localPawn bit=1 keeps guard active");
+        CHECK(g.check_local_pawn(true, false) && g.disabled && !g.should_skip(true, false),
+              "spawnwait: live localPawn bit=0 auto-disables guard");
+
+        g.reset();
+        CHECK(g.check_bhidden_canary(true, -1) && g.disabled, "spawnwait: missing bHidden canary fails open");
+
+        g.reset();
+        CHECK(!g.note_scan(true, 7, 7), "spawnwait: <8 pawns does not trigger all-skip streak");
+        CHECK(!g.note_scan(true, 8, 8), "spawnwait: streak 1/3 stays active");
+        CHECK(!g.note_scan(true, 10, 10), "spawnwait: streak 2/3 stays active");
+        CHECK(!g.note_scan(true, 10, 9), "spawnwait: non-total skip resets streak");
+        CHECK(!g.note_scan(true, 8, 8) && !g.note_scan(true, 8, 8), "spawnwait: rebuild streak 2/3");
+        CHECK(g.note_scan(true, 8, 8) && g.disabled && !g.should_skip(true, false),
+              "spawnwait: 3 consecutive >=8 all-skip scans fail open");
+    }
+
+    // 2. ClockFallback: 2 s / 16-sample 2nd-minimum outlier rejection + 3-packet >1.5 s step-reset.
+    {
+        s2n_cli::ClockFallback cf;
+        (void)cf.push_and_age(1.0, 10.0);
+        (void)cf.push_and_age(1.1, 10.02);
+        // Single negative outlier (premature/corrupt timestamp) must NOT drag 2nd-min base down.
+        double aOut = cf.push_and_age(1.2, 8.0);
+        double aNorm = cf.push_and_age(1.3, 10.04);
+        CHECK(std::fabs(cf.base_now() - 10.0) < 1e-6 && aNorm < 0.15 && aOut <= 0.05,
+              "natclock: 2nd-min rejects single negative outlier (base=%.3f age=%.3f)", cf.base_now(), aNorm);
+
+        // 1-2 spikes > 1.5 s do NOT step-reset; 3 consecutive step packets DO reset immediately.
+        double s1 = cf.push_and_age(1.4, 14.0);
+        double s2 = cf.push_and_age(1.5, 14.02);
+        CHECK(s1 >= 2.9 && s2 >= 2.9 && cf.stepStreak == 2,
+              "natclock: 1-2 delayed packets wait for 3-packet confirmation");
+        double s3 = cf.push_and_age(1.6, 14.04);
+        CHECK(s3 < 0.15 && std::fabs(cf.base_now() - 14.02) < 0.05 && cf.stepStreak == 0,
+              "natclock: 3rd >1.5 s packet triggers immediate step-reset (age=%.3f base=%.3f)", s3, cf.base_now());
+    }
+
+    // 3. syn_uid_from_name: negative range [-2147483647, -1], non-zero, 10-digit actor name no overflow.
+    {
+        int32_t s1 = s2n_cli::syn_uid_from_name("2147384852");
+        int32_t s2 = s2n_cli::syn_uid_from_name("2147384240");
+        int32_t s3 = s2n_cli::syn_uid_from_name("9999999999");
+        int32_t s0 = s2n_cli::syn_uid_from_name("0");
+        CHECK(s1 < 0 && s1 > INT32_MIN && s2 < 0 && s2 > INT32_MIN && s3 < 0 && s3 > INT32_MIN && s0 < 0 &&
+                  s0 > INT32_MIN && s1 != s2 && s1 != s3,
+              "uid_split: 64->31-bit FNV1a syn UIDs strictly negative, distinct, never 0 or INT32_MIN");
+
+        // unique_host_rows must deduplicate negative syn UIDs too (reserving only 0 as no-identity).
+        std::vector<s2nmc::HostRowKey> rows = {
+            {s1, false, 50.0},
+            {s1, false, 10.0},
+            {0, false, 5.0},
+            {0, true, 1.0},
+        };
+        auto kept = s2nmc::unique_host_rows(rows);
+        CHECK(kept.size() == 3 && kept[0] == 1 && kept[1] == 2 && kept[2] == 3,
+              "uid_split: unique_host_rows deduplicates negative syn UIDs and preserves uid==0 rows (n=%zu)",
+              kept.size());
+
+        // local_pick CandOk fallthrough: when byUid actor fails class/species check, must fall through to byQg.
+        std::unordered_map<int32_t, uintptr_t> byUid = {{777, 0xA001}};
+        std::unordered_map<std::string, uintptr_t> byQg = {{"00112233445566778899AABBCCDDEEFF", 0xB002}};
+        bool viaQg = false;
+        uintptr_t picked = s2nmc::local_pick(
+            777, "00112233445566778899AABBCCDDEEFF", true, byUid, byQg, [](uintptr_t) { return int32_t{0}; },
+            [](int32_t) { return false; }, viaQg, [](uintptr_t cand) { return cand != 0xA001; });
+        CHECK(picked == 0xB002 && viaQg,
+              "natclsbind: byUid class mismatch falls through to byQg instead of returning null");
+    }
+
+    // 4. CoverNearGate: 60 cm enter / 150 cm exit Schmitt hysteresis, |dz| <= 120 cm, 0.25 s cooldown.
+    {
+        s2n_cli::CoverNearGate cg;
+        CHECK(!cg.step(true, 65.0, 0.0, 1.0, 60.0), "natcovr: does not enter at 65 cm > 60 cm");
+        CHECK(cg.step(true, 55.0, 10.0, 1.0, 60.0), "natcovr: enters at 55 cm <= 60 cm");
+        CHECK(cg.step(true, 140.0, 10.0, 1.5, 60.0), "natcovr: Schmitt hysteresis holds cover at 140 cm <= 150 cm");
+        // Cooldown blocks immediate exit before 0.25 s
+        cg.switchAt = 2.0;
+        CHECK(cg.step(true, 160.0, 10.0, 2.1, 60.0), "natcovr: 0.25 s cooldown holds mode before 0.25 s");
+        CHECK(!cg.step(true, 160.0, 10.0, 2.3, 60.0), "natcovr: exits at 160 cm > 150 cm once cooldown elapsed");
+        // Re-entry blocked during cooldown
+        CHECK(!cg.step(true, 30.0, 0.0, 2.4, 60.0), "natcovr: 0.25 s cooldown delays re-entry");
+        CHECK(cg.step(true, 30.0, 0.0, 2.6, 60.0), "natcovr: re-enters after cooldown");
+        // Vertical |dz| > 120 cm immediately exits cover
+        CHECK(!cg.step(true, 20.0, 125.0, 2.7, 60.0), "natcovr: |dz| > 120 cm exits cover immediately");
+    }
+}
+
 int main()
 {
     t_nd_per_view();
+    t_client_hardening();
     t_l1_rows();
     t_zomb_fake();
     t_deadpos();

@@ -57,7 +57,10 @@ void add_extras(Cursor &c, NpcSnapshot &snap)
 {
     constexpr const char *kPath[] = {"bw/fire_a", "bw/fire_b", "wd/reload"};
     const uint8_t gate = c.u8();
-    const auto uid = [&](uint8_t r) { return static_cast<int32_t>(100 + r % 9); };
+    const auto uid = [&](uint8_t r) {
+        const int32_t mag = static_cast<int32_t>(100 + (r & 0x7fu) % 9);
+        return (r & 0x80u) ? -mag : mag;
+    };
     if (gate & 0x01)
     {
         const size_t cnt = c.u8() % 4;
@@ -168,9 +171,9 @@ NpcSnapshot build_snapshot(Cursor &c, int frame)
     for (size_t k = 0; k < n; ++k)
     {
         NpcState s;
-        s.uid = static_cast<int32_t>(100 + k);
+        s.uid = ((k & 1u) != 0 && (c.u8() & 1u) != 0) ? -static_cast<int32_t>(100 + k) : static_cast<int32_t>(100 + k);
         s.pid = 7;
-        s.nm = std::to_string(100000 + s.uid);
+        s.nm = std::to_string(100000 + static_cast<int>(k));
         s.x = static_cast<int16_t>(c.u16()) * 16;
         s.y = static_cast<int16_t>(c.u16()) * 16;
         s.zg = static_cast<int16_t>(c.u16());

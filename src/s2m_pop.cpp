@@ -96,6 +96,10 @@ struct Alife
         std::string note;
     };
     std::unordered_set<Id> hid;
+    std::unordered_set<Id> dnHid;
+    std::unordered_map<Id, double> dnSeen;
+    long long dnHidN = 0;
+    long long dnUnhidN = 0;
     std::unordered_map<Id, HidRec> hm;
     std::unordered_map<Id, int> inr;
     std::unordered_map<Id, HnCache> hnCache;
@@ -521,9 +525,9 @@ int hnCat(Id o, long long &uid, double &mh, std::string &note)
     }
     if (g_env->storyNpc(o, note))
         return HN_STORY;
-    if (uid > 0 && g_env->natListedUid(uid))
+    if (uid != 0 && g_env->natListedUid(uid))
         return HN_HOSTUID;
-    if (uid <= 0)
+    if (uid == 0)
         return HN_NOUID;
     return HN_COMMON;
 }
@@ -537,7 +541,7 @@ int hnCatCached(Id o, long long &uid, double &mh, std::string &note)
     if (it != A.hnCache.end() && it->second.uid == uid)
     {
         if (it->second.cat == HN_COMMON &&
-            ((uid > 0 && g_env->natListedUid(uid)) || g_env->natListed(o) || g_env->natStory(o)))
+            ((uid != 0 && g_env->natListedUid(uid)) || g_env->natListed(o) || g_env->natStory(o)))
         {
             it->second.cat = HN_HOSTUID;
             it->second.note.clear();
@@ -734,7 +738,7 @@ void visCheck(Id o)
     bool pool = r.pool;
     bool hl = atPool(o, pool);
     const char *why = nullptr;
-    if (hu && r.uid > 0 && uid != r.uid)
+    if (hu && r.uid != 0 && uid != r.uid)
         why = "new_uid";
     else if (hl && r.pool && !pool)
         why = "left_pool";
@@ -760,6 +764,34 @@ void visCheck(Id o)
     g_env->log(b);
 }
 
+void dnUnhideOne(Id o)
+{
+    if (!A.dnHid.erase(o))
+        return;
+    if (g_env->valid(o))
+    {
+        g_env->setHidden(o, false);
+        g_env->setCollision(o, true);
+    }
+    ++A.dnUnhidN;
+}
+
+void dnUnhideAll()
+{
+    if (A.dnHid.empty())
+        return;
+    for (Id o : A.dnHid)
+    {
+        if (g_env->valid(o))
+        {
+            g_env->setHidden(o, false);
+            g_env->setCollision(o, true);
+        }
+        ++A.dnUnhidN;
+    }
+    A.dnHid.clear();
+}
+
 void alifeTick()
 {
     g_vsValid = false;
@@ -772,6 +804,10 @@ void alifeTick()
     {
         if (A.hasPawn && lp != A.pawn)
         {
+            dnUnhideAll();
+            A.dnSeen.clear();
+            A.dnHidN = 0;
+            A.dnUnhidN = 0;
             if (A.off)
             {
                 A.off = false;
@@ -834,6 +870,8 @@ void alifeTick()
             A.hm.clear();
             A.hnCache.clear();
             A.clsHuman.clear();
+            dnUnhideAll();
+            A.dnSeen.clear();
             clearBlockUids();
             inertClear();
         }
@@ -859,6 +897,22 @@ void alifeTick()
     const bool doHiddenMaint = (now - A.hiddenMaintAt >= 1.0);
     if (doHiddenMaint)
         A.hiddenMaintAt = now;
+
+    const bool inLoadGrace = A.loadGraceUntil > 0 && now < A.loadGraceUntil;
+    const bool deadOwnOn = fl("alifedeadown", 1) == 1;
+    const bool deadTwinOn = fl("alifedeadtwin", 1) == 1;
+    const double deadR = fl("alifedeadr", 5000.0);
+    const double deadR2 = deadR > 0 ? deadR * deadR : 0.0;
+    const double deadAge = fl("alifedeadage", 15.0);
+    const bool hostLinked = g_env->hostLink() == 1;
+    const bool deadGate = !g_env->isHost() && hostLinked && !inLoadGrace && (deadOwnOn || deadTwinOn);
+    const Id interacted = g_env->interactedActor();
+    if (!g_env->isHost() && (!hostLinked || (!deadOwnOn && !deadTwinOn)))
+    {
+        dnUnhideAll();
+        if (!hostLinked)
+            A.dnSeen.clear();
+    }
 
     if (clGate && !A.blockUids.empty())
     {
@@ -912,7 +966,72 @@ void alifeTick()
         }
         if (!alive && A.inr.count(o))
             inertSet(o, false);
-        if (!alive || ownBody(o) || g_env->natOwn(o) || g_env->natListed(o))
+        if (!alive)
+        {
+            const bool claimed = ownBody(o) || g_env->natOwn(o) || g_env->natListed(o);
+            std::string storyGuid;
+            const bool exempt = claimed || g_env->natStory(o) ||
+                                (g_cfg.alifekeepquest == 1 && g_env->storyNpc(o, storyGuid)) ||
+                                (interacted != 0 && o == interacted);
+            if (exempt || !deadGate)
+            {
+                if (A.dnHid.count(o))
+                    dnUnhideOne(o);
+                if (exempt)
+                    A.dnSeen.erase(o);
+                continue;
+            }
+            bool hideDead = false;
+            long long duid = 0;
+            if (deadTwinOn && g_env->guid(o, duid) && duid > 0 && g_env->natListedUid(duid))
+            {
+                hideDead = true;
+            }
+            else if (deadOwnOn)
+            {
+                V3 dq;
+                if (g_env->loc(o, dq))
+                {
+                    const double dx = dq.x - lpAt.x;
+                    const double dy = dq.y - lpAt.y;
+                    if (deadR2 <= 0.0 || dx * dx + dy * dy <= deadR2)
+                    {
+                        auto di = A.dnSeen.find(o);
+                        if (di == A.dnSeen.end())
+                            A.dnSeen.emplace(o, now);
+                        else if (now - di->second >= deadAge)
+                            hideDead = true;
+                    }
+                    else
+                    {
+                        A.dnSeen.erase(o);
+                    }
+                }
+            }
+            if (hideDead)
+            {
+                if (A.dnHid.insert(o).second)
+                {
+                    g_env->setHidden(o, true);
+                    g_env->setCollision(o, false);
+                    ++A.dnHidN;
+                }
+                else if (doHiddenMaint && !g_env->hiddenFlag(o))
+                {
+                    g_env->setHidden(o, true);
+                    g_env->setCollision(o, false);
+                }
+            }
+            else if (A.dnHid.count(o))
+            {
+                dnUnhideOne(o);
+            }
+            continue;
+        }
+        if (A.dnHid.count(o))
+            dnUnhideOne(o);
+        A.dnSeen.erase(o);
+        if (ownBody(o) || g_env->natOwn(o) || g_env->natListed(o))
             continue;
         total++;
         bool keep = false;
@@ -943,7 +1062,6 @@ void alifeTick()
             g_env->setHidden(o, false);
             g_env->setCollision(o, true);
         }
-        const bool inLoadGrace = A.loadGraceUntil > 0 && now < A.loadGraceUntil;
         if (!keep && !A.hid.count(o) && !inLoadGrace)
         {
             A.hid.insert(o);
@@ -985,6 +1103,10 @@ void alifeTick()
         else
             ++it;
     }
+    for (auto it = A.dnHid.begin(); it != A.dnHid.end();)
+        it = !seen.count(*it) ? A.dnHid.erase(it) : std::next(it);
+    for (auto it = A.dnSeen.begin(); it != A.dnSeen.end();)
+        it = !seen.count(it->first) ? A.dnSeen.erase(it) : std::next(it);
     for (auto it = A.hnCache.begin(); it != A.hnCache.end();)
     {
         if (!seen.count(it->first))
@@ -1707,9 +1829,10 @@ void tick1000()
         }
         catch (...)
         {
-            if (++cnt <= 5 || cnt % 50 == 0)
+            const int n = ++cnt;
+            if (n <= 5 || n % 50 == 0)
                 g_env->log(nola::LogLevel::Error,
-                           std::string("pop.err act=") + name + " err=exception n=" + std::to_string(cnt));
+                           std::string("pop.err act=") + name + " err=exception n=" + std::to_string(n));
         }
     };
     static int eOrph = 0, eAlife = 0, eQf = 0;
@@ -1734,9 +1857,10 @@ void tickAlifeFast()
     }
     catch (...)
     {
-        if (++eAlifeFast <= 5 || eAlifeFast % 50 == 0)
+        const int n = ++eAlifeFast;
+        if (n <= 5 || n % 50 == 0)
             g_env->log(nola::LogLevel::Error,
-                       std::string("pop.err act=alifeFast err=exception n=") + std::to_string(eAlifeFast));
+                       std::string("pop.err act=alifeFast err=exception n=") + std::to_string(n));
     }
 }
 

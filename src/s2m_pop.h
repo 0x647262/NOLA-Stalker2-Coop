@@ -131,6 +131,14 @@ class Env
     virtual void syncBlockUids(const std::vector<long long> &)
     {
     }
+    virtual int hostLink()
+    {
+        return 1;
+    }
+    virtual Id interactedActor()
+    {
+        return 0;
+    }
 };
 
 struct QGuard
