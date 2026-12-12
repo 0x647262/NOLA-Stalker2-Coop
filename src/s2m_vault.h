@@ -26,6 +26,9 @@ void host_set_timeline(const std::string &cid, int kh, bool loadBusy);
 double host_now_unix_sec();
 double host_sav_file_time(const std::string &hguid);
 void vault_flush_sync();
+// Test support: hold the CDC worker thread between taking a batch and committing it (the queued operations are then
+// in flight, which vault_flush_sync() still drains). Pass false to release it.
+void vault_test_pause_cdc_worker(bool pause);
 // Per-player legacy V1 loadout text, served from the save envelope's shadow record (no sidecar files).
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src);
 void host_save_payload(int view, const std::string &hguid, const std::string &ckey, const std::string &payload);
@@ -45,7 +48,14 @@ bool restore_suppress_active();
 // Timeline-gated snapshot membership (mirrors host_snapshot_envelope) for diagnostics/tests.
 bool host_env_player_snapshot(const std::string &hguid, const std::string &ckey, int64_t &moneyOut, int &firstKhOut,
                               int &latestKhOut);
+// Writes Host\NolaMeta\nola_<hguid>.sav for the save being queued. `rawBytes` (optional, hasRaw path) pre-indexes the
+// world for FastCDC; the game's own enqueue carries none, so the hook passes nullptr/0.
 void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t rawLen);
+// Entry point of the SaveLoadManager::EnqueueSaveWrite detour: gates (shutdown, game thread, host, descriptor, GUID)
+// with a rate-limited log for every refusal, then calls host_on_enqueue_save(guid, nullptr, 0). The enqueue's third
+// argument is the write-completion delegate and is never read as bytes.
+void host_on_slm_enqueue(const uint8_t *saveDesc, const void *completionDelegate, bool shutDown, bool onGameThread,
+                         bool (*readGuid)(const uint8_t *saveDesc, char guid33[33]));
 std::string client_cdc_base_hguid();
 bool client_prefetched_spawn_input(const std::string &hguid, bool &sameCampaignOut, bool &hasClientPosOut,
                                    double clientPosOut[3]);

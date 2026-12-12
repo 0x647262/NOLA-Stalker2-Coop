@@ -3,9 +3,11 @@
 #include "nola_tlv.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,6 +28,14 @@ inline constexpr uint16_t kHdrUnixMs = 0x0004;
 inline constexpr uint16_t kHdrPakSig = 0x0005;
 inline constexpr uint16_t kHdrModManifest = 0x0006;
 inline constexpr uint16_t kHdrHostCkey = 0x0007;
+// Identity of the save an envelope was written for (optional; an envelope without them still decodes):
+//   kHdrEnqSeq: per-process enqueue sequence of the save write this envelope belongs to.
+//   kHdrSavSize/kHdrSavMtimeMs/kHdrSavHash: size, write time (unix ms) and xxh64 of Data\<hguid>.sav, stamped once
+//   that file has landed on disk.
+inline constexpr uint16_t kHdrEnqSeq = 0x0008;
+inline constexpr uint16_t kHdrSavSize = 0x0009;
+inline constexpr uint16_t kHdrSavMtimeMs = 0x000A;
+inline constexpr uint16_t kHdrSavHash = 0x000B;
 
 inline constexpr uint16_t kWldSharedStash = 0x0001;
 inline constexpr uint16_t kWldLootTaken = 0x0002;
@@ -82,10 +92,21 @@ struct EnvHeader
     std::string hguid;
     std::string cid;
     int32_t kh = -1;
+    // Wall time of the enqueue (unix ms). Envelopes written by older builds carry Windows FILETIME milliseconds
+    // (1601 epoch) here; use env_ms_to_unix_ms() before comparing.
     uint64_t unix_ms = 0;
     std::string pak_sig;
     std::string mod_manifest;
     std::string host_ckey;
+    uint64_t enq_seq = 0;
+    uint64_t sav_size = 0;
+    uint64_t sav_mtime_ms = 0; // 0 = not stamped
+    uint64_t sav_hash = 0;
+
+    bool stamped() const
+    {
+        return sav_mtime_ms != 0;
+    }
 };
 
 struct EnvWorld
@@ -316,24 +337,113 @@ inline bool decode_player_blob(std::span<const uint8_t> buf, EnvPlayer &p)
     return r.eof();
 }
 
-inline std::vector<uint8_t> encode_envelope(const EnvEnvelope &env)
+// Folds a legacy loadout text ("V1|<money>|<hp>;W|<slot>|<enc>[|<n>];I|<n>|<enc>;M|<class>|bin|<b64>...") into the
+// structured fields a restore reads (money, hp, worn, pack). Other fields (position, vitals, KV, taken lists) are
+// left alone. Mod records fill player_mod_blobs only while it is empty: the loadout text caps the mod bytes lower
+// than the binary blob does, so an existing blob stays authoritative. Returns false when `payload` is not V1.
+inline bool apply_v1_loadout(std::string_view payload, EnvPlayer &p)
+{
+    auto fields = [](std::string_view s) {
+        std::vector<std::string_view> f;
+        size_t b = 0;
+        for (;;)
+        {
+            const size_t e = s.find('|', b);
+            f.push_back(s.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b));
+            if (e == std::string_view::npos)
+                break;
+            b = e + 1;
+        }
+        return f;
+    };
+    auto toI64 = [](std::string_view s, int64_t &out) {
+        const char *end = s.data() + s.size();
+        const auto [ptr, ec] = std::from_chars(s.data(), end, out);
+        return ec == std::errc() && ptr == end;
+    };
+    size_t at = 0;
+    bool first = true;
+    int64_t money = 0, hp = 0;
+    bool haveMoney = false, haveHp = false;
+    std::vector<EnvWornItem> worn;
+    std::vector<EnvPackItem> pack;
+    std::string mods;
+    while (at <= payload.size())
+    {
+        const size_t e = payload.find(';', at);
+        const std::string_view rec = payload.substr(at, e == std::string_view::npos ? std::string_view::npos : e - at);
+        at = e == std::string_view::npos ? payload.size() + 1 : e + 1;
+        const std::vector<std::string_view> f = fields(rec);
+        if (first)
+        {
+            first = false;
+            if (f.size() < 2 || f[0] != "V1")
+                return false;
+            haveMoney = toI64(f[1], money);
+            haveHp = f.size() >= 3 && toI64(f[2], hp);
+            continue;
+        }
+        if (f.size() < 3 || f[2].empty())
+            continue;
+        if (f[0] == "W")
+        {
+            int64_t slot = 0, n = 1;
+            if (!toI64(f[1], slot) || slot < 1 || slot > 16)
+                continue;
+            if (f.size() >= 4 && toI64(f[3], n) && n < 1)
+                n = 1;
+            worn.push_back({static_cast<int32_t>(slot), n, std::string(f[2])});
+        }
+        else if (f[0] == "I")
+        {
+            int64_t n = 0;
+            if (toI64(f[1], n) && n > 0)
+                pack.push_back({n, std::string(f[2])});
+        }
+        else if (f[0] == "M" && f.size() >= 4)
+        {
+            mods += ';';
+            mods += rec;
+        }
+    }
+    if (haveMoney)
+        p.money = money;
+    if (haveHp)
+        p.hp = static_cast<float>(hp);
+    p.worn = std::move(worn);
+    p.pack = std::move(pack);
+    if (p.player_mod_blobs.empty())
+        p.player_mod_blobs = std::move(mods);
+    return true;
+}
+
+// Serializes `env` with `hdr` in place of env.header (lets a writer add the save stamp without copying the body).
+inline std::vector<uint8_t> encode_envelope_with_header(const EnvEnvelope &env, const EnvHeader &hdr)
 {
     ::nola::tlv::Writer top;
 
     {
         ::nola::tlv::Writer hw;
-        if (!env.header.hguid.empty())
-            hw.write_str(kHdrHguid, env.header.hguid);
-        if (!env.header.cid.empty())
-            hw.write_str(kHdrCid, env.header.cid);
-        hw.write_i32(kHdrKh, env.header.kh);
-        hw.write_u64(kHdrUnixMs, env.header.unix_ms);
-        if (!env.header.pak_sig.empty())
-            hw.write_str(kHdrPakSig, env.header.pak_sig);
-        if (!env.header.mod_manifest.empty())
-            hw.write_str(kHdrModManifest, env.header.mod_manifest);
-        if (!env.header.host_ckey.empty())
-            hw.write_str(kHdrHostCkey, env.header.host_ckey);
+        if (!hdr.hguid.empty())
+            hw.write_str(kHdrHguid, hdr.hguid);
+        if (!hdr.cid.empty())
+            hw.write_str(kHdrCid, hdr.cid);
+        hw.write_i32(kHdrKh, hdr.kh);
+        hw.write_u64(kHdrUnixMs, hdr.unix_ms);
+        if (!hdr.pak_sig.empty())
+            hw.write_str(kHdrPakSig, hdr.pak_sig);
+        if (!hdr.mod_manifest.empty())
+            hw.write_str(kHdrModManifest, hdr.mod_manifest);
+        if (!hdr.host_ckey.empty())
+            hw.write_str(kHdrHostCkey, hdr.host_ckey);
+        if (hdr.enq_seq != 0)
+            hw.write_u64(kHdrEnqSeq, hdr.enq_seq);
+        if (hdr.stamped())
+        {
+            hw.write_u64(kHdrSavSize, hdr.sav_size);
+            hw.write_u64(kHdrSavMtimeMs, hdr.sav_mtime_ms);
+            hw.write_u64(kHdrSavHash, hdr.sav_hash);
+        }
         top.write_span(kSecHeader, hw.bytes());
     }
 
@@ -369,6 +479,11 @@ inline std::vector<uint8_t> encode_envelope(const EnvEnvelope &env)
     }
 
     return ::nola::tlv::pack_frame(top.bytes());
+}
+
+inline std::vector<uint8_t> encode_envelope(const EnvEnvelope &env)
+{
+    return encode_envelope_with_header(env, env.header);
 }
 
 enum class MetaErrCode : uint8_t
@@ -445,6 +560,18 @@ inline auto decode_envelope_expected(std::span<const uint8_t> frame) -> std::exp
                     break;
                 case kHdrHostCkey:
                     out.header.host_ckey.assign(::nola::tlv::Reader::as_str(val));
+                    break;
+                case kHdrEnqSeq:
+                    (void)::nola::tlv::Reader::as_u64(val, out.header.enq_seq);
+                    break;
+                case kHdrSavSize:
+                    (void)::nola::tlv::Reader::as_u64(val, out.header.sav_size);
+                    break;
+                case kHdrSavMtimeMs:
+                    (void)::nola::tlv::Reader::as_u64(val, out.header.sav_mtime_ms);
+                    break;
+                case kHdrSavHash:
+                    (void)::nola::tlv::Reader::as_u64(val, out.header.sav_hash);
                     break;
                 default:
                     break;
@@ -526,6 +653,113 @@ inline bool decode_envelope(std::span<const uint8_t> frame, EnvEnvelope &out, st
     }
     out = std::move(*r);
     return true;
+}
+
+// ---- Is this NolaMeta the one written for the Data\<hguid>.sav now on disk? ---------------------------------
+// The game reuses a slot GUID when it overwrites a save, so a NolaMeta named after the GUID can belong to an older
+// version of the slot. Two proofs, strongest first:
+//  * stamped: size/mtime/hash of the .sav, recorded once that file had landed (the enqueue runs before the write,
+//    so it cannot stamp);
+//  * unstamped: the envelope's own enqueue time against the .sav write time. The meta file's mtime is not used:
+//    it is written asynchronously (and Steam Cloud copies collapse mtimes).
+inline constexpr uint64_t kFiletimeEpochMs = 11644473600000ULL; // 1601 -> 1970
+inline constexpr uint64_t kStampSlackMs = 2000;                 // clock + filesystem timestamp granularity
+inline constexpr uint64_t kStampWriteWindowMs = 120000;         // longest enqueue -> .sav landed gap accepted
+
+inline uint64_t env_ms_to_unix_ms(uint64_t ms)
+{
+    // Real unix ms stay below 1.1644e13 until the year 2338; older builds stored FILETIME ms (>= that).
+    return ms >= kFiletimeEpochMs ? ms - kFiletimeEpochMs : ms;
+}
+
+// True when a .sav written at savMtimeMs can be the write that followed an enqueue at enqueueUnixMs.
+inline bool sav_mtime_in_window(uint64_t enqueueUnixMs, uint64_t savMtimeMs)
+{
+    const uint64_t lo = enqueueUnixMs > kStampSlackMs ? enqueueUnixMs - kStampSlackMs : 0;
+    return savMtimeMs >= lo && savMtimeMs <= enqueueUnixMs + kStampWriteWindowMs;
+}
+
+enum class MetaVerdict : uint8_t
+{
+    StampMatch, // stamped, and the .sav is the stamped one
+    WindowOk,   // unstamped, .sav written inside the enqueue window
+    Unproven,   // nothing to compare (no .sav / unreadable / envelope without a time): keep legacy trust
+    Stale,      // proven to belong to another version of the slot
+};
+
+struct SavFileId
+{
+    bool present = false;
+    uint64_t size = 0;
+    uint64_t mtime_ms = 0; // unix ms
+};
+
+// `hashSav` returns the xxh64 of the .sav, or nullopt when it cannot be read. It only runs when size matches and the
+// write times differ, so the common case needs no file read.
+template <class HashFn>
+inline MetaVerdict judge_meta(const EnvHeader &h, const SavFileId &sav, HashFn &&hashSav, const char **whyOut = nullptr)
+{
+    const char *why = "";
+    MetaVerdict v = MetaVerdict::Unproven;
+    if (!sav.present)
+        why = "no_sav";
+    else if (h.stamped())
+    {
+        if (sav.size != h.sav_size)
+        {
+            v = MetaVerdict::Stale;
+            why = "stamp_size";
+        }
+        else if (sav.mtime_ms == h.sav_mtime_ms)
+        {
+            v = MetaVerdict::StampMatch;
+            why = "stamp_mtime";
+        }
+        else if (const std::optional<uint64_t> hh = hashSav(); !hh.has_value())
+            why = "hash_unreadable";
+        else if (*hh == h.sav_hash)
+        {
+            v = MetaVerdict::StampMatch;
+            why = "stamp_hash";
+        }
+        else
+        {
+            v = MetaVerdict::Stale;
+            why = "stamp_hash";
+        }
+    }
+    else
+    {
+        const uint64_t at = env_ms_to_unix_ms(h.unix_ms);
+        if (at == 0)
+            why = "no_time";
+        else if (sav_mtime_in_window(at, sav.mtime_ms))
+        {
+            v = MetaVerdict::WindowOk;
+            why = "window";
+        }
+        else
+        {
+            v = MetaVerdict::Stale;
+            why = sav.mtime_ms > at ? "sav_after_window" : "sav_before_meta";
+        }
+    }
+    if (whyOut)
+        *whyOut = why;
+    return v;
+}
+
+// Ordering of NolaMeta file operations on one GUID. `enqSeq` names the save write, `ver` orders the writes of one
+// enqueue. An operation is superseded when a newer enqueue exists or when it is not newer than what already landed.
+inline bool write_superseded(uint64_t slotEnqSeq, uint64_t committedVer, uint64_t opEnqSeq, uint64_t opVer)
+{
+    return opEnqSeq < slotEnqSeq || opVer <= committedVer;
+}
+
+// True when operation A is newer than operation B.
+inline bool write_newer(uint64_t aEnqSeq, uint64_t aVer, uint64_t bEnqSeq, uint64_t bVer)
+{
+    return aEnqSeq != bEnqSeq ? aEnqSeq > bEnqSeq : aVer > bVer;
 }
 
 struct MetaGcEntry

@@ -1418,15 +1418,10 @@ void qh_install()
     }
 }
 
-struct UeTArrayU8
-{
-    const uint8_t *Data;
-    int32_t Num;
-    int32_t Max;
-};
-
-using SlmEnqueueSaveFn = void(__fastcall *)(void *slm, const uint8_t *saveDesc, const UeTArrayU8 *rawSaveBytes,
-                                            void *cb);
+// SaveLoadManager::EnqueueSaveWrite(this, saveDesc, completionDelegate, arg4). arg3 is a delegate (FDelegateBase:
+// pointer + int32 size, moved out and destroyed by the callee), arg4 a small descriptor struct; neither carries the
+// save bytes, which only exist once the game serializes the write.
+using SlmEnqueueSaveFn = void(__fastcall *)(void *slm, const uint8_t *saveDesc, void *completionDelegate, void *arg4);
 uint64_t g_slmEnqueueTramp = 0;
 x0::hot::Detour *g_slmEnqueueDet = nullptr;
 bool g_slmEnqueueTried = false;
@@ -1447,17 +1442,12 @@ bool slm_read_guid_seh(const uint8_t *saveDesc, char guid33[33])
     }
 }
 
-void __fastcall slm_enqueue_save_detour(void *slm, const uint8_t *saveDesc, const UeTArrayU8 *rawSaveBytes, void *cb)
+void __fastcall slm_enqueue_save_detour(void *slm, const uint8_t *saveDesc, void *completionDelegate, void *arg4)
 {
-    if (!g_slmShutDown.load(std::memory_order_acquire) && x0::on_game_thread() && x0::is_host() && saveDesc &&
-        rawSaveBytes && rawSaveBytes->Data && rawSaveBytes->Num >= 16)
-    {
-        char guid33[33] = {};
-        if (slm_read_guid_seh(saveDesc, guid33))
-            s2m_vault::host_on_enqueue_save(guid33, rawSaveBytes->Data, static_cast<size_t>(rawSaveBytes->Num));
-    }
+    s2m_vault::host_on_slm_enqueue(saveDesc, completionDelegate, g_slmShutDown.load(std::memory_order_acquire),
+                                   x0::on_game_thread(), &slm_read_guid_seh);
     if (g_slmEnqueueTramp != 0)
-        reinterpret_cast<SlmEnqueueSaveFn>(g_slmEnqueueTramp)(slm, saveDesc, rawSaveBytes, cb);
+        reinterpret_cast<SlmEnqueueSaveFn>(g_slmEnqueueTramp)(slm, saveDesc, completionDelegate, arg4);
 }
 
 void slm_enqueue_install()
