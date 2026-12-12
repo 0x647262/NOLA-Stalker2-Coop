@@ -137,6 +137,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
 | `lsgate`, `lshold` | `1` | ⚠️ **Don't change.** A joiner waits on the loading screen until the host's world is ready. | The joiner no longer waits for the host's world, and joining can go wrong. |
+| `lshostskip` | `0` | Host only: when `1`, the host's own "press any button" loading screen is skipped automatically on a host load while a peer is connected. Default `0`: the host presses a key itself. | `0` (default) = after a host load with a peer connected, the host has to press a key to leave the loading screen, and joiners wait on theirs until it does (up to 120 s, `lsholdwait`). |
 | `uitut` | `1` | NOLA's session messages (someone joined, someone left, connection lost) show in the game's tutorial-style box. | The messages stop using that box. |
 
 ## Menu, language and performance

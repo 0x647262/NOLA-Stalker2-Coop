@@ -28,7 +28,7 @@ travel	par	20		build travel/build
 ui	par	20		build ui/build_test	
 pid	par	15		build pid/build_test	
 lshold	par	15		build lshold/build_test	
-loadscreen	par	10		build loadscreen/build_test	
+loadscreen	par	10		build loadscreen/build_test ;; py loadscreen/test_loadscreen_defaults.py	data/flags.tsv;src/s2m_loadscreen*;tests/loadscreen/*
 title	par	10		build title/build_test	assets/*
 pcompass	par	10		build pcompass/build_test	src/s2m_pcompass*
 text	par	10		build text/build_test ;; py text/check.py	data/nola_texts.tsv;tools/gen_texts.py

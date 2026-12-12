@@ -392,7 +392,7 @@ lshold	i	1			internal	0	0
 lsholdhostmax	f	600			internal	0	0
 lsholdwait	f	120			internal	0	0
 lshostcap	f	90			internal	0	0
-lshostskip	i	1			internal	0	0
+lshostskip	i	0			internal	0	0
 lsnog	i	0			internal	0	0
 lsper	i	1			internal	0	0
 lsr	i	3000			internal	0	0
