@@ -13,19 +13,21 @@ because capstone is imported lazily inside ``_capstone()``.
 
 Addresses accept RVAs (``0x389e3b8``) or VAs (``0x14389e3b8``): anything at or
 above the image base is converted. Ghidra 12.2 + JDK 25 stay the tool for native
-pseudocode (``DecompDump.java``), UE SDK struct propagation (``ApplySdk.java``)
-and unconstrained disp8 offset scans (``FindOffsetWrites.java``).
+pseudocode (``DecompDump.java``) and UE SDK struct propagation (``ApplySdk.java``).
+``writes`` scans disp8 and disp32 store sites in parallel without Ghidra.
 """
 
 from __future__ import annotations
 
 import argparse
 import bisect
+import hashlib
 import os
 import re
 import shutil
 import struct
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -724,75 +726,166 @@ def cmd_xref(a):
         print(f"  ... {len(ptrs) - a.limit} more pointer(s)")
 
 
-def _disp_write_at(ins, start, pos, disp, capstone):
-    """True when ``ins`` writes memory through the 4-byte displacement at ``pos``."""
+WRITE_NON_STORE = frozenset(("cmp", "test", "lea", "push", "bt", "call", "jmp", "nop"))
+
+
+def _is_store(ins, disp, capstone):
+    """True when ``ins`` takes ``[reg+disp]`` as its destination; ``disp`` is 32-bit."""
     if ins.id == 0 or not ins.operands:
         return False
     op = ins.operands[0]
-    if op.type != capstone.x86.X86_OP_MEM:
+    if op.type != capstone.x86.X86_OP_MEM or (op.mem.disp & 0xFFFFFFFF) != disp:
         return False
-    if (op.mem.disp & 0xFFFFFFFF) != (disp & 0xFFFFFFFF):
-        return False
+    mnemonic = ins.mnemonic
+    return mnemonic not in WRITE_NON_STORE and not mnemonic.startswith("prefetch")
+
+
+def _disp8_prefilter(buf, pos):
+    """Necessary test for a disp8 byte at ``pos``: a mod=01 ModRM, or a SIB after one.
+
+    Padding (0x00, 0x90, 0xCC) and immediates fail this without a decode.
+    """
+    if pos >= 1 and (buf[pos - 1] >> 6) == 1:
+        return True
+    return pos >= 2 and (buf[pos - 2] >> 6) == 1 and (buf[pos - 2] & 7) == 4
+
+
+def _disp8_positions(buf, lo, hi, disp):
+    """Offsets in ``[lo, hi)`` holding ``disp`` that pass the ModRM prefilter."""
+    needle = bytes((disp,))
+    pos = buf.find(needle, lo, hi)
+    while pos >= 0:
+        if _disp8_prefilter(buf, pos):
+            yield pos
+        pos = buf.find(needle, pos + 1, hi)
+
+
+def _disp32_positions(buf, lo, hi, disp):
+    """Offsets in ``[lo, hi)`` where the little-endian disp32 field starts."""
+    needle = struct.pack("<i", _signed32(disp))
+    pos = buf.find(needle, lo, hi + 3)
+    while 0 <= pos < hi:
+        yield pos
+        pos = buf.find(needle, pos + 1, hi + 3)
+
+
+def _disp8_write_at(ins, start, pos, disp, capstone):
+    """True when ``ins`` stores through the 1-byte displacement at ``pos``."""
     rel = pos - start
-    if rel < 1 or rel + 4 > ins.size:
+    if rel < 1 or rel + 1 > ins.size or not _is_store(ins, disp, capstone):
+        return False
+    if (ins.bytes[rel - 1] >> 6) == 1:
+        return True
+    # SIB form: ModRM (mod=01, rm=100) at rel-2, SIB at rel-1
+    modrm = ins.bytes[rel - 2] if rel >= 2 else 0
+    return (modrm >> 6) == 1 and (modrm & 7) == 4
+
+
+def _disp32_write_at(ins, start, pos, disp, capstone):
+    """True when ``ins`` stores through the 4-byte displacement at ``pos``."""
+    rel = pos - start
+    if rel < 1 or rel + 4 > ins.size or not _is_store(ins, disp, capstone):
         return False
     prev = ins.bytes[rel - 1]
     prev2 = ins.bytes[rel - 2] if rel >= 2 else 0
-    # disp32 follows a ModRM with mod=10, a SIB that follows it, or a RIP ModRM
+    # ModRM with mod=10 or RIP-relative directly before, or a SIB after a mod=10 ModRM
     return (prev & 0xC7) == 0x05 or (prev >> 6) == 2 or (prev2 >> 6) == 2
+
+
+def _write_site(md, buf, va, image_base, pos, disp, check, capstone):
+    """``(rva, mnemonic, op_str)`` of the store whose displacement field is at ``pos``."""
+    for start in range(max(0, pos - 14), pos):
+        ins = next(md.disasm(buf[start : start + 15], image_base + va + start), None)
+        if ins is not None and check(ins, start, pos, disp, capstone):
+            return va + start, ins.mnemonic, ins.op_str
+    return None
+
+
+def _scan_piece(job):
+    """Store sites for each displacement whose field starts in ``[lo, hi)``."""
+    buf, va, image_base, lo, hi, disps = job
+    capstone = _capstone()
+    md = _cs(True)
+    found = []
+    for disp in disps:
+        if disp < 0x80:
+            positions, check = _disp8_positions(buf, lo, hi, disp), _disp8_write_at
+        else:
+            positions, check = _disp32_positions(buf, lo, hi, disp), _disp32_write_at
+        for pos in positions:
+            site = _write_site(md, buf, va, image_base, pos, disp, check, capstone)
+            if site is not None:
+                found.append((*site, disp))
+    return found
+
+
+def _scan_writes(buf, va, image_base, disps, spans, jobs):
+    """Store sites for ``disps`` whose displacement field lies in ``spans``.
+
+    ``spans`` are half-open ``(lo, hi)`` offsets into ``buf``. Each job owns the fields
+    that start in its slice but decodes from the shared buffer, so an instruction that
+    begins before its slice is still found; results are deduplicated by RVA.
+    """
+    total = sum(hi - lo for lo, hi in spans)
+    step = max(1 << 16, -(-total // (jobs * 4)))
+    work = [
+        (buf, va, image_base, off, min(hi, off + step), disps)
+        for lo, hi in spans
+        for off in range(lo, hi, step)
+    ]
+    found = {}
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for part in pool.map(_scan_piece, work):
+            for rva, mnemonic, ops, disp in part:
+                found.setdefault(rva, (mnemonic, ops, disp))
+    return sorted((rva, *rest) for rva, rest in found.items())
+
+
+def _caller_spans(pe, buf, va, callee, capstone):
+    """Half-open buf-offset spans of the .pdata functions that call ``callee``."""
+    spans = []
+    seen = set()
+    for site in _scan_direct(buf, va, callee):
+        bounds = pe.func_bounds(site)
+        if bounds is None or bounds[0] in seen:
+            continue
+        seen.add(bounds[0])
+        calls, _tail = _callees(pe, bounds[0], capstone)
+        if callee in calls:
+            spans.append((max(0, bounds[0] - va), min(len(buf), bounds[1] - va)))
+    return sorted(spans)
+
+
+def _parse_disp(text):
+    try:
+        value = parse_hex(text)
+    except ValueError:
+        sys.exit(f"error: bad displacement {text!r}")
+    if not 0 <= value <= 0xFFFFFFFF:
+        sys.exit(f"error: displacement {text} does not fit in 32 bits")
+    return value
 
 
 def cmd_writes(a):
     data, pe = load_exe(a.exe)
-    disp = parse_hex(a.disp)
-    if disp < 0x80 and not a.callee:
-        sys.exit(
-            f"error: disp 0x{disp:x} is below 0x80; an unconstrained disp8 scan needs "
-            "tools/re/ghidra_scripts/FindOffsetWrites.java (Python Capstone is 27-110 s "
-            "there), or pass --callee <rva> to bound it"
-        )
+    disps = tuple(sorted({_parse_disp(x) for x in a.disp.split(",") if x.strip()}))
+    if not disps:
+        sys.exit("error: no displacement given")
     capstone = _capstone()
-    md = _cs(True)
     va, buf = text_view(pe, data)
-    signed = disp if disp < 0x80000000 else disp - 0x100000000
-    needle = struct.pack("<i", signed)
-    callee = norm_rva(pe, parse_hex(a.callee)) if a.callee else None
-    out = []
-    pos = buf.find(needle)
-    while pos >= 0:
-        for start in range(max(0, pos - 12), pos):
-            ins = next(
-                md.disasm(buf[start : start + 15], pe.image_base + va + start), None
-            )
-            if ins is None or ins.id == 0:
-                continue
-            if ins.mnemonic.startswith(
-                ("cmp", "test", "lea", "push", "bt", "call", "jmp")
-            ):
-                continue
-            if not _disp_write_at(ins, start, pos, signed, capstone):
-                continue
-            rva = va + start
-            if callee is not None:
-                bounds = pe.func_bounds(rva)
-                if bounds is None:
-                    continue
-                calls, _tail = _callees(pe, bounds[0], capstone)
-                if callee not in calls:
-                    continue
-            out.append((rva, ins.mnemonic, ins.op_str))
-            break
-        pos = buf.find(needle, pos + 1)
-    print(f"writes disp=0x{disp:x}: {len(out)} instruction(s)")
+    if a.callee:
+        callee = norm_rva(pe, parse_hex(a.callee))
+        spans = _caller_spans(pe, buf, va, callee, capstone)
+    else:
+        spans = [(0, len(buf))]
+    found = _scan_writes(buf, va, pe.image_base, disps, spans, max(1, a.jobs))
+    shown = ",".join(f"0x{d:x}" for d in disps)
+    print(f"writes disp={shown}: {len(found)} instruction(s)")
     syms = hook_symbols(a.hooks)
-    for rva, mnemonic, ops in sorted(out):
+    for rva, mnemonic, ops, disp in found:
         bounds = pe.func_bounds(rva)
-        label = syms.get(bounds[0]) if bounds else ""
-        print(
-            f"  0x{rva:x}  {mnemonic} {ops}  in 0x{bounds[0]:x} {label}"
-            if bounds
-            else f"  0x{rva:x}  {mnemonic} {ops}"
-        )
+        where = f"in 0x{bounds[0]:x} {syms.get(bounds[0], '')}" if bounds else ""
+        print(f"  0x{rva:x}  {mnemonic} {ops}  [disp 0x{disp:x}]  {where}".rstrip())
 
 
 def cmd_strings(a):
@@ -943,7 +1036,7 @@ def cmd_export_names(a):
 
 
 def _via_target(pe, at, via):
-    """Resolve a hooks.tsv ``via`` (``rip:off:len`` / ``d32:off``) to a target RVA."""
+    """Resolve a hooks.tsv ``via`` (``rip:off:len``, ``d32:off``, ``d8:off``) to a target."""
     if not via:
         return None
     try:
@@ -958,14 +1051,24 @@ def _via_target(pe, at, via):
         if class_name == "d32":
             buf = pe.read(at + int(rest, 16), 4)
             return struct.unpack("<i", buf)[0] if buf else None
+        if class_name == "d8":
+            buf = pe.read(at + int(rest, 16), 1)
+            return struct.unpack("<b", buf)[0] if buf else None
     except (ValueError, struct.error):
         return None
     return None
 
 
+def _hex_or_none(text):
+    try:
+        return int(text, 16)
+    except ValueError:
+        return None
+
+
 def _port_items(a):
     items = []
-    for row in read_table(a.hooks, MAN_COLS):
+    for row_no, row in enumerate(read_table(a.hooks, MAN_COLS)):
         at = row["at"] or row["rva"]
         tokens = row["aob"].split()
         if not at or not tokens:
@@ -977,25 +1080,165 @@ def _port_items(a):
                 "tokens": [t.upper() for t in tokens],
                 "via": row["via"],
                 "origin": "hooks",
+                "row": row_no,
+                "at_col": bool(row["at"]),
             }
         )
     if a.buildchk and os.path.isfile(a.buildchk):
-        for row in read_table(a.buildchk, BC_COLS):
+        for row_no, row in enumerate(read_table(a.buildchk, BC_COLS)):
             if row["src"].startswith("manifest:"):
                 continue
             tokens = row["pattern"].split()
             if not row["at"] or not tokens:
                 continue
+            at = int(row["at"], 16)
             items.append(
                 {
                     "name": row["name"],
-                    "at": int(row["at"], 16),
+                    "at": at,
                     "tokens": [t.upper() for t in tokens],
                     "via": "",
                     "origin": "buildchk",
+                    "row": row_no,
+                    "rva_is_at": _hex_or_none(row["rva"]) == at,
                 }
             )
     return items
+
+
+def _off_text(value):
+    """Signed offset in hooks.tsv style: ``0x650``, or ``-0x8`` for negatives."""
+    return f"0x{value:x}" if value >= 0 else f"-0x{-value:x}"
+
+
+def _exe_meta(data, pe, build):
+    """``#exe`` header fields of a PE image; ``build`` is included only when given."""
+    meta = {
+        "ts": f"{pe.timestamp:08x}",
+        "sizeofimage": f"{pe.size_of_image:x}",
+        "filesize": str(len(data)),
+        "md5": hashlib.md5(data).hexdigest(),
+        "textvs": f"{pe.text_vsize():x}",
+    }
+    ver = pe.version()
+    if ver:
+        meta["ver"] = ver
+    if build:
+        meta["build"] = build
+    return meta
+
+
+def _tsv_data_rows(lines, cols):
+    """Indexes of the data rows in ``lines``, by the same rules as ``read_table``."""
+    rows = []
+    for i, line in enumerate(lines):
+        body = line.rstrip("\r")
+        if not body or body.startswith("#") or body.split("\t", 1)[0] == cols[0]:
+            continue
+        rows.append(i)
+    return rows
+
+
+def _set_cells(lines, index, cols, updates):
+    """Rewrite the named cells of one row in place; other cells keep their text."""
+    raw = lines[index]
+    body = raw.rstrip("\r")
+    cells = body.split("\t")
+    for col, value in updates.items():
+        pos = cols.index(col)
+        if len(cells) <= pos:
+            cells += [""] * (pos + 1 - len(cells))
+        cells[pos] = value
+    lines[index] = "\t".join(cells) + raw[len(body) :]
+
+
+def _set_exe_header(lines, meta):
+    """Refresh the ``key=value`` fields of the ``#exe`` line that ``meta`` supplies."""
+    if not lines or not lines[0].startswith("#exe"):
+        return
+    raw = lines[0]
+    body = raw.rstrip("\r")
+    cells = body.split("\t")
+    for i in range(1, len(cells)):
+        key, sep, _old = cells[i].partition("=")
+        if sep and key in meta:
+            cells[i] = f"{key}={meta[key]}"
+    lines[0] = "\t".join(cells) + raw[len(body) :]
+
+
+def _hooks_updates(r, meta):
+    kind = r["via"].split(":", 1)[0]
+    target = r["new_target"]
+    updates = {}
+    if r["at_col"]:
+        updates["at"] = f"{r['new_at']:x}"
+        if kind == "rip" and target is not None:
+            updates["rva"] = f"{target:x}"
+    else:
+        updates["rva"] = f"{r['new_at']:x}"
+    if kind in ("d32", "d8") and target is not None:
+        updates["val"] = _off_text(target)
+    if r["grew"]:
+        updates["aob"] = " ".join(r["tokens"])
+    if "build" in meta:
+        updates["build"] = meta["build"]
+    return updates
+
+
+def _buildchk_updates(r):
+    updates = {"at": f"{r['new_at']:x}"}
+    if r["rva_is_at"]:
+        updates["rva"] = f"{r['new_at']:x}"
+    if r["grew"]:
+        updates["pattern"] = " ".join(r["tokens"])
+    return updates
+
+
+def apply_port_updates(hooks_text, buildchk_text, results, new_exe_meta):
+    """Return ``(hooks_text, buildchk_text)`` with the matched ``results`` applied.
+
+    Pure: no file access. Each result names its table row by data-row ordinal, as
+    ``_port_items`` records it. ``buildchk_text`` None means there is no buildchk table.
+    """
+    new_exe_meta = new_exe_meta or {}
+    hooks_lines = hooks_text.split("\n")
+    hook_rows = _tsv_data_rows(hooks_lines, MAN_COLS)
+    bc_lines = None if buildchk_text is None else buildchk_text.split("\n")
+    bc_rows = [] if bc_lines is None else _tsv_data_rows(bc_lines, BC_COLS)
+    for r in results:
+        if r["origin"] == "hooks":
+            row = hook_rows[r["row"]]
+            _set_cells(hooks_lines, row, MAN_COLS, _hooks_updates(r, new_exe_meta))
+        else:
+            row = bc_rows[r["row"]]
+            _set_cells(bc_lines, row, BC_COLS, _buildchk_updates(r))
+    _set_exe_header(hooks_lines, new_exe_meta)
+    if bc_lines is not None:
+        _set_exe_header(bc_lines, new_exe_meta)
+    new_bc = None if bc_lines is None else "\n".join(bc_lines)
+    return "\n".join(hooks_lines), new_bc
+
+
+def _read_text(path):
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def _write_text(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def _write_port_tables(a, new_data, new_pe, results):
+    bc_path = a.buildchk if a.buildchk and os.path.isfile(a.buildchk) else None
+    hooks_text = _read_text(a.hooks)
+    bc_text = _read_text(bc_path) if bc_path else None
+    meta = _exe_meta(new_data, new_pe, a.build)
+    new_hooks, new_bc = apply_port_updates(hooks_text, bc_text, results, meta)
+    _write_text(a.hooks, new_hooks)
+    if bc_path and new_bc is not None:
+        _write_text(bc_path, new_bc)
+    print(f"port-hooks: wrote {a.hooks}" + (f" and {bc_path}" if bc_path else ""))
 
 
 def cmd_port_hooks(a):
@@ -1004,7 +1247,7 @@ def cmd_port_hooks(a):
     old_va, old_buf = text_view(old_pe, old_data)
     new_va, new_buf = text_view(new_pe, new_data)
     items = _port_items(a)
-    ok = widened = 0
+    results = []
     fails = []
     for item in items:
         at = item["at"]
@@ -1012,37 +1255,59 @@ def cmd_port_hooks(a):
         hits = find_matches(old_buf, old_va, tokens, limit=2)
         grew = False
         if len(hits) != 1 or hits[0] != at:
-            toks, hits = unique_window(
+            tokens, hits = unique_window(
                 old_pe, old_data, at, max(16, len(tokens)), max(1024, 2 * len(tokens))
             )
             if len(hits) != 1 or hits[0] != at:
                 fails.append((item, f"old exe: {len(hits)} match(es)"))
                 continue
-            tokens = toks
             grew = True
         new_hits = find_matches(new_buf, new_va, tokens, limit=2)
         if len(new_hits) != 1:
             fails.append((item, f"new exe: {len(new_hits)} match(es)"))
             continue
-        delta = new_hits[0] - at
-        old_target = _via_target(old_pe, at, item["via"]) if item["via"] else None
-        new_target = (
-            _via_target(new_pe, new_hits[0], item["via"]) if item["via"] else None
+        new_at = new_hits[0]
+        old_target = _via_target(old_pe, at, item["via"])
+        new_target = _via_target(new_pe, new_at, item["via"])
+        if item["via"] and (old_target is None or new_target is None):
+            fails.append((item, "via target unreadable"))
+            continue
+        results.append(
+            {
+                **item,
+                "tokens": tokens,
+                "grew": grew,
+                "new_at": new_at,
+                "new_target": new_target,
+            }
         )
-        widened += 1 if grew else 0
-        ok += 1
+        via_note = (
+            f" via {_off_text(old_target)}->{_off_text(new_target)}"
+            if item["via"]
+            else ""
+        )
         widened_note = " widened" if grew else ""
-        via_note = f" via->0x{old_target:x}/0x{new_target:x}" if old_target else ""
         print(
             f"ok   {item['name']:<24} {item['origin']:<9} at=0x{at:x} "
-            f"new=0x{new_hits[0]:x} delta={delta:+d}{widened_note}{via_note}"
+            f"new=0x{new_at:x} delta={new_at - at:+d}{widened_note}{via_note}"
         )
     for item, why in fails:
         print(f"FAIL {item['name']:<24} {item['origin']:<9} at=0x{item['at']:x} {why}")
+    widened = sum(1 for r in results if r["grew"])
     print(
-        f"port-hooks: {ok}/{len(items)} matched ({widened} widened) from "
+        f"port-hooks: {len(results)}/{len(items)} matched ({widened} widened) from "
         "hooks.tsv and buildchk.tsv"
     )
+    if a.write:
+        if fails and not a.force_write:
+            print("port-hooks: not writing; fix the FAIL rows or pass --force-write")
+            sys.exit(1)
+        if fails:
+            print("port-hooks: --force-write leaves FAIL rows on the old build")
+        if results:
+            _write_port_tables(a, new_data, new_pe, results)
+    else:
+        print(f"port-hooks: dry run; pass --write to update {a.hooks}")
     if fails:
         sys.exit(1)
 
@@ -1292,8 +1557,8 @@ def build_parser():
         description="Read-only static introspection of Stalker2-Win64-Shipping.exe.",
         epilog=(
             "Ghidra 12.2 + JDK 25 remain the tool for native C pseudocode "
-            "(DecompDump.java), UE SDK structs (ApplySdk.java) and unconstrained "
-            "disp8 offset scans (FindOffsetWrites.java)."
+            "(DecompDump.java) and UE SDK structs (ApplySdk.java). "
+            "writes scans disp8 and disp32 store sites in parallel without Ghidra."
         ),
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1337,9 +1602,17 @@ def build_parser():
     add_common(p)
     p.set_defaults(func=cmd_xref)
 
-    p = sub.add_parser("writes", help="instructions writing [reg+disp]")
-    p.add_argument("disp")
+    p = sub.add_parser(
+        "writes", help="instructions storing to [reg+disp] (disp8 and disp32)"
+    )
+    p.add_argument("disp", help="hex displacement, or comma-separated list")
     p.add_argument("--callee", default=None, help="only functions calling this RVA")
+    p.add_argument(
+        "--jobs",
+        type=int,
+        default=min(8, os.cpu_count() or 4),
+        help="scan threads (default: min(8, cpu count))",
+    )
     add_common(p)
     p.set_defaults(func=cmd_writes)
 
@@ -1369,10 +1642,18 @@ def build_parser():
     add_common(p)
     p.set_defaults(func=cmd_export_names)
 
-    p = sub.add_parser("port-hooks", help="migrate hook patterns to another build")
+    p = sub.add_parser(
+        "port-hooks",
+        help="migrate hook patterns to another build (dry run unless --write)",
+    )
     p.add_argument("--old-exe", required=True)
     p.add_argument("--new-exe", required=True)
     p.add_argument("--buildchk", default=DEFAULT_BUILDCHK)
+    p.add_argument("--build", default="", help="build id for the #exe headers")
+    p.add_argument("--write", action="store_true", help="update hooks/buildchk tables")
+    p.add_argument(
+        "--force-write", action="store_true", help="--write even when rows failed"
+    )
     add_common(p)
     p.set_defaults(func=cmd_port_hooks)
 
