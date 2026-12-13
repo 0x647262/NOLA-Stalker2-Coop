@@ -2280,15 +2280,10 @@ bool clVis(const std::string &str)
     return false;
 }
 
+// Compass dead-mark key. Standard-basis hash; the compass ignores a key of 0, so a hash of 0 maps to 1.
 uint64_t fnv64(const std::string &s)
 {
-    uint64_t h = 14695981039346656037ULL;
-    for (unsigned char c : s)
-    {
-        h ^= c;
-        h *= 1099511628211ULL;
-    }
-    return h ? h : 1;
+    return s2m_items::cl::dead_mark_key(nola::fnv::hash(s));
 }
 Obj clGet(Cl &C, double now, uint64_t ad, const std::string &nm);
 void clPushDeadMarks(Cl &C)

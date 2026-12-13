@@ -25,6 +25,12 @@ inline double heavy_period(double v)
     return std::isfinite(v) ? std::clamp(v, 0.2, 2.0) : kHeavyDefault;
 }
 
+// The compass ignores a dead-mark key of 0, so a hash of 0 maps to 1.
+inline constexpr uint64_t dead_mark_key(uint64_t hash)
+{
+    return hash ? hash : 1;
+}
+
 // A unit whose flag byte has this bit set already has no marker to refresh. The game's own corpse
 // code calls the marker function only while the bit is clear.
 inline constexpr uint8_t kMarkSkipBit = 0x02;

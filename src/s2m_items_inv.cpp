@@ -3081,12 +3081,7 @@ std::optional<std::string> contKeyI(const std::string &id)
     double x, y, z;
     if (!idCoords(id, x, y, z))
         return std::nullopt;
-    uint64_t h = 1469598103934665603ULL;
-    for (unsigned char c : id)
-    {
-        h ^= c;
-        h *= 1099511628211ULL;
-    }
+    const uint64_t h = nola::fnv::hash(id, nola::fnv::kLegacyBasis);
     return fmt("%016llX", (unsigned long long)h);
 }
 void ptakeTick()

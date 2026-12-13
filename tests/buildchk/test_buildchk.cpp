@@ -112,6 +112,35 @@ static int run_self()
     r = bchk::run_check(none, e);
     check(!r.ok && !r.headers && has(bchk::log_line(r, e), "buildchk.fail why=no_pe_headers"),
           "null module fails closed");
+    {
+        // A minimal PE header in memory: MZ, e_lfanew = 0x80, "PE\0\0", the timestamp, SizeOfImage.
+        std::vector<uint8_t> pe(0x1000, 0);
+        auto put = [&](size_t off, uint32_t v, size_t n) { std::memcpy(pe.data() + off, &v, n); };
+        auto build = [&](uint32_t stamp) {
+            put(0, 0x5A4D, 2);
+            put(0x3C, 0x80, 4);
+            put(0x80, 0x4550, 4);
+            put(0x88, stamp, 4);
+            put(0x80 + 24 + 56, 0x1000, 4);
+        };
+        const uint32_t want = bchk::table().ts;
+        build(want);
+        check(bchk::ident_ok(pe.data()), "ident_ok: PE image with the table timestamp passes");
+        build(want ^ 1u);
+        check(!bchk::ident_ok(pe.data()), "ident_ok: a different timestamp fails");
+        build(want);
+        put(0, 0x4D5A, 2);
+        check(!bchk::ident_ok(pe.data()), "ident_ok: bad MZ magic fails");
+        build(want);
+        put(0x80, 0x4551, 4);
+        check(!bchk::ident_ok(pe.data()), "ident_ok: bad PE signature fails");
+        build(want);
+        put(0x3C, 0x2000, 4);
+        check(!bchk::ident_ok(pe.data()), "ident_ok: e_lfanew past 0x1000 fails");
+        check(!bchk::ident_ok(nullptr), "ident_ok: null module fails");
+        check(!bchk::ident_ok(reinterpret_cast<const uint8_t *>(GetModuleHandleW(nullptr))),
+              "ident_ok: the test exe is not the game");
+    }
     check(bchk::enabled(""), "flag: empty flags.txt = check on");
     check(bchk::enabled("netpeer=1.2.3.4\nbuildchk=1\n"), "flag: buildchk=1 = on");
     check(!bchk::enabled("buildchk=0\n"), "flag: buildchk=0 = off");

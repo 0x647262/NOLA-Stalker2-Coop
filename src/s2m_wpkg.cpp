@@ -7,6 +7,8 @@
 #include "s2m_savefile.h"
 #include "nola_utf.h"
 #include "nola_fs.h"
+#include "nola_fnv.h"
+#include "s2m_savescan_logic.h"
 
 #include <algorithm>
 #include <cctype>
@@ -76,49 +78,6 @@ auto store_dir_of_data(const std::wstring &dd) -> std::wstring
     if (tail != L"data")
         return {};
     return d0.substr(0, d0.size() - 4);
-}
-auto is_guid_sav_name(const std::wstring &nm) -> bool
-{
-    if (nm.size() != 36)
-        return false;
-    if (nm[32] != L'.' || std::towlower(nm[33]) != L's' || std::towlower(nm[34]) != L'a' ||
-        std::towlower(nm[35]) != L'v')
-        return false;
-    for (size_t i = 0; i < 32; ++i)
-    {
-        wchar_t c = nm[i];
-        bool hex = (c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'F') || (c >= L'a' && c <= L'f');
-        if (!hex)
-            return false;
-    }
-    return true;
-}
-auto newest_guid_in(const std::wstring &ddir) -> std::string
-{
-    if (ddir.empty())
-        return {};
-    WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileW((ddir + L"*.sav").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return {};
-    std::wstring best;
-    ULONGLONG bm = 0;
-    do
-    {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-        std::wstring nm = fd.cFileName;
-        if (!is_guid_sav_name(nm))
-            continue;
-        ULONGLONG mt = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-        if (best.empty() || mt > bm)
-        {
-            best = nm.substr(0, 32);
-            bm = mt;
-        }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return narrow(best);
 }
 auto is_hex64(const std::string &s) -> bool
 {
@@ -196,13 +155,7 @@ void sha256_block(uint32_t st[8], const uint8_t blk[64])
 
 auto fnv64(const char *d, size_t n) -> uint64_t
 {
-    uint64_t h = 1469598103934665603ULL;
-    for (size_t i = 0; i < n; ++i)
-    {
-        h ^= (uint8_t)d[i];
-        h *= 1099511628211ULL;
-    }
-    return h;
+    return nola::fnv::hash_bytes(d, n, nola::fnv::kLegacyBasis);
 }
 auto pkg_hash(const char *d, size_t n) -> uint64_t
 {
@@ -553,7 +506,7 @@ auto freeze(const std::wstring &br0, const std::wstring &savFile, const std::str
     uint64_t campHash = 0;
     if (!storeDir.empty())
     {
-        newest = newest_guid_in(dd);
+        newest = narrow(s2m_savescan::newest_guid_in(dd));
         std::string camp;
         if (read_file(storeDir + L"CampaignsSave.sav", camp) && !camp.empty() && camp.size() <= kMaxCampBytes)
         {

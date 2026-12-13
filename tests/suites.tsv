@@ -56,3 +56,5 @@ mod_patch	par	5		py mod_patch/test_gen_mod_patch.py	tools/gen_mod_patch.py;tests
 log	par	5		build log/build_test	src/s2x_log_sink.h;src/s2x_lua.cpp;src/s2x_fr.cpp;tests/log/*;tools/log_audit.py;src/nola_fmt.h;src/nola_loglevel.h
 eos	par	10		build eos/build_test	src/s2r_eos*;tests/eos/*
 wshot	par	20		build wshot/build_test	src/s2m_wshot*;src/s2m_audio_logic.h;src/s2m_wsub_logic.h;src/s2m_wvoice_logic.h;tests/wshot/*
+fnv	par	10		build fnv/build_test	src/nola_fnv.h;src/s2m_digest_logic.h;src/s2m_items_cl_logic.h;src/s2n_client_logic.h;src/s2x_modsub_logic.h;tests/fnv/*
+savescan	par	15		build savescan/build_test	src/s2m_savescan_logic.h;src/s2n_save.cpp;tests/savescan/*

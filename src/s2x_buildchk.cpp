@@ -340,6 +340,22 @@ const Expect &table()
     return kTable;
 }
 
+bool ident_ok(const uint8_t *base)
+{
+    MemImage img(base);
+    uint16_t mz = 0;
+    uint32_t lfanew = 0, sig = 0, ts = 0;
+    if (!img.read(0, &mz, sizeof mz) || mz != 0x5A4D)
+        return false;
+    if (!img.read(0x3C, &lfanew, sizeof lfanew) || lfanew > 0x1000)
+        return false;
+    if (!img.read(lfanew, &sig, sizeof sig) || sig != 0x4550)
+        return false;
+    if (!img.read(lfanew + 8, &ts, sizeof ts))
+        return false;
+    return ts == table().ts;
+}
+
 Result run_check(const Image &img, const Expect &e)
 {
     Result r;

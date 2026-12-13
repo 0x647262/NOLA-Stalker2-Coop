@@ -394,6 +394,7 @@ CL_TESTS: list[tuple[str, str, list[str], list[str] | None]] = [
         ["--selftest", "..\\..\\data"],
     ),
     ("flight/build_test", "test_fr", ["/MD", "test_fr.cpp"], None),
+    ("fnv/build_test", "test_fnv", ["test_fnv.cpp"], []),
     ("gather/build_test", "test_gather", ["test_gather.cpp"], []),
     ("hot/build_test", "test_hot", ["test_hot.cpp"], []),
     (
@@ -504,6 +505,7 @@ CL_TESTS: list[tuple[str, str, list[str], list[str] | None]] = [
         ["test_title.cpp"],
         ["..\\..\\assets\\nola_title.png"],
     ),
+    ("savescan/build_test", "test_savescan", ["test_savescan.cpp", *src("s2n_save.cpp")], []),
     ("worn/build_test", "test_worn", ["test_worn.cpp"], []),
     ("wshot/build_test", "test_wshot", ["/wd4100", "test_wshot.cpp"], []),
     (

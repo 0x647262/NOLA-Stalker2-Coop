@@ -48,25 +48,6 @@ x0::Ref R(Id a)
     return a ? x0::Ref::addr(a) : x0::Ref{};
 }
 
-enum TrigRc : int
-{
-    kTrigNoGuid = -11,
-    kTrigNoNative = -10,
-    kTrigOffThread = -9,
-    kTrigSehExc = -8,
-    kTrigNotEntered = -7,
-    kTrigNotLoaded = -6,
-    kTrigNoMgr = -5,
-    kTrigWrongUnit = -4,
-    kTrigNoUnit = -3,
-    kTrigBadBuild = -2,
-    kTrigBadGuid = -1,
-    kTrigAlready = 0,
-    kTrigOk = 1,
-    kTrigChanged = 2,
-    kTrigStillIn = 3,
-};
-
 x0::Ref mediator()
 {
     return x0::find_path(L"/Script/Stalker2.Default__CppMediator");

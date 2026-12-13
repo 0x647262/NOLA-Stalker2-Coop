@@ -1,5 +1,6 @@
 #include "nola_seh.h"
 #include "s2m_save.h"
+#include "s2m_savescan_logic.h"
 #include "s2m_vault.h"
 #include "s2r_x0.h"
 #include "s2x.h"
@@ -467,41 +468,21 @@ class XEnv : public Env
         std::string folder = saveFolder();
         std::string dataDir = dir + (plat.empty() ? std::string("STEAM") : plat) + "\\" + folder + "\\Data\\";
         std::wstring wDataDir = wide(dataDir);
-        WIN32_FIND_DATAW fd{};
-        HANDLE h = FindFirstFileW((wDataDir + L"*.sav").c_str(), &fd);
         res.ok = true;
-        if (h == INVALID_HANDLE_VALUE)
-            return res;
-        do
-        {
+        s2m_savescan::for_each_entry(wDataDir + L"*.sav", [&](const WIN32_FIND_DATAW &fd) {
             if (scanStop_.load(std::memory_order_acquire))
             {
-                FindClose(h);
                 res.ok = false;
-                return res;
+                return false;
             }
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                continue;
+            if (s2m_savescan::is_dir(fd))
+                return true;
             std::wstring fn = fd.cFileName;
-            if (fn.size() != 36)
-                continue;
-            bool hexOk = true;
-            std::string guid;
-            guid.reserve(32);
-            for (size_t i = 0; i < 32; ++i)
-            {
-                wchar_t c = fn[i];
-                if (c >= 0x80 || !std::isxdigit(static_cast<unsigned char>(c)))
-                {
-                    hexOk = false;
-                    break;
-                }
-                guid.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-            }
-            if (!hexOk)
-                continue;
-            const uint64_t mt = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-            const long long fsz = (long long)(((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
+            std::string guid = s2m_savescan::upper_guid_prefix(fn);
+            if (guid.empty())
+                return true;
+            const uint64_t mt = s2m_savescan::mtime_of(fd);
+            const long long fsz = static_cast<long long>(s2m_savescan::size_of(fd));
             const std::string fullPath = dataDir + guid + ".sav";
             long long size = 0;
             std::string tail;
@@ -517,8 +498,8 @@ class XEnv : public Env
             {
                 res.sigs[guid] = "-";
             }
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
+            return true;
+        });
         return res;
     }
 

@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "nola_fnv.h"
 
 namespace x0::modsub
 {
@@ -335,13 +336,7 @@ inline bool should_schedule_archive(bool apply_ok)
 // FNV-1a over the decoded blob. The restore check compares sizes and hashes, never base64 text.
 inline uint64_t blob_hash(const uint8_t *data, size_t n)
 {
-    uint64_t h = 1469598103934665603ull;
-    for (size_t i = 0; i < n; ++i)
-    {
-        h ^= data[i];
-        h *= 1099511628211ull;
-    }
-    return h;
+    return nola::fnv::hash_bytes(data, n, nola::fnv::kLegacyBasis);
 }
 
 struct BlobId

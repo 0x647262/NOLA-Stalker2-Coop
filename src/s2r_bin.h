@@ -6,6 +6,7 @@
 
 #include "nola_strmap.h"
 #include "nola_x1.h"
+#include "nola_fnv.h"
 
 #include <algorithm>
 #include <array>
@@ -1354,16 +1355,9 @@ inline bool is_u32_digits(std::string_view s, uint32_t &out)
     return true;
 }
 
-inline uint64_t fnv1a_bytes(const void *data, size_t len, uint64_t seed = 14695981039346656037ULL)
+inline uint64_t fnv1a_bytes(const void *data, size_t len, uint64_t seed = nola::fnv::kBasis)
 {
-    const uint8_t *p = static_cast<const uint8_t *>(data);
-    uint64_t h = seed;
-    for (size_t i = 0; i < len; ++i)
-    {
-        h ^= p[i];
-        h *= 1099511628211ULL;
-    }
-    return h;
+    return nola::fnv::hash_bytes(data, len, seed);
 }
 
 inline std::string serialize_snapshot(const NpcSnapshot &snap)

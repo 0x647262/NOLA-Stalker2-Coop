@@ -753,7 +753,8 @@ auto seat_fields_of(UObject *ai) -> const SeatFields *
             const int foff = base + fp->GetOffset_Internal();
             if (is_bool(fp))
             {
-                bool_masks_nat(static_cast<FBoolProperty *>(fp), foff, lim, dst.byteOff, dst.readMask, dst.writeBit);
+                nola::ue::bool_prop_masks(static_cast<FBoolProperty *>(fp), foff, lim, dst.byteOff, dst.readMask,
+                                          dst.writeBit);
                 dst.valid = dst.readMask != 0 && dst.writeBit != 0;
             }
             else if (fp->GetSize() == 1 && foff >= 0 && foff < lim)

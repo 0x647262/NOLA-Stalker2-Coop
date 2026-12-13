@@ -17,6 +17,7 @@
 #include "s2x_extern.h"
 #include "nola_diag.h"
 #include "nola_fmt.h"
+#include "nola_fnv.h"
 #include "nola_math.h"
 #include "nola_time.h"
 #include "nola_utf.h"
@@ -2877,9 +2878,7 @@ void ws_play(Ws &W, const WsEnt &e, double now, int v)
         if (pv >= 0)
         {
             const x0::Peer &pp = x0::peer(pv);
-            uint64_t h = 1469598103934665603ULL;
-            for (unsigned char c : pp.nonce)
-                h = (h ^ c) * 1099511628211ULL;
+            const uint64_t h = nola::fnv::hash(pp.nonce, nola::fnv::kLegacyBasis);
             sessMix ^= h ^ (((uint64_t)pp.sessions + 1) * 0x9E3779B97F4A7C15ULL) ^
                        ((uint64_t)(pp.pid + 1) * 0xD6E8FEB86659FD93ULL);
         }

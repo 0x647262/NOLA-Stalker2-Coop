@@ -94,22 +94,6 @@ uint64_t name_key(const FName &n)
 using nola::lf_q;
 using nola::utf::w2u;
 
-bool buildchk_ident_ok(const uint8_t *base)
-{
-    bchk::MemImage img(base);
-    uint16_t mz = 0;
-    uint32_t lfanew = 0, sig = 0, ts = 0;
-    if (!img.read(0, &mz, sizeof mz) || mz != 0x5A4D)
-        return false;
-    if (!img.read(0x3C, &lfanew, sizeof lfanew) || lfanew > 0x1000)
-        return false;
-    if (!img.read(lfanew, &sig, sizeof sig) || sig != 0x4550)
-        return false;
-    if (!img.read(lfanew + 8, &ts, sizeof ts))
-        return false;
-    return ts == bchk::table().ts;
-}
-
 bool seh_read_bool_prop(UObject *sub, FBoolProperty *prop, bool *outVal)
 {
     __try
@@ -208,7 +192,7 @@ bool check_binary()
         x0::log(x0::LogLevel::Error, "modsub.disabled why=no_base");
         return false;
     }
-    if (!buildchk_ident_ok(base))
+    if (!bchk::ident_ok(base))
     {
         x0::log(x0::LogLevel::Error, "modsub.disabled why=buildchk_mismatch");
         return false;

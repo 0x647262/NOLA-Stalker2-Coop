@@ -64,6 +64,9 @@ struct Result
 };
 
 const Expect &table();
+// True when `base` is a PE image whose header timestamp equals the table's build timestamp (the cheap identity
+// check a hook install does before it trusts a fixed RVA).
+bool ident_ok(const uint8_t *base);
 Result run_check(const Image &img, const Expect &e);
 std::string found_text(const Result &r, const Expect &e);
 std::string expect_text(const Expect &e);

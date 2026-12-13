@@ -13,6 +13,7 @@
 #include "s2r_eos_abi.h"
 #include "s2r_sock.h"
 #include "nola_fmt.h"
+#include "nola_fnv.h"
 #include "nola_loglevel.h"
 
 #include <algorithm>
@@ -620,12 +621,7 @@ uint64_t hash_lobby_id(std::string_view lobby_id)
 {
     if (lobby_id.empty())
         return 0;
-    uint64_t h = 14695981039346656037ULL;
-    for (unsigned char c : lobby_id)
-    {
-        h ^= c;
-        h *= 1099511628211ULL;
-    }
+    const uint64_t h = nola::fnv::hash(lobby_id);
     return h ? h : 1ULL;
 }
 

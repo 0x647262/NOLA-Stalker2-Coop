@@ -1015,22 +1015,6 @@ bool read_clicker_loc_seh(void *p, double &x, double &y, double &z)
     }
 }
 
-bool buildchk_ident_ok(const uint8_t *base)
-{
-    bchk::MemImage img(base);
-    uint16_t mz = 0;
-    uint32_t lfanew = 0, sig = 0, ts = 0;
-    if (!img.read(0, &mz, sizeof mz) || mz != 0x5A4D)
-        return false;
-    if (!img.read(0x3C, &lfanew, sizeof lfanew) || lfanew > 0x1000)
-        return false;
-    if (!img.read(lfanew, &sig, sizeof sig) || sig != 0x4550)
-        return false;
-    if (!img.read(lfanew + 8, &ts, sizeof ts))
-        return false;
-    return ts == bchk::table().ts;
-}
-
 void anom_q_push(const AnomHookEv &ev)
 {
     std::lock_guard<std::mutex> lk(g_anomQMu);
@@ -1087,7 +1071,7 @@ void anom_install_native_hooks()
         x0::log("world.anom_hooks ok=0 why=no_base clicker=0 act=0 active=0");
         return;
     }
-    const bool bcOk = buildchk_ident_ok(base);
+    const bool bcOk = bchk::ident_ok(base);
     const bool sigC = eq_seh(base + kClickerSetParticleState, kClickerPro, sizeof kClickerPro);
     const bool sigAct = eq_seh(base + kAnomalyOnActivation, kAnomActPro, sizeof kAnomActPro);
     const bool sigActive = eq_seh(base + kAnomalyOnActive, kAnomActivePro, sizeof kAnomActivePro);

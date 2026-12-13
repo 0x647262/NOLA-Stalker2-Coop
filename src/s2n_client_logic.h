@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include "nola_fnv.h"
 
 namespace s2n_cli
 {
@@ -211,13 +212,7 @@ struct ClockFallback
 // 64-bit FNV-1a hashed into [-2147483647, -1] (never 0, never INT32_MIN, zero signed overflow).
 inline uint64_t fnv1a_64(std::string_view s) noexcept
 {
-    uint64_t h = 14695981039346656037ull;
-    for (unsigned char c : s)
-    {
-        h ^= static_cast<uint64_t>(c);
-        h *= 1099511628211ull;
-    }
-    return h;
+    return nola::fnv::hash(s);
 }
 
 inline int32_t syn_uid_from_name(std::string_view nm) noexcept

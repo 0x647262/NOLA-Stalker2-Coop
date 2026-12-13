@@ -14,6 +14,7 @@
 #include "nola_loglevel.h"
 #include "nola_utf.h"
 #include "nola_fs.h"
+#include "s2m_savescan_logic.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -281,111 +282,27 @@ static auto tok_ok(const std::string &s) -> bool
     return true;
 }
 
-static auto suffix() -> std::wstring
-{
-    std::wstring cl = GetCommandLineW() ? GetCommandLineW() : L"";
-    std::wstring lo = cl;
-    for (auto &c : lo)
-        c = (wchar_t)std::towlower(c);
-    const std::wstring key = L"-saveddirsuffix=";
-    size_t p = lo.find(key);
-    if (p == std::wstring::npos)
-        return {};
-    p += key.size();
-    bool q = p < cl.size() && cl[p] == L'"';
-    if (q)
-        ++p;
-    size_t e = p;
-    while (e < cl.size() && (q ? cl[e] != L'"' : (cl[e] != L' ' && cl[e] != L'\t')))
-        ++e;
-    return cl.substr(p, e - p);
-}
 static std::wstring g_testDir;
 static auto saved_dir() -> std::wstring
 {
     if (!g_testDir.empty())
         return g_testDir;
-    wchar_t buf[MAX_PATH * 2] = {};
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
-    if (n == 0 || n >= sizeof(buf) / sizeof(buf[0]))
-        return {};
-    std::wstring d = std::wstring(buf, n) + L"\\Stalker2\\Saved";
-    std::wstring s = suffix();
-    if (!s.empty())
-        d += L"_" + s;
-    return d + L"\\";
-}
-static auto mtime(const std::wstring &p, ULONGLONG &mt) -> bool
-{
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a))
-        return false;
-    mt = ((ULONGLONG)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
-    return true;
+    return s2m_savescan::saved_dir_from_env();
 }
 static auto data_dir() -> std::wstring
 {
     std::wstring dir = saved_dir();
     if (dir.empty())
         return {};
-    const wchar_t *plats[] = {L"STEAM", L"NULL"};
-    std::wstring best, fo;
+    std::wstring fo;
     if (!s2n_save_api_folder(&fo) || fo.empty())
         fo = L"SaveGames";
-    ULONGLONG bm = 0;
-    for (auto *pl : plats)
-    {
-        ULONGLONG mt = 0;
-        if (mtime(dir + pl + L"\\" + fo + L"\\CampaignsSave.sav", mt) && (best.empty() || mt > bm))
-        {
-            best = pl;
-            bm = mt;
-        }
-    }
+    const std::wstring best = s2m_savescan::newest_platform(dir, fo);
     return best.empty() ? std::wstring() : dir + best + L"\\" + fo + L"\\Data\\";
-}
-static auto is_guid_sav_name(const std::wstring &nm) -> bool
-{
-    if (nm.size() != 36)
-        return false;
-    if (nm[32] != L'.' || std::towlower(nm[33]) != L's' || std::towlower(nm[34]) != L'a' ||
-        std::towlower(nm[35]) != L'v')
-        return false;
-    for (size_t i = 0; i < 32; ++i)
-    {
-        wchar_t c = nm[i];
-        bool hex = (c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'F') || (c >= L'a' && c <= L'f');
-        if (!hex)
-            return false;
-    }
-    return true;
 }
 static auto newest_guid(const std::wstring &ddir) -> std::string
 {
-    if (ddir.empty())
-        return {};
-    WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileW((ddir + L"*.sav").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return {};
-    std::wstring best;
-    ULONGLONG bm = 0;
-    do
-    {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-        std::wstring nm = fd.cFileName;
-        if (!is_guid_sav_name(nm))
-            continue;
-        ULONGLONG mt = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-        if (best.empty() || mt > bm)
-        {
-            best = nm.substr(0, 32);
-            bm = mt;
-        }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return narrow(best);
+    return narrow(s2m_savescan::newest_guid_in(ddir));
 }
 
 using Pkg = s2m_wpkg::Pkg;

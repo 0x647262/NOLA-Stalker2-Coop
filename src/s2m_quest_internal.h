@@ -34,67 +34,6 @@ namespace detail
 {
 
 // Shared private types and state.
-enum TrigRc : int
-{
-    kTrigUnset = -100,
-    kTrigNoGuid = -11,
-    kTrigNoNative = -10,
-    kTrigOffThread = -9,
-    kTrigSehExc = -8,
-    kTrigNotEntered = -7,
-    kTrigNotLoaded = -6,
-    kTrigNoMgr = -5,
-    kTrigWrongUnit = -4,
-    kTrigNoUnit = -3,
-    kTrigBadBuild = -2,
-    kTrigBadGuid = -1,
-    kTrigAlready = 0,
-    kTrigOk = 1,
-    kTrigChanged = 2,
-    kTrigStillIn = 3,
-};
-
-constexpr const char *trig_rc_name(int rc)
-{
-    switch (rc)
-    {
-    case kTrigUnset:
-        return "unset";
-    case kTrigNoGuid:
-        return "no_guid";
-    case kTrigNoNative:
-        return "no_native";
-    case kTrigOffThread:
-        return "off_thread";
-    case kTrigSehExc:
-        return "seh_exc";
-    case kTrigNotEntered:
-        return "not_entered";
-    case kTrigNotLoaded:
-        return "not_loaded";
-    case kTrigNoMgr:
-        return "no_mgr";
-    case kTrigWrongUnit:
-        return "wrong_unit";
-    case kTrigNoUnit:
-        return "no_unit";
-    case kTrigBadBuild:
-        return "bad_build";
-    case kTrigBadGuid:
-        return "bad_guid";
-    case kTrigAlready:
-        return "already";
-    case kTrigOk:
-        return "ok";
-    case kTrigChanged:
-        return "trig_changed";
-    case kTrigStillIn:
-        return "still_in";
-    default:
-        return "unknown";
-    }
-}
-
 struct QiTab
 {
     std::map<std::string, int> S;

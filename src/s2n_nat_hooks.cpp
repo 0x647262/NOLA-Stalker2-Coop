@@ -209,33 +209,6 @@ auto c_set_bool(UObject *o, const wchar_t *fnName, const wchar_t *arg, bool v) -
     return c.run();
 }
 
-auto bool_masks_nat(FBoolProperty *bp, int baseOff, int limitSz, uint16_t &byteOff, uint8_t &readMask,
-                    uint8_t &writeBit) -> void
-{
-    byteOff = (uint16_t)baseOff;
-    readMask = 0xFF;
-    writeBit = 1;
-    if (!bp)
-        return;
-    const int sz = std::clamp(bp->GetSize(), 1, 8);
-    uint8_t p0[8]{};
-    bp->SetPropertyValue(p0, true);
-    uint8_t p1[8];
-    std::memset(p1, 0xFF, sizeof(p1));
-    bp->SetPropertyValue(p1, false);
-    for (int i = 0; i < sz; ++i)
-    {
-        const uint8_t rm = (uint8_t)(~p1[i]);
-        if ((rm != 0 || p0[i] != 0) && (limitSz <= 0 || baseOff + i < limitSz))
-        {
-            byteOff = (uint16_t)(baseOff + i);
-            readMask = rm ? rm : p0[i];
-            writeBit = p0[i] ? p0[i] : rm;
-            return;
-        }
-    }
-}
-
 auto rd_u8_seh(const uint8_t *p) -> int;
 auto rd_p_seh(const uint8_t *p) -> UObject *;
 auto mem_eq_seh(const uint8_t *p, const uint8_t *b, size_t n) -> bool;
@@ -3754,27 +3727,12 @@ void sp2_detour(void *swarm)
             InterlockedIncrement(&g_sp2Zero);
     }
 }
-auto sp2_buildchk_ok(const uint8_t *base) -> bool
-{
-    bchk::MemImage img(base);
-    uint16_t mz = 0;
-    uint32_t lfanew = 0, sig = 0, ts = 0;
-    if (!img.read(0, &mz, sizeof mz) || mz != 0x5A4D)
-        return false;
-    if (!img.read(0x3C, &lfanew, sizeof lfanew) || lfanew > 0x1000)
-        return false;
-    if (!img.read(lfanew, &sig, sizeof sig) || sig != 0x4550)
-        return false;
-    if (!img.read(lfanew + 8, &ts, sizeof ts))
-        return false;
-    return ts == bchk::table().ts;
-}
 auto sp2_install(uint8_t *base) -> void
 {
     static const uint8_t kSp2[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55,
                                    0x53, 0x48, 0x81, 0xEC, 0x78, 0x02, 0x00, 0x00, 0x44, 0x0F, 0x29,
                                    0xBC, 0x24, 0x60, 0x02, 0x00, 0x00, 0x44, 0x0F, 0x29, 0xB4};
-    if (!sp2_buildchk_ok(base))
+    if (!bchk::ident_ok(base))
     {
         g_sp2State = "buildchk_failed";
         return;

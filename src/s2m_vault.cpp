@@ -2,6 +2,7 @@
 #include "nola_fastcdc.h"
 #include "nola_fs.h"
 #include "s2m_csave_logic.h"
+#include "s2m_savescan_logic.h"
 #include "s2m_damage.h"
 #include "s2m_lock.h"
 #include "s2m_oodle.h"
@@ -765,47 +766,32 @@ size_t run_nola_meta_gc(const std::wstring &hostRoot, bool isHostStore)
     const std::wstring metaDir = hostRoot + L"NolaMeta\\";
 
     std::unordered_set<std::string> dataHguids;
-    WIN32_FIND_DATAW fd{};
-    HANDLE hData = FindFirstFileW((dataDir + L"*.sav").c_str(), &fd);
-    if (hData == INVALID_HANDLE_VALUE)
-        return 0;
-    do
-    {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-        std::wstring fn = fd.cFileName;
+    const bool dataOpened = s2m_savescan::for_each_file(dataDir + L"*.sav", [&](const WIN32_FIND_DATAW &fd) {
+        const std::wstring_view fn = fd.cFileName;
         if (fn.size() <= 4)
-            continue;
-        std::string stem = nola::utf::w2u(std::wstring_view(fn).substr(0, fn.size() - 4));
+            return true;
+        std::string stem = nola::utf::w2u(s2m_savescan::sav_stem(fn));
         if (tok_ok(stem, 40))
             dataHguids.insert(upper_hex32(stem));
-    } while (FindNextFileW(hData, &fd));
-    FindClose(hData);
-    if (dataHguids.empty())
+        return true;
+    });
+    if (!dataOpened || dataHguids.empty())
         return 0;
 
     std::vector<meta::MetaGcEntry> entries;
     std::unordered_map<std::string, std::wstring> pathByKey;
-    HANDLE hMeta = FindFirstFileW((metaDir + L"nola_*.sav").c_str(), &fd);
-    if (hMeta != INVALID_HANDLE_VALUE)
-    {
-        do
-        {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-                continue;
-            std::wstring fn = fd.cFileName;
-            if (fn.size() <= 9) // "nola_" + ".sav"
-                continue;
-            std::string stem = nola::utf::w2u(std::wstring_view(fn).substr(5, fn.size() - 9));
-            if (!tok_ok(stem, 40))
-                continue;
-            std::string key = upper_hex32(stem);
-            ULONGLONG mt = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-            entries.push_back({key, mt});
-            pathByKey[key] = metaDir + fn;
-        } while (FindNextFileW(hMeta, &fd));
-        FindClose(hMeta);
-    }
+    s2m_savescan::for_each_file(metaDir + L"nola_*.sav", [&](const WIN32_FIND_DATAW &fd) {
+        std::wstring fn = fd.cFileName;
+        if (fn.size() <= 9) // "nola_" + ".sav"
+            return true;
+        std::string stem = nola::utf::w2u(std::wstring_view(fn).substr(5, fn.size() - 9));
+        if (!tok_ok(stem, 40))
+            return true;
+        std::string key = upper_hex32(stem);
+        entries.push_back({key, s2m_savescan::mtime_of(fd)});
+        pathByKey[key] = metaDir + fn;
+        return true;
+    });
 
     auto dels = meta::select_nola_meta_gc_deletes(true, 1, dataHguids, entries, 5);
     size_t deleted = 0;
@@ -824,24 +810,19 @@ size_t run_nola_meta_gc(const std::wstring &hostRoot, bool isHostStore)
     // A stash backup stays while its save (.sav) or its envelope does.
     size_t bakDeleted = 0;
     const std::wstring bakPrefix = kStashBakPrefix;
-    HANDLE hBak = FindFirstFileW((metaDir + bakPrefix + L"*.txt").c_str(), &fd);
-    if (hBak != INVALID_HANDLE_VALUE)
-    {
-        do
-        {
-            std::wstring fn = fd.cFileName;
-            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fn.size() <= bakPrefix.size() + 4)
-                continue;
-            const std::string stem =
-                nola::utf::w2u(std::wstring_view(fn).substr(bakPrefix.size(), fn.size() - bakPrefix.size() - 4));
-            const std::string key = upper_hex32(stem);
-            // LATEST holds backups made before a new game's first save; it has no .sav to keep it alive.
-            if (key != "LATEST" && tok_ok(stem, 40) && !dataHguids.count(key) && !kept.count(key) &&
-                delete_meta_file(metaDir + fn))
-                ++bakDeleted;
-        } while (FindNextFileW(hBak, &fd));
-        FindClose(hBak);
-    }
+    s2m_savescan::for_each_file(metaDir + bakPrefix + L"*.txt", [&](const WIN32_FIND_DATAW &fd) {
+        std::wstring fn = fd.cFileName;
+        if (fn.size() <= bakPrefix.size() + 4)
+            return true;
+        const std::string stem =
+            nola::utf::w2u(std::wstring_view(fn).substr(bakPrefix.size(), fn.size() - bakPrefix.size() - 4));
+        const std::string key = upper_hex32(stem);
+        // LATEST holds backups made before a new game's first save; it has no .sav to keep it alive.
+        if (key != "LATEST" && tok_ok(stem, 40) && !dataHguids.count(key) && !kept.count(key) &&
+            delete_meta_file(metaDir + fn))
+            ++bakDeleted;
+        return true;
+    });
     if (deleted > 0 || bakDeleted > 0)
         x0::logf("vault.meta_gc deleted=%zu stash_bak=%zu data_sav=%zu meta_sav=%zu", deleted, bakDeleted,
                  dataHguids.size(), entries.size());

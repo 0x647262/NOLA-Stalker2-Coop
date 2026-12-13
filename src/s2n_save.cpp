@@ -6,6 +6,7 @@
 #include <Windows.h>
 #include "s2n_save_api.h"
 #include "nola_utf.h"
+#include "s2m_savescan_logic.h"
 
 namespace s2n_save
 {
@@ -25,106 +26,41 @@ static auto narrow(const std::wstring &w) -> std::string
     return nola::utf::w2u(w);
 }
 
-static auto suffix() -> std::wstring
-{
-    std::wstring cl = GetCommandLineW() ? GetCommandLineW() : L"";
-    std::wstring lo = cl;
-    for (auto &c : lo)
-        c = (wchar_t)std::towlower(c);
-    const std::wstring key = L"-saveddirsuffix=";
-    size_t p = lo.find(key);
-    if (p == std::wstring::npos)
-        return {};
-    p += key.size();
-    bool q = p < cl.size() && cl[p] == L'"';
-    if (q)
-        ++p;
-    size_t e = p;
-    while (e < cl.size() && (q ? cl[e] != L'"' : (cl[e] != L' ' && cl[e] != L'\t')))
-        ++e;
-    return cl.substr(p, e - p);
-}
-
 static auto saved_dir() -> const std::wstring &
 {
-    static const std::wstring cached = []() -> std::wstring {
-        wchar_t buf[MAX_PATH * 2] = {};
-        DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, (DWORD)(sizeof(buf) / sizeof(buf[0])));
-        if (n == 0 || n >= sizeof(buf) / sizeof(buf[0]))
-            return {};
-        std::wstring d = std::wstring(buf, n) + L"\\Stalker2\\Saved";
-        std::wstring s = suffix();
-        if (!s.empty())
-            d += L"_" + s;
-        return d + L"\\";
-    }();
+    static const std::wstring cached = s2m_savescan::saved_dir_from_env();
     return cached;
-}
-
-static auto stat(const std::wstring &p, ULONGLONG &mt, ULONGLONG &sz) -> bool
-{
-    WIN32_FILE_ATTRIBUTE_DATA a{};
-    if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a))
-        return false;
-    mt = ((ULONGLONG)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
-    sz = ((ULONGLONG)a.nFileSizeHigh << 32) | a.nFileSizeLow;
-    return true;
 }
 
 static auto scan(const std::wstring &dir, std::string &stamp) -> std::wstring
 {
-    const wchar_t *plats[] = {L"STEAM", L"NULL"};
-    std::wstring best, fo = folder();
-    ULONGLONG bestMt = 0;
-    stamp.clear();
-    for (auto *pl : plats)
-    {
-        ULONGLONG mt = 0, sz = 0;
-        bool ok = stat(dir + pl + L"\\" + fo + L"\\CampaignsSave.sav", mt, sz);
-        if (!stamp.empty())
-            stamp += ";";
-        stamp += narrow(pl) + "=" + (ok ? (std::to_string(mt) + ":" + std::to_string(sz)) : std::string("-"));
-        if (ok && (best.empty() || mt > bestMt))
-        {
-            best = pl;
-            bestMt = mt;
-        }
-    }
-    return best;
+    return s2m_savescan::newest_platform(dir, folder(), &stamp);
 }
 
 static auto data(const std::wstring &dir, const std::wstring &plat, bool all) -> std::string
 {
     if (plat.empty())
         return {};
-    WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileW((dir + plat + L"\\" + folder() + L"\\Data\\*.sav").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE)
-        return {};
     std::string out;
-    ULONGLONG bestMt = 0;
-    do
-    {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-        std::wstring nm = fd.cFileName;
-        if (nm.size() > 4)
-            nm.resize(nm.size() - 4);
-        ULONGLONG mt = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-        if (all)
-        {
-            if (!out.empty())
-                out += ",";
-            out += narrow(nm);
-        }
-        else if (out.empty() || mt > bestMt)
-        {
-            out = narrow(nm);
-            bestMt = mt;
-        }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return out;
+    uint64_t bestMt = 0;
+    const bool opened =
+        s2m_savescan::for_each_file(dir + plat + L"\\" + folder() + L"\\Data\\*.sav", [&](const WIN32_FIND_DATAW &fd) {
+            const std::wstring nm(s2m_savescan::sav_stem(fd.cFileName));
+            const uint64_t mt = s2m_savescan::mtime_of(fd);
+            if (all)
+            {
+                if (!out.empty())
+                    out += ",";
+                out += narrow(nm);
+            }
+            else if (out.empty() || mt > bestMt)
+            {
+                out = narrow(nm);
+                bestMt = mt;
+            }
+            return true;
+        });
+    return opened ? out : std::string();
 }
 } // namespace s2n_save
 

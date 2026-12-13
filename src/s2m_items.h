@@ -26,6 +26,35 @@ namespace s2m_items
 using Obj = uint64_t;
 using Counts = std::map<std::string, long long>;
 
+// Which inventory a read or write targets.
+enum class InvWhere : int
+{
+    Pawn = 0,
+    Container = 1,
+    Ground = 2,
+};
+constexpr int inv_where_id(InvWhere w)
+{
+    return static_cast<int>(w);
+}
+constexpr const char *inv_where_name(int w)
+{
+    switch (static_cast<InvWhere>(w))
+    {
+    case InvWhere::Pawn:
+        return "pawn";
+    case InvWhere::Container:
+        return "container";
+    case InvWhere::Ground:
+        return "ground";
+    }
+    return "unknown";
+}
+constexpr const char *inv_where_name(InvWhere w)
+{
+    return inv_where_name(inv_where_id(w));
+}
+
 // One detector radius override read from a mod pak's ItemPrototypes `.cfg` (`{bpatch}` blocks).
 // Missing fields keep the shipped `s2u_detector.tsv` value.
 struct DetCfgOverride

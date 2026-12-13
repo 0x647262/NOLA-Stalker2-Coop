@@ -9,6 +9,7 @@
 #include "s2x_int.h"
 #include "s2x_hot_reg.h"
 #include "s2n_peframe.h"
+#include "s2x_ue_bool.h"
 #include "nola_diag.h"
 #include "nola_strmap.h"
 #include <algorithm>
@@ -1417,33 +1418,6 @@ bool run_pe_fast(UObject *o, UFunction *f, void *buf)
     return true;
 }
 
-void bool_prop_masks(FBoolProperty *bp, int baseOff, int parmsSz, uint16_t &byteOff, uint8_t &readMask,
-                     uint8_t &writeBit)
-{
-    byteOff = (uint16_t)baseOff;
-    readMask = 0xFF;
-    writeBit = 1;
-    if (!bp)
-        return;
-    const int sz = std::clamp(bp->GetSize(), 1, 8);
-    uint8_t p0[8]{};
-    bp->SetPropertyValue(p0, true);
-    uint8_t p1[8];
-    std::memset(p1, 0xFF, sizeof(p1));
-    bp->SetPropertyValue(p1, false);
-    for (int i = 0; i < sz; ++i)
-    {
-        const uint8_t rm = (uint8_t)(~p1[i]);
-        if ((rm != 0 || p0[i] != 0) && baseOff + i < parmsSz)
-        {
-            byteOff = (uint16_t)(baseOff + i);
-            readMask = rm ? rm : p0[i];
-            writeBit = p0[i] ? p0[i] : rm;
-            return;
-        }
-    }
-}
-
 const FastCall::Slot *fc_resolve(FastCall &fc, UObject *o, const wchar_t *fn, bool needSetRot)
 {
     UClass *c = o->GetClassPrivate();
@@ -1488,7 +1462,7 @@ const FastCall::Slot *fc_resolve(FastCall &fc, UObject *o, const wchar_t *fn, bo
             if (k1 == PropKind::bool_p)
             {
                 uint8_t rm = 0;
-                bool_prop_masks(static_cast<FBoolProperty *>(p1), o1, ps, s.arg1Off, rm, s.arg1Mask);
+                nola::ue::bool_prop_masks(static_cast<FBoolProperty *>(p1), o1, ps, s.arg1Off, rm, s.arg1Mask);
             }
             else
             {
@@ -1512,7 +1486,7 @@ const FastCall::Slot *fc_resolve(FastCall &fc, UObject *o, const wchar_t *fn, bo
             if (s.retBool)
             {
                 uint8_t wb = 0;
-                bool_prop_masks(static_cast<FBoolProperty *>(rp), ro, ps, s.retOff, s.retMask, wb);
+                nola::ue::bool_prop_masks(static_cast<FBoolProperty *>(rp), ro, ps, s.retOff, s.retMask, wb);
             }
             else
             {

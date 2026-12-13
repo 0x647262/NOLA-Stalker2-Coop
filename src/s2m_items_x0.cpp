@@ -54,31 +54,9 @@ std::string N(const std::wstring &s)
     return nola::utf::w2u(s);
 }
 
-enum class InvWhere : int
-{
-    Pawn = 0,
-    Container = 1,
-    Ground = 2,
-};
-
-constexpr int inv_where_id(InvWhere w)
-{
-    return static_cast<int>(w);
-}
-
-constexpr const char *inv_where_name(int w)
-{
-    switch (static_cast<InvWhere>(w))
-    {
-    case InvWhere::Pawn:
-        return "pawn";
-    case InvWhere::Container:
-        return "container";
-    case InvWhere::Ground:
-        return "ground";
-    }
-    return "unknown";
-}
+using s2m_items::inv_where_id;
+using s2m_items::inv_where_name;
+using s2m_items::InvWhere;
 
 using nola::lf_q;
 

@@ -61,6 +61,7 @@
 #include <Unreal/UAssetRegistry.hpp>
 #include <Unreal/UAssetRegistryHelpers.hpp>
 #include <Unreal/UObject.hpp>
+#include "s2x_ue_bool.h"
 #include <Unreal/UObjectGlobals.hpp>
 #include <Unreal/UnrealVersion.hpp>
 #include <Unreal/Hooks/Hooks.hpp>
@@ -1267,8 +1268,6 @@ auto anim_watch(UObject *a, const char *who) -> void;
 auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why, bool mut) -> void;
 auto asset_ready(const std::wstring &path) -> bool;
 auto asset_state(const std::wstring &w) -> int;
-auto bool_masks_nat(FBoolProperty *bp, int baseOff, int limitSz, uint16_t &byteOff, uint8_t &readMask,
-                    uint8_t &writeBit) -> void;
 auto bown_clear() -> void;
 auto bown_erase_actor(uintptr_t a) -> void;
 auto bown_prune() -> void;
@@ -1559,7 +1558,7 @@ struct FastFn
             if (is_bool(p))
             {
                 uint8_t rm = 0;
-                bool_masks_nat(static_cast<FBoolProperty *>(p), off, ps, boff, rm, wbit);
+                nola::ue::bool_prop_masks(static_cast<FBoolProperty *>(p), off, ps, boff, rm, wbit);
             }
             else
             {
@@ -1582,7 +1581,8 @@ struct FastFn
                     if (is_bool(rp))
                     {
                         uint8_t wb = 0;
-                        bool_masks_nat(static_cast<FBoolProperty *>(rp), off, ps, dst.retOff, dst.retMask, wb);
+                        nola::ue::bool_prop_masks(static_cast<FBoolProperty *>(rp), off, ps, dst.retOff, dst.retMask,
+                                                  wb);
                     }
                     else
                         dst.retMask = 0xFF;
@@ -1907,7 +1907,8 @@ struct FastProp
                     if (is_bool(p))
                     {
                         uint8_t wb = 0;
-                        bool_masks_nat(static_cast<FBoolProperty *>(p), dst.off, 0, dst.boolByteOff, dst.boolMask, wb);
+                        nola::ue::bool_prop_masks(static_cast<FBoolProperty *>(p), dst.off, 0, dst.boolByteOff,
+                                                  dst.boolMask, wb);
                     }
                     else
                     {

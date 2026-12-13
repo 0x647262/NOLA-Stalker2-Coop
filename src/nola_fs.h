@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include "nola_fnv.h"
 
 // Atomic file replacement. Bytes go to a unique sibling temp file, which is flushed and checked by postCheck, then
 // moved over the destination. A reader observes either the old contents or the new ones, never a partial file.
@@ -30,8 +31,6 @@ struct WriteOpts
 
 namespace detail
 {
-inline constexpr uint64_t kFnvOffset = 1469598103934665603ull;
-inline constexpr uint64_t kFnvPrime = 1099511628211ull;
 inline constexpr int kMoveAttempts = 6;
 
 inline std::atomic<uint64_t> &tmp_seq()
@@ -59,22 +58,7 @@ inline bool is_transient(DWORD err)
 {
     return err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION;
 }
-
-inline uint64_t fnv64_update(uint64_t h, std::span<const uint8_t> data)
-{
-    for (uint8_t b : data)
-    {
-        h ^= b;
-        h *= kFnvPrime;
-    }
-    return h;
-}
 } // namespace detail
-
-inline uint64_t fnv64(std::span<const uint8_t> data)
-{
-    return detail::fnv64_update(detail::kFnvOffset, data);
-}
 
 // Reads `path` back in fixed-size chunks and accepts it only if the length and FNV-1a 64 hash match `expected`.
 inline bool verify_fnv64_readback(const std::wstring &path, std::span<const uint8_t> expected)
@@ -86,7 +70,7 @@ inline bool verify_fnv64_readback(const std::wstring &path, std::span<const uint
     LARGE_INTEGER sz{};
     bool ok = GetFileSizeEx(h, &sz) && sz.QuadPart >= 0 && static_cast<uint64_t>(sz.QuadPart) == expected.size();
     std::array<uint8_t, 64 * 1024> buf;
-    uint64_t hash = detail::kFnvOffset;
+    uint64_t hash = nola::fnv::kLegacyBasis;
     uint64_t got = 0;
     while (ok)
     {
@@ -99,10 +83,10 @@ inline bool verify_fnv64_readback(const std::wstring &path, std::span<const uint
         if (r == 0)
             break;
         got += r;
-        hash = detail::fnv64_update(hash, std::span<const uint8_t>(buf.data(), r));
+        hash = nola::fnv::update(hash, std::span<const uint8_t>(buf.data(), r));
     }
     CloseHandle(h);
-    return ok && got == expected.size() && hash == fnv64(expected);
+    return ok && got == expected.size() && hash == nola::fnv::hash(expected, nola::fnv::kLegacyBasis);
 }
 
 inline bool write_atomic(const std::wstring &dst, std::span<const uint8_t> bytes, WriteOpts opts = {})
