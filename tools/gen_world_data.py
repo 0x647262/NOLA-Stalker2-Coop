@@ -13,11 +13,13 @@ if SCRIPT_DIR not in sys.path:
 
 import s2cfg
 
-# Two wandering anomalies without matching stationary Blueprint rows in AnomalyPrototypes.cfg.
-MANUAL_ARCH_ANOMALIES: dict[str, tuple[int, int, str, int]] = {
-    "BP_FireBallAnomaly_C": (3, 100, "FireBallAnomaly", 100),
-    "BP_LightningBallAnomaly_C": (3, 250, "LightningBallAnomaly", 300),
-}
+# An anomaly prototype that carries any of these cfg keys moves on its own (the wandering balls). The set is read
+# from the dump rather than named here: every prototype with such a key becomes a roaming row, whatever its type.
+ROAM_MARKERS = (
+    "MovementSpeed",
+    "MoveToTargetUpdateDelay",
+    "MovementLocationPriorityRadius",
+)
 
 # Runtime sync overrides for anomalies whose raw cfg values (Cooldown=0 -> C++ ambient_skip,
 # huge outer radius, or multi-shape Box/Cylinder split) need tuned sync parameters.
@@ -29,7 +31,7 @@ ANOMALY_RUNTIME_OVERRIDES: dict[str, tuple[int, int, str, int]] = {
     "BP_ToxicCloudAnomaly_C": (3, 250, "ToxicCloudAnomaly", 300),
 }
 
-SKIP_ANOMALY_TYPES = {"EAnomalyType::LightningBallAnomaly", "EAnomalyType::PSYAnomaly"}
+SKIP_ANOMALY_TYPES = {"EAnomalyType::PSYAnomaly"}
 SKIP_ANOMALY_BPS = {"BP_PsyAnomaly_Sphere"}
 
 
@@ -167,7 +169,24 @@ def build_artspawn(
     return rows
 
 
-def build_anomaly(gd: str) -> dict[str, tuple[int, int, str, int]]:
+def is_roaming(proto: dict[str, object]) -> bool:
+    """True when the merged prototype carries movement parameters (a self-moving actor)."""
+    return any(k in proto for k in ROAM_MARKERS)
+
+
+def _truthy(val: object) -> bool:
+    return str(val).strip().lower() == "true"
+
+
+def build_anomaly(
+    gd: str,
+    roam: dict[str, tuple[int, int]] | None = None,
+) -> dict[str, tuple[int, int, str, int]]:
+    """Blueprint class -> (cooldown, height, type name, radius).
+
+    `roam`, when given, is filled with Blueprint class -> (hunt distance cm, hunts slotted artifacts 0/1) for every
+    roaming prototype. Prototypes sharing a Blueprint keep the first one in key order.
+    """
     anoms = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "AnomalyPrototypes"))
     out: dict[str, tuple[int, int, str, int]] = {}
     for k in sorted(anoms.keys()):
@@ -188,10 +207,43 @@ def build_anomaly(gd: str) -> dict[str, tuple[int, int, str, int]]:
         r = _parse_int(m.get("Radius"), 200)
         name = atype.split("::", 1)[-1] if "::" in atype else m.get("SID", k)
         out[bp_c] = (cd, h, name, r)
+        if roam is not None and is_roaming(m):
+            roam[bp_c] = (
+                _parse_int(m.get("HuntDistance"), 0),
+                1 if _truthy(m.get("OnlyDetectSlotsArtifacts", "false")) else 0,
+            )
 
-    out.update(MANUAL_ARCH_ANOMALIES)
     out.update(ANOMALY_RUNTIME_OVERRIDES)
     return out
+
+
+def build_artifact_tiers(gd: str) -> dict[str, int]:
+    """Artifact SID -> tier. A tier is the rank of the item's rarity among all rarities, ordered by mean cost."""
+    items = s2cfg.load_cfg(s2cfg.cfg_sources(gd, "ItemPrototypes"))
+    sids: dict[str, str] = {}
+    costs: dict[str, list[float]] = {}
+    for k in sorted(items.keys()):
+        if k.startswith("[") or k.startswith("Template"):
+            continue
+        m = items[k]
+        if not isinstance(m, dict):
+            continue
+        m = s2cfg.resolve_merged(items, k)
+        if m.get("Type") != "EItemType::Artifact":
+            continue
+        rarity = str(m.get("Rarity", "")).strip()
+        if not rarity:
+            continue
+        sids[k] = rarity
+        try:
+            costs.setdefault(rarity, []).append(
+                float(str(m.get("Cost", "0")).rstrip("fF") or 0)
+            )
+        except ValueError:
+            costs.setdefault(rarity, []).append(0.0)
+    order = sorted(costs, key=lambda r: (sum(costs[r]) / len(costs[r]), r))
+    rank = {r: i for i, r in enumerate(order)}
+    return {sid: rank[r] for sid, r in sids.items()}
 
 
 def render_destruct(dest_map: dict[str, dict[str, str]]) -> str:
@@ -216,14 +268,26 @@ def render_artspawn(rows: list[tuple[str, str, str, str, str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_anomaly(anom_map: dict[str, tuple[int, int, str, int]]) -> str:
+def render_anomaly(
+    anom_map: dict[str, tuple[int, int, str, int]],
+    roam: dict[str, tuple[int, int]] | None = None,
+    tiers: dict[str, int] | None = None,
+) -> str:
     lines = ["k1\tk2\tt\tv"]
+    roam = roam or {}
     for bp_c in sorted(anom_map.keys()):
         cd, h, name, r = anom_map[bp_c]
         lines.append(f"s{bp_c}\tscd\ti\t{cd}")
         lines.append(f"s{bp_c}\tsh\ti\t{h}")
         lines.append(f"s{bp_c}\tsn\ts\t{name}")
         lines.append(f"s{bp_c}\tsr\ti\t{r}")
+        if bp_c in roam:
+            hunt, slots = roam[bp_c]
+            lines.append(f"s{bp_c}\tsm\ti\t1")
+            lines.append(f"s{bp_c}\tshd\ti\t{hunt}")
+            lines.append(f"s{bp_c}\tsas\ti\t{slots}")
+    for sid in sorted(tiers or {}):
+        lines.append(f"s{sid}\tstier\ti\t{tiers[sid]}")
     return "\n".join(lines) + "\n"
 
 
@@ -238,12 +302,14 @@ def main(argv=None) -> int:
 
     dest_map = build_destruct(args.gamedata)
     art_rows = build_artspawn(args.gamedata)
-    anom_map = build_anomaly(args.gamedata)
+    roam: dict[str, tuple[int, int]] = {}
+    anom_map = build_anomaly(args.gamedata, roam)
+    tiers = build_artifact_tiers(args.gamedata)
 
     files = {
         "s2u_destruct.tsv": render_destruct(dest_map),
         "s2u_artspawn.tsv": render_artspawn(art_rows),
-        "s2u_anomaly.tsv": render_anomaly(anom_map),
+        "s2u_anomaly.tsv": render_anomaly(anom_map, roam, tiers),
     }
 
     bad = 0

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "s2m_qobj_logic.h"
+#include "s2m_world_logic.h"
 
 namespace s2m
 {
@@ -235,6 +236,36 @@ class Env
         (void)out_h;
         return false;
     }
+    // Class chain of an actor ("A > B > C") plus the reflected property and function names that look like movement,
+    // targeting or tick control. Diagnostic text for the wanderer probe; empty when the engine build gives nothing.
+    virtual std::string anom_reflect(Ref)
+    {
+        return {};
+    }
+    // Players that a hunting wanderer could choose: the host's own pawn and every remote player, with the SIDs of
+    // the items in their equipment slots (the world keeps those that have an artifact tier). Appends to `out`;
+    // nothing by default.
+    struct HuntPlayer
+    {
+        int64_t id = 0;
+        Vec3 pos{};
+        bool local = false;
+        std::vector<std::string> artifacts;
+    };
+    virtual void hunt_players(std::vector<HuntPlayer> & /*out*/)
+    {
+    }
+    // Steer a wanderer's own target to `at` through whatever target/move-to property or function the engine build
+    // exposes. False when no such lever exists.
+    virtual bool hunt_steer(Ref, const Vec3 & /*at*/)
+    {
+        return false;
+    }
+    // True when hunt_steer can work on this engine build. Asked once; the hunt choice is skipped without a lever.
+    virtual bool hunt_lever()
+    {
+        return false;
+    }
 };
 
 struct ViewMerge
@@ -276,6 +307,9 @@ struct AnomalyRow
     int h = 0;
     int r = 0;
     std::string n;
+    bool roam = false;  // the prototype carries movement parameters: the actor wanders on its own
+    bool slots = false; // wanderer hunts artifacts slotted on a player (OnlyDetectSlotsArtifacts)
+    int hunt = 0;       // cm within which it picks a hunt target (HuntDistance)
 };
 
 struct Tables
@@ -283,6 +317,8 @@ struct Tables
     std::unordered_map<std::string, DestructRow> destruct;
     std::unordered_map<std::string, ActionRow> actions;
     std::unordered_map<std::string, AnomalyRow> anomaly;
+    std::unordered_map<std::string, int> artTier; // artifact SID -> tier (rank of its rarity by cost)
+    std::unordered_set<std::string> roamBase;     // native anomaly types of every roaming row
     std::unordered_map<std::string, std::string> lockbrk;
     bool have_destruct = false;
     bool have_actions = false;
@@ -292,7 +328,8 @@ struct Tables
 
 bool load_destruct(Env &env, std::unordered_map<std::string, DestructRow> &out);
 bool load_actions(Env &env, std::unordered_map<std::string, ActionRow> &out);
-bool load_anomaly(Env &env, std::unordered_map<std::string, AnomalyRow> &out);
+bool load_anomaly(Env &env, std::unordered_map<std::string, AnomalyRow> &out,
+                  std::unordered_map<std::string, int> &tiers);
 bool load_lockbrk(Env &env, std::unordered_map<std::string, std::string> &out);
 bool load_tables(Env &env, Tables &t);
 std::string dump_tables(const Tables &t);
@@ -359,6 +396,13 @@ class World
         int bubble_rx = 0;      // bubble pops replayed from the peer
         int arch_tx = 0;        // #AA entries published
         int arch_rx = 0;        // #AA entries applied
+        int mv_tx = 0;          // wanderer poses published
+        int mv_rx = 0;          // wanderer poses received
+        int mv_bind = 0;        // received wanderers bound to a local actor
+        int mv_snap_cm = 0;     // largest jump applied to a bound local wanderer
+        int mv_nolever = 0;     // bound wanderers whose own movement could not be switched off
+        int hunt_tgt = 0;       // hunt targets steered to a remote player
+        int hunt_nolever = 0;   // hunt targets chosen but the engine exposes no lever
     };
     const AnomStats &anom_stats() const
     {
@@ -613,6 +657,7 @@ class World
         double x = 0, y = 0, z = 0, r = 0, h = 0, cd = 0;
         double br = 150;       // bubble body radius for the shot hit test
         bool peerOnly = false; // inside a remote player's range only (bubble probe, no enter events)
+        bool roam = false;     // self-moving: pose-synced, never entered
     };
     // A bubble a peer shot hit, waiting for the peer's own pop before it is popped locally.
     struct ShotPop
@@ -644,11 +689,31 @@ class World
         bool hasTx = false;
         int lastSeq = 0;
     };
-    struct MoveTarget
+    // A host wanderer followed by the pose stream. Identity is continuity of the stream, not a name or an absolute
+    // position: the track keeps its local actor for as long as poses keep arriving.
+    struct RoamTrack
     {
         std::string cls;
         Vec3 pos{};
-        double until = 0;
+        Vec3 vel{};
+        double rxAt = 0;
+        bool hasVel = false;
+        Ref ref; // bound local actor, invalid until one is found
+        double bindTryAt = -1e9;
+        Vec3 cur{};
+        bool hasCur = false;
+        double applyAt = 0;
+        Vec3 lastSet{};
+        bool hasSet = false;
+        char lock = 0; // 0 free, 'a' actor tick off, 'c' movement components off, 'x' no lever found
+        double unlockUntil = 0;
+        std::vector<NamedRef> lockComps;
+    };
+    struct HuntState
+    {
+        double at = -1e9;
+        int64_t pid = 0;
+        bool noLeverLogged = false;
     };
     // Per-actor activation tick keep-alive: anomaly actors idle on a coarse tick interval, and a peer-triggered
     // ForceActivateOnce is only consumed on the next tick of that grid.
@@ -705,7 +770,21 @@ class World
         std::unordered_map<std::string, double> sent;
         std::vector<ClickerSent> clickerSent;
         std::vector<MoveEnt> moveRefs;
-        std::vector<MoveTarget> moveTargets;
+        std::vector<RoamTrack> roamTracks;
+        std::unordered_map<uint64_t, wl::RootObs> rootSeen; // last scan's root per actor, for the motion detector
+        std::unordered_set<uint64_t> roamSeen;              // actors observed travelling (unknown wanderers)
+        std::unordered_map<std::string, bool> roamCls;      // class -> roams by table row or native base
+        std::unordered_set<std::string> noLeverLogged;
+        std::unordered_map<uint64_t, HuntState> hunt;
+        double mvTxLogAt = -1e9;
+        int mvTxSince = 0;
+        double mvRxLogAt = -1e9;
+        double mvSnapLogAt = -1e9;
+        double mvNoActorLogAt = -1e9;
+        double relayAt = -1e9;   // last time the host advertised that it relays wanderer activations
+        double relayTxAt = -1e9; // host: last advertisement published
+        int huntLever = 0;       // 0 not asked yet, 1 steering possible, 2 no lever on this build
+        int mvRxSince = 0;
         AnomQuiet quiet;
         double diagAt = 0;
         std::string diagCause;
@@ -828,6 +907,25 @@ class World
     void anom_wake_expire(double now);
     // Re-activates an idle VFX component (IdleParticle) that is visible but stopped, as seen on the circus orbs.
     void anom_move_wake(Ref actor, const std::string &cls, double now);
+    // True for a self-moving actor: its table row or native base says so, or its root was seen travelling.
+    bool anom_roaming(Ref actor, const std::string &cls);
+    bool anom_roam_class(Ref actor, const std::string &cls);
+    // Follower: fold one host pose into the track list (binding a local actor on first sight).
+    void anom_roam_rx(const std::string &cls, const Vec3 &pose, double now, ListOnce &once);
+    RoamTrack *anom_roam_find(const std::string &cls, const Vec3 &pos, double now, double baseCm, double perSecCm);
+    void anom_roam_apply(double now);
+    void anom_roam_lock(RoamTrack &t);
+    void anom_roam_release(RoamTrack &t);
+    void anom_roam_unlock_for(Ref actor, double now);
+    void anom_roam_probe(Ref actor, const std::string &cls, const std::string &key);
+    void anom_hunt_tick(double now);
+
+  public:
+    // Gives every held-off wanderer copy its own movement back and forgets the pose tracks. Called on hot reload,
+    // when the module port goes off, and by the frame path on a role change, anomsync 0 or the end of the session.
+    void anom_roam_release_all(const char *why);
+
+  private:
     // Detects a bubble pop from its explosion Niagara and queues the #AN ;B entry. `peerOnly` marks a bubble that is
     // outside the local player's range and only watched because a remote player is near it; its pop is sent only
     // while that player is within anompeerr of `q`.

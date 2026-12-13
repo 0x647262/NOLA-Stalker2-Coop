@@ -1207,11 +1207,7 @@ class TestRound11ModSdkPhase1(unittest.TestCase):
     def test_gen_world_data_fireball_and_artspawn_index_preserve(self):
         import gen_world_data as gwd
 
-        self.assertIn("BP_FireBallAnomaly_C", gwd.MANUAL_ARCH_ANOMALIES)
-        self.assertEqual(
-            gwd.MANUAL_ARCH_ANOMALIES["BP_FireBallAnomaly_C"],
-            (3, 100, "FireBallAnomaly", 100),
-        )
+        self.assertFalse(hasattr(gwd, "MANUAL_ARCH_ANOMALIES"))
         with tempfile.TemporaryDirectory() as td:
             gd = os.path.join(td, "GameData")
             sp_dir = os.path.join(gd, "SpawnActorPrototypes")
@@ -1257,7 +1253,17 @@ class TestRound11ModSdkPhase1(unittest.TestCase):
                     "struct.end\n"
                 )
             with open(os.path.join(an_dir, "An.cfg"), "w", encoding="utf-8") as fh:
-                fh.write("Empty : struct.begin\nstruct.end\n")
+                fh.write(
+                    "Empty : struct.begin\nstruct.end\n"
+                    "FireBallAnomaly : struct.begin\n"
+                    "   SID = FireBallAnomaly\n"
+                    "   Blueprint = Blueprint'/Game/BP_FireBallAnomaly.BP_FireBallAnomaly'\n"
+                    "   Type = EAnomalyType::LightningBallAnomaly\n"
+                    "   Cooldown = 4.0\n"
+                    "   Radius = 100.0\n"
+                    "   MovementSpeed = 500.0\n"
+                    "struct.end\n"
+                )
             rows = gwd.build_artspawn(gd, seed_path=seed_tsv)
             self.assertEqual(
                 [r[0] for r in rows],
@@ -1269,8 +1275,72 @@ class TestRound11ModSdkPhase1(unittest.TestCase):
             )
             anom = gwd.build_anomaly(gd)
             self.assertEqual(
-                anom["BP_FireBallAnomaly_C"], (3, 100, "FireBallAnomaly", 100)
+                anom["BP_FireBallAnomaly_C"], (4, 200, "LightningBallAnomaly", 100)
             )
+
+    def test_gen_world_data_emits_a_row_for_every_roaming_prototype(self):
+        import gen_world_data as gwd
+
+        def proto(sid, bp, extra):
+            return (
+                f"{sid} : struct.begin\n"
+                f"   SID = {sid}\n"
+                f"   Blueprint = Blueprint'/Game/{bp}.{bp}'\n"
+                "   Type = EAnomalyType::LightningBallAnomaly\n"
+                "   Cooldown = 4.0\n"
+                "   Radius = 100.0\n" + extra + "struct.end\n"
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            gd = os.path.join(td, "GameData")
+            an_dir = os.path.join(gd, "AnomalyPrototypes")
+            it_dir = os.path.join(gd, "ItemPrototypes")
+            os.makedirs(an_dir)
+            os.makedirs(it_dir)
+            with open(os.path.join(an_dir, "An.cfg"), "w", encoding="utf-8") as fh:
+                fh.write("Empty : struct.begin\nstruct.end\n")
+                fh.write(
+                    proto(
+                        "BallA",
+                        "BP_BallA",
+                        "   MovementSpeed = 500.0\n   HuntDistance = 300.0\n"
+                        "   OnlyDetectSlotsArtifacts = true\n",
+                    )
+                )
+                fh.write(
+                    proto(
+                        "BallB",
+                        "BP_BallB",
+                        "   MoveToTargetUpdateDelay = 0.2\n"
+                        "   OnlyDetectSlotsArtifacts = false\n",
+                    )
+                )
+                fh.write(
+                    proto("Still", "BP_Still", "").replace(
+                        "LightningBallAnomaly", "CarouselAnomaly"
+                    )
+                )
+            with open(os.path.join(it_dir, "It.cfg"), "w", encoding="utf-8") as fh:
+                for sid, rarity, cost in (
+                    ("ArtLow", "Common", "100.0"),
+                    ("ArtHigh", "Epic", "9000.0"),
+                    ("ArtMid", "Rare", "2000.0"),
+                ):
+                    fh.write(
+                        f"{sid} : struct.begin\n   Type = EItemType::Artifact\n"
+                        f"   Rarity = EArtifactRarity::{rarity}\n   Cost = {cost}\nstruct.end\n"
+                    )
+            roam: dict[str, tuple[int, int]] = {}
+            anom = gwd.build_anomaly(gd, roam)
+            tiers = gwd.build_artifact_tiers(gd)
+            txt = gwd.render_anomaly(anom, roam, tiers)
+        self.assertEqual(roam, {"BP_BallA_C": (300, 1), "BP_BallB_C": (0, 0)})
+        self.assertIn("sBP_BallA_C\tsm\ti\t1\n", txt)
+        self.assertIn("sBP_BallB_C\tsm\ti\t1\n", txt)
+        self.assertNotIn("sBP_Still_C\tsm", txt)
+        self.assertIn("sBP_Still_C\tscd\ti\t4\n", txt)
+        self.assertEqual(tiers, {"ArtLow": 0, "ArtMid": 1, "ArtHigh": 2})
+        self.assertIn("sArtHigh\tstier\ti\t2\n", txt)
 
     def test_artspawn_seed_is_append_only_when_game_dump_drops_rows(self):
         import gen_world_data as gwd

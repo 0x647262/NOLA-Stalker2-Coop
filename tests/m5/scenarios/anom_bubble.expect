@@ -1,5 +1,5 @@
 TICK 1
-LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=21
 LOG world.anom_enter ent=1;BP_SoapBubbleAnomaly_C;300,0,0
 LOG world.aa_scan ok=1 actors=0 probes=8
 OUT #AN:1;BP_SoapBubbleAnomaly_C;300,0,0

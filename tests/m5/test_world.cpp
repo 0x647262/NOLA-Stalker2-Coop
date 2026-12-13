@@ -75,6 +75,7 @@ struct Obj
     int seqframes = 0;       // GetPlaybackPositionInFrames
     float tick_iv = 2.0f;    // PrimaryActorTick.TickInterval
     bool has_tick_iv = true; // engine exposes the interval for this actor
+    bool tick_en = true;     // AActor tick enabled (SetActorTickEnabled)
 };
 
 static const std::map<std::string, std::set<std::string>> &methods()
@@ -88,7 +89,7 @@ static const std::map<std::string, std::set<std::string>> &methods()
         {"destr", {"StartDestructActions", "SetActorHiddenInGame", "SetActorEnableCollision"}},
         {"anom",
          {"ForceActivateOnce", "SetTimeAlpha", "SetScaleAlpha", "GetTimeAlpha", "GetScaleAlpha",
-          "SetTeleportationEnabled", "SetActorTickInterval"}},
+          "SetTeleportationEnabled", "SetActorTickInterval", "SetActorTickEnabled"}},
         {"comp", {"SetInteractionActive", "IsVisible", "IsActive", "Activate"}},
         {"seq", {"GetPlaybackPositionInFrames", "SetPlaybackPositionInFrames", "GetSequencePlayer"}},
         {"meshcomp", {"SetStaticMesh", "SetSimulatePhysics"}},
@@ -436,6 +437,11 @@ class FakeEnv : public Env
             out = o->act;
             return true;
         }
+        if (f == "IsActorTickEnabled" && o->kind == "anom")
+        {
+            out = o->tick_en;
+            return true;
+        }
         if (f == "IsLocked" && o->kind == "door")
         {
             auto it = o->pb.find("bLocked");
@@ -531,6 +537,38 @@ class FakeEnv : public Env
     {
         out.insert(out.end(), peers.begin(), peers.end());
     }
+    std::string anom_reflect(Ref r) override
+    {
+        Obj *o = live(r);
+        if (!o)
+            return {};
+        std::string s = "chain: " + o->cls;
+        for (auto &a : o->anc)
+            s += " > " + a;
+        return s;
+    }
+    std::vector<HuntPlayer> hunters;
+    bool steer_ok = false;
+    bool lever_present = false; // the engine exposes a lever even when the steer attempt itself fails
+    int hunt_calls = 0;
+    std::vector<std::string> steered;
+    void hunt_players(std::vector<HuntPlayer> &out) override
+    {
+        ++hunt_calls;
+        out.insert(out.end(), hunters.begin(), hunters.end());
+    }
+    bool hunt_lever() override
+    {
+        return steer_ok || lever_present;
+    }
+    bool hunt_steer(Ref r, const Vec3 &at) override
+    {
+        Obj *o = live(r);
+        if (!o || !steer_ok)
+            return false;
+        steered.push_back(o->id + "@" + str_num(at.x) + "," + str_num(at.y) + "," + str_num(at.z));
+        return true;
+    }
 
     bool allowed(const Obj &o, const std::string &f) const
     {
@@ -569,6 +607,9 @@ class FakeEnv : public Env
             return false;
         std::string f = fn;
         if (!allowed(*o, f))
+            return false;
+        // `prop <id> nolever 1`: the engine build exposes no tick control for this actor.
+        if (f == "SetActorTickEnabled" && o->pb.count("nolever") && o->pb["nolever"])
             return false;
         std::string a;
         for (size_t i = 0; i < args.size(); ++i)
@@ -649,6 +690,8 @@ class FakeEnv : public Env
             o->pb["bTeleportationEnabled"] = b0;
         else if (f == "SetActorTickInterval" && !args.empty() && args[0].kind == Arg::Num)
             o->tick_iv = (float)args[0].num;
+        else if (f == "SetActorTickEnabled")
+            o->tick_en = b0;
         else if (f.rfind("BndEvt__", 0) == 0 && f.find("InteractSignature") != std::string::npos)
             o->pb["bEnabled"] = !(o->pb.count("bEnabled") && o->pb["bEnabled"]);
         return true;
@@ -2062,8 +2105,8 @@ int run_throttle_selftest(const std::string &datadir)
         hr.env.p0_flushes = 0;
         hw.anom_on_activate(FakeEnv::ref(hr.env.find("FB")), "OnActiveStateStarted", true);
         hw.anom_on_activate(FakeEnv::ref(hr.env.find("FB")), "OnActivationStateStarted", false);
-        check(hr.env.p0_flushes == 0 && !hr.any_since("world.anom_hook_tx"),
-              "moving anomaly hook activations never push #AN or log anom_hook_tx");
+        check(hr.env.p0_flushes == 2 && hr.any_since("world.anom_hook_tx"),
+              "host hook activations of a wanderer are published (the client resolves them through its binding)");
 
         Runner cr;
         cr.env.datadir = datadir;
@@ -2079,7 +2122,10 @@ int run_throttle_selftest(const std::string &datadir)
         cr.exec("time 1.0");
         cw.frame();
         check(!cr.any_since("CALL FB.ForceActivateOnce()") && cr.any_since("why=moving_cls"),
-              "moving anomaly #AN enter is never force-activated");
+              "wanderer #AN enter with no pose binding is never force-activated by position");
+        cw.anom_on_activate(FakeEnv::ref(cr.env.find("FB")), "OnActivationStateStarted", false);
+        check(cr.env.p0_flushes == 0 && !cr.any_since("world.anom_hook_tx"),
+              "a client never publishes the activation of a wanderer (the host is authoritative)");
         // Test ;M moving pose sync updates two distinct FireBall orbs independently
         cr.exec("remote AN 2;BP_FireBallAnomaly_C;1200,300,0;M|3;BP_FireBallAnomaly_C;4200,500,0;M");
         cr.exec("time 1.1");
@@ -2088,6 +2134,391 @@ int run_throttle_selftest(const std::string &datadir)
         Obj *fb2 = cr.env.get(FakeEnv::ref(cr.env.find("FB2")));
         check(fb && fb->pos.x == 1200.0 && fb->pos.y == 300.0 && fb2 && fb2->pos.x == 4200.0 && fb2->pos.y == 500.0,
               "client applies multi-orb #AN ;M pose sync independently to both BP_FireBallAnomaly_C orbs");
+    }
+
+    // Wanderers: one classifier (table row, native base, observed motion), identity-bound pose stream, hunt target.
+    {
+        auto count_trace = [](const Runner &rr, const std::string &sub) {
+            size_t n = 0;
+            for (const auto &t : rr.env.trace)
+                if (t.find(sub) != std::string::npos)
+                    ++n;
+            return n;
+        };
+
+        // Host: a class nobody listed becomes a wanderer once its root made three consecutive bounded steps.
+        Runner hr;
+        hr.env.datadir = datadir;
+        World hw(hr.env);
+        hr.w = &hw;
+        hr.exec("role host");
+        hr.exec("flag anomsync 1");
+        hr.exec("flag pwrldiag 1");
+        hr.exec("pawn 0 0 0");
+        hr.exec("obj DRIFT BP_ModdedDrifter_C Anomaly anom 1000 0 0");
+        hr.exec("obj STILL BP_ModdedStill_C Anomaly anom 1000 500 0");
+        hr.exec("obj JUMP BP_ModdedJumper_C Anomaly anom 1000 900 0");
+        hr.exec("obj POOL BP_ModdedPooled_C Anomaly anom 1000 1300 0");
+        hr.exec("obj ELECM BP_ElectroAnomaly_C Anomaly anom 1000 1700 0");
+        hr.exec("obj SPARK BP_Spark_C Anomaly,LightningBallAnomaly anom 500 0 0");
+        hr.exec("obj MED BP_LightningBallMediumAnomaly_C Anomaly anom 700 0 0");
+        const double scanAt[] = {1.0, 6.0, 11.0, 16.0};
+        const double driftX[] = {1000, 1500, 2200, 3000};
+        for (int i = 0; i < 4; ++i)
+        {
+            hr.exec("time " + str_num(scanAt[i]));
+            hr.env.objs[(size_t)hr.env.find("DRIFT")].pos.x = driftX[i];
+            // A row that does not say sm=1 stays put whatever it does.
+            hr.env.objs[(size_t)hr.env.find("ELECM")].pos.x = driftX[i];
+            // Jumps far beyond any walk, scan after scan: relocations, not roaming.
+            hr.env.objs[(size_t)hr.env.find("JUMP")].pos.x = (i % 2 == 1) ? 5500 : -5500;
+            // A pooled actor goes out and comes back: two bounded steps, never three.
+            hr.env.objs[(size_t)hr.env.find("POOL")].pos.x = (i == 1 || i == 2) ? 4000 : 1000;
+            hw.anom_tick();
+            if (i == 0)
+            {
+                const std::string a0 = hw.out_an();
+                check(a0.find("BP_ModdedDrifter_C") == std::string::npos,
+                      "an unlisted class that has not moved yet is not a wanderer");
+                check(a0.find("BP_Spark_C;500,0,0;M") != std::string::npos &&
+                          a0.find("BP_LightningBallMediumAnomaly_C;700,0,0;M") != std::string::npos,
+                      "wanderers named by the data (row, native base) publish #AN ;M from the first scan");
+            }
+            if (i == 2)
+                check(!hr.any_since("world.anom_move act=detected"),
+                      "two bounded steps are not yet roaming (a relocation or a pool trip is not a wanderer)");
+        }
+        const std::string an = hw.out_an();
+        check(an.find("BP_ModdedDrifter_C;3000,0,0;M") != std::string::npos &&
+                  hr.any_since("world.anom_move act=detected cls=BP_ModdedDrifter_C"),
+              "an unlisted class whose root made three consecutive bounded steps becomes a wanderer");
+        check(an.find("BP_ModdedStill_C") == std::string::npos && an.find("BP_ModdedJumper_C") == std::string::npos &&
+                  an.find("BP_ModdedPooled_C") == std::string::npos,
+              "stationary, relocated and pooled actors never publish #AN ;M");
+        check(an.find("BP_ElectroAnomaly_C") == std::string::npos, "a table row without sm=1 always wins over motion");
+        check(hw.anom_stats().mv_tx >= 3, "mv_tx counts published wanderer poses");
+        check(count_trace(hr, "world.anom_move_probe_ref cls=BP_Spark_C by=chain") == 1 &&
+                  count_trace(hr, "chain: BP_Spark_C > Anomaly > LightningBallAnomaly") >= 1,
+              "pwrldiag probe prints the class chain once per wanderer");
+
+        // Host hunt target: the best slotted setup wins among the players in range; only a remote winner is steered.
+        {
+            Runner r;
+            r.env.datadir = datadir;
+            World w(r.env);
+            r.w = &w;
+            r.exec("role host");
+            r.exec("flag anomsync 1");
+            r.exec("pawn 0 0 0");
+            r.exec("obj MED BP_LightningBallMediumAnomaly_C Anomaly anom 1000 0 0");
+            Env::HuntPlayer me, joiner;
+            me.id = 1;
+            me.local = true;
+            me.pos = {1100, 0, 0};
+            joiner.id = 2;
+            joiner.pos = {1100, 150, 0};
+            joiner.artifacts = {"AArtifactWeirdBall"};
+            r.env.hunters = {me, joiner};
+            r.env.steer_ok = true;
+            r.exec("time 1.0");
+            w.anom_tick();
+            check(r.env.steered.size() == 1 && r.env.steered[0] == "MED@1100,150,0" &&
+                      r.any_since("world.anom_hunt act=target cls=BP_LightningBallMediumAnomaly_C pid=2"),
+                  "a wanderer that hunts slotted artifacts is steered to the remote player holding them");
+            r.env.hunters[0].artifacts = {"AArtifactWeirdBall", "AArtifactWeirdBolt"};
+            r.env.steered.clear();
+            r.exec("time 2.0");
+            w.anom_tick();
+            check(r.env.steered.empty(), "the host's own better setup stays with the native scan, no steering");
+            r.env.hunters[0].artifacts.clear();
+            r.env.hunters[1].artifacts.clear();
+            r.exec("time 3.0");
+            w.anom_tick();
+            check(r.env.steered.empty(), "nobody with a slotted artifact is ever a hunt target");
+            r.env.hunters[1].artifacts = {"SomeArmorSid"};
+            r.exec("time 4.0");
+            w.anom_tick();
+            check(r.env.steered.empty(), "worn items that are not artifacts never make a hunt target");
+
+            Runner n;
+            n.env.datadir = datadir;
+            World nw(n.env);
+            n.w = &nw;
+            n.exec("role host");
+            n.exec("flag anomsync 1");
+            n.exec("pawn 0 0 0");
+            n.exec("obj MED BP_LightningBallMediumAnomaly_C Anomaly anom 1000 0 0");
+            n.env.hunters = {me, joiner};
+            n.env.steer_ok = false;
+            n.env.lever_present = true;
+            n.exec("time 1.0");
+            nw.anom_tick();
+            check(n.any_since("world.anom_hunt act=no_lever cls=BP_LightningBallMediumAnomaly_C pid=2") &&
+                      nw.anom_stats().hunt_nolever == 1 && nw.anom_stats().hunt_tgt == 0,
+                  "a hunt steer that fails is reported, not faked");
+
+            // No lever on the build: asked once, logged once, and no player or slot is ever read.
+            Runner z;
+            z.env.datadir = datadir;
+            World zw(z.env);
+            z.w = &zw;
+            z.exec("role host");
+            z.exec("flag anomsync 1");
+            z.exec("pawn 0 0 0");
+            z.exec("obj MED BP_LightningBallMediumAnomaly_C Anomaly anom 1000 0 0");
+            z.env.hunters = {me, joiner};
+            for (int k = 1; k <= 4; ++k)
+            {
+                z.exec("time " + str_num(k));
+                zw.anom_tick();
+            }
+            check(z.env.hunt_calls == 0 && count_trace(z, "world.anom_hunt act=no_lever") == 1 &&
+                      zw.anom_stats().hunt_nolever == 0,
+                  "without a steering lever the hunt choice does no work and says so once");
+        }
+
+        // Client: ;M for a class the table does not list is accepted, binds the nearest same-class actor once,
+        // and keeps that identity while the host pose moves on.
+        Runner cr;
+        cr.env.datadir = datadir;
+        World cw(cr.env);
+        cr.w = &cw;
+        cr.exec("role client");
+        cr.exec("flag anomsync 1");
+        cr.exec("pawn 0 0 0");
+        cr.exec("obj NEAR BP_Spark_C Anomaly,LightningBallAnomaly anom 0 0 0");
+        cr.exec("obj FAR BP_Spark_C Anomaly,LightningBallAnomaly anom 3500 0 0");
+        cr.exec("remote AN 1;BP_Spark_C;1200,0,0;M|9;Roam;0,0,0;R");
+        cr.exec("time 1.0");
+        cw.frame();
+        Obj *nr = cr.env.get(FakeEnv::ref(cr.env.find("NEAR")));
+        Obj *fr = cr.env.get(FakeEnv::ref(cr.env.find("FAR")));
+        check(nr && nr->pos.x == 1200.0 && fr && fr->pos.x == 3500.0 && cw.anom_stats().mv_bind == 1,
+              "client accepts ;M for an unlisted class and binds the nearest local actor");
+        check(cr.any_since("CALL NEAR.SetActorTickEnabled(false)") && !nr->tick_en,
+              "a bound wanderer copy has its native tick held off");
+        cr.exec("remote AN 2;BP_Spark_C;1500,0,0;M");
+        cr.exec("time 1.3");
+        cw.frame();
+        cr.exec("remote AN 3;BP_Spark_C;1800,0,0;M");
+        cr.exec("time 1.6");
+        cw.frame();
+        check(cw.anom_stats().mv_bind == 1 && count_trace(cr, "world.anom_move_rx act=bind") == 1 &&
+                  fr->pos.x == 3500.0 && nr->pos.x > 1500.0 && nr->pos.x < 2500.0,
+              "the binding is kept as the host pose moves (one bind, same actor, smooth follow)");
+        // Native AI drift: the local copy ends up far from the host ball; activation still reaches it by identity.
+        nr->pos = {-2000, 0, 0};
+        cr.exec("remote AN 4;BP_Spark_C;1850,0,0;1");
+        cr.exec("time 1.65");
+        cw.frame();
+        check(cr.any_since("CALL NEAR.ForceActivateOnce()") && !cr.any_since("why=not_found"),
+              "activation of a wanderer resolves through its binding even when the copies are >300 cm apart");
+        check(cr.any_since("CALL NEAR.SetActorTickEnabled(true)"),
+              "the held-off tick is opened for the activation window");
+        // Older shapes keep parsing: a plain 3-field entry for a stationary class still resolves by position.
+        cr.exec("obj ELEC BP_ElectroAnomaly_C Anomaly anom 5000 5000 0");
+        cr.exec("remote AN 5;BP_ElectroAnomaly_C;5000,5000,0");
+        cr.exec("time 2.0");
+        cw.frame();
+        check(cr.any_since("CALL ELEC.ForceActivateOnce()"),
+              "older 3-field activation entries still resolve by position");
+
+        // No lever on the engine build: logged once, the pose is still written every frame.
+        Runner lr;
+        lr.env.datadir = datadir;
+        World lw(lr.env);
+        lr.w = &lw;
+        lr.exec("role client");
+        lr.exec("flag anomsync 1");
+        lr.exec("pawn 0 0 0");
+        lr.exec("obj BALL BP_Spark_C Anomaly,LightningBallAnomaly anom 0 0 0");
+        lr.exec("prop BALL nolever 1");
+        lr.exec("remote AN 1;BP_Spark_C;1000,0,0;M|9;Roam;0,0,0;R");
+        lr.exec("time 1.0");
+        lw.frame();
+        lr.exec("time 1.1");
+        lw.frame();
+        lr.exec("time 1.2");
+        lw.frame();
+        check(lr.any_since("world.anom_move act=no_lever cls=BP_Spark_C") && lw.anom_stats().mv_nolever == 1 &&
+                  count_trace(lr, "SETLOC BALL") >= 3,
+              "without a tick lever the follower reports it and snaps the pose every frame");
+
+        // The lever is switchable: anomroamlock 0 leaves the native tick alone.
+        Runner fr2;
+        fr2.env.datadir = datadir;
+        World fw(fr2.env);
+        fr2.w = &fw;
+        fr2.exec("role client");
+        fr2.exec("flag anomsync 1");
+        fr2.exec("flag anomroamlock 0");
+        fr2.exec("pawn 0 0 0");
+        fr2.exec("obj BALL BP_Spark_C Anomaly,LightningBallAnomaly anom 0 0 0");
+        fr2.exec("remote AN 1;BP_Spark_C;1000,0,0;M|9;Roam;0,0,0;R");
+        fr2.exec("time 1.0");
+        fw.frame();
+        check(!fr2.any_since("SetActorTickEnabled") && fr2.env.objs[(size_t)fr2.env.find("BALL")].pos.x == 1000.0,
+              "anomroamlock 0 keeps the native tick and still follows the pose");
+
+        // The tick is held off only while the host advertises that it relays activations, and only for classes the
+        // data or the native chain name as wanderers.
+        {
+            struct Rig
+            {
+                Runner r;
+                World w;
+                explicit Rig(const std::string &dd) : w(r.env)
+                {
+                    r.env.datadir = dd;
+                    r.w = &w;
+                    r.exec("role client");
+                    r.exec("flag anomsync 1");
+                    r.exec("pawn 0 0 0");
+                }
+                bool ball_ticking()
+                {
+                    return r.env.objs[(size_t)r.env.find("BALL")].tick_en;
+                }
+                void lock(const char *cls, const char *anc, bool relay)
+                {
+                    r.exec(std::string("obj BALL ") + cls + " " + anc + " anom 0 0 0");
+                    r.exec(std::string("remote AN 1;") + cls + ";1000,0,0;M" + (relay ? "|9;Roam;0,0,0;R" : ""));
+                    r.exec("time 1.0");
+                    w.frame();
+                }
+            };
+            Rig nrly(datadir);
+            nrly.lock("BP_Spark_C", "Anomaly,LightningBallAnomaly", false);
+            check(nrly.ball_ticking() && !nrly.r.any_since("SetActorTickEnabled") &&
+                      nrly.r.env.objs[(size_t)nrly.r.env.find("BALL")].pos.x == 1000.0,
+                  "a host that does not advertise the activation relay: pose is followed, the tick stays on");
+            nrly.r.exec("remote AN 2;BP_Spark_C;1100,0,0;M|9;Roam;0,0,0;R");
+            nrly.r.exec("time 1.2");
+            nrly.w.frame();
+            check(!nrly.ball_ticking(), "the tick is held off as soon as the host advertises the relay");
+            nrly.r.exec("remote AN 3;BP_Spark_C;1300,0,0;M");
+            nrly.r.exec("time 7.5");
+            nrly.w.frame();
+            check(nrly.ball_ticking(), "when the host stops advertising the relay the held-off tick is given back");
+
+            Rig mo(datadir);
+            mo.lock("BP_ModdedDrifter_C", "Anomaly", true);
+            check(mo.ball_ticking() && !mo.r.any_since("SetActorTickEnabled") &&
+                      mo.r.env.objs[(size_t)mo.r.env.find("BALL")].pos.x == 1000.0,
+                  "a class known to the host's motion detector alone is followed but never tick-locked");
+
+            // Every way out of the session gives the tick back.
+            Rig fl(datadir), ro(datadir), se(datadir), sd(datadir);
+            for (Rig *g : {&fl, &ro, &se, &sd})
+            {
+                g->lock("BP_Spark_C", "Anomaly,LightningBallAnomaly", true);
+                check(!g->ball_ticking(), "release setup: the wanderer copy is held off");
+            }
+            fl.r.exec("flag anomsync 0");
+            fl.w.frame();
+            check(fl.ball_ticking() && fl.r.any_since("world.anom_move act=release_all why=anomsync_off"),
+                  "anomsync 0 gives the held-off tick back");
+            ro.r.exec("role host");
+            ro.w.frame();
+            check(ro.ball_ticking() && ro.r.any_since("act=release_all why=host"),
+                  "becoming the host gives the held-off tick back");
+            se.r.env.sessions = 0;
+            se.w.frame();
+            check(se.ball_ticking() && se.r.any_since("act=release_all why=session_end"),
+                  "the end of the session gives the held-off tick back");
+            sd.w.anom_roam_release_all("shutdown");
+            check(sd.ball_ticking() && sd.r.any_since("act=release_all why=shutdown"),
+                  "hot reload / port off (anom_roam_release_all) gives the held-off tick back");
+        }
+
+        // End to end: a joiner next to a held-off ball is still zapped, because the host relays the activation.
+        {
+            Runner hr2;
+            hr2.env.datadir = datadir;
+            World hw2(hr2.env);
+            hr2.w = &hw2;
+            hr2.exec("role host");
+            hr2.exec("flag anomsync 1");
+            hr2.exec("pawn 0 0 0");
+            hr2.exec("obj MED BP_LightningBallMediumAnomaly_C Anomaly anom 1000 0 0");
+            hr2.exec("time 1.0");
+            hw2.anom_tick();
+            const std::string poseBatch = hw2.out_an().substr(4); // the "#AN:" tag is the lane, not the payload
+
+            Runner jr;
+            jr.env.datadir = datadir;
+            World jw(jr.env);
+            jr.w = &jw;
+            jr.exec("role client");
+            jr.exec("flag anomsync 1");
+            jr.exec("pawn 0 0 0");
+            jr.exec("obj MED BP_LightningBallMediumAnomaly_C Anomaly anom 3000 0 0");
+            jr.exec("remote AN " + poseBatch);
+            jr.exec("time 1.0");
+            jw.frame();
+            check(!jr.env.objs[(size_t)jr.env.find("MED")].tick_en,
+                  "the host's pose batch carries the relay advertisement and the joiner's copy is held off");
+            hr2.exec("time 1.2");
+            hw2.anom_on_activate(FakeEnv::ref(hr2.env.find("MED")), "OnActivationStateStarted", false);
+            jr.exec("remote AN " + hw2.out_an().substr(4));
+            jr.exec("time 1.3");
+            jw.frame();
+            check(jr.any_since("CALL MED.ForceActivateOnce()") && jr.any_since("world.anom_rx ok=1 act=force_activate"),
+                  "the joiner's held-off ball still discharges: the host's activation relay reaches it");
+        }
+
+        // Two host balls of one class keep two bindings, and the host copy never binds (the host classifies).
+        Runner tr;
+        tr.env.datadir = datadir;
+        World tw(tr.env);
+        tr.w = &tw;
+        tr.exec("role client");
+        tr.exec("flag anomsync 1");
+        tr.exec("pawn 0 0 0");
+        tr.exec("obj A BP_ModdedDrifter_C Anomaly anom 0 0 0");
+        tr.exec("obj B BP_ModdedDrifter_C Anomaly anom 100 0 0");
+        tr.exec("remote AN 1;BP_ModdedDrifter_C;300,0,0;M|2;BP_ModdedDrifter_C;2500,0,0;M");
+        tr.exec("time 1.0");
+        tw.frame();
+        tr.exec("remote AN 3;BP_ModdedDrifter_C;2700,0,0;M|4;BP_ModdedDrifter_C;500,0,0;M");
+        tr.exec("time 1.2");
+        tw.frame();
+        Obj *oa = tr.env.get(FakeEnv::ref(tr.env.find("A")));
+        Obj *ob = tr.env.get(FakeEnv::ref(tr.env.find("B")));
+        check(tw.anom_stats().mv_bind == 2 && oa && ob && ob->pos.x > 250 && ob->pos.x < 700 && oa->pos.x > 2000,
+              "two host wanderers of one class follow their own streams by continuity");
+    }
+
+    // Hunt target choice (pure): tier order, empty slots, range, ties.
+    {
+        auto cand = [](int64_t id, double dist, std::vector<int> tiers) {
+            wl::HuntCand c;
+            c.id = id;
+            c.dist = dist;
+            c.tiers = std::move(tiers);
+            return c;
+        };
+        check(wl::hunt_pick({cand(1, 100, {}), cand(2, 100, {})}, 300, true, "b").idx == -1,
+              "players without a slotted artifact are never hunted");
+        check(wl::hunt_pick({cand(1, 100, {1, 1, 1}), cand(2, 100, {3})}, 300, true, "b").idx == 1,
+              "the higher best tier wins over more lower-tier artifacts");
+        check(wl::hunt_pick({cand(1, 100, {3, 1}), cand(2, 100, {3})}, 300, true, "b").idx == 0,
+              "equal best tier: the longer setup wins");
+        check(wl::hunt_pick({cand(1, 500, {3}), cand(2, 100, {1})}, 300, true, "b").idx == 1,
+              "a player beyond the hunt range is not a candidate");
+        check(wl::hunt_pick({cand(1, 100, {3})}, 300, false, "b").idx == -1,
+              "a wanderer that also sees loose artifacts is left to the native scan");
+        bool seen1 = false, seen2 = false, stable = true;
+        for (int k = 0; k < 32; ++k)
+        {
+            const std::string key = "ball" + std::to_string(k);
+            const wl::HuntPick a = wl::hunt_pick({cand(7, 100, {2}), cand(9, 100, {2})}, 300, true, key);
+            const wl::HuntPick b = wl::hunt_pick({cand(9, 100, {2}), cand(7, 100, {2})}, 300, true, key);
+            // Same winner regardless of candidate order: a is {7,9}, b is {9,7}.
+            stable = stable && a.tied == 2 && ((a.idx == 0) == (b.idx == 1));
+            (a.idx == 0 ? seen1 : seen2) = true;
+        }
+        check(stable && seen1 && seen2, "equal setups are a deterministic per-ball coin, independent of list order");
     }
 
     // Arch/Spline anomalies are resolved by class probes, not by a capped sweep of every placed actor.

@@ -24,6 +24,7 @@ anim	i	0			internal	0	0
 anomcd	i	3			internal	0	0
 anompeerr	i	2500			internal	1	0
 anomr	i	6000			internal	0	0
+anomroamlock	i	1			internal	1	0
 anomshotpop	i	1			internal	1	0
 anomsync	i	1			internal	1	0
 appsper	i	2			internal	0	0

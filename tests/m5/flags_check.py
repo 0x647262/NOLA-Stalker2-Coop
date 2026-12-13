@@ -12,6 +12,7 @@ NEW = {
     "mcworld": 1,
     "lockbrk": 1,
     "qobjsync": 1,
+    "anomroamlock": 1,
 }
 SITE = {
     "dobjnear": 120,

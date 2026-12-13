@@ -485,11 +485,23 @@ std::string first_token(const std::string &full)
     return sp == std::string::npos ? full : full.substr(0, sp);
 }
 
-// Wandering orbs are always active and pose-synced via #AN ;M: never "entered" nor force-activated.
-bool is_moving_anom_cls(const std::string &cls)
-{
-    return cls.find("FireBallAnomaly") != std::string::npos || cls.find("LightningBallAnomaly") != std::string::npos;
-}
+// Wanderers (the self-moving balls) are pose-synced via #AN ;M and never "entered": their position is not a zone.
+// What counts as a wanderer comes from the data (roaming rows, their native types) and from observed motion, see
+// World::anom_roaming().
+constexpr double kRoamDetectCm = 100.0;   // root travel between two scans that counts as moving
+constexpr double kRoamGateBaseCm = 600.0; // pose-to-track gate: base plus growth per second since the last pose
+constexpr double kRoamGateSecCm = 900.0;
+constexpr double kRoamGateMaxAge = 3.0;
+constexpr double kRoamActGateCm = 1500.0; // activation entry to track gate (the pose may be a second old)
+constexpr double kRoamBindCm = 4000.0;    // farthest local actor a new track binds to
+constexpr double kRoamTtl = 8.0;          // a track without poses this long is released
+constexpr double kRoamExtrapSec = 0.5;    // dead-reckoning horizon past the last pose
+constexpr double kRoamSnapCm = 400.0;     // pose error beyond which the local actor is teleported, not blended
+constexpr double kRoamBlendPerSec = 12.0; // exponential blend rate toward the target pose
+constexpr double kRoamSpeedCap = 1500.0;  // estimated speed cap, cm/s
+constexpr double kRelayTtl = 6.0;         // the host's relay advertisement is trusted this long
+constexpr double kRelayGapSec = 2.0;      // host: advertisement interval
+constexpr double kHuntGapSec = 0.5;       // hunt target re-evaluation interval per wanderer
 
 // Bubbles never run the Anomaly activation state machine; each bubble pops on its own and only the explosion
 // Niagara marks the pop, so that effect is what both sides key on.
@@ -766,7 +778,8 @@ bool load_actions(Env &env, std::unordered_map<std::string, ActionRow> &out)
     return true;
 }
 
-bool load_anomaly(Env &env, std::unordered_map<std::string, AnomalyRow> &out)
+bool load_anomaly(Env &env, std::unordered_map<std::string, AnomalyRow> &out,
+                  std::unordered_map<std::string, int> &tiers)
 {
     std::string text;
     if (!env.read_data("s2u_anomaly.tsv", text))
@@ -778,10 +791,32 @@ bool load_anomaly(Env &env, std::unordered_map<std::string, AnomalyRow> &out)
     {
         if (r.keys.size() < 2)
             continue;
-        auto &a = out[key_text(r.keys[0])];
         std::string f = key_text(r.keys[1]);
         long n = 0;
-        if (f == "cd")
+        // Artifact tier rows share the file but are not anomaly classes.
+        if (f == "tier")
+        {
+            if (parse_long(r.v, n))
+                tiers[key_text(r.keys[0])] = (int)n;
+            continue;
+        }
+        auto &a = out[key_text(r.keys[0])];
+        if (f == "m")
+        {
+            parse_long(r.v, n);
+            a.roam = n != 0;
+        }
+        else if (f == "as")
+        {
+            parse_long(r.v, n);
+            a.slots = n != 0;
+        }
+        else if (f == "hd")
+        {
+            parse_long(r.v, n);
+            a.hunt = (int)n;
+        }
+        else if (f == "cd")
         {
             parse_long(r.v, n);
             a.cd = (int)n;
@@ -823,7 +858,10 @@ bool load_tables(Env &env, Tables &t)
 {
     t.have_destruct = load_destruct(env, t.destruct);
     t.have_actions = load_actions(env, t.actions);
-    t.have_anomaly = load_anomaly(env, t.anomaly);
+    t.have_anomaly = load_anomaly(env, t.anomaly, t.artTier);
+    for (const auto &[c, a] : t.anomaly)
+        if (a.roam && !a.n.empty())
+            t.roamBase.insert(a.n);
     t.have_lockbrk = load_lockbrk(env, t.lockbrk);
     return t.have_destruct && t.have_actions && t.have_anomaly;
 }
@@ -4079,7 +4117,10 @@ void World::anom_ensure_tab()
 void World::anom_frame_rx()
 {
     if (env_.flag("anomsync", 0) != 1)
+    {
+        anom_roam_release_all("anomsync_off");
         return;
+    }
     anom_ensure_tab();
     Anom &A = anom_;
     double now = env_.now();
@@ -4137,55 +4178,12 @@ void World::anom_frame_rx()
         else
             ++it;
     }
-    if (!env_.is_host() && !A.moveTargets.empty())
-    {
-        for (auto it = A.moveTargets.begin(); it != A.moveTargets.end();)
-        {
-            if (now > it->until)
-                it = A.moveTargets.erase(it);
-            else
-                ++it;
-        }
-        if (!A.moveTargets.empty())
-        {
-            if (A.moveRefs.empty())
-            {
-                std::vector<Ref> objs;
-                env_.list_class("Anomaly", objs);
-                for (Ref o : objs)
-                {
-                    if (!env_.valid(o))
-                        continue;
-                    std::string c = first_token(env_.full_name(o));
-                    if (c.find("FireBallAnomaly") != std::string::npos ||
-                        c.find("LightningBallAnomaly") != std::string::npos)
-                        A.moveRefs.push_back(MoveEnt{o, std::move(c)});
-                }
-            }
-            for (const auto &mt : A.moveTargets)
-            {
-                Ref best;
-                double bd = 4000.0 * 4000.0;
-                for (const auto &m : A.moveRefs)
-                {
-                    if (m.cls != mt.cls || !env_.valid(m.ref))
-                        continue;
-                    Vec3 q;
-                    if (!env_.location(m.ref, q))
-                        continue;
-                    double d2 = (q.x - mt.pos.x) * (q.x - mt.pos.x) + (q.y - mt.pos.y) * (q.y - mt.pos.y) +
-                                (q.z - mt.pos.z) * (q.z - mt.pos.z);
-                    if (d2 < bd)
-                    {
-                        bd = d2;
-                        best = m.ref;
-                    }
-                }
-                if (best && bd > 80.0 * 80.0)
-                    env_.set_location(best, mt.pos);
-            }
-        }
-    }
+    if (env_.is_host())
+        anom_roam_release_all("host");
+    else if (sessions_all() == 0)
+        anom_roam_release_all("session_end");
+    else
+        anom_roam_apply(now);
     A.clickerSent.erase(std::remove_if(A.clickerSent.begin(), A.clickerSent.end(),
                                        [now](const ClickerSent &s) { return now - s.at >= 1.0; }),
                         A.clickerSent.end());
@@ -4234,11 +4232,14 @@ void World::anom_tick()
             A.archScanAt = -1e9;
             A.aaApplied.clear();
             A.aaSeen.clear();
+            anom_roam_release_all("level");
+            A.rootSeen.clear();
+            A.roamSeen.clear();
+            A.moveRefs.clear();
         }
     }
     double now = env_.now();
     const bool dbg = (env_.flag("nlogdebug", 0) != 0) || nola::diag::enabled();
-    const auto isMovingCls = &is_moving_anom_cls;
     if (tab_.have_anomaly)
     {
         const bool movedFar = !A.hasScanPos || ((pp.x - A.scanPos.x) * (pp.x - A.scanPos.x) +
@@ -4254,6 +4255,7 @@ void World::anom_tick()
             for (auto &m : A.moveRefs)
                 prevMove[ref_key(m.ref)] = std::move(m);
             std::vector<MoveEnt> newMove;
+            std::unordered_map<uint64_t, wl::RootObs> nextSeen;
             std::vector<AnomEnt> L;
             std::vector<Ref> objs;
             env_.list_class("Anomaly", objs);
@@ -4270,8 +4272,29 @@ void World::anom_tick()
                     continue;
                 std::string c = first_token(env_.full_name(o));
                 Vec3 q;
-                const bool moving = isMovingCls(c);
-                if (moving && env_.location(o, q) && (q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) < R * R)
+                const bool haveQ = env_.location(o, q);
+                if (haveQ)
+                {
+                    // Motion detector: a root that travelled on two consecutive scans is a wanderer from then on,
+                    // whatever its class is called.
+                    const uint64_t rk = ref_key(o);
+                    auto ps = A.rootSeen.find(rk);
+                    wl::RootObs obs;
+                    // A table row without `sm=1` is an explicit "this class stays put": motion never overrides it.
+                    const auto trow = tab_.anomaly.find(c);
+                    const bool detectable = trow == tab_.anomaly.end();
+                    if (detectable &&
+                        wl::roam_observe(ps == A.rootSeen.end() ? nullptr : &ps->second, q.x, q.y, q.z, now,
+                                         kRoamDetectCm, kRoamSpeedCap, obs) &&
+                        A.roamSeen.insert(rk).second)
+                        env_.log(
+                            fmt("world.anom_move act=detected cls=%s pos=%.0f,%.0f,%.0f", c.c_str(), q.x, q.y, q.z));
+                    nextSeen[rk] = obs;
+                }
+                const bool moving = anom_roaming(o, c);
+                if (moving && haveQ &&
+                    ((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) < R * R ||
+                     (!peers.empty() && anom_peer_d2(q, now) < R * R)))
                 {
                     MoveEnt me{o, c};
                     auto pit = prevMove.find(ref_key(o));
@@ -4287,9 +4310,7 @@ void World::anom_tick()
                 auto row = tab_.anomaly.find(c);
                 if (row == tab_.anomaly.end())
                     continue;
-                if (!moving && !env_.location(o, q))
-                    continue;
-                if (moving && !env_.location(o, q))
+                if (!haveQ)
                     continue;
                 bool peerOnly = false;
                 double peerD2 = 0;
@@ -4317,6 +4338,7 @@ void World::anom_tick()
                 a.h = row->second.h * s.z;
                 a.cd = std::max((double)row->second.cd, env_.flag("anomcd", 3));
                 a.peerOnly = peerOnly;
+                a.roam = moving;
                 if (is_bubble_anom_cls(c))
                 {
                     int sr = 0, sh = 0;
@@ -4339,6 +4361,9 @@ void World::anom_tick()
                 L.push_back(std::move(pe.second));
             A.list = std::move(L);
             A.moveRefs = std::move(newMove);
+            A.rootSeen = std::move(nextSeen);
+            for (auto it = A.roamSeen.begin(); it != A.roamSeen.end();)
+                it = A.rootSeen.count(*it) ? std::next(it) : A.roamSeen.erase(it);
             // pwrldiag>=2: one-shot dump of the non-AAnomaly actor classes within 12 m of the pawn. Anomalous
             // field props such as the Electro water tornado (777356,708648,215) and the Arch anomalies are plain
             // AActors, so list_class("Anomaly") can never see them (F10).
@@ -4396,7 +4421,7 @@ void World::anom_tick()
         bool pushedEnter = false;
         for (auto &a : A.list)
         {
-            if (isMovingCls(a.cls) && env_.valid(a.ref))
+            if (a.roam && env_.valid(a.ref))
             {
                 Vec3 mq;
                 if (env_.location(a.ref, mq))
@@ -4409,42 +4434,6 @@ void World::anom_tick()
                     if (oldKey != a.key && A.inside.erase(oldKey) > 0)
                         A.inside[a.key] = true;
                 }
-                if (env_.flag("pwrldiag", 0) >= 1 && A.moveProbed.insert(ref_key(a.ref)).second)
-                {
-                    bool hid = false, b = false;
-                    (void)env_.prop_bool(a.ref, "bHidden", hid);
-                    std::vector<NamedRef> prims, nias;
-                    env_.owned_components(a.ref, "/Script/Engine.PrimitiveComponent", prims);
-                    env_.owned_components(a.ref, "/Script/Niagara.NiagaraComponent", nias);
-                    int pv = 0, nv = 0, na = 0;
-                    for (const auto &p : prims)
-                        if (env_.call_bool(p.ref, "IsVisible", b) && b)
-                            ++pv;
-                    // Component names are the only way to tell a dead effect (inactive Niagara on the actor itself)
-                    // from one driven by a child orb, without a live FModel probe (F11).
-                    std::string niaSfx;
-                    for (size_t i = 0; i < nias.size() && i < 3; ++i)
-                    {
-                        bool nv1 = false, na1 = false;
-                        (void)env_.call_bool(nias[i].ref, "IsVisible", nv1);
-                        (void)env_.call_bool(nias[i].ref, "IsActive", na1);
-                        if (nv1)
-                            ++nv;
-                        if (na1)
-                            ++na;
-                        niaSfx +=
-                            fmt(" nia%zu=%s nia%zu_act=%d nia%zu_vis=%d", i,
-                                nias[i].name.empty() ? "-" : nias[i].name.c_str(), i, na1 ? 1 : 0, i, nv1 ? 1 : 0);
-                    }
-                    env_.log(
-                        fmt("world.anom_move_probe cls=%s key=%s hidden=%d prim=%zu prim_vis=%d nia=%zu nia_vis=%d "
-                            "nia_active=%d%s",
-                            a.cls.c_str(), a.key.c_str(), hid ? 1 : 0, prims.size(), pv, nias.size(), nv, na,
-                            niaSfx.c_str()));
-                }
-                // The circus orbs keep a visible but stopped IdleParticle when the effect is re-enabled after the
-                // actor was pooled, which renders the fireball as nothing. Wake it on both peers.
-                anom_move_wake(a.ref, a.cls, now);
             }
             // Both peers watch their own bubble effect: a client pop is relayed to the host the same way a host pop
             // reaches a client, and the receiver claims it so it is never echoed back.
@@ -4460,7 +4449,7 @@ void World::anom_tick()
             auto st = A.sent.find(a.key);
             double last = st == A.sent.end() ? -1e9 : st->second;
             const bool isClicker = a.cls.find("Clicker") != std::string::npos;
-            if (!isClicker && !isMovingCls(a.cls) && inside && !A.inside.count(a.key) && now - last >= a.cd)
+            if (!isClicker && !a.roam && inside && !A.inside.count(a.key) && now - last >= a.cd)
             {
                 A.sent[a.key] = now;
                 ++A.seq;
@@ -4477,10 +4466,26 @@ void World::anom_tick()
         if (pushedEnter)
             env_.flush_out_p0();
     }
+    // Wanderers (listed or not): probe once, keep the idle effect alive on both peers.
+    for (auto &m : A.moveRefs)
+    {
+        if (!env_.valid(m.ref))
+            continue;
+        if (env_.flag("pwrldiag", 0) >= 1 && A.moveProbed.insert(ref_key(m.ref)).second)
+        {
+            Vec3 mq;
+            const bool haveQ = env_.location(m.ref, mq);
+            anom_roam_probe(m.ref, m.cls, haveQ ? fmt("%.0f,%.0f,%.0f", mq.x, mq.y, mq.z) : std::string("-"));
+        }
+        // The circus orbs keep a visible but stopped IdleParticle when the effect is re-enabled after the
+        // actor was pooled, which renders the fireball as nothing. Wake it on both peers.
+        anom_move_wake(m.ref, m.cls, now);
+    }
     if (env_.is_host() && !A.moveRefs.empty())
     {
         const double mr = std::min(env_.flag("anomr", 6000), 6000.0);
         const double mr2 = mr * mr;
+        const double peerCap = anom_peer_radius() > 0 ? mr2 : -1.0;
         for (auto &m : A.moveRefs)
         {
             if (!env_.valid(m.ref))
@@ -4488,7 +4493,9 @@ void World::anom_tick()
             Vec3 q;
             if (!env_.location(m.ref, q))
                 continue;
-            if ((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) > mr2)
+            // The host's own range, or a remote player's: a ball next to the joiner has to move there too.
+            if ((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) > mr2 &&
+                !(peerCap > 0 && anom_peer_d2(q, now) <= peerCap))
                 continue;
             if (now - m.txAt < 0.2)
                 continue;
@@ -4513,7 +4520,23 @@ void World::anom_tick()
             }
             m.lastSeq = A.seq;
             A.out.push_back(AnomOut{e, now + 0.5});
+            ++A.stats.mv_tx;
+            ++A.mvTxSince;
+            if (now - A.relayTxAt >= kRelayGapSec)
+            {
+                A.relayTxAt = now;
+                ++A.seq;
+                A.out.push_back(AnomOut{fmt("%d;Roam;0,0,0;R", A.seq), now + 3});
+            }
+            if (now - A.mvTxLogAt >= 2.0)
+            {
+                env_.log(fmt("world.anom_move_tx cls=%s pos=%.0f,%.0f,%.0f seq=%d n=%d", m.cls.c_str(), q.x, q.y, q.z,
+                             A.seq, A.mvTxSince));
+                A.mvTxLogAt = now;
+                A.mvTxSince = 0;
+            }
         }
+        anom_hunt_tick(now);
     }
     if (nola::diag::enabled())
     {
@@ -4668,7 +4691,9 @@ void World::anom_on_activate(Ref actor, const char *src, bool is_active_state)
         return;
     if (c.find("Clicker") != std::string::npos || env_.class_chain_has(actor, "ClickerAnomaly", 4))
         return;
-    if (is_moving_anom_cls(c))
+    // A wanderer's activation is the host's: a client copy is only ever driven by it.
+    const bool roaming = anom_roaming(actor, c);
+    if (roaming && !env_.is_host())
         return;
     auto it = tab_.anomaly.find(c);
     if (is_active_state && it != tab_.anomaly.end() && it->second.cd == 0)
@@ -4724,19 +4749,21 @@ void World::anom_on_activate(Ref actor, const char *src, bool is_active_state)
     }
     double cd = std::max((double)row.cd, env_.flag("anomcd", 3));
     std::string key = fmt("%.0f,%.0f,%.0f", q.x, q.y, q.z);
+    // A wanderer's position changes constantly, so its rate limit is keyed by the actor instead.
+    const std::string limitKey = roaming ? fmt("r%llx", (unsigned long long)aid) : key;
     if (is_active_state)
     {
-        auto at = A.activeSent.find(key);
+        auto at = A.activeSent.find(limitKey);
         if (at != A.activeSent.end() && now - at->second < cd)
             return;
-        A.activeSent[key] = now;
+        A.activeSent[limitKey] = now;
     }
     else
     {
-        auto st = A.sent.find(key);
+        auto st = A.sent.find(limitKey);
         if (st != A.sent.end() && now - st->second < cd)
             return;
-        A.sent[key] = now;
+        A.sent[limitKey] = now;
     }
     ++A.seq;
     ++A.hookTx;
@@ -4880,6 +4907,431 @@ void World::anom_move_wake(Ref actor, const std::string &cls, double now)
                          c.name.empty() ? "-" : lf_q(c.name).c_str(), vis ? 1 : 0, act ? 1 : 0, ok ? 1 : 0));
         if (ok)
             break;
+    }
+}
+
+bool World::anom_roam_class(Ref actor, const std::string &cls)
+{
+    Anom &A = anom_;
+    auto it = A.roamCls.find(cls);
+    if (it != A.roamCls.end())
+        return it->second;
+    bool r = false;
+    auto row = tab_.anomaly.find(cls);
+    if (row != tab_.anomaly.end() && row->second.roam)
+        r = true;
+    else
+        for (const std::string &base : tab_.roamBase)
+            if (env_.class_chain_has(actor, base.c_str(), 16))
+            {
+                r = true;
+                break;
+            }
+    A.roamCls[cls] = r;
+    return r;
+}
+
+bool World::anom_roaming(Ref actor, const std::string &cls)
+{
+    return anom_.roamSeen.count(ref_key(actor)) > 0 || anom_roam_class(actor, cls);
+}
+
+World::RoamTrack *World::anom_roam_find(const std::string &cls, const Vec3 &pos, double now, double baseCm,
+                                        double perSecCm)
+{
+    Anom &A = anom_;
+    std::vector<wl::TrackPose> poses;
+    std::vector<size_t> idx;
+    for (size_t i = 0; i < A.roamTracks.size(); ++i)
+    {
+        const RoamTrack &t = A.roamTracks[i];
+        if (t.cls != cls)
+            continue;
+        poses.push_back(wl::TrackPose{t.pos.x, t.pos.y, t.pos.z, t.vel.x, t.vel.y, t.vel.z, now - t.rxAt});
+        idx.push_back(i);
+    }
+    const int k = wl::track_pick(poses, pos.x, pos.y, pos.z, baseCm, perSecCm, kRoamGateMaxAge);
+    return k < 0 ? nullptr : &A.roamTracks[idx[(size_t)k]];
+}
+
+void World::anom_roam_rx(const std::string &cls, const Vec3 &p, double now, ListOnce &once)
+{
+    Anom &A = anom_;
+    ++A.stats.mv_rx;
+    RoamTrack *t = anom_roam_find(cls, p, now, kRoamGateBaseCm, kRoamGateSecCm);
+    if (!t)
+    {
+        RoamTrack n;
+        n.cls = cls;
+        n.pos = p;
+        n.rxAt = now;
+        A.roamTracks.push_back(std::move(n));
+        t = &A.roamTracks.back();
+    }
+    else
+    {
+        const double dt = now - t->rxAt;
+        if (dt > 0.02 && dt < 2.0)
+        {
+            Vec3 v{(p.x - t->pos.x) / dt, (p.y - t->pos.y) / dt, (p.z - t->pos.z) / dt};
+            const double sp = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+            if (sp > kRoamSpeedCap)
+            {
+                v.x *= kRoamSpeedCap / sp;
+                v.y *= kRoamSpeedCap / sp;
+                v.z *= kRoamSpeedCap / sp;
+            }
+            if (t->hasVel)
+                v = Vec3{(t->vel.x + v.x) * 0.5, (t->vel.y + v.y) * 0.5, (t->vel.z + v.z) * 0.5};
+            t->vel = v;
+            t->hasVel = true;
+        }
+        else if (dt >= 2.0)
+        {
+            t->vel = Vec3{};
+            t->hasVel = false;
+        }
+        if (dt > 0.02)
+        {
+            t->pos = p;
+            t->rxAt = now;
+        }
+    }
+    if ((!t->ref || !env_.valid(t->ref)) && now - t->bindTryAt >= 0.5)
+    {
+        t->bindTryAt = now;
+        t->ref = Ref{};
+        t->lock = 0;
+        t->hasCur = false;
+        t->hasSet = false;
+        Ref best;
+        double bd = kRoamBindCm * kRoamBindCm;
+        const std::vector<Ref> &objs = once.get(env_, "Anomaly");
+        for (Ref o : objs)
+        {
+            if (!env_.valid(o) || first_token(env_.full_name(o)) != cls)
+                continue;
+            bool taken = false;
+            for (const RoamTrack &other : A.roamTracks)
+                if (&other != t && other.ref && ref_key(other.ref) == ref_key(o))
+                {
+                    taken = true;
+                    break;
+                }
+            Vec3 q;
+            if (taken || !env_.location(o, q))
+                continue;
+            const double d = (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y) + (q.z - p.z) * (q.z - p.z);
+            if (d < bd)
+            {
+                bd = d;
+                best = o;
+            }
+        }
+        if (best)
+        {
+            t->ref = best;
+            ++A.stats.mv_bind;
+            env_.log(fmt("world.anom_move_rx act=bind cls=%s host=%.0f,%.0f,%.0f gap_cm=%.0f tracks=%zu", cls.c_str(),
+                         p.x, p.y, p.z, std::sqrt(bd), A.roamTracks.size()));
+        }
+        else if (now - A.mvNoActorLogAt >= 5.0)
+        {
+            A.mvNoActorLogAt = now;
+            env_.log(fmt("world.anom_move_rx ok=0 why=no_actor cls=%s host=%.0f,%.0f,%.0f radius_cm=%.0f", cls.c_str(),
+                         p.x, p.y, p.z, kRoamBindCm));
+        }
+    }
+    ++A.mvRxSince;
+    if (now - A.mvRxLogAt >= 2.0)
+    {
+        env_.log(fmt("world.anom_move_rx cls=%s pos=%.0f,%.0f,%.0f bound=%d n=%d", cls.c_str(), p.x, p.y, p.z,
+                     t->ref ? 1 : 0, A.mvRxSince));
+        A.mvRxLogAt = now;
+        A.mvRxSince = 0;
+    }
+}
+
+void World::anom_roam_lock(RoamTrack &t)
+{
+    Anom &A = anom_;
+    // Lever 1: the actor's own tick. The native wander runs from it, and every actor has one.
+    bool ok = env_.call(t.ref, "SetActorTickEnabled", {Arg::boolean(false)});
+    bool en = true;
+    const bool verified = ok && env_.call_bool(t.ref, "IsActorTickEnabled", en);
+    if (ok && (!verified || !en))
+    {
+        t.lock = 'a';
+    }
+    else
+    {
+        // Lever 2: any movement component the actor owns.
+        std::vector<NamedRef> comps;
+        env_.owned_components(t.ref, "/Script/Engine.MovementComponent", comps);
+        t.lockComps.clear();
+        for (const NamedRef &c : comps)
+            if (env_.valid(c.ref) && env_.call(c.ref, "SetComponentTickEnabled", {Arg::boolean(false)}))
+            {
+                (void)env_.call(c.ref, "StopMovementImmediately", {});
+                t.lockComps.push_back(c);
+            }
+        t.lock = t.lockComps.empty() ? 'x' : 'c';
+    }
+    if (A.noLeverLogged.insert(t.cls + (t.lock == 'x' ? "|n" : "|y")).second)
+    {
+        if (t.lock == 'x')
+            env_.log(fmt("world.anom_move act=no_lever cls=%s", t.cls.c_str()));
+        else
+            env_.log(fmt("world.anom_move act=lock cls=%s via=%s verified=%d", t.cls.c_str(),
+                         t.lock == 'a' ? "actor_tick" : "movement_comp", verified ? 1 : 0));
+    }
+    if (t.lock == 'x')
+        ++A.stats.mv_nolever;
+}
+
+void World::anom_roam_release(RoamTrack &t)
+{
+    if ((t.lock == 'a' || t.lock == 'c') && t.ref && env_.valid(t.ref))
+    {
+        if (t.lock == 'a')
+            (void)env_.call(t.ref, "SetActorTickEnabled", {Arg::boolean(true)});
+        else
+            for (const NamedRef &c : t.lockComps)
+                if (env_.valid(c.ref))
+                    (void)env_.call(c.ref, "SetComponentTickEnabled", {Arg::boolean(true)});
+    }
+    t.lockComps.clear();
+    t.lock = 0;
+}
+
+void World::anom_roam_release_all(const char *why)
+{
+    Anom &A = anom_;
+    A.relayAt = -1e9;
+    if (A.roamTracks.empty())
+        return;
+    for (RoamTrack &t : A.roamTracks)
+        anom_roam_release(t);
+    env_.log(fmt("world.anom_move act=release_all why=%s tracks=%zu", why ? why : "-", A.roamTracks.size()));
+    A.roamTracks.clear();
+}
+
+void World::anom_roam_unlock_for(Ref actor, double now)
+{
+    for (RoamTrack &t : anom_.roamTracks)
+        if (t.ref && t.ref == actor)
+        {
+            // ForceActivateOnce is only consumed on a tick, so the actor ticks for the activation window.
+            if (t.lock == 'a' || t.lock == 'c')
+                anom_roam_release(t);
+            t.unlockUntil = now + kAnomWakeHold;
+        }
+}
+
+void World::anom_roam_apply(double now)
+{
+    Anom &A = anom_;
+    if (A.roamTracks.empty())
+        return;
+    const bool lockOn = env_.flag("anomroamlock", 1) == 1;
+    for (size_t i = 0; i < A.roamTracks.size();)
+    {
+        RoamTrack &t = A.roamTracks[i];
+        if (now - t.rxAt > kRoamTtl)
+        {
+            env_.log(fmt("world.anom_move act=release cls=%s why=ttl", t.cls.c_str()));
+            anom_roam_release(t);
+            A.roamTracks.erase(A.roamTracks.begin() + (std::ptrdiff_t)i);
+            continue;
+        }
+        ++i;
+        if (!t.ref || !env_.valid(t.ref))
+        {
+            t.ref = Ref{};
+            t.lock = 0;
+            t.hasCur = false;
+            continue;
+        }
+        // The native tick also runs the activation state machine, so the copy is only held off while the host is
+        // known to relay its activations (it advertises that), and only for classes the data or the native chain
+        // name as wanderers: a class flagged by the host's motion detector alone is followed but never locked.
+        const bool relay = now - A.relayAt < kRelayTtl;
+        const bool mayLock = lockOn && relay && anom_roam_class(t.ref, t.cls);
+        if (mayLock)
+        {
+            if (t.lock == 0 && now >= t.unlockUntil)
+                anom_roam_lock(t);
+        }
+        else if (t.lock == 'a' || t.lock == 'c')
+        {
+            anom_roam_release(t);
+        }
+        const double age = std::min(now - t.rxAt, kRoamExtrapSec);
+        const Vec3 tg{t.pos.x + t.vel.x * age, t.pos.y + t.vel.y * age, t.pos.z + t.vel.z * age};
+        if (!t.hasCur)
+        {
+            Vec3 l;
+            if (!env_.location(t.ref, l))
+                continue;
+            t.cur = l;
+            t.hasCur = true;
+            t.applyAt = now;
+        }
+        const double dt = std::min(std::max(now - t.applyAt, 0.0), 0.1);
+        t.applyAt = now;
+        const double err = wl::dist3(t.cur.x, t.cur.y, t.cur.z, tg.x, tg.y, tg.z);
+        if (err > kRoamSnapCm)
+        {
+            A.stats.mv_snap_cm = std::max(A.stats.mv_snap_cm, (int)std::llround(err));
+            if (now - A.mvSnapLogAt >= 1.0)
+            {
+                A.mvSnapLogAt = now;
+                env_.log(fmt("world.anom_move_rx act=snap cls=%s snap_cm=%.0f", t.cls.c_str(), err));
+            }
+            t.cur = tg;
+        }
+        else
+        {
+            const double k = 1.0 - std::exp(-dt * kRoamBlendPerSec);
+            t.cur =
+                Vec3{t.cur.x + (tg.x - t.cur.x) * k, t.cur.y + (tg.y - t.cur.y) * k, t.cur.z + (tg.z - t.cur.z) * k};
+        }
+        // Without a working lever the native AI steps the actor every frame, so the pose is written every frame.
+        const bool held = t.lock == 'a' || t.lock == 'c';
+        if (!held || !t.hasSet || wl::dist3(t.cur.x, t.cur.y, t.cur.z, t.lastSet.x, t.lastSet.y, t.lastSet.z) > 2.0)
+            if (env_.set_location(t.ref, t.cur))
+            {
+                t.lastSet = t.cur;
+                t.hasSet = true;
+            }
+    }
+}
+
+void World::anom_roam_probe(Ref actor, const std::string &cls, const std::string &key)
+{
+    bool hid = false, b = false;
+    (void)env_.prop_bool(actor, "bHidden", hid);
+    std::vector<NamedRef> prims, nias, movers;
+    env_.owned_components(actor, "/Script/Engine.PrimitiveComponent", prims);
+    env_.owned_components(actor, "/Script/Niagara.NiagaraComponent", nias);
+    env_.owned_components(actor, "/Script/Engine.MovementComponent", movers);
+    int pv = 0, nv = 0, na = 0;
+    for (const auto &p : prims)
+        if (env_.call_bool(p.ref, "IsVisible", b) && b)
+            ++pv;
+    // Component names are the only way to tell a dead effect (inactive Niagara on the actor itself)
+    // from one driven by a child orb, without a live FModel probe (F11).
+    std::string niaSfx;
+    for (size_t i = 0; i < nias.size() && i < 3; ++i)
+    {
+        bool nv1 = false, na1 = false;
+        (void)env_.call_bool(nias[i].ref, "IsVisible", nv1);
+        (void)env_.call_bool(nias[i].ref, "IsActive", na1);
+        if (nv1)
+            ++nv;
+        if (na1)
+            ++na;
+        niaSfx += fmt(" nia%zu=%s nia%zu_act=%d nia%zu_vis=%d", i, nias[i].name.empty() ? "-" : nias[i].name.c_str(), i,
+                      na1 ? 1 : 0, i, nv1 ? 1 : 0);
+    }
+    env_.log(fmt("world.anom_move_probe cls=%s key=%s hidden=%d prim=%zu prim_vis=%d nia=%zu nia_vis=%d "
+                 "nia_active=%d%s",
+                 cls.c_str(), key.c_str(), hid ? 1 : 0, prims.size(), pv, nias.size(), nv, na, niaSfx.c_str()));
+    bool tickOn = false;
+    const bool haveTick = env_.call_bool(actor, "IsActorTickEnabled", tickOn);
+    float iv = 0.f;
+    const bool haveIv = env_.actor_tick_interval(actor, false, iv);
+    std::string movers_s;
+    for (size_t i = 0; i < movers.size() && i < 4; ++i)
+        movers_s += (i ? "," : "") + (movers[i].name.empty() ? std::string("-") : movers[i].name);
+    std::string refl = env_.anom_reflect(actor);
+    std::replace(refl.begin(), refl.end(), '\n', '|');
+    const auto row = tab_.anomaly.find(cls);
+    const char *by = anom_.roamSeen.count(ref_key(actor))              ? "detected"
+                     : (row != tab_.anomaly.end() && row->second.roam) ? "row"
+                                                                       : "chain";
+    env_.log(fmt("world.anom_move_probe_ref cls=%s by=%s tick_enabled=%s tick_interval=%s move_comps=%zu[%s] %s",
+                 cls.c_str(), by, haveTick ? (tickOn ? "1" : "0") : "-", haveIv ? fmt("%.2f", iv).c_str() : "-",
+                 movers.size(), movers_s.c_str(), refl.empty() ? "reflect=-" : refl.c_str()));
+}
+
+void World::anom_hunt_tick(double now)
+{
+    Anom &A = anom_;
+    // Without a way to steer, choosing a target is pure cost: ask once and stop.
+    if (A.huntLever == 0)
+    {
+        A.huntLever = env_.hunt_lever() ? 1 : 2;
+        if (A.huntLever == 2)
+            env_.log("world.anom_hunt act=no_lever");
+    }
+    if (A.huntLever != 1 || tab_.artTier.empty())
+        return;
+    std::vector<Env::HuntPlayer> players;
+    bool loaded = false;
+    for (const MoveEnt &m : A.moveRefs)
+    {
+        auto row = tab_.anomaly.find(m.cls);
+        if (row == tab_.anomaly.end() || !row->second.roam || !row->second.slots || !env_.valid(m.ref))
+            continue;
+        HuntState &H = A.hunt[ref_key(m.ref)];
+        if (now - H.at < kHuntGapSec)
+            continue;
+        H.at = now;
+        Vec3 q;
+        if (!env_.location(m.ref, q))
+            continue;
+        if (!loaded)
+        {
+            loaded = true;
+            env_.hunt_players(players);
+            if (players.empty() && A.noLeverLogged.insert("hunt|nosrc").second)
+                env_.log("world.anom_hunt act=no_source");
+        }
+        std::vector<wl::HuntCand> cands;
+        cands.reserve(players.size());
+        for (const Env::HuntPlayer &pl : players)
+        {
+            wl::HuntCand c;
+            c.id = pl.id;
+            c.local = pl.local;
+            c.dist = wl::dist3(q.x, q.y, q.z, pl.pos.x, pl.pos.y, pl.pos.z);
+            for (const std::string &sid : pl.artifacts)
+            {
+                // Worn slots also hold armor and weapons: only items with an artifact tier count.
+                auto t = tab_.artTier.find(sid);
+                if (t != tab_.artTier.end())
+                    c.tiers.push_back(t->second);
+            }
+            cands.push_back(std::move(c));
+        }
+        const double range = row->second.hunt > 0 ? row->second.hunt : 300.0;
+        const wl::HuntPick pick =
+            wl::hunt_pick(cands, range, true, m.cls + fmt("#%llx", (unsigned long long)ref_key(m.ref)));
+        if (pick.idx < 0 || cands[(size_t)pick.idx].local)
+        {
+            H.pid = 0;
+            continue;
+        }
+        const Env::HuntPlayer &w = players[(size_t)pick.idx];
+        if (!env_.hunt_steer(m.ref, w.pos))
+        {
+            ++A.stats.hunt_nolever;
+            if (!H.noLeverLogged)
+            {
+                H.noLeverLogged = true;
+                env_.log(fmt("world.anom_hunt act=no_lever cls=%s pid=%lld score=%d", m.cls.c_str(), (long long)w.id,
+                             pick.score));
+            }
+            continue;
+        }
+        ++A.stats.hunt_tgt;
+        if (H.pid != w.id)
+        {
+            H.pid = w.id;
+            env_.log(fmt("world.anom_hunt act=target cls=%s pid=%lld score=%d tied=%d dist_cm=%.0f", m.cls.c_str(),
+                         (long long)w.id, pick.score, pick.tied, cands[(size_t)pick.idx].dist));
+        }
     }
 }
 
@@ -5135,9 +5587,10 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
             A.seen[pre + ent] = now;
             auto f = split(ent, ';');
             const bool isMoveSync = (f.size() == 4 && f[3] == "M");
+            const bool isRelay = (f.size() == 4 && f[3] == "R");
             const bool isBubble = (f.size() == 4 && f[3] == "B");
             const bool hasStage = (f.size() == 4 && (f[3] == "1" || f[3] == "2"));
-            if (!isMoveSync && !isBubble && !hasStage && f.size() != 3)
+            if (!isMoveSync && !isBubble && !hasStage && !isRelay && f.size() != 3)
                 continue;
             long seq;
             if (!parse_long(f[0], seq) || !all_of_set(f[0], "0123456789"))
@@ -5155,56 +5608,19 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
             if (!parse_long(p[0], lx) || !parse_long(p[1], ly) || !parse_long(p[2], lz))
                 continue;
             double x = (double)lx, y = (double)ly, z = (double)lz;
-            const bool isMoving = is_moving_anom_cls(c);
+            if (isRelay)
+            {
+                // The host publishes wanderer activations: a held-off copy still gets zapped through them.
+                if (!env_.is_host())
+                    A.relayAt = now;
+                continue;
+            }
             if (isMoveSync)
             {
-                if (env_.is_host() || !isMoving)
+                // The host's classification is authoritative: any class name is accepted and followed by identity.
+                if (env_.is_host())
                     continue;
-                Ref best;
-                double bd = 4000.0 * 4000.0;
-                const std::vector<Ref> &objs = anomsOnce.get(env_, "Anomaly");
-                for (Ref o : objs)
-                {
-                    if (!env_.valid(o))
-                        continue;
-                    if (first_token(env_.full_name(o)) != c)
-                        continue;
-                    Vec3 q;
-                    if (!env_.location(o, q))
-                        continue;
-                    double d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y) + (q.z - z) * (q.z - z);
-                    if (d < bd)
-                    {
-                        bd = d;
-                        best = o;
-                    }
-                }
-                if (best && bd > 80.0 * 80.0)
-                    env_.set_location(best, Vec3{x, y, z});
-                double bestD2 = 1500.0 * 1500.0;
-                size_t bestIdx = SIZE_MAX;
-                for (size_t i = 0; i < A.moveTargets.size(); ++i)
-                {
-                    const auto &mt = A.moveTargets[i];
-                    if (mt.cls != c)
-                        continue;
-                    const double d2 = (mt.pos.x - x) * (mt.pos.x - x) + (mt.pos.y - y) * (mt.pos.y - y) +
-                                      (mt.pos.z - z) * (mt.pos.z - z);
-                    if (d2 <= bestD2)
-                    {
-                        bestD2 = d2;
-                        bestIdx = i;
-                    }
-                }
-                if (bestIdx != SIZE_MAX)
-                {
-                    A.moveTargets[bestIdx].pos = Vec3{x, y, z};
-                    A.moveTargets[bestIdx].until = now + 0.35;
-                }
-                else
-                {
-                    A.moveTargets.push_back(MoveTarget{c, Vec3{x, y, z}, now + 0.35});
-                }
+                anom_roam_rx(c, Vec3{x, y, z}, now, anomsOnce);
                 continue;
             }
             AnomalyRow row{3, 200, 250, c};
@@ -5350,11 +5766,37 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                 }
                 continue;
             }
-            if (isMoving)
+            // A wanderer is found through its pose-stream binding: its absolute position on the host is no
+            // address for any local actor once the two copies have drifted apart.
+            Ref bound;
+            double boundD2 = 0;
+            if (!env_.is_host())
             {
-                env_.log("world.anom_rx ok=0 why=moving_cls ent=" + ent +
-                         (dbg ? anom_dbg_sfx(now, srcTag) : std::string()));
-                continue;
+                if (RoamTrack *rt = anom_roam_find(c, Vec3{x, y, z}, now, kRoamActGateCm, 0.0))
+                {
+                    Vec3 bq;
+                    if (!rt->ref || !env_.valid(rt->ref) || !env_.location(rt->ref, bq))
+                    {
+                        ++A.rxMiss;
+                        ++A.stats.rx_miss;
+                        env_.log("world.anom_rx ok=0 why=roam_unbound ent=" + ent +
+                                 (dbg ? anom_dbg_sfx(now, srcTag) : std::string()));
+                        continue;
+                    }
+                    bound = rt->ref;
+                    boundD2 = (bq.x - x) * (bq.x - x) + (bq.y - y) * (bq.y - y) + (bq.z - z) * (bq.z - z);
+                }
+                else
+                {
+                    auto rc = A.roamCls.find(c);
+                    auto row0 = tab_.anomaly.find(c);
+                    if ((rc != A.roamCls.end() && rc->second) || (row0 != tab_.anomaly.end() && row0->second.roam))
+                    {
+                        env_.log("world.anom_rx ok=0 why=moving_cls ent=" + ent +
+                                 (dbg ? anom_dbg_sfx(now, srcTag) : std::string()));
+                        continue;
+                    }
+                }
             }
             const double matchR = 300.0;
             bool mine = false;
@@ -5378,14 +5820,16 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                 env_.log("world.anom_rx ok=0 why=echo ent=" + ent + (dbg ? anom_dbg_sfx(now, srcTag) : std::string()));
                 continue;
             }
-            Ref best;
-            double bd = matchR * matchR;
+            Ref best = bound;
+            double bd = bound ? boundD2 : matchR * matchR;
             double nearestCls2 = -1.0;
             double nearestAny2 = -1.0;
             std::string nearestAnyCls;
             const std::vector<Ref> &objs = anomsOnce.get(env_, "Anomaly");
             for (Ref o : objs)
             {
+                if (bound)
+                    break;
                 if (!env_.valid(o))
                     continue;
                 std::string oc = first_token(env_.full_name(o));
@@ -5491,6 +5935,8 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                 }
                 // Open the actor's activation tick first: the request is otherwise only consumed on the next step
                 // of the anomaly's idle tick grid, which is what put the peer's zap 0..2000 ms behind.
+                if (bound)
+                    anom_roam_unlock_for(best, now);
                 anom_wake_up(best, "rx");
                 bool ok = env_.call(best, "ForceActivateOnce", {});
                 if (ok)
@@ -6200,7 +6646,9 @@ std::string World::status()
         "anom.list=%d door.lock=%d door.lpend=%d ien.bpend=%d anom.htx=%d anom.hecho=%d anom.hfar=%d anom.rxok=%d "
         "anom.rxmiss=%d anom.ctx=%d anom.crx=%d anom.atx=%d anom.arx=%d anom.actv=%d anom.amb=%d anom.noas=%d "
         "anom.wake=%d anom.wmiss=%d anom.mwake=%d anom.btx=%d anom.brx=%d aa.tx=%d aa.rx=%d aa.miss=%d door.fast=%llu "
-        "anom.hpeer=%d anom.hfarnp=%d anom.bpeer=%d anom.bfar=%d anom.spl=%d anom.spw=%d anom.spf=%d",
+        "anom.hpeer=%d anom.hfarnp=%d anom.bpeer=%d anom.bfar=%d anom.spl=%d anom.spw=%d anom.spf=%d "
+        "anom.mvtx=%d anom.mvrx=%d anom.mvbind=%d anom.mvsnapcm=%d anom.mvnolever=%d anom.hunttgt=%d "
+        "anom.huntnolever=%d",
         (int)door_.seen.size(), (int)door_.pend.size(), (int)dobj_.seen.size(), (int)dobj_.miss.size(),
         (int)dobj_.broken.size(), (int)dobj_.mine.size(), (int)ien_.seen.size(), (int)anom_.list.size(),
         (int)door_.lseen.size(), (int)door_.lpend.size(), (int)ien_.bpend.size(), anom_.hookTx,
@@ -6210,7 +6658,8 @@ std::string World::status()
         anom_.stats.bubble_tx, anom_.stats.bubble_rx, anom_.stats.arch_tx, anom_.stats.arch_rx, anom_.archMiss,
         (unsigned long long)door_.fast_reads, anom_.stats.hook_peer, anom_.stats.hook_far_nopeer,
         anom_.stats.bubble_peer, anom_.stats.bubble_far, anom_.stats.shot_local, anom_.stats.shot_won,
-        anom_.stats.shot_far);
+        anom_.stats.shot_far, anom_.stats.mv_tx, anom_.stats.mv_rx, anom_.stats.mv_bind, anom_.stats.mv_snap_cm,
+        anom_.stats.mv_nolever, anom_.stats.hunt_tgt, anom_.stats.hunt_nolever);
 }
 
 } // namespace s2m

@@ -12,6 +12,8 @@
 #include "s2m_bodies.h"
 #include "s2m_lock.h"
 #include "s2m_qobj.h"
+#include "s2m_vault.h"
+#include "s2x_istate_nat.h"
 #include "s2m_ixtap.h"
 #include "nola_seh.h"
 
@@ -78,6 +80,9 @@ const ParamSpec kParams[] = {
     {"SetTeleportationEnabled", L"InbTeleportationEnabled", 'b'},
     {"SetPlaybackPositionInFrames", L"InFrameNumber", 'i'},
     {"SetActorTickInterval", L"TickInterval", 'f'},
+    // Held-off native movement of a mirrored wanderer (AActor / UActorComponent parameters).
+    {"SetActorTickEnabled", L"bEnabled", 'b'},
+    {"SetComponentTickEnabled", L"bEnabled", 'b'},
 };
 
 class XEnv : public Env
@@ -487,6 +492,75 @@ class XEnv : public Env
             return false;
         out = to_s(o);
         return (bool)out;
+    }
+    void hunt_players(std::vector<HuntPlayer> &out) override
+    {
+        // The host's own pawn: its equipped artifact slots (1..16 of the native equip array), read the same way the
+        // sleep/wake bloom reads them.
+        x0::Ref pc = x0::first_of(L"PlayerController");
+        x0::Ref pw;
+        x0::Vec3 v;
+        if (pc.valid() && x0::prop<x0::Ref>(pc, "Pawn", pw) && pw.valid() && x0::call_v(pw, L"K2_GetActorLocation", v))
+        {
+            HuntPlayer me;
+            me.id = x0::my_pid();
+            me.local = true;
+            me.pos = {v.x, v.y, v.z};
+            uint32_t eqIds[17] = {};
+            if (s2x_isn::ready() && s2x_isn::eq_uids(static_cast<uintptr_t>(pw.address()), eqIds))
+                for (int s = 1; s <= 16; ++s)
+                {
+                    s2x_is::IState st;
+                    if (eqIds[s] != 0 && eqIds[s] < 0xfffffff0u && s2x_isn::capture(eqIds[s], st))
+                        me.artifacts.push_back(st.sid);
+                }
+            out.push_back(std::move(me));
+        }
+        // Remote players: pose from the peer snapshot, slots from the Host's record of that player.
+        constexpr double kPoseAge = 5.0;
+        const double now = x0::now();
+        x0::each_view([&](int view, const x0::Snap &s, const x0::Peer &p) {
+            if (!s.ok || !s.has_pos || p.state != x0::Peer::up || p.left || s.recv < 0 || now - s.recv > kPoseAge)
+                return;
+            HuntPlayer h;
+            h.id = p.pid >= 0 ? p.pid : view + 1;
+            h.pos = {s.x, s.y, s.z};
+            (void)s2m_vault::host_peer_worn_sids(view, h.artifacts);
+            out.push_back(std::move(h));
+        });
+    }
+    std::string anom_reflect(Ref r) override
+    {
+        x0::Ref x = to_x(r);
+        if (!x.valid())
+            return {};
+        // The class dump already walks the chain with all properties and functions; keep the chain and the names
+        // that could carry movement, targeting or tick control, on one line.
+        const std::string dump = x0::ref_dump_class(x0::class_name(x).c_str());
+        std::string out;
+        size_t pos = 0;
+        int kept = 0;
+        while (pos < dump.size() && kept < 40)
+        {
+            size_t e = dump.find('\n', pos);
+            if (e == std::string::npos)
+                e = dump.size();
+            const std::string ln = dump.substr(pos, e - pos);
+            pos = e + 1;
+            const bool chain = ln.find("chain:") != std::string::npos;
+            static const char *const kWords[] = {"Move",   "Speed", "Nav",      "Hunt",     "Target", "Stuck",
+                                                 "Wander", "Tick",  "Velocity", "Artifact", "Slot",   "Detect"};
+            bool hit = chain;
+            for (const char *w : kWords)
+                if (!hit && ln.find(w) != std::string::npos)
+                    hit = true;
+            if (!hit)
+                continue;
+            size_t b = ln.find_first_not_of(' ');
+            out += (out.empty() ? "" : " ; ") + (b == std::string::npos ? std::string() : ln.substr(b));
+            ++kept;
+        }
+        return out;
     }
     bool actor_tick_interval(Ref r, bool write, float &value) override
     {
@@ -1280,6 +1354,8 @@ X0_MODULE(world)
                      return;
                  s2m::dobj_hook_notify(w, true, g_env.to_s(self));
              });
+    // A held-off wanderer copy must get its own movement back before this build is unloaded.
+    x0::hot::on_shutdown([w] { w->anom_roam_release_all("shutdown"); });
     x0::every(
         x0::Mod::world, "worldAnomDrain", x0::Rate::frame,
         [w] {
@@ -1291,7 +1367,10 @@ X0_MODULE(world)
         -10);
     x0::every(x0::Mod::world, "worldFrame", x0::Rate::frame, [w] {
         if (!x0::port(x0::Mod::world))
+        {
+            w->anom_roam_release_all("port_off");
             return;
+        }
         anom_drain_queue(w);
         w->frame();
     });
