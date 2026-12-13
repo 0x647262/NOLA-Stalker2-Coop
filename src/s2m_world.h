@@ -305,6 +305,7 @@ char arch_kind_of(const std::string &cls);
 using UseDeny = std::function<bool(Ref hit, const std::string &key)>;
 
 struct ListOnce;
+struct KeyIndex;
 
 class World
 {
@@ -758,7 +759,9 @@ class World
     std::string key_of(const Vec3 &q) const;
     bool key_parts(const std::string &k, std::string &p, long &x, long &y, long &z) const;
     bool key_close(const std::string &a, const std::string &b);
-    Ref key_find(const std::vector<Ref> &objs, const std::string &k);
+    // Exact key first, else with keyfix the nearest key within keytol (first in list order wins ties). With `idx` the
+    // list is indexed once and reused across lookups; the list must not change while `idx` lives.
+    Ref key_find(const std::vector<Ref> &objs, const std::string &k, KeyIndex *idx = nullptr);
     bool door_key(Ref o, std::string &k);
     bool door_leaf_yaw(Ref o, double &yaw);
     // One leaf reading of one door: baseline capture, post-apply verification, edge detection and TX. `fast` reads

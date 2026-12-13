@@ -126,6 +126,7 @@ class FakeEnv : public Env
     int flushes = 0;
     int p0_flushes = 0;
     int list_calls = 0;
+    int loc_calls = 0;
     int pawn_calls = 0;
     int leaf_reads = 0;
     std::vector<std::string> quiets;
@@ -308,6 +309,7 @@ class FakeEnv : public Env
     }
     bool location(Ref r, Vec3 &out) override
     {
+        ++loc_calls;
         Obj *o = live(r);
         if (!o || !o->has_pos)
             return false;
@@ -1109,6 +1111,16 @@ struct Runner
         }
         else if (c == "reset_lists")
             e.list_calls = 0;
+        else if (c == "reset_locs")
+            e.loc_calls = 0;
+        else if (c == "expect_locs_max")
+        {
+            if (e.loc_calls > (int)num(1))
+            {
+                ++fails;
+                std::printf("EXPECT FAIL location calls=%d want <= %d\n", e.loc_calls, (int)num(1));
+            }
+        }
         else if (c == "expect_status")
         {
             std::string sub = line.substr(line.find(t[1]));

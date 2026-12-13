@@ -2304,6 +2304,124 @@ int main()
         hub3.stop();
     }
 
+    // T15q: Hub::fan_out lanes T_PEER frames. A frame whose relayed x1 carries a fast-lane tag goes to P0 while its
+    // source has budget, then falls back to P1; a frame with only slower tags stays on P1.
+    {
+        std::string tsv = "k1\tk2\tt\tv\n";
+        for (const char *t : {"sH", "sMV", "sK"})
+            tsv += std::string(t) + "\tslane\ti\t" + (std::string(t) == "sK" ? "1" : "0") + "\n";
+        Config pc;
+        pc.role = "host";
+        pc.maxclients = 3;
+        pc.peer_gap = 0.0;
+        pc.relay_tags = {"@W", "H", "MV", "K"};
+        pc.tag_lanes = s2r::tag_lanes_d1(tsv);
+        pc.dir = (d / "t15q").wstring();
+        Hub ph(pc);
+        ph.was_netbin = true;
+        ph.send = [](const std::string &, const sockaddr_in &) { return true; };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto &k = ph.c[(size_t)i];
+            k.used = k.up = k.peer_bundle = k.peer_lanes = true;
+        }
+        int fno = 0;
+        auto feed = [&](int slot, const char *x1, double now) {
+            js::V o = js::V::Object();
+            o.set("sid", js::V::Str("q" + std::to_string(slot)));
+            o.set("f", js::V::Int(++fno));
+            o.set("t", js::V::Real(fno * 0.01));
+            o.set("x", js::V::Real(0.0));
+            o.set("y", js::V::Real(0.0));
+            o.set("z", js::V::Real(0.0));
+            o.set("x1", js::V::Str(x1));
+            std::string err;
+            ph.c[(size_t)slot].asmb.feed(proto::pack(proto::T_HDR, o), now, err);
+        };
+        // Drains the recipient's queue and counts frames and bytes per lane.
+        size_t p0_bytes = 0;
+        auto drain = [&](int slot, double now, int cnt[3]) {
+            ph.c[(size_t)slot].lanes.drain(now, 1 << 20, [&](const std::string &dg, uint8_t l) {
+                ++cnt[l];
+                if (l == 0)
+                    p0_bytes += dg.size();
+            });
+        };
+        int cnt[3] = {};
+        feed(0, "head#MV:1", 10.0);
+        feed(1, "head#K:1", 10.0);
+        ph.fan_out(10.0);
+        drain(2, 10.0, cnt);
+        check(cnt[0] == 1 && cnt[1] == 1 && cnt[2] == 0,
+              "T15q: T_PEER with a fast-lane tag rides P0, one with only slower tags stays on P1");
+
+        int burst[3] = {};
+        for (int i = 0; i < 200; ++i)
+        {
+            const double now = 10.1 + i * 0.002;
+            feed(0, "head#MV:1", now);
+            ph.fan_out(now);
+            drain(2, now, burst);
+        }
+        check(burst[0] >= 10 && burst[1] >= 100 && p0_bytes <= s2r::PeerP0Cap::kBytesPerWindow,
+              "T15q: fast-lane T_PEER bytes per source stay under the budget and the rest fall back to P1");
+        int again[3] = {};
+        feed(0, "head#MV:1", 12.0);
+        ph.fan_out(12.0);
+        drain(2, 12.0, again);
+        check(again[0] == 1, "T15q: the fast-lane budget refills after its window");
+        // Frames of one source reach the recipient in order even when P1 holds older ones: an urgent frame behind a
+        // queued P1 frame stays on P1, including after the fast-lane budget ran out and refilled.
+        {
+            auto drain_f = [&](double now, std::vector<int64_t> &fs) {
+                ph.c[2].lanes.drain(now, 1 << 20, [&](const std::string &dg, uint8_t) {
+                    uint8_t typ = 0;
+                    js::V h;
+                    std::string uerr;
+                    if (proto::unpack(dg, typ, h, uerr) == proto::Unpack::ok && typ == proto::T_PEER)
+                        fs.push_back((int64_t)h.get("f")->num());
+                });
+            };
+            std::vector<int64_t> fs;
+            feed(0, "head#K:1", 20.0);
+            ph.fan_out(20.0);
+            feed(0, "head#MV:1", 20.01);
+            ph.fan_out(20.01);
+            drain_f(20.01, fs);
+            check(fs.size() == 2 && fs[0] < fs[1], "T15q: an urgent frame does not overtake a queued P1 frame");
+
+            fs.clear();
+            double now = 30.0;
+            int guard = 0;
+            while (ph.c[2].lanes.queued(bin::kLaneP1) == 0 && guard++ < 200)
+            {
+                now += 0.002;
+                feed(0, "head#MV:1", now);
+                ph.fan_out(now);
+            }
+            now += 1.5;
+            feed(0, "head#MV:1", now);
+            ph.fan_out(now);
+            drain_f(now, fs);
+            bool ascending = fs.size() > 2;
+            for (size_t i = 1; i < fs.size(); ++i)
+                ascending = ascending && fs[i - 1] < fs[i];
+            check(ascending && ph.c[2].lanes.stats.p1_drop == 0,
+                  "T15q: after the budget ran out and refilled, frames still drain in order with none dropped");
+
+            fs.clear();
+            feed(0, "head#MV:1", now + 0.01);
+            ph.fan_out(now + 0.01);
+            int c3[3] = {};
+            drain(2, now + 0.01, c3);
+            check(c3[0] == 1, "T15q: once P1 is empty an urgent frame is promoted again");
+        }
+        check(s2r::x1_has_urgent_tag("head#K:1", &pc.tag_lanes) == false &&
+                  s2r::x1_has_urgent_tag("head", &pc.tag_lanes) == false &&
+                  s2r::x1_has_urgent_tag("head#K:1#H:x", &pc.tag_lanes) == true,
+              "T15q: the world prefix and slower tags are not urgent");
+    }
+
     // T15p: a paused lane holds back the due check of non-bootstrap tags; a first send still goes out. The bootstrap
     // resend carries every unacked slot, so the held tag rides along.
     {

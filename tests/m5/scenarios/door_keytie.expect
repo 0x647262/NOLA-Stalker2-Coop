@@ -1,0 +1,19 @@
+TICK 1
+TICK 2
+LOG world.keyfix kind=door key=50,0,0 local_key=49,0,0
+CALL B.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=50,0,0
+LOG world.keyfix kind=door key=70,0,0 local_key=71,0,0
+CALL C.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=70,0,0
+CALL F.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=90,0,0
+CALL G.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=110,0,0
+TICK 3
+TICK 4
+LOG world.keyfix kind=door key=90,0,0 local_key=89,0,0
+CALL E.ForceCloseDoor()
+LOG world.door_apply ok=1 act=close key=90,0,0
+TICK 5
+END fails=0 flushes=0

@@ -430,18 +430,25 @@ struct FindStat
     int64_t calls = 0, hits = 0, last_n = 0;
     double ms = 0, max_ms = 0;
 };
-std::unordered_map<std::string, FindStat> &find_stats()
+WMap<FindStat> &find_stats()
 {
-    static std::unordered_map<std::string, FindStat> m;
+    static WMap<FindStat> m;
     return m;
+}
+FindStat &find_stat(std::wstring_view cls)
+{
+    auto &m = find_stats();
+    auto it = m.find(cls);
+    if (it == m.end())
+        it = m.emplace(std::wstring(cls), FindStat{}).first;
+    return it->second;
 }
 int64_t g_findCalls = 0, g_findHits = 0;
 double g_findMs = 0, g_findMaxMs = 0;
 void note_find_hit(std::wstring_view cls)
 {
     ++g_findHits;
-    auto &fs = find_stats()[x0::in::w2u(cls)];
-    ++fs.hits;
+    ++find_stat(cls).hits;
 }
 void note_find_miss(std::wstring_view cls, double ms, size_t n)
 {
@@ -449,8 +456,7 @@ void note_find_miss(std::wstring_view cls, double ms, size_t n)
     g_findMs += ms;
     if (ms > g_findMaxMs)
         g_findMaxMs = ms;
-    std::string k = x0::in::w2u(cls);
-    auto &fs = find_stats()[k];
+    auto &fs = find_stat(cls);
     ++fs.calls;
     fs.ms += ms;
     if (ms > fs.max_ms)
@@ -458,6 +464,7 @@ void note_find_miss(std::wstring_view cls, double ms, size_t n)
     fs.last_n = (int64_t)n;
     if (ms >= 5.0 && nola::diag::enabled())
     {
+        const std::string k = x0::in::w2u(cls);
         nola::diag::note("PERF|findall|" + k, "slow", now(), [&] {
             char b[160];
             std::snprintf(b, sizeof b, "ref.findall_slow cls=%s ms=%.2f count=%zu", k.c_str(), ms, n);
@@ -2273,7 +2280,7 @@ in::RefPerf collect_ref_perf(bool reset_win)
     {
         if (st.calls == 0 && st.hits == 0)
             continue;
-        p.top_finds.push_back({cls, st.calls, st.hits, st.last_n, st.ms, st.max_ms});
+        p.top_finds.push_back({x0::in::w2u(cls), st.calls, st.hits, st.last_n, st.ms, st.max_ms});
     }
     std::sort(p.top_finds.begin(), p.top_finds.end(), [](const in::RefFindRow &a, const in::RefFindRow &b) {
         return a.ms != b.ms ? a.ms > b.ms : a.calls > b.calls;

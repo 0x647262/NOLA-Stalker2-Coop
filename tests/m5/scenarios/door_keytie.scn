@@ -1,0 +1,38 @@
+role client
+flag doors 1
+flag doorfix 1
+flag keyfix 1
+flag keytol 1
+pawn 0 0 0
+pawnid 7
+obj A DoorView - door 510 10 0
+yaw A 10
+obj B DoorView - door 490 0 0
+yaw B 10
+obj C DoorView - door 710 0 0
+yaw C 10
+obj D DoorView - door 690 0 0
+yaw D 10
+obj E DoorView - door 890 0 0
+yaw E 10
+obj F DoorView - door 900 0 0
+yaw F 10
+obj G DoorView - door 1100 0 0
+yaw G 10
+obj H DoorView - door 1100 0 0
+yaw H 10
+time 1
+tick
+reset_locs
+time 2
+remote O 50,0,0;1|70,0,0;1|90,0,0;1|110,0,0;1
+tick
+expect_locs_max 24
+time 3
+tick
+kill F
+time 4
+remote O 50,0,0;1|70,0,0;1|90,0,0;0|110,0,0;1
+tick
+time 5
+tick

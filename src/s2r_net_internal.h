@@ -619,6 +619,58 @@ struct WireGate
     }
 };
 
+// True when a relayed x1 carries a tag that belongs on the fast lane. The world prefix before the first tag is
+// steady-state data and does not count.
+inline bool x1_has_urgent_tag(std::string_view relayed, const std::unordered_map<std::string, uint8_t> *tag_lanes)
+{
+    std::string p0;
+    std::vector<std::pair<std::string, std::string>> p1, p2;
+    proto::split_x1_lanes(relayed, tag_lanes, p0, p1, p2);
+    return p0.size() > relayed.substr(0, relayed.find('#')).size();
+}
+
+// Byte budget for fast-lane T_PEER frames from one source to one recipient. The fast lane drains ahead of everything
+// and spends the recipient's tokens, so it needs a ceiling or a burst of urgent relays would starve the other lanes.
+struct PeerP0Cap
+{
+    static constexpr double kWindowS = 1.0;
+    static constexpr size_t kBytesPerWindow = 8 * 1024;
+    double win_at = -1e9;
+    size_t used = 0;
+    bool take(double now, size_t n)
+    {
+        if (now - win_at >= kWindowS || now < win_at)
+        {
+            win_at = now;
+            used = 0;
+        }
+        if (used + n > kBytesPerWindow)
+            return false;
+        used += n;
+        return true;
+    }
+};
+
+// Lane choice for the T_PEER frames of one source toward one recipient. A frame goes to the fast lane only when it is
+// urgent, the source has budget, and no earlier frame of that source still waits in the recipient's P1 queue: the fast
+// lane drains first, so promoting past a queued frame would deliver the older one late and the receiver would drop it
+// as stale.
+struct PeerLane
+{
+    PeerP0Cap cap;
+    int64_t p1_ord = -1; // all-time P1 position of the newest frame of this source queued there
+
+    uint8_t pick(bool urgent, const bin::LaneScheduler &q, double now, size_t bytes)
+    {
+        const int64_t consumed = (int64_t)(q.stats.p1_tx + q.stats.p1_drop);
+        const bool older_queued = p1_ord >= 0 && q.queued(bin::kLaneP1) > 0 && consumed <= p1_ord;
+        if (urgent && !older_queued && cap.take(now, bytes))
+            return bin::kLaneP0;
+        p1_ord = consumed + (int64_t)q.queued(bin::kLaneP1);
+        return bin::kLaneP1;
+    }
+};
+
 struct Hub
 {
     struct Conn
@@ -634,6 +686,7 @@ struct Hub
         double last_rx = -1, silent_at = 0, want_at = -1e9, sx_until = 0;
         double peer_at_to[proto::MAXV] = {-1e9, -1e9, -1e9, -1e9};
         uint64_t peer_n_to[proto::MAXV] = {};
+        PeerLane peer_lane_from[proto::MAXV];
         uint64_t rx = 0;
         uint64_t tx_n = 0, tx_max = 0, tx_big = 0, rx_max = 0;
         uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
@@ -1809,6 +1862,7 @@ struct Hub
             double kx = 0, ky = 0, kz = 0;
             const bool kh_ok = hdr_pos(h, kx, ky, kz);
             std::string dg;
+            bool urgent = false;
             for (int ji = 0; ji < max; ++ji)
             {
                 if (ji == ki)
@@ -1843,14 +1897,15 @@ struct Hub
                     for (size_t f = 0; f < 9; ++f)
                         po.set(K[f], num_or(*h, K[f], D[f]));
                     const V *x1 = h->get("x1");
-                    po.set("x1",
-                           V::Str(x1_relay(x1 && x1->t == V::string ? std::string_view(x1->s) : std::string_view(),
-                                           cfg.relay_tags)));
+                    std::string relayed = x1_relay(
+                        x1 && x1->t == V::string ? std::string_view(x1->s) : std::string_view(), cfg.relay_tags);
+                    urgent = x1_has_urgent_tag(relayed, cfg.tag_lanes.empty() ? nullptr : &cfg.tag_lanes);
+                    po.set("x1", V::Str(std::move(relayed)));
                     dg = proto::pack(proto::T_PEER, po);
                 }
                 if (j.peer_bundle && (was_netbin || j.peer_lanes))
                 {
-                    j.lanes.push(bin::kLaneP1, dg);
+                    j.lanes.push(j.peer_lane_from[ki].pick(urgent, j.lanes, now, dg.size()), dg);
                     ++peer_tx;
                     k.peer_n_to[ji] = k.asmb.hdr_n;
                     k.peer_at_to[ji] = now;

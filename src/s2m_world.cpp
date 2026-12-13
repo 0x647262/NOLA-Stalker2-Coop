@@ -314,10 +314,29 @@ bool is_watched_destruct(const DestructRow *e)
 
 } // namespace
 
+// Door-key view of one object list, built on the first lookup that wants it. `ents` keeps list order, which decides
+// ties; `first` maps an exact key to its earliest entry. Locations are read once at build time.
+struct KeyIndex
+{
+    struct Ent
+    {
+        Ref o;
+        std::string key;
+        std::string pre;
+        long x = 0, y = 0, z = 0;
+        bool parsed = false;
+    };
+    std::vector<Ent> ents;
+    nola::StrMap<size_t> first;
+    bool built = false;
+    bool parts_done = false;
+};
+
 // One class list per tick, loaded only when a lookup actually needs it.
 struct ListOnce
 {
     std::vector<Ref> v;
+    KeyIndex idx;
     bool loaded = false;
     const std::vector<Ref> &get(Env &env, const char *cls)
     {
@@ -1041,8 +1060,66 @@ bool World::key_beyond(const std::string &k, const Vec3 &pos, double r2) const
     return (dx * dx + dy * dy) > r2;
 }
 
-Ref World::key_find(const std::vector<Ref> &objs, const std::string &k)
+Ref World::key_find(const std::vector<Ref> &objs, const std::string &k, KeyIndex *idx)
 {
+    if (idx)
+    {
+        if (!idx->built)
+        {
+            idx->built = true;
+            idx->ents.reserve(objs.size());
+            for (Ref o : objs)
+            {
+                if (!env_.valid(o))
+                    continue;
+                KeyIndex::Ent e;
+                if (!door_key(o, e.key))
+                    continue;
+                e.o = o;
+                idx->first.emplace(e.key, idx->ents.size());
+                idx->ents.push_back(std::move(e));
+            }
+        }
+        std::string kp;
+        long kx = 0, ky = 0, kz = 0;
+        const bool kok = key_parts(k, kp, kx, ky, kz);
+        const bool keyfix = env_.flag("keyfix", 0) == 1;
+        auto it = idx->first.find(k);
+        if (it != idx->first.end())
+            for (size_t i = it->second; i < idx->ents.size(); ++i)
+            {
+                const KeyIndex::Ent &e = idx->ents[i];
+                if (e.key == k && env_.valid(e.o))
+                    return e.o;
+            }
+        if (!keyfix || !kok)
+            return Ref();
+        if (!idx->parts_done)
+        {
+            idx->parts_done = true;
+            for (KeyIndex::Ent &e : idx->ents)
+                e.parsed = key_parts(e.key, e.pre, e.x, e.y, e.z);
+        }
+        const long t = (long)env_.flag("keytol", 1);
+        Ref best;
+        long bd = -1;
+        for (const KeyIndex::Ent &e : idx->ents)
+        {
+            if (!e.parsed || e.pre != kp)
+                continue;
+            if (std::labs(e.x - kx) > t || std::labs(e.y - ky) > t || std::labs(e.z - kz) > t)
+                continue;
+            if (!env_.valid(e.o))
+                continue;
+            const long d = std::labs(e.x - kx) + std::labs(e.y - ky) + std::labs(e.z - kz);
+            if (bd < 0 || d < bd)
+            {
+                best = e.o;
+                bd = d;
+            }
+        }
+        return best;
+    }
     Ref best, exact;
     long bd = -1;
     std::string kp;
@@ -1189,7 +1266,7 @@ void World::lock_receive(const std::string &k, char st, double now, ListOnce *li
         ++g_worldListCalls;
         g_worldListEntries += local.size();
     }
-    Ref hit = key_find(*doors, k);
+    Ref hit = key_find(*doors, k, list ? &list->idx : nullptr);
     bool cur = false;
     if (!hit || !env_.call_bool(hit, "IsLocked", cur))
     {
@@ -1445,7 +1522,7 @@ void World::door_tick()
         }
         if (!dfix)
             D.applied[k] = st;
-        Ref hit = key_find(doorsOnce.get(env_, "DoorView"), k);
+        Ref hit = key_find(doorsOnce.get(env_, "DoorView"), k, &doorsOnce.idx);
         if (hit)
         {
             D.applied[k] = st;
@@ -3349,7 +3426,7 @@ void World::ien_receive(double now)
             std::string qk = it->first;
             IenPm q = it->second;
             it = I.pm.erase(it);
-            Ref h = key_find(iensOnce.get(env_, "InteractableObject"), qk);
+            Ref h = key_find(iensOnce.get(env_, "InteractableObject"), qk, &iensOnce.idx);
             if (h && env_.valid(h))
                 ien_apply_mask(h, q.mask, qk);
         }
@@ -3396,7 +3473,7 @@ void World::ien_receive(double now)
             apit != I.app.end() && apit->second.w == wants && now - apit->second.at < env_.flag("ienecho", 10);
         if (!((sit == I.seen.end() || sit->second != want) && !recent))
             continue;
-        Ref hit = key_find(iensOnce.get(env_, "InteractableObject"), k);
+        Ref hit = key_find(iensOnce.get(env_, "InteractableObject"), k, &iensOnce.idx);
         bool refused = false;
         if (hit && use_deny_ && use_deny_(hit, k))
         {
@@ -3551,7 +3628,7 @@ bool World::ien_break(const std::string &k, double now, ListOnce *list)
         ++g_worldListCalls;
         g_worldListEntries += local.size();
     }
-    Ref hit = key_find(*objs, k);
+    Ref hit = key_find(*objs, k, list ? &list->idx : nullptr);
     if (!hit)
     {
         I.brk.erase(k);
@@ -3909,13 +3986,14 @@ void World::qobj_tick(double now)
     }
     if (!has_rem)
         return;
+    KeyIndex objIdx;
     for (auto &ent : split_nonempty(rem, '|'))
     {
         std::string k;
         qobj::ObjState want;
         if (!qobj::wire_parse(ent, k, want))
             continue;
-        Ref hit = key_find(objs, k);
+        Ref hit = key_find(objs, k, &objIdx);
         if (!hit || !env_.valid(hit))
         {
             if (I.qmiss.insert("Q" + k).second)
