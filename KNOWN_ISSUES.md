@@ -2,7 +2,7 @@
 
 [← Back to the overview](README.md)
 
-- **Game patch:** v1.5.2 needs the STALKER 2 patch Update 2.1 (Steam build 26123434). On older game builds use v1.2.0; on newer builds the co-op entries may be missing until NOLA is updated.
+- **Game patch:** v1.6.x needs the STALKER 2 patch Update 2.1 (Steam build 26123434). On older game builds use v1.2.0; on newer builds the co-op entries may be missing until NOLA is updated.
 
 - **Items a joiner picked up after the host's last save** come back as fresh items without their upgrades when the host reloads.
 - **Weapon upgrades** carry over when items are put into a box or dropped (v1.1). A joiner's money and items are kept on rejoin (v1.3.0), but upgrades have not been verified after a join or reload.
@@ -20,7 +20,11 @@
 - **First mission:** the cave fire, a few journal lines and a sound from the host's story do not reach the joiner.
 - **Graphics settings:** if a joiner's hair or object detail setting is lower than the host's, enemies look coarser on that PC. Set them the same.
 - **Dropped items:** after a host reload, an item restored on the ground can be removed again by a later save and load.
-- **Not yet checked live in v1.5.2+:** host-only story quests, all calm/wounded NPC sync edge cases, and the bar cutscene dialog (see the changelog).
+- **Not yet checked live in v1.6.x:** host-only story quests, all calm/wounded NPC sync edge cases, the bar cutscene dialog, waiting for players before a mission dialogue, the medic heal for joiners, hiding joiners during the host's dialogues, quest pickups collected by the host, loot spawn points, the Home rescue for downed players, and copying normal saves into co-op (see the changelog).
+- **Mutant abilities:** abilities that play no animation, such as a cat's sound tricks, are not synced to joiners.
+- **Looted containers after loading an older save:** NOLA keeps one list of looted containers for the whole campaign, so a container looted after that save stays empty.
+- **Crate drops:** an item from a broken crate that the host took before a joiner arrived can still lie on the ground for that joiner.
+- **Traders:** each player buys and sells with their own money against their own copy of the trader's stock.
 - **No crouch-walk animation** on the partner: the game has none for other characters, so a crouched partner slides along with still legs.
 - **Throwing the bolt** on the partner uses the rifle grenade-throw motion.
 - **Grenade throw on the partner** has not been tested in a live session yet.

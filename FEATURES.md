@@ -40,9 +40,10 @@ Every row says honestly how far it has been checked.
 | PDA waypoints & teammate compass/map markers | Custom PDA map waypoints sync across peers (`pwpsync=1`, `sWP`), alongside configurable teammate compass (`pcompmark`) and world-map (`pmapmark`) markers. | 🧪 |
 | Padlocks and locked doors | A padlock one player breaks is broken for the other too, and the door behind it is no longer "locked" for them. | ✅ |
 | Dropped items | An item one player drops lies on the ground for everybody, at the same place. Whoever picks it up first gets it, and it is gone for the others. | ✅ The case where two players grab it in the same instant was only tested offline. |
+| Loot spawn points | When one player takes an item from one of the game's loot spawn points, the item the other PC rolled at the same point disappears too, even if the two PCs rolled different items (`s2u_lootsp.tsv`). | 🔧 Offline tests only. |
 | Dead bodies and loot | One body per death, in the same place for everybody. Loot it from any player. A looted body stays where it is, with nothing left to take. | ✅ |
 | Stashes and containers | Stashes open normally for every player (a bug that closed the box by itself was fixed). | ✅ |
-| Traders | In V1 each player sees their own trader stock. | 🧪 By design for now. Shared stock is planned. |
+| Traders | In V1 each player sees their own trader stock. A joiner keeps the medic's dialogue, so the medic's free heal works (`vendsvc`); other vendors open their trade or upgrade window directly. | 🧪 Own stock by design for now; shared stock is planned. The medic heal has offline tests only. |
 
 ## Story and quests
 
@@ -53,6 +54,9 @@ Every row says honestly how far it has been checked.
 | Host chooses story branches | In decisive dialogue, only the host picks the answer. A joiner who clicks one gets a short notice and then follows the host's choice, so nobody ends up on a different path. | 🧪 Checked on one radio conversation and one random branch. The large table of other branches is built but was not checked one by one. |
 | Catch-up for a lagging player | If one player is behind in a mission, the missing steps are completed for them after a short wait. | 🧪 Tested for a joiner who was behind the host. |
 | Cutscenes and scenes together | Everybody is brought to the scene together. | 🧪 Worked in a live test on an earlier build. |
+| Gather before mission dialogues | Before the host starts a conversation for a mission already in the journal, NOLA waits until every player is within about 15 m, with a toast in the top-right corner naming who is missing (`gatherdlg`). Pressing the talk key again after 10 s starts it anyway. Traders are never held, and joiners never wait. | 🔧 Offline tests only. |
+| Host dialogues | While the host talks to an NPC, the other players' characters are hidden and placed beside the host when the conversation ends (`cinehide`). | 🔧 Offline tests only. |
+| Quest pickups collected by the host | The host picks up scripted quest items such as Warlock's rifle and the psy emitter itself, so a joiner's pickup cannot stall the quest (`qhostpick`). | 🔧 Offline tests only. |
 | Fast travel together | Guide travel is meant to take everybody along. | 🔧 |
 
 ## Your character
@@ -86,6 +90,8 @@ Every row says honestly how far it has been checked.
 | Enemies hurt every player | Enemy damage reaches joiners as well as the host. | ✅ |
 | Friendly fire | Players can hurt each other, in both directions (host to joiner and joiner to host). On in V1. | ✅ |
 | Downed, bleed-out and revive | At low health you drop to the ground with the camera low and no weapon in your hands, and you bleed out in about 30 seconds. A teammate stands close and holds F with a medkit to get you up, and the medkit's healing is applied to you. | ✅ |
+| Downed teammate toast and Home rescue | Every other player gets a toast when a teammate goes down. A downed player who is stuck can hold **Home** for 5 s to be moved beside the nearest standing player (`downrescue`). | 🔧 Offline tests only. |
+| Hit reactions on players | On the host, a player's character flinches when an NPC hits that player (`pahitnd`). | 🔧 Offline tests only. |
 | Everybody down means game over | If all players are downed or dead, it is game over and the game reloads, like in the stock game. | ✅ |
 | Real cause on the death screen | A co-op death shows the real cause of death (or the game's default text) instead of always "shot". New in v1.2.0. | ✅ |
 
@@ -113,6 +119,7 @@ Every row says honestly how far it has been checked.
 | ZoneKit `UModWorldSubsystem` co-op isolation | Keeps per-player ZoneKit mod state (e.g. Backpacks PoNR `#2022`) isolated per client in Vault V1 (`vaultmodsub=1`) while letting world-scoped mods (e.g. PIR StashRework via `vaultmodsub_deny`) keep host `.sav` state. | 🧪 |
 | Peer mod parity checks (`#HM` / `#MH`) | Automatically hashes `~mods`, `ue4ss\Mods\` (including `pack_data\` and `mod_data\`), and `ue4ss\mods.txt` and warns (`modstrict=0\|1`) with per-file diffs (`session.mod_diff`). | ✅ |
 | Safe performance CVars & `Stalker2PerfFix` coexistence | `perfcvar=1` (`hc=0`) applies 9 Tier-1 parallel render/FX/audio CVars and automatically yields when `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini`/`.log`) is detected, alongside native spine, async vault/logging/manifest threads, PCH/`--fast` dev builds, and GameThread optimizations (0 PerfFix RVAs). | ✅ |
+| Support report (Ctrl+F10) | Writes a first report at once and a fuller one 20 s later, with names, PC names and network addresses removed. | 🔧 Offline tests only. |
 | 4-tier logfmt diagnostics & offline auditor | `nola logging debug\|info\|warn\|error\|silent` (`nloglvl`), uniform `<mod>.<event> k=v` logfmt, off-GT `AsyncLogSink` (`logasync=1`) with non-blocking watchdog flush, and `python tools/log_audit.py` (`--lint`, `--self-test`) for multi-peer telemetry analysis. | ✅ |
 
 ## Turned off in this release

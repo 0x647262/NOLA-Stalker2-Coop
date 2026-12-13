@@ -2,10 +2,16 @@
 
 [← Back to the overview](README.md)
 
-## Unreleased
+## v1.6.x (unreleased)
+
+For STALKER 2 patch 2.1 (Steam build 26123434). Every player in the session must use the same build: NOLA warns when the builds differ.
+
+Previous version: v1.6.1.
+
+This line started from the v1.5.2 source. It carries most of the v1.6.0 and v1.6.1 changes by Jaumn and the contributors thanked there, rewritten for this line's code, plus the changes below. The "In this build" list under v1.6.1 and v1.6.0 says which of their changes are included.
 
 ### New
-- **Zero-rebuild dynamic mod support (4-layer runtime TSV overlays):** Gameplay, weapon, armor, balance, stash, vendor, and quest mods now work without compiling C++. Added `tools/sync_modpack.py` (pure Python + `repak`) to generate diff-only Layer 2 overlays (`ue4ss\Mods\NolaNative\pack_data\<pak_sig>\*.tsv`) keyed by a `< 2 ms` XXH64 `<pak_sig>` (auto-falling back to embedded vanilla tables when mods are removed) and conditionally regenerate `~mods\zzzzzz_Nola_P.pak` when `QuestNodePrototypes` overrides or `mod_data\<ModName>\mod_quests.txt` files are detected. Mod authors can also ship stackable Vortex/MO2-friendly Layer 3 patches under `ue4ss\Mods\NolaNative\mod_data\<ModName>\*.tsv` using a 4-mode schema merge engine (`src/s2x_overlay_logic.h`). Moved `s2u_vendor.tsv` and `s2u_b164.tsv` from compiled `.inc` headers to runtime RCDATA tables (37 embedded tables total). See [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md).
+- **Zero-rebuild dynamic mod support (4-layer runtime TSV overlays):** Gameplay, weapon, armor, balance, stash, vendor, and quest mods now work without compiling C++. Added `tools/sync_modpack.py` (pure Python + `repak`) to generate diff-only Layer 2 overlays (`ue4ss\Mods\NolaNative\pack_data\<pak_sig>\*.tsv`) keyed by a `< 2 ms` XXH64 `<pak_sig>` (auto-falling back to embedded vanilla tables when mods are removed) and conditionally regenerate `~mods\zzzzzz_Nola_P.pak` when `QuestNodePrototypes` overrides or `mod_data\<ModName>\mod_quests.txt` files are detected. Mod authors can also ship stackable Vortex/MO2-friendly Layer 3 patches under `ue4ss\Mods\NolaNative\mod_data\<ModName>\*.tsv` using a 4-mode schema merge engine (`src/s2x_overlay_logic.h`). Moved `s2u_vendor.tsv` and `s2u_b164.tsv` from compiled `.inc` headers to runtime RCDATA tables (44 embedded tables total). See [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md).
 - **ZoneKit `UModWorldSubsystem` co-op isolation:** Added `vaultmodsub=1` (`hc=1`) and `vaultmodsub_deny` (`hc=1`, default `PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C,MWS_MCM_C`) so per-player ZoneKit mods (such as Backpacks PoNR `#2022`) persist per client in Vault V1 (`;M|<ClassPath>|bin|<Base64Url>`) without host `.sav` overwrites, while world-scoped subsystems keep host `.sav` state.
 - **Drop-in hosting & simplified transport UX:** Hosting is enabled by default (`hostdefault=1`, `hostcoopsave=1`, `steaminvite=0`) with isolated `SaveGamesNOLA\` host/client stores (`Store::normal` / `coop_host` / `coop_client`) — press **Home** to invite friends. Removed the legacy `net` flag: NOLA now auto-detects Steam (`steam_api64.dll`) or EOS (`EOSSDK-Win64-Shipping.dll`) by DLL presence and falls back cleanly to IP/LAN, with `nola join <ip[:port]>` always available.
 - **Binary quantized NPC wire & scalability (`src/s2r_bin.{h,cpp}`, `netbin=1`):** Replaced verbose text `NN`/`NL` replication with quantized `T_NPCB`/`T_STR` wire packets, per-recipient distance-tiered update lanes (`<40m / <80m / <120m / >=120m`), `encode_shared` multi-client snapshot cache reuse, stationary-NPC exponential sleep backoff (`kF_Sleep`), settled-corpse stop-stream (`kF_Settled` keepalive), `MTU_SAFE` datagram packing, and `30 Hz` (`iohz=30`, `netloop=2`) low-latency sync.
@@ -14,17 +20,88 @@
 - **17-language UI localization & community overlays:** Expanded `data/nola_texts.tsv` to 94 UI string IDs across 17 built-in languages (`en`, `uk`, `ar`, `cs`, `fr`, `de`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `sr`, `zh-Hans`, `zh-Hant`, `es`, `tr`) with single-pass `{named}` placeholders, `lang` flag override, and runtime community translation overlays in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\texts\<tag>.tsv`.
 - **4-tier async logfmt diagnostics & offline tooling:** Added `logasync=1` (`AsyncLogSink` off-GT logger with non-blocking watchdog flush), `ManifestAsync` non-blocking mod hashing, `nola logging debug|info|warn|error|silent` (`nloglvl`), expanded `tools/log_audit.py` telemetry + `--lint`/`--self-test`, and `tools/verify_expect_diff.py`.
 - **Performance & `Stalker2PerfFix` coexistence:** Added `perfcvar=1` (`hc=0`) applying 9 safe Tier-1 parallel render/FX/audio CVars that automatically yield when `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini`/`.log`) is present, alongside native spine and GameThread optimizations (0 new EXE RVAs).
+- **Gather before mission dialogues:** before the host starts a conversation for a mission that is already in the journal, NOLA waits until every player is within about 15 m of the host (`gatherdlg`, `gatherdlgr`, `gathermax`). A toast in the top-right corner shows who is missing and how far away they are. Pressing the talk key again after 10 s starts the conversation anyway. Traders are never held, and joiners never wait.
+- **Medic heal for joiners:** a joiner keeps the medic's dialogue, so the medic's free heal works (`vendsvc`). Other vendors still open their trade or upgrade window directly.
+- **Host dialogues:** while the host talks to an NPC, the other players' characters are hidden and are placed beside the host when the conversation ends (`cinehide`).
+- **Quest pickups collected by the host:** the host picks up scripted quest items such as Warlock's rifle and the psy emitter itself, so a joiner's pickup can no longer stall the quest (`qhostpick`).
+- **Loot spawn points:** NOLA now knows the game's loot spawn points (`s2u_lootsp.tsv`). When one player takes an item from a spawn point, the item the other PC rolled at the same point disappears too, even if the two PCs rolled different items.
+- **Downed teammates:** every other player gets a toast when a teammate goes down. A downed player who is stuck can hold **Home** for 5 s to be moved beside the nearest standing player (`downrescue`).
+- **Hit reactions:** on the host, a player's character flinches when an NPC hits that player (`pahitnd`).
+- **Co-op saves from your campaigns:** the first time co-op opens an empty Host save folder, NOLA copies your normal campaigns into it once (`csaveseed`). Your normal saves are never changed.
+- **Voice lines:** when the host's NPC is cut off mid-line, the joiner's copy of the line stops too (`wvstop`).
+- **Support report (Ctrl+F10):** the first report is written at once and a fuller one 20 s later. Names, PC names and network addresses are removed from both.
 
 ### Fixed
 - **Save/load follow, press-any-key & Steam SDR throughput:** Tuned Steam SDR `SendRateMin` (`1 MB/s`), `SendRateMax` (`4 MB/s`), and `SendBufferSize` (`2 MB`); gated host readiness past the "Press any key" screen; triggered immediate client loading screens on `#HLD` (`hostinvsave=1`) with `latestHostKh` cancellation guards; fixed death-screen quit/exit waits; and fixed recycled-pawn reload detection and `qdiv` midload crash guards.
 - **Hub bunker auto-doors, exits & destructibles:** Excluded `OnTriggerExit` and `TriggerAction=1` exit triggers (`data/s2u_triggers.tsv`, `data/s2u_lockbehind.tsv`), stabilized `is_hub_autodoor()` (`Skadovsk_Radio`, `Shevchenko_Radio`, `NoonBase_Radio`, `RookieVillage_DoorOpener`, `BP_BunkerDoor_07_C`, hub `BP_BunkerDoor_06_C`), and added a `StartDestructActions` pre-hook (`dobj_hook_pre`) to catch instant-destroyed props.
 - **NPC calm/wounded/mutant animation sync & floor snapping:** Added calm/combat weapon-down facing & `StateTag` reconciliation, `cw >= 1` `WakeUpWounded` & knockdown recovery (`ForceSetHP` clamp), modular looping mutant montage position/rate sync, `natfloor=1` height snapping, low-latency bullet hit delivery, and throwable TTL/replication fixes.
 - **Join spawn placement (`overridePos`) & armor sync:** Clients patch host coordinates directly into the join save (`lshold`), with fixed remote armor redress and `body.armor_unmapped` diagnostics.
+- **Save timeline:** a NOLA save record older than the game save it belongs to is ignored, so loading a save can no longer put a player back into an older state.
+- **Doors:** a door whose closed position was recorded while it stood open corrects itself, a door that keeps opening and closing on its own stops syncing for the session after four changes in 10 s, and an opened door reaches the other players sooner (`doorfast`, `doorang`).
+- **Time and weather:** a joiner whose clock drifts from the host's is brought back in steps of at most 15 game minutes (`syncslew`), and a weather change that does not take effect is forced after 5.5 s (`wxconfirm`).
+- **Vendors and NPC copies:** NPCs that stop acting as vendors move and fight like other NPCs again, a vendor hidden by mistake comes back, NPC copies draw the host's weapon without an empty-hand flicker, pseudodog clones disappear together with the host's clones, fast mutants move more smoothly on joiners, and a copy that failed to appear is retried after 30 s (`natgiveup`).
+- **Corpses:** a corpse the host emptied is emptied on the joiner only after the host has counted it again, and a looted corpse that has to be rebuilt keeps its loot.
+- **Crash:** fixed a crash (stack overflow) in vendor matching.
 
 ### Developer & Build
 - **Fast dev loop (`nola_pch.h` + `--fast` + `lld-link`):** Added precompiled headers (`src/nola_pch.h`), split `.paks_stamp`/`.data_stamp` CMake reconfigure inputs (`NOLA_LTO=OFF` auto-enabled for `lld-link` `--fast` builds while keeping LTO on `--release`/`nola_dist`), 2-wave `tools/refresh_gamedata.py`, and safe `on_shutdown` unhook sequencing enforced by `tests/hot/coverage.py`.
 - **Faster `sync_modpack.py`:** a full modpack sync takes under a minute instead of about three. Base tables untouched by any mod are copied as they are instead of being parsed and rewritten, lines without a `//` comment skip the comment scan, mod paks unpack in parallel and are cached by content under `.tools\gamedata\modcache\`, the pak signature is hashed once per sync, and the slowest table generators start first. A quest delta found empty is remembered in `pack_data\delta_empty.txt`, so a later mod change that leaves quest inputs alone no longer rebuilds it.
 - **Portable build CLI & expanded offline tests:** Replaced legacy build scripts with `python tools/build.py` (`--fast`, `--cached`, `--cache-ue4ss`, `--mods-dir`, `--mod-quests`, `--re-ue4ss`, `--release`, `--reconfigure`, `--target`, `--check-env`, `--dry-run`), consolidated flags into `data/flags.tsv`, dropped `MTU_SAFE` to `1150`, registered `alifenull.bones` in `data/hooks.tsv` (95 rows), and added `test_nat_bin`, `test_vault_timeline`, `test_sxreq`, `tests/m5` hub-autodoor / `dobj_hook_pre`, and `tools/check_ci_data.py`.
+- **Tests and CI:** the Steam and network glue suites (`steam_glue`, `net_glue`) now run locally when `NOLA_BUILD_DIR` points at a build that has the PolyHook2 sources, the `lootsp` and `gather` suites are new, and the clang-tidy job is clean again.
+
+## v1.6.1 (2026-12-09)
+
+For STALKER 2 patch 2.1 (Steam build 26123434). Every player in the session must use this version: v1.6.0 and v1.6.1 cannot play together (the save and sync formats changed).
+
+Previous version: v1.6.0.
+
+### New
+- **Joiners take damage:** NPCs and mutants now hurt joiners, with the game's own armor, bleeding and bone multipliers, for every joiner in a 3-4 player session ([issue #104](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/104)). Friendly NPCs fighting beside a joiner do not hit them. Set `natdmg=0` in `flags.txt` to turn it off.
+- **Anomaly and grenade sync:** anomaly discharges set off by a bolt, a grenade or a player walking in now play for every player, and grenades thrown by one player explode for the others ([issue #112](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/112)).
+- **Team marks:** each co-op player wears a colored arm band and head band so you can tell players from NPCs at a glance ([issue #85](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/85)). Thanks to MaksimsKu. Each player can opt out.
+- **Faster sync everywhere:** the other player is drawn about twice as close to real time while walking (about 110 ms instead of 200-290 ms in our tests), with smaller position errors and no snapping ([issue #107](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/107)). Hits and friendly fire are sent every frame instead of 10 times a second; NPCs follow the host with less than half the delay and turn faster; doors, thrown items, moving anomalies, NPC voices and corpse loot update sooner. The network now runs at a steady 60 Hz, reacts the moment a packet arrives, and Steam can connect the PCs directly when possible.
+
+### Fixed
+- **Icarus vendors:** guests can talk to and trade with the Icarus vendors, including vendors that only exist in the host's world ([issue #124](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/124)). Thanks to Eena07.
+- **Vendors on the joiner:** vendors such as Sidorovich are the same NPC for both players, sit in their chair instead of floating over it, and no longer snap back and forth.
+- **Looted containers after loading a save:** loading a save restores which containers were looted at that point, so a container looted after the save is full again ([issue #106](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/106)).
+- **Shared stash opened by the joiner first:** the stash stays shared, and what the joiner takes is gone for the host too.
+- **Host crash on load:** fixed a host crash (stack overflow) while loading some saves.
+
+### Known issues
+- Vendor trades are local: each player buys and sells with their own money against their own copy of the vendor stock.
+- Not tested live yet: the team mark opt-out, both players at one vendor at the same time, and 3-4 player sessions (covered by offline tests only).
+
+### In this build (v1.6.x)
+- Included: joiners take damage, anomaly and grenade sync, Icarus vendors, vendors on the joiner, the shared stash opened by the joiner first, and the host crash on load.
+- Faster sync, in part: remote players are drawn from arrival-stamped positions with smoothing, and doors, thrown items, NPC voice lines and corpse loot update sooner. Steam connects the PCs directly only over private (LAN) addresses and otherwise uses Valve's relay, so no public IP is shared (`steamice=2`). The network runs at 30 Hz (`iohz=30`), and the adaptive NPC motion smoothing is not included.
+- Not included yet: team marks ([issue #85](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/85)) and per-save looted containers ([issue #106](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/106)). This build keeps one list of looted containers for the whole campaign.
+
+## v1.6.0 (2026-11-27)
+
+For STALKER 2 patch 2.1 (Steam build 26123434). Every player in the session must use this version.
+
+Previous version: v1.5.2.
+
+### New
+- **Shared map pins:** player map markers placed on one PC now appear on the other players' maps ([issue #90](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/90)). Thanks to hmaiviet.
+- **NPC sync overhaul:** story NPC and vendor copies now match the host look without local-only duplicate corpses, plus synced combat stances, hit reactions, short montage holds, hand-socket held props, 30/60 Hz bridge IO, and an O(1) object check to remove frame stalls.
+
+### Fixed
+- **Joiner hitboxes:** joiner shots now trace against the NPC's actual mesh and bones instead of a 45 cm cylinder, eliminating hits when aiming beside an NPC and applying accurate head/limb damage multipliers.
+- **Quest pickups:** protected Warlock's rifle and the Emitter for native quest pickup ([issue #92](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/92)), and made relayed quest pickups wait for host item grants before advancing. Thanks to dreadnaughtgaming.
+- **Dialogues:** kept the Varta Bravo Team Commander dialogue on the host ([issue #74](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/74)) and recovered guest dialogue answers if the follower view stays open. Thanks to dreadnaughtgaming.
+- **Corpses & mutants:** stopped lingering aggro audio on dead mutant copies ([issue #72](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/72)) and restored synced corpses cleanly when guests leave and return to the area. Thanks to dreadnaughtgaming.
+- **Chest throw duplication:** throwing an item out of a shared chest no longer duplicates it back into the chest on the next open ([issue #70](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/70)). Thanks to hmaiviet.
+- **Distant player avatars:** preserved mesh visibility on distant player avatars so far-away joiners no longer show a grey dummy head ([issue #75](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/75)). Thanks to dreadnaughtgaming.
+- **Solo play:** paused co-op item synchronization during solo play so single-player stashes and world items are untouched ([issue #83](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/83)). Thanks to dreadnaughtgaming.
+- **Host loading screen & music loop:** kept the host loading-screen confirmation prompt by default, fixing the main menu music looping during gameplay ([issue #86](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/86)). Thanks to dreadnaughtgaming.
+- **Installer:** avoided restoring an older NOLA install during uninstall ([issue #82](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/82)). Thanks to dreadnaughtgaming.
+
+### In this build (v1.6.x)
+- Included: shared map pins (several pins per player), the NPC sync overhaul, joiner hitboxes, quest pickups (in v1.6.x the host collects them itself), dialogues, corpses and mutants, chest throw duplication, distant player avatars, and the host loading screen and music loop fix.
+- Not included yet: pausing co-op item sync during solo play ([issue #83](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/83)).
+- Not applicable: the installer ([issue #82](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/82)). This build ships as a drop-in zip.
 
 ## v1.5.2 (2026-11-21)
 

@@ -48,6 +48,7 @@ This file holds durable architectural boundaries, invariants, and verification g
 ## Git, Formatting & Verification
 
 - **Git hygiene**: Logical Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `chore:`); keep bulk formatting (`.git-blame-ignore-revs`) separate from functional changes. Leave release-facing root docs (`CHANGELOG.md`, `FEATURES.md`, `KNOWN_ISSUES.md`, `ROADMAP.md`) untouched during internal or mechanical changes unless explicitly requested.
+- **Credit ported work**: A change brought over from another NOLA line or a contributor's pull request names its source in the commit body (`Ported-from: <owner>/<repo>@<commit>`, plus the issue or PR number and its author) and gets a credit in `CHANGELOG.md` (and `CREDITS.md` for a new contributor).
 - **Freestanding repo text**: Code comments, docs, test labels, and commit messages must read cleanly on their own inside the shipped repo — no references to local planning/assistant directories, machine hostnames, or ephemeral round/review tags.
 - **Format & lint**: C/C++ pinned at `clang-format==23.1.5` (`--dry-run --Werror --style=file`; `.clang-format-ignore` excludes only generated `.inc` tables and build/test output trees). Python pinned at `ruff==0.17.7` (`--isolated` over `tools` and `tests`, stdlib-compatible with Python 3.11+).
 

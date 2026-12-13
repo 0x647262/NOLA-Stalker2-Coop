@@ -107,6 +107,8 @@ uv run --no-project python -I tests\run_tests.py --only strip_unit,steam,savefil
 powershell -File tools\run_tests.ps1 --all --jobs 4
 
 # 4. Standalone / PolyHook2 / fixture targets (when invoked directly outside `--all`)
+#    steam_glue / net_glue need a build output that contains _deps\polyhook2-src; point NOLA_BUILD_DIR at it if
+#    it is not {repo}\cppbuild\Output (for example $env:NOLA_BUILD_DIR = "<cppbuild-dir>\Output")
 uv run --no-project python -I tests\test_build.py --build steam_glue net_glue
 uv run --no-project python -I tests\run_tests.py --only steam_glue,net_glue
 uv run --no-project python -I tests\net\udp_test.py <udp-out-dir> --only-glue --glue-exe <glue_test.exe built by net_glue> --port 28000

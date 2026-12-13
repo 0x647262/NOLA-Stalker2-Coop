@@ -15,7 +15,7 @@ Yes! Cosmetic, texture, lighting, audio, HUD, and QoL mods work out of the box w
 The Steam build (Update 2.1, build 26123434) is the primary development and testing target. NOLA auto-detects Steam (`steam_api64.dll`) or EOS (`EOSSDK-Win64-Shipping.dll`) by DLL presence and falls back to direct LAN/IP (`nola join <ip[:port]>`); full cross-store EOS support is designed in [docs/EPIC_DESIGN.md](docs/EPIC_DESIGN.md).
 
 **Is V1 final?**
-V1 has been actively evolving through v1.5.2 and beyond (see the [Changelog](CHANGELOG.md)). What is shipped and what is planned next is in the [Roadmap](ROADMAP.md).
+No. The current version is v1.6.x, which is still in development (see the [Changelog](CHANGELOG.md)). What is shipped and what is planned next is in the [Roadmap](ROADMAP.md).
 
 ---
 
