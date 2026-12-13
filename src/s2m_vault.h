@@ -30,6 +30,11 @@ void vault_flush_sync();
 // Test support: hold the CDC worker thread between taking a batch and committing it (the queued operations are then
 // in flight, which vault_flush_sync() still drains). Pass false to release it.
 void vault_test_pause_cdc_worker(bool pause);
+// Number of CDC worker callbacks that have started so far.
+int vault_test_cdc_worker_callbacks();
+// Counts NolaMeta directory GC runs since the last call (then resets), and how many of them ran without the NolaMeta
+// file lock held.
+void vault_test_gc_runs(int &runs, int &unlocked);
 #endif
 // Per-player legacy V1 loadout text, served from the save envelope's shadow record (no sidecar files).
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src);

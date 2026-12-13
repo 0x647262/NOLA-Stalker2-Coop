@@ -926,4 +926,33 @@ struct GcOwed
         roots.push_back({path, isHostStore});
     }
 };
+
+// One-job-at-a-time gate for a thread-pool work object. Every SubmitThreadpoolWork of the same object may start
+// its own callback on another pool thread, so submitting once per enqueue runs the drain loop on several threads
+// at once. With the gate, only the request that finds the worker idle submits; the running worker keeps draining
+// until its queues are empty, so a request made in the meantime is picked up by that loop instead.
+// Every call is made under the mutex that guards the queues: `request()` after the producer pushed its item,
+// `idle()` in the same critical section where the worker saw the queues empty (a request cannot slip in between),
+// `reset()` when the pool object is created or torn down.
+struct WorkGate
+{
+    bool scheduled = false;
+
+    // True when the caller must submit a pool callback now.
+    bool request()
+    {
+        if (scheduled)
+            return false;
+        scheduled = true;
+        return true;
+    }
+    void idle()
+    {
+        scheduled = false;
+    }
+    void reset()
+    {
+        scheduled = false;
+    }
+};
 } // namespace s2m_vault::meta

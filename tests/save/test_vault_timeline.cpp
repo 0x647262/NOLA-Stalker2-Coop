@@ -3588,6 +3588,67 @@ int main()
                   "meta-tlv: a header override stamps an envelope without copying its body");
         }
 
+        // A thread-pool work object runs one callback per submit, so the gate must hand out a submit only when the
+        // worker is idle, and the worker must release it in the same step that finds its queue empty.
+        {
+            struct FakePool
+            {
+                std::mutex mu;
+                mt::WorkGate gate;
+                std::vector<int> queue;
+                int submits = 0;
+                int pending = 0; // callbacks submitted but not yet run
+                void enqueue(int v)
+                {
+                    std::lock_guard<std::mutex> lk(mu);
+                    queue.push_back(v);
+                    if (gate.request())
+                    {
+                        ++submits;
+                        ++pending;
+                    }
+                }
+                // One pool callback: drain until empty; `between` runs after the first batch was taken.
+                std::vector<int> runCallback(const std::function<void()> &between = nullptr)
+                {
+                    std::vector<int> done;
+                    --pending;
+                    bool first = true;
+                    for (;;)
+                    {
+                        std::vector<int> batch;
+                        {
+                            std::lock_guard<std::mutex> lk(mu);
+                            if (queue.empty())
+                            {
+                                gate.idle();
+                                break;
+                            }
+                            batch.swap(queue);
+                        }
+                        if (first && between)
+                            between();
+                        first = false;
+                        done.insert(done.end(), batch.begin(), batch.end());
+                    }
+                    return done;
+                }
+            } pool;
+            pool.enqueue(1);
+            pool.enqueue(2);
+            check(pool.submits == 1, "work-gate: two requests while idle submit one callback");
+            auto first = pool.runCallback([&] { pool.enqueue(3); });
+            check(first == std::vector<int>({1, 2, 3}) && pool.submits == 1 && pool.pending == 0,
+                  "work-gate: a request made while the worker runs is drained by that worker, not by a new callback");
+            pool.enqueue(4);
+            check(pool.submits == 2 && pool.pending == 1,
+                  "work-gate: once the worker has gone idle the next request submits again");
+            (void)pool.runCallback();
+            pool.gate.request();
+            pool.gate.reset();
+            check(pool.gate.request(), "work-gate: reset lets a restarted pool submit again");
+        }
+
         reset_env(root / "metaslots");
         const fs::path rn = root / "metaslots";
         G.saveApiDir = (rn / "saved").string();
@@ -3884,6 +3945,76 @@ int main()
             mt::EnvEnvelope ef;
             check(!onDiskBefore && restored && readMeta(gf, ef) && ef.players[ckey].money == 654,
                   "meta-load: a load while the worker holds the enqueue's write commits the newest envelope itself");
+        }
+
+        // 3c. One worker callback at a time: a second enqueue while the first is held starts no second callback,
+        // and the held worker still picks it up once released.
+        {
+            const std::string gw1 = "6A6A6A6A6A6A6A6A6A6A6A6A6A6A6A6A";
+            const std::string gw2 = "6B6B6B6B6B6B6B6B6B6B6B6B6B6B6B6B";
+            freshTimeline();
+            pushInv(11);
+            writeTaken("loot_SAVE");
+            const int baseCallbacks = s2m_vault::vault_test_cdc_worker_callbacks();
+            auto wait_until = [](const std::function<bool()> &done) {
+                for (int ms = 0; ms < 10000 && !done(); ms += 5)
+                    Sleep(5);
+                return done();
+            };
+            s2m_vault::vault_test_pause_cdc_worker(true);
+            s2m_vault::host_on_enqueue_save(gw1, nullptr, 0);
+            // The worker callback has started and holds the first batch (it is the one callback counted).
+            const bool started =
+                wait_until([&] { return s2m_vault::vault_test_cdc_worker_callbacks() > baseCallbacks; });
+            s2m_vault::host_on_enqueue_save(gw2, nullptr, 0); // submits a second callback unless the first is live
+            s2m_vault::vault_test_pause_cdc_worker(false);
+            const bool landed = wait_until([&] { return fs::exists(metaPathOf(gw1)) && fs::exists(metaPathOf(gw2)); });
+            flush(); // waits for every submitted callback, so the count below is final
+            const int callbacks = s2m_vault::vault_test_cdc_worker_callbacks() - baseCallbacks;
+            check(started && landed && callbacks == 1,
+                  "meta-worker: two enqueues run on one worker callback, and the second still lands without a flush");
+            flush();
+        }
+
+        // 3d. The directory GC never interleaves with an envelope write or delete (it runs with the file lock held),
+        // and removes a read-only orphan envelope or stash backup like any other.
+        {
+            flush();
+            std::error_code gec;
+            fs::remove_all(metaDir, gec);
+            fs::create_directories(metaDir, gec);
+            putSav("6D6D6D6D6D6D6D6D6D6D6D6D6D6D6D6D", "SAV_D");
+            const uint64_t base = nowMs();
+            std::vector<fs::path> orphans;
+            for (int i = 0; i < 7; ++i)
+            {
+                char g[40];
+                std::snprintf(g, sizeof g, "7E7E7E7E7E7E7E7E7E7E7E7E7E7E7E%02X", i + 1);
+                const fs::path p = metaPathOf(g);
+                raw_write_atomic(p, "x");
+                check(setMtime(p, base - 100000ULL * static_cast<uint64_t>(i + 1)),
+                      "meta-gc: setup sets an orphan's age");
+                orphans.push_back(p);
+            }
+            const fs::path bak = metaDir / "nola_stash_bak_7F7F7F7F7F7F7F7F7F7F7F7F7F7F7F7F.txt";
+            raw_write_atomic(bak, "1000\thost\t1\tS1;1|Old\n");
+            for (size_t i : {size_t(5), size_t(6)})
+                SetFileAttributesW(orphans[i].c_str(), FILE_ATTRIBUTE_READONLY);
+            SetFileAttributesW(bak.c_str(), FILE_ATTRIBUTE_READONLY);
+            int gcRuns = 0, gcUnlocked = 0;
+            s2m_vault::vault_test_gc_runs(gcRuns, gcUnlocked);
+            enqueueFresh("6C6C6C6C6C6C6C6C6C6C6C6C6C6C6C6C", 1);
+            s2m_vault::vault_test_gc_runs(gcRuns, gcUnlocked);
+            check(gcRuns >= 1 && gcUnlocked == 0,
+                  "meta-gc: every directory scan runs with the NolaMeta file lock held");
+            bool keptNewest = true;
+            for (size_t i = 0; i < 4; ++i)
+                keptNewest = keptNewest && fs::exists(orphans[i]);
+            check(keptNewest && fs::exists(metaPathOf("6C6C6C6C6C6C6C6C6C6C6C6C6C6C6C6C")),
+                  "meta-gc: the newest orphan envelopes and the fresh one are kept");
+            check(!fs::exists(orphans[4]) && !fs::exists(orphans[5]) && !fs::exists(orphans[6]),
+                  "meta-gc: older orphan envelopes are removed, read-only ones included");
+            check(!fs::exists(bak), "meta-gc: a read-only orphan stash backup is removed");
         }
 
         // 3a. The rewrite keeps the host's own fresh record, not the one loaded with the previous save.

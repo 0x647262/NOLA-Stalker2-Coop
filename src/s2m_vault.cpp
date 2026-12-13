@@ -37,6 +37,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -542,6 +543,7 @@ std::wstring norm_rel(std::wstring rel)
 struct CloudMirrorState : cloud::MirrorQueue
 {
     PTP_WORK work = nullptr;
+    meta::WorkGate gate; // guarded by mu: one pool callback at a time drains `pending`
     bool restoreDone = false;
     std::wstring lastMirrorDir;
 } CM;
@@ -743,10 +745,18 @@ std::string slot_key(const std::string &hguid)
 // Host stash backup files (one per save) sit next to the save envelopes and live exactly as long as they do.
 const wchar_t kStashBakPrefix[] = L"nola_stash_bak_";
 
+#ifdef S2M_VAULT_TEST
+void cdc_gc_probe();
+#endif
+
+// Callers hold CDC.ioMu: the scan and its deletes must not interleave with an envelope write or delete.
 size_t run_nola_meta_gc(const std::wstring &hostRoot, bool isHostStore)
 {
     if (!isHostStore || x0::fi("coopsaves", 1) == 0 || hostRoot.empty())
         return 0;
+#ifdef S2M_VAULT_TEST
+    cdc_gc_probe();
+#endif
     const std::wstring dataDir = hostRoot + L"Data\\";
     const std::wstring metaDir = hostRoot + L"NolaMeta\\";
 
@@ -801,7 +811,7 @@ size_t run_nola_meta_gc(const std::wstring &hostRoot, bool isHostStore)
     for (const std::string &k : dels)
     {
         auto it = pathByKey.find(k);
-        if (it != pathByKey.end() && DeleteFileW(it->second.c_str()))
+        if (it != pathByKey.end() && delete_meta_file(it->second))
         {
             ++deleted;
             kept.erase(k);
@@ -823,7 +833,7 @@ size_t run_nola_meta_gc(const std::wstring &hostRoot, bool isHostStore)
             const std::string key = upper_hex32(stem);
             // LATEST holds backups made before a new game's first save; it has no .sav to keep it alive.
             if (key != "LATEST" && tok_ok(stem, 40) && !dataHguids.count(key) && !kept.count(key) &&
-                DeleteFileW((metaDir + fn).c_str()))
+                delete_meta_file(metaDir + fn))
                 ++bakDeleted;
         } while (FindNextFileW(hBak, &fd));
         FindClose(hBak);
@@ -883,6 +893,7 @@ struct CdcState
     std::mutex ioMu; // serializes NolaMeta file operations across worker threads; taken before mu, never under it
     PTP_WORK work = nullptr;
     std::atomic<bool> accepting{false};
+    meta::WorkGate gate; // guarded by mu: one pool callback at a time drains the queues
     std::vector<PendingMetaWrite> metaWrites;
     std::vector<PendingStamp> stampQueue;
     std::unordered_map<std::string, MetaSlot> slots;
@@ -1167,9 +1178,31 @@ void cdc_commit_pending_for(const std::string &key)
 #ifdef S2M_VAULT_TEST
 // Test support: while set, the worker thread holds each batch it has taken from the queues without committing it.
 std::atomic<bool> g_cdcWorkerPause{false};
+std::atomic<int> g_cdcCallbacks{0};
+std::atomic<int> g_gcRuns{0};
+std::atomic<int> g_gcUnlockedRuns{0};
+
+// Called at the start of every directory GC: records whether another thread can still take the NolaMeta file lock
+// (then the caller does not hold it).
+void cdc_gc_probe()
+{
+    g_gcRuns.fetch_add(1);
+    bool held = false;
+    std::thread t([&held] {
+        if (CDC.ioMu.try_lock())
+            CDC.ioMu.unlock();
+        else
+            held = true;
+    });
+    t.join();
+    if (!held)
+        g_gcUnlockedRuns.fetch_add(1);
+}
 #endif
 
-void cdc_drain_pending([[maybe_unused]] bool fromWorker = false)
+// `fromWorker`: the pool callback. It releases the work gate in the same critical section that sees the queues
+// empty, so a request made after that submits a new callback and one made before is drained by this loop.
+void cdc_drain_pending(bool fromWorker = false)
 {
     for (;;)
     {
@@ -1181,7 +1214,11 @@ void cdc_drain_pending([[maybe_unused]] bool fromWorker = false)
         {
             std::lock_guard<std::mutex> lk(CDC.mu);
             if (CDC.metaWrites.empty() && CDC.stampQueue.empty() && CDC.indexQueue.empty() && CDC.preloadGuid.empty())
+            {
+                if (fromWorker)
+                    CDC.gate.idle();
                 break;
+            }
             writes.swap(CDC.metaWrites);
             stamps.swap(CDC.stampQueue);
             idxJobs.swap(CDC.indexQueue);
@@ -1225,7 +1262,10 @@ void cdc_drain_pending([[maybe_unused]] bool fromWorker = false)
         for (const auto &sj : stamps)
             cdc_commit_stamp(sj, &gc, preloadKey, &stampBytes);
         for (const meta::GcOwed::Root &r : gc.roots)
+        {
+            std::lock_guard<std::mutex> io(CDC.ioMu);
             (void)run_nola_meta_gc(r.path, r.isHostStore);
+        }
         for (auto &job : idxJobs)
         {
             nola::cdc::WorldIndex wi = nola::cdc::build_index(std::move(job.hguid), std::move(job.raw));
@@ -1259,22 +1299,26 @@ void cdc_drain_pending([[maybe_unused]] bool fromWorker = false)
 
 VOID CALLBACK cdc_work_cb(PTP_CALLBACK_INSTANCE, PVOID, PTP_WORK)
 {
+#ifdef S2M_VAULT_TEST
+    g_cdcCallbacks.fetch_add(1);
+#endif
     cdc_drain_pending(true);
 }
 
+// CDC.mu held, after the caller queued its operation.
 void cdc_submit_work_locked()
 {
     if (!CDC.accepting.load(std::memory_order_acquire))
         return;
     if (!CDC.work)
         CDC.work = CreateThreadpoolWork(&cdc_work_cb, nullptr, nullptr);
-    if (CDC.work)
+    if (CDC.work && CDC.gate.request())
         SubmitThreadpoolWork(CDC.work);
 }
 
 // Mirrors the queued bridge files (taken.txt / art_taken.txt) into the Steam-Cloud NolaMeta directory. The save
 // envelopes themselves are written directly by cdc_drain_pending.
-size_t cloud_drain_pending()
+size_t cloud_drain_pending(bool fromWorker = false)
 {
     size_t batches = 0;
     for (;;)
@@ -1283,7 +1327,11 @@ size_t cloud_drain_pending()
         {
             std::lock_guard<std::mutex> lk(CM.mu);
             if (CM.pending.empty())
+            {
+                if (fromWorker)
+                    CM.gate.idle();
                 break;
+            }
             batch.swap(CM.pending);
             nola::threads::stats().vault_q.store(0, std::memory_order_relaxed);
         }
@@ -1337,7 +1385,7 @@ size_t cloud_drain_pending()
 
 VOID CALLBACK cloud_work_cb(PTP_CALLBACK_INSTANCE, PVOID, PTP_WORK)
 {
-    cloud_drain_pending();
+    cloud_drain_pending(true);
 }
 
 void cloud_init_worker()
@@ -1345,12 +1393,14 @@ void cloud_init_worker()
     {
         std::lock_guard<std::mutex> lk(CM.mu);
         CM.accepting.store(true, std::memory_order_release);
+        CM.gate.reset();
         if (!CM.work)
             CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
     }
     {
         std::lock_guard<std::mutex> lk(CDC.mu);
         CDC.accepting.store(true, std::memory_order_release);
+        CDC.gate.reset();
         if (!CDC.work)
             CDC.work = CreateThreadpoolWork(&cdc_work_cb, nullptr, nullptr);
     }
@@ -1371,6 +1421,8 @@ void cloud_shutdown_worker()
     {
         WaitForThreadpoolWorkCallbacks(w, FALSE);
         CloseThreadpoolWork(w);
+        std::lock_guard<std::mutex> lk(CM.mu);
+        CM.gate.reset();
     }
     PTP_WORK cw = nullptr;
     {
@@ -1383,6 +1435,8 @@ void cloud_shutdown_worker()
     {
         WaitForThreadpoolWorkCallbacks(cw, FALSE);
         CloseThreadpoolWork(cw);
+        std::lock_guard<std::mutex> lk(CDC.mu);
+        CDC.gate.reset();
     }
     const size_t drained = cloud_drain_pending();
     {
@@ -1421,7 +1475,7 @@ void cloud_enqueue(const std::wstring &localRel)
     nola::threads::atomic_max(nola::threads::stats().vault_hwm, q);
     if (!CM.work)
         CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
-    if (CM.work)
+    if (CM.work && CM.gate.request())
         SubmitThreadpoolWork(CM.work);
 }
 
@@ -5301,6 +5355,17 @@ void vault_flush_sync()
 void vault_test_pause_cdc_worker(bool pause)
 {
     g_cdcWorkerPause.store(pause, std::memory_order_release);
+}
+
+int vault_test_cdc_worker_callbacks()
+{
+    return g_cdcCallbacks.load();
+}
+
+void vault_test_gc_runs(int &runs, int &unlocked)
+{
+    runs = g_gcRuns.exchange(0);
+    unlocked = g_gcUnlockedRuns.exchange(0);
 }
 #endif
 
