@@ -93,9 +93,16 @@ def main():
     )
     _, mrows = G.read_manifest(G.MANIFEST)
     check(
-        g["manifest"] == len(mrows) and g["manifest"] >= 97 and g["extra"] > 0,
+        g["manifest"] == len(mrows) and g["manifest"] >= 200,
         "table has the {} hook manifest rows and {} source rows".format(
             len(mrows), g["extra"]
+        ),
+    )
+    check(
+        g["via_ok"] == sum(1 for r in mrows if r["via"])
+        and sum(1 for r in mrows if r["kind"] == "read") >= 30,
+        "every read/offset row resolves through its via on the retail exe ({} rows)".format(
+            g["via_ok"]
         ),
     )
     with tempfile.TemporaryDirectory() as td:
@@ -184,7 +191,8 @@ def main():
         )
         struct.pack_into("<I", buf, e + 8, ts)
 
-        src = rows[g["manifest"] + len(rows[g["manifest"] :]) // 2]
+        extra = rows[g["manifest"] :]
+        src = extra[len(extra) // 2] if extra else rows[len(rows) // 2]
         so = pe.section(src["at"])
         lo = so[3] + src["at"] - so[1] - 16
         n = 256

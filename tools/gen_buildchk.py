@@ -1,6 +1,7 @@
 import argparse
 import os
 import re
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -8,6 +9,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from pe_util import Pe, default_exe_path, tokens_match
+from s2_re import find_matches
 
 ROOT = os.path.dirname(HERE)
 EXE_DEFAULT = default_exe_path()
@@ -18,7 +20,11 @@ OUT_INC = os.path.join(ROOT, "src", "s2x_buildchk_tab.inc")
 SELF_INC = "s2x_buildchk_tab.inc"
 WIN = 32
 MIN_FIXED = 8
-MIN_RVA = 0x100000
+# First RVA a source literal can name (the first section starts at 0x1000).
+MIN_RVA = 0x1000
+# Below this, a source literal is only an address when it is a function start or a leaf
+# function outside .pdata; small numbers inside a .pdata function body are struct offsets.
+LOW_RVA = 0x100000
 MAN_COLS = [
     "name",
     "kind",
@@ -39,6 +45,14 @@ CONTEXTS = [
     ("const", re.compile(r"\bk\w+\s*=\s*$")),
     ("hook", re.compile(r"\bHook\s+g_\w+\{\"[^\"]*\",\s*$")),
     ("aob", re.compile(r"[0-9A-Fa-f?]{2}\",\s*$")),
+]
+# Contexts that name an RVA outright. Below LOW_RVA only these count: an eq()/fn<>() call,
+# a Hook initializer, `exe() + 0x...` style module-base sums, or a k...Rva/k...Fn constant.
+LOW_CONTEXTS = [
+    ("call", re.compile(r"\b(eq|eq_seh|fn<\w+>)\(\s*$")),
+    ("hook", re.compile(r"\bHook\s+g_\w+\{\"[^\"]*\",\s*$")),
+    ("base", re.compile(r"(?:\bexe\(\)|\bbase|\bb|\bg_\w*[Bb]ase)\s*\+\s*$")),
+    ("rva", re.compile(r"\bk\w*(?:Rva|Fn)\w*\s*=\s*$")),
 ]
 LIT = re.compile(r"\b0x([0-9a-fA-F]+)\b")
 
@@ -83,6 +97,7 @@ def scan_literals(src_dir):
                 continue
             before = text[max(0, m.start() - 160) : m.start()]
             ctx = next((n for n, rx in CONTEXTS if rx.search(before)), None)
+            low_ok = any(rx.search(before) for _n, rx in LOW_CONTEXTS)
             ln = text.count("\n", 0, m.start()) + 1
             ls = text.rfind("\n", 0, m.start()) + 1
             le = text.find("\n", m.end())
@@ -93,6 +108,7 @@ def scan_literals(src_dir):
                     "file": fn,
                     "line": ln,
                     "ctx": ctx,
+                    "low_ok": low_ok,
                     "text": line.strip()[:120],
                 }
             )
@@ -103,7 +119,45 @@ def pat_text(tokens):
     return " ".join(tokens)
 
 
-def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None):
+def via_target(pe, at, via):
+    """Resolve a hooks.tsv ``via`` cell (``rip:off:len``, ``d32:off``, ``d8:off``)."""
+    try:
+        kind, rest = via.split(":", 1)
+        if kind == "rip":
+            off, ln = (int(x, 16) for x in rest.split(":", 1))
+            buf = pe.read(at + off, 4)
+            return None if buf is None else at + ln + struct.unpack("<i", buf)[0]
+        if kind in ("d32", "d8"):
+            n = 4 if kind == "d32" else 1
+            buf = pe.read(at + int(rest, 16), n)
+            if buf is None:
+                return None
+            return struct.unpack("<i" if n == 4 else "<b", buf)[0]
+    except (ValueError, struct.error):
+        return None
+    return None
+
+
+def row_target(r, rva):
+    """The address or offset a manifest row's ``via`` must resolve to, or None."""
+    if r["kind"] == "read":
+        return rva
+    if r["kind"] == "offset" and r["val"]:
+        return int(r["val"], 0)
+    return None
+
+
+def anchor_hits(pe, data, at, toks, cache):
+    """RVAs where ``toks`` match inside the section holding ``at`` (at most two)."""
+    sec = pe.section(at)
+    if sec is None:
+        return []
+    if sec[0] not in cache:
+        cache[sec[0]] = data[sec[3] : sec[3] + sec[4]]
+    return find_matches(cache[sec[0]], sec[1], toks, limit=2)
+
+
+def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None, verify=True):
     pe = Pe(exe_data)
     meta, mrows = read_manifest(manifest_path)
     build = build or meta.get("build", "")
@@ -119,6 +173,8 @@ def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None):
     errors = []
     reloc_wild = 0
     spans = []
+    via_ok = 0
+    views = {}
     for r in mrows:
         rva = int(r["rva"], 16)
         at = int(r["at"], 16) if r["at"] else rva
@@ -129,6 +185,34 @@ def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None):
                 "manifest row {}: aob does not match at {:x}".format(r["name"], at)
             )
             continue
+        if verify:
+            hits = anchor_hits(pe, exe_data, at, toks, views)
+            if len(hits) != 1:
+                errors.append(
+                    "manifest row {}: aob at {:x} matches {} times in its section, want exactly 1".format(
+                        r["name"], at, "more than 1" if len(hits) > 1 else 0
+                    )
+                )
+                continue
+        want = row_target(r, rva)
+        if r["kind"] in ("read", "offset") and not r["via"]:
+            errors.append(
+                "manifest row {}: kind {} needs a via".format(r["name"], r["kind"])
+            )
+            continue
+        if r["via"]:
+            got = via_target(pe, at, r["via"])
+            if want is not None and got != want:
+                errors.append(
+                    "manifest row {}: via {} resolves to {} but the row says {:x}".format(
+                        r["name"],
+                        r["via"],
+                        "nothing" if got is None else f"{got:x}",
+                        want,
+                    )
+                )
+                continue
+            via_ok += 1
         for k in pe.reloc_bytes(at, len(toks)):
             if toks[k] != "??":
                 toks[k] = "??"
@@ -166,6 +250,28 @@ def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None):
         if any(a <= rva < b for a, b in src_spans):
             skipped.append((rva, where, "inside an earlier source row", L["text"]))
             continue
+        if rva < LOW_RVA:
+            if not L["low_ok"]:
+                skipped.append(
+                    (
+                        rva,
+                        where,
+                        "below 0x100000 and not an exe-relative address context",
+                        L["text"],
+                    )
+                )
+                continue
+            fb = pe.func_bounds(rva)
+            if fb is not None and fb[0] != rva:
+                skipped.append(
+                    (
+                        rva,
+                        where,
+                        f"inside the function at {fb[0]:x}, not a function start",
+                        L["text"],
+                    )
+                )
+                continue
         s = pe.section(rva)
         if s is None or rva >= pe.size_of_image:
             skipped.append((rva, where, "outside the image", L["text"]))
@@ -248,6 +354,7 @@ def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None):
         "tsv": tsv_text,
         "inc": inc_text,
         "manifest": man_n,
+        "via_ok": via_ok,
         "extra": extra_n,
         "skipped": skipped,
         "reloc_wild": reloc_wild,
@@ -257,6 +364,13 @@ def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None):
         "build": build,
         "rows": rows,
     }
+
+
+def verified_text(g):
+    return (
+        f"buildchk verify: {g['manifest']} manifest anchors match the exe exactly once; "
+        f"{g['via_ok']} read/offset rows resolve through their via to the recorded target"
+    )
 
 
 def main():
@@ -297,6 +411,7 @@ def main():
             raise SystemExit(
                 "; ".join(drift) + " (regenerate with tools/gen_buildchk.py)"
             )
+        print(verified_text(g))
         print("buildchk --check: generated table and include are current")
         return
     with open(a.out_tsv, "w", encoding="utf-8", newline="\n") as f:
@@ -306,6 +421,7 @@ def main():
     if not a.quiet:
         for rva, where, why, text in g["skipped"]:
             print(f"skip 0x{rva:x} {where}: {why} | {text}")
+    print(verified_text(g))
     print(
         f"buildchk table: exe ts={g['ts']:08x} .text={g['textvs']:x} "
         f"ver={g['ver']} build={g['build']}; {g['manifest']} manifest rows, "

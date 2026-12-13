@@ -20,6 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
+import gen_buildchk
 import pe_util
 import s2_re
 
@@ -264,6 +265,116 @@ def test_via_target():
     check(s2_re._via_target(neg, 0x1000, "d8:3") == -8, "via d8:3 sign-extends")
     check(s2_re._via_target(neg, 0x1000, "d32:3") == -8, "via d32:3 reads -8")
     check(s2_re._via_target(neg, 0x1000, "x9:3") is None, "via rejects unknown class")
+
+
+MAN_HEAD = "name\tkind\trva\tat\taob\tpro\tvia\tval\tfn\tuse\tbuild\tfeature\n"
+
+
+def gen_image(patches):
+    """Raw bytes of ``build_pe()`` with each ``rva: bytes`` patch written into .text."""
+    data = bytearray(build_pe())
+    for rva, blob in patches.items():
+        off = 0x200 + rva - 0x1000
+        data[off : off + len(blob)] = blob
+    return bytes(data)
+
+
+def gen_run(data, manifest_rows, sources):
+    """``gen_buildchk.generate`` on a synthetic image, manifest and source tree."""
+    with tempfile.TemporaryDirectory() as td:
+        src = os.path.join(td, "src")
+        os.mkdir(src)
+        for name, text in sources.items():
+            with open(os.path.join(src, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        man = os.path.join(td, "hooks.tsv")
+        with open(man, "w", encoding="utf-8", newline="") as f:
+            f.write(MAN_HEAD + "".join("\t".join(r) + "\n" for r in manifest_rows))
+        with mock.patch.object(pe_util.Pe, "version", return_value="1.0.0.0"):
+            return gen_buildchk.generate(data, man, src, build="1")
+
+
+def gen_fails(data, manifest_rows):
+    try:
+        gen_run(data, manifest_rows, {})
+    except SystemExit as exc:
+        return str(exc)
+    return None
+
+
+def test_buildchk_generate():
+    glob = 0x2500
+    code = (
+        b"\x48\x8b\x05"
+        + struct.pack("<i", glob - (0x1120 + 7))
+        + b"\xde\xad\xc0\xde\x0f\x0b"
+    )
+    data = gen_image({0x1120: code})
+    aob = "48 8B 05 ?? ?? ?? ?? DE AD C0 DE"
+    row = [
+        "lowglob",
+        "read",
+        f"{glob:x}",
+        "1120",
+        aob,
+        "",
+        "rip:3:7",
+        "",
+        "",
+        "",
+        "1",
+        "t",
+    ]
+    src = {
+        "s2m_low.cpp": (
+            f"constexpr uintptr_t kGlob = 0x{glob:x};\n"
+            "const uint32_t kLeafRva = 0x1200;\n"
+            "auto *q = exe() + 0x1010;\n"
+        ),
+        "s2m_base.cpp": "auto *p = exe() + 0x1400;\nauto *v = cmc + 0x1500;\nconst uint32_t kLeaf = 0x1600;\n",
+    }
+    g = gen_run(data, [row], src)
+    by_rva = {r["rva"]: r for r in g["rows"]}
+    check(
+        sorted(by_rva) == [0x1200, 0x1400, glob]
+        and by_rva[0x1200]["name"] == "s2m_low"
+        and by_rva[0x1400]["name"] == "s2m_base"
+        and g["manifest"] == 1
+        and g["extra"] == 2
+        and g["via_ok"] == 1,
+        "generate: a read row and exe-relative literals below 0x100000 are covered",
+    )
+    why = {rva: w for rva, _where, w, _text in g["skipped"]}
+    check(
+        "covered by the hook manifest" in why.get(glob, "")
+        and "not a function start" in why.get(0x1010, ""),
+        "generate: a manifest global is covered, a struct offset inside a function is skipped",
+    )
+    check(
+        "not an exe-relative" in why.get(0x1500, "")
+        and "not an exe-relative" in why.get(0x1600, ""),
+        "generate: a low literal that is not an exe-relative sum or Rva constant is skipped",
+    )
+    bad = list(row)
+    bad[2] = f"{glob + 4:x}"
+    err = gen_fails(data, [bad])
+    check(
+        err is not None and "via rip:3:7 resolves to 2500" in err,
+        "generate: a read row whose via resolves elsewhere is rejected",
+    )
+    nov = list(row)
+    nov[6] = ""
+    err = gen_fails(data, [nov])
+    check(
+        err is not None and "needs a via" in err,
+        "generate: a read row without a via is rejected",
+    )
+    dup = ["dup", "call", "1000", "", "00 01 02 03", "", "", "", "", "", "1", "t"]
+    err = gen_fails(data, [dup])
+    check(
+        err is not None and "matches more than 1 times" in err,
+        "generate: an anchor that matches twice is rejected",
+    )
 
 
 def tsv_text(rows):
@@ -659,6 +770,7 @@ def main():
     test_index_decomp()
     test_export_symbols()
     test_via_target()
+    test_buildchk_generate()
     test_apply_port_updates()
     test_writes_decode()
     test_function_spans()
