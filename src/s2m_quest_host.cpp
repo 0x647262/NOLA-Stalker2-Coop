@@ -1,5 +1,6 @@
 #include "s2m_quest_internal.h"
 #include "s2m_digest_logic.h"
+#include "s2m_quest_share_logic.h"
 #include "s2m_gather_api.h"
 
 namespace s2m_quest
@@ -4463,6 +4464,14 @@ void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string 
         return;
     }
     int have = qiCount(pw, sid);
+    // A copy the shared-pickup ledger granted this peer counts toward the target whoever computed it.
+    const int held = E->share_held(sid, have);
+    if (held > tc)
+    {
+        log(F("quest.qimirror act=keep why=shared_grant sid=%s target=%d held=%d have=%d seq=%s", sid.c_str(), tc, held,
+              have, seq.c_str()));
+        tc = s2m_quest_share::mirror_target(tc, held);
+    }
     Q.pend.erase(sid);
     Q.re.erase(sid);
     Q.hold[sid] = t + 2 * fl("qmset", 3);
@@ -4873,12 +4882,13 @@ void qmTick(QiTab &T, Qi &Q, double t)
                     if (!host())
                     {
                         int hKnown = Q.authInv.count(sid) ? Q.authInv[sid] : 0;
-                        if (n > hKnown)
+                        const int claim = s2m_quest_share::claim_count(n, E->share_held(sid, n), hKnown);
+                        if (claim > hKnown)
                         {
                             Q.seq += 1;
                             Q.out.push_back(
-                                {"c," + std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-                            log(F("quest.qimirror act=claim sid=%s n=%d seq=%lld", sid.c_str(), n, Q.seq));
+                                {"c," + std::to_string(Q.seq) + "," + sid + "," + std::to_string(claim), std::nullopt});
+                            log(F("quest.qimirror act=claim sid=%s n=%d seq=%lld", sid.c_str(), claim, Q.seq));
                         }
                     }
                 }

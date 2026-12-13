@@ -148,6 +148,12 @@ class Env
     {
         return false;
     }
+    // Copies of `sid` the shared-pickup ledger granted this peer that it still holds (never above `have`).
+    // The mirror must not take these away.
+    virtual int share_held(const std::string &, int)
+    {
+        return 0;
+    }
     virtual bool nat_quest_sids(Id, std::vector<std::string> &)
     {
         return false;

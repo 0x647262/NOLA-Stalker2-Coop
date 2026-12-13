@@ -59,6 +59,7 @@ void qgReset(const char *why)
     Q.g.clear();
     Q.hold.clear();
     Q.put.clear();
+    Q.pins.clear();
     Q.based = false;
     LOG("qshare.reset why=" + lf_q(why));
 }
@@ -321,6 +322,7 @@ void qgApply(Counts &inv, const std::optional<std::string> &win)
                     inv[sid] = have + g;
                     Q.base[sid] = have + g;
                     Q.grants += 1;
+                    Q.pins.grant(sid, g);
                 }
                 LOG(sf("qshare.grant ok=1 act=%s sid=%s n=%lld src=%s who=%s have=%lld add=%lld",
                        g > 0 ? "create" : "already_have", sid.c_str(), n, lf_q(src).c_str(), qgWhoBase(who).c_str(),
@@ -391,6 +393,7 @@ void qgTick()
     if (!Q.based)
     {
         Q.base = inv;
+        Q.pins.rebase(inv);
         Q.based = true;
         Q.put.clear();
         Q.hold.clear();
@@ -417,6 +420,7 @@ void qgTick()
         }
         if (cur < b)
         {
+            Q.pins.follow(sid, cur);
             if (win && hasW && Q.win && Q.win->hasC)
             {
                 long long up = g0(wc, sid) - g0(Q.win->c, sid);
@@ -500,4 +504,8 @@ void qgTick()
     qgApply(inv, win);
 }
 } // namespace detail
+long long qshareHeld(const std::string &sid, long long have)
+{
+    return detail::S().qg.pins.held(sid, have);
+}
 } // namespace s2m_items

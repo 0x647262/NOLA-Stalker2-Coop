@@ -400,6 +400,10 @@ struct ProdEnv final : Env
     {
         return pw != 0 && s2x_isn_remove_in_pawn(pw, &sid, n, &done);
     }
+    int share_held(const std::string &sid, int have) override
+    {
+        return static_cast<int>(std::min<long long>(s2m_items::qshareHeld(sid, have), INT_MAX));
+    }
     bool nat_quest_sids(Id pw, std::vector<std::string> &out) override
     {
         return pw != 0 && s2x_isn_pawn_quest_sids(pw, &out);

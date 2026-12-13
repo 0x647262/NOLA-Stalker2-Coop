@@ -1,0 +1,21 @@
+# A copy the shared-pickup ledger granted survives every host-authoritative pass, however the host count moves
+role client
+flag qimirror 1
+flag qihostauth 1
+pawn 1
+natinv 1
+t 5
+vpeer 0 up 1
+run 3
+inv PromzonaArmyStorageKey 1
+pin PromzonaArmyStorageKey 1
+vpart 0 QI v,1;
+run 2
+vpart 0 QI v,2;
+run 2
+vpart 0 QI v,3;ANCQ01_VadaHvorostPDA=1
+run 2
+vpart 0 QI v,4;
+run 2
+invq PromzonaArmyStorageKey
+invq ANCQ01_VadaHvorostPDA

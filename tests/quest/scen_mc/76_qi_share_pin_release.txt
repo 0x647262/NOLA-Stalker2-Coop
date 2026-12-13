@@ -1,0 +1,26 @@
+# Using the copy up releases the pin: a later host removal (turn-in) takes the item as usual, and an item the
+# ledger never granted is removed on the first host pass
+role client
+flag qimirror 1
+flag qihostauth 1
+pawn 1
+natinv 1
+t 5
+vpeer 0 up 1
+run 3
+inv PromzonaArmyStorageKey 1
+inv ANCQ01_VadaHvorostPDA 1
+pin PromzonaArmyStorageKey 1
+vpart 0 QI v,1;ANCQ01_VadaHvorostPDA=1,PromzonaArmyStorageKey=1
+run 2
+vpart 0 QI v,2;PromzonaArmyStorageKey=1
+run 2
+invq ANCQ01_VadaHvorostPDA
+inv PromzonaArmyStorageKey 0
+pinfollow PromzonaArmyStorageKey
+vpart 0 QI v,3;PromzonaArmyStorageKey=1
+run 2
+invq PromzonaArmyStorageKey
+vpart 0 QI v,4;
+run 2
+invq PromzonaArmyStorageKey

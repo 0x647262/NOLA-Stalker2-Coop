@@ -1,0 +1,15 @@
+# A guest holding a pinned copy the host already spent claims only the copy it picked up afterwards
+role client
+flag qimirror 1
+flag qihostauth 1
+pawn 1
+natinv 1
+t 5
+vpeer 0 up 1
+run 3
+inv PromzonaArmyStorageKey 1
+pin PromzonaArmyStorageKey 1
+vpart 0 QI v,1;
+run 2
+inv PromzonaArmyStorageKey 2
+run 12

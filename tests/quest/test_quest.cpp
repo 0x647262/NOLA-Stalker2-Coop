@@ -1,5 +1,6 @@
 #include "s2m_evstream.h"
 #include "s2m_quest.h"
+#include "s2m_quest_share_logic.h"
 #include "s2m_text.h"
 #include <cmath>
 #include <cstdio>
@@ -63,6 +64,10 @@ struct World
     std::string lead = "none";
     bool hostDlg = false, deny = false, settled = true, dead = false, keyd = false, invOpen = false, joinp = false;
     bool worldHeld = false;
+    // inv_counts() answers from the fake inventory (native snapshot mode)
+    bool natInv = false;
+    // shared-pickup copies granted to this peer
+    s2m_quest_share::Pins pins;
     uint64_t epoch = 0;        // the local world epoch; 0 = none
     bool vaultRestore = false; // vault.restore is applying/just applied items
     int pakSchema = 2;         // NOLA pak schema; 2 (modern paks) unless a scenario sets 1 for the fold dedupe
@@ -318,6 +323,20 @@ struct FakeEnv final : Env
         auto &m = Wd.inv[obj];
         auto it = m.find(sid);
         return it == m.end() ? 0 : it->second;
+    }
+    bool inv_counts(Id pw, std::map<std::string, int> &out) override
+    {
+        out.clear();
+        if (!Wd.natInv)
+            return false;
+        for (const auto &kv : Wd.inv[pw])
+            if (kv.second > 0)
+                out[kv.first] = kv.second;
+        return true;
+    }
+    int share_held(const std::string &sid, int have) override
+    {
+        return static_cast<int>(Wd.pins.held(sid, have));
     }
     bool give(const std::string &sid, int n, std::string &) override
     {
@@ -1049,6 +1068,48 @@ static int runUnitTests()
             "diag host: questRollback logs trunc with kept and dropped counts");
     }
 
+    // Shared-pickup pins: the mirror target never drops below the granted copies the peer still holds, and the
+    // peer's own consumption releases them.
+    {
+        s2m_quest_share::Pins p;
+        p.grant("Key", 1);
+        p.grant("Key", 0);
+        p.grant("Note", -2);
+        chk(p.held("Key", 1) == 1 && p.held("Note", 5) == 0, "share pins: grants of one or more copies are held");
+        chk(s2m_quest_share::mirror_target(0, p.held("Key", 1)) == 1,
+            "share pins: a zero target is lifted to the granted copy");
+        chk(s2m_quest_share::mirror_target(3, p.held("Key", 1)) == 3, "share pins: a higher target is left alone");
+        chk(p.held("Key", 0) == 0, "share pins: a copy the peer no longer holds is not pinned");
+        for (int pass = 0; pass < 5; ++pass)
+            p.follow("Key", 1);
+        chk(p.held("Key", 1) == 1, "share pins: unchanged holdings keep the pin across passes");
+        p.grant("Key", 2);
+        p.follow("Key", 2);
+        chk(p.held("Key", 9) == 2, "share pins: the pin follows a partial local use down");
+        p.follow("Key", 0);
+        chk(p.held("Key", 1) == 0 && s2m_quest_share::mirror_target(0, p.held("Key", 1)) == 0,
+            "share pins: local consumption releases the pin so a later removal applies");
+    }
+
+    // A rebuilt inventory releases pins for copies used meanwhile, so a later re-give cannot revive them; a guest
+    // claims only copies beyond the pinned ones the host no longer holds.
+    {
+        s2m_quest_share::Pins p;
+        p.grant("Key", 1);
+        p.grant("Note", 2);
+        p.grant("Pda", 1);
+        const std::map<std::string, long long> now = {{"Note", 1}, {"Pda", 1}};
+        p.rebase(now);
+        chk(p.held("Key", 1) == 0, "share pins: rebase drops a pin whose copy was used during the wait");
+        p.follow("Key", 1);
+        chk(p.held("Key", 1) == 0, "share pins: a re-give after rebase does not revive the pin");
+        chk(p.held("Note", 9) == 1 && p.held("Pda", 9) == 1, "share pins: rebase caps pins at the fresh counts");
+        chk(s2m_quest_share::claim_count(2, 1, 0) == 1, "share claim: a second pickup claims one, not the spent copy");
+        chk(s2m_quest_share::claim_count(1, 1, 0) == 0, "share claim: the pinned copy alone claims nothing");
+        chk(s2m_quest_share::claim_count(2, 1, 1) == 2, "share claim: a copy the host still holds claims as before");
+        chk(s2m_quest_share::claim_count(3, 0, 0) == 3, "share claim: unpinned items claim in full");
+    }
+
     fs::remove_all(base, ec);
     std::printf("QUEST UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;
@@ -1135,6 +1196,14 @@ int main(int argc, char **argv)
             else
                 Wd.inv[Wd.pw].erase(a[0]);
         }
+        else if (c == "natinv")
+            Wd.natInv = a[0] != "0";
+        else if (c == "pin")
+            Wd.pins.grant(a[0], std::atoi(a[1].c_str()));
+        else if (c == "pinfollow")
+            Wd.pins.follow(a[0], Wd.inv[Wd.pw].count(a[0]) ? Wd.inv[Wd.pw][a[0]] : 0);
+        else if (c == "invq")
+            emit("INV " + a[0] + " " + std::to_string(Wd.inv[Wd.pw].count(a[0]) ? Wd.inv[Wd.pw][a[0]] : 0));
         else if (c == "oinv")
         {
             int n = std::atoi(a[2].c_str());

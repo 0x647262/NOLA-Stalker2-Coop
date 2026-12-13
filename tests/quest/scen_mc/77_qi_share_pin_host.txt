@@ -1,0 +1,24 @@
+# The host's own granted copy (a guest's pickup shared to the host) is kept when a guest reports zero, even with
+# host-side removal enabled; an ungranted item is still removed
+role host
+flag qimirror 1
+flag qihostauth 1
+flag qmrmhost 1
+pawn 1
+natinv 1
+t 5
+views 2
+vpeer 0 up 1
+vpeer 1 up 1
+run 3
+inv PromzonaArmyStorageKey 1
+inv ANCQ01_VadaHvorostPDA 1
+pin PromzonaArmyStorageKey 1
+vpart 1 QI 1,PromzonaArmyStorageKey,0
+run 2
+vpart 1 QI 2,PromzonaArmyStorageKey,0
+run 2
+vpart 1 QI 3,ANCQ01_VadaHvorostPDA,0
+run 2
+invq PromzonaArmyStorageKey
+invq ANCQ01_VadaHvorostPDA
