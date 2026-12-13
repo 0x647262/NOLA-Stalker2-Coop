@@ -1,4 +1,6 @@
 #pragma once
+#include "nola_x1.h"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -258,42 +260,11 @@ struct TagTab
     }
 };
 
-inline bool up_az(char c)
-{
-    return c >= 'A' && c <= 'Z';
-}
-inline bool tag_ch(char c)
-{
-    return up_az(c) || (c >= '0' && c <= '9');
-}
-
+// The flight recorder reads x1 like the bridge: a frame ends at the next '#' of any kind.
 template <class Fn> void each_tag(std::string_view x1, Fn &&fn)
 {
-    size_t i = 0;
-    while (i < x1.size())
-    {
-        if (x1[i] != '#')
-        {
-            ++i;
-            continue;
-        }
-        size_t j = i + 1;
-        if (j < x1.size() && up_az(x1[j]))
-        {
-            while (j < x1.size() && tag_ch(x1[j]))
-                ++j;
-            if (j < x1.size() && x1[j] == ':')
-            {
-                size_t pb = j + 1, pe = x1.find('#', pb);
-                if (pe == std::string_view::npos)
-                    pe = x1.size();
-                fn(x1.substr(i + 1, j - i - 1), x1.substr(pb, pe - pb));
-                i = pe;
-                continue;
-            }
-        }
-        ++i;
-    }
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, nola::x1::End::any_hash))
+        fn(f.tag, f.payload);
 }
 
 struct Clock

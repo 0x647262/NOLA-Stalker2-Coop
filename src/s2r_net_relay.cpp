@@ -1979,43 +1979,14 @@ const V &get_or_zero(const V &o, std::string_view k)
     return p ? *p : zero;
 }
 
+// Lane payloads run to the next header, so a '#' that starts no header stays in the payload.
+constexpr nola::x1::End kLaneEnd = nola::x1::End::next_header;
+
 std::vector<std::pair<std::string, size_t>> x1_tag_sizes(std::string_view x1)
 {
     std::vector<std::pair<std::string, size_t>> out;
-    size_t i = 0;
-    while ((i = x1.find('#', i)) != std::string_view::npos)
-    {
-        size_t j = i + 1;
-        while (j < x1.size() && ((x1[j] >= 'A' && x1[j] <= 'Z') || (x1[j] >= '0' && x1[j] <= '9')))
-            ++j;
-        if (j == i + 1 || j >= x1.size() || x1[j] != ':' || x1[i + 1] < 'A' || x1[i + 1] > 'Z')
-        {
-            i = j;
-            continue;
-        }
-        size_t b = j + 1;
-        size_t e = b;
-        while (e < x1.size())
-        {
-            size_t h = x1.find('#', e);
-            if (h == std::string_view::npos)
-            {
-                e = x1.size();
-                break;
-            }
-            size_t k = h + 1;
-            while (k < x1.size() && ((x1[k] >= 'A' && x1[k] <= 'Z') || (x1[k] >= '0' && x1[k] <= '9')))
-                ++k;
-            if (k > h + 1 && k < x1.size() && x1[k] == ':' && x1[h + 1] >= 'A' && x1[h + 1] <= 'Z')
-            {
-                e = h;
-                break;
-            }
-            e = h + 1;
-        }
-        out.push_back({std::string(x1.substr(i + 1, j - i - 1)), e - b});
-        i = e;
-    }
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, kLaneEnd))
+        out.push_back({std::string(f.tag), f.payload.size()});
     return out;
 }
 
@@ -2235,56 +2206,16 @@ void split_x1_lanes(std::string_view x1, const std::unordered_map<std::string, u
     p2_out.clear();
     if (x1.empty())
         return;
-    size_t i = 0;
-    size_t first_tag = std::string_view::npos;
-    auto find_next_tag = [&](size_t from, size_t &colon_out) -> size_t {
-        size_t pos = from;
-        while ((pos = x1.find('#', pos)) != std::string_view::npos)
-        {
-            size_t j = pos + 1;
-            if (j < x1.size() && x1[j] >= 'A' && x1[j] <= 'Z')
-            {
-                while (j < x1.size() && ((x1[j] >= 'A' && x1[j] <= 'Z') || (x1[j] >= '0' && x1[j] <= '9')))
-                    ++j;
-                if (j > pos + 1 && j < x1.size() && x1[j] == ':')
-                {
-                    colon_out = j;
-                    return pos;
-                }
-            }
-            pos = pos + 1;
-        }
-        return std::string_view::npos;
-    };
-    size_t colon = 0;
-    first_tag = find_next_tag(0, colon);
-    if (first_tag == std::string_view::npos)
+    p0_out.append(nola::x1::lead(x1, kLaneEnd));
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, kLaneEnd))
     {
-        p0_out.assign(x1);
-        return;
-    }
-    if (first_tag > 0)
-        p0_out.append(x1.substr(0, first_tag));
-    i = first_tag;
-    while (i < x1.size())
-    {
-        size_t pay_b = colon + 1;
-        size_t next_c = 0;
-        size_t next_t = find_next_tag(pay_b, next_c);
-        size_t pay_e = (next_t == std::string_view::npos) ? x1.size() : next_t;
-        std::string_view tag = x1.substr(i + 1, colon - i - 1);
-        std::string_view pay = x1.substr(pay_b, pay_e - pay_b);
-        uint8_t lane = (tag == "H") ? 0 : lookup_tag_lane(tag, tag_lanes);
+        uint8_t lane = (f.tag == "H") ? 0 : lookup_tag_lane(f.tag, tag_lanes);
         if (lane == 0)
-            p0_out.append(x1.substr(i, pay_e - i));
+            p0_out.append(x1.substr(f.begin, f.end - f.begin));
         else if (lane == 1)
-            p1_out.emplace_back(std::string(tag), std::string(pay));
+            p1_out.emplace_back(std::string(f.tag), std::string(f.payload));
         else
-            p2_out.emplace_back(std::string(tag), std::string(pay));
-        if (next_t == std::string_view::npos)
-            break;
-        i = next_t;
-        colon = next_c;
+            p2_out.emplace_back(std::string(f.tag), std::string(f.payload));
     }
 }
 
@@ -2983,42 +2914,13 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
             return Err::none;
         }
         rx_seq_[lane] = seq;
-        auto find_next_tag = [&](size_t from, size_t &colon_out) -> size_t {
-            size_t pos = from;
-            while ((pos = body.find('#', pos)) != std::string::npos)
-            {
-                size_t j = pos + 1;
-                if (j < body.size() && body[j] >= 'A' && body[j] <= 'Z')
-                {
-                    while (j < body.size() &&
-                           ((body[j] >= 'A' && body[j] <= 'Z') || (body[j] >= '0' && body[j] <= '9')))
-                        ++j;
-                    if (j > pos + 1 && j < body.size() && body[j] == ':')
-                    {
-                        colon_out = j;
-                        return pos;
-                    }
-                }
-                pos = pos + 1;
-            }
-            return std::string::npos;
-        };
-        size_t colon = 0;
-        size_t ti = find_next_tag(0, colon);
-        while (ti != std::string::npos)
+        for (const nola::x1::Frame &f : nola::x1::frames(body, kLaneEnd))
         {
-            size_t pay_b = colon + 1;
-            size_t next_c = 0;
-            size_t next_t = find_next_tag(pay_b, next_c);
-            size_t pay_e = (next_t == std::string::npos) ? body.size() : next_t;
-            std::string tag = body.substr(ti + 1, colon - ti - 1);
-            std::string pay = body.substr(pay_b, pay_e - pay_b);
-            if (pay.empty())
+            std::string tag(f.tag);
+            if (f.payload.empty())
                 rx_tags_[lane].erase(tag);
             else
-                rx_tags_[lane][std::move(tag)] = std::move(pay);
-            ti = next_t;
-            colon = next_c;
+                rx_tags_[lane][std::move(tag)] = std::string(f.payload);
         }
         if (has_hdr_)
         {
@@ -3376,7 +3278,8 @@ bool Assembler::render_with_bin(const std::set<std::string> &local_need, double 
             js::dump_str(kv.second.s, out);
             slot.has_x1 = true;
             slot.pos = out.size() - 1; // right before closing quote of "x1"
-            slot.has_ascii_nn = (kv.second.s.find("#NN:") != std::string::npos);
+            nola::x1::Frame nn;
+            slot.has_ascii_nn = nola::x1::find_frame(kv.second.s, "NN", kLaneEnd, nn);
             wrote_x1 = true;
         }
         else if (dx != 0 && kv.first == "x" && kv.second.is_num())

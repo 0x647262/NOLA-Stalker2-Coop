@@ -5,6 +5,7 @@
 // Pure C++23 with zero UE4SS or Win32 dependencies.
 
 #include "nola_strmap.h"
+#include "nola_x1.h"
 
 #include <algorithm>
 #include <array>
@@ -882,25 +883,8 @@ inline void update_look_cache(std::unordered_map<int32_t, std::string> &cache, c
 // #NN: and #NL: Extractor / Parser / Renderer
 // ============================================================================
 
-inline size_t find_next_x1_tag(std::string_view s, size_t pos)
-{
-    for (size_t i = pos; i < s.size(); ++i)
-    {
-        if (s[i] != '#' || i + 2 >= s.size())
-            continue;
-        char c = s[i + 1];
-        if (!(c >= 'A' && c <= 'Z'))
-            continue;
-        size_t j = i + 2;
-        while (j < s.size() && ((s[j] >= 'A' && s[j] <= 'Z') || (s[j] >= '0' && s[j] <= '9')))
-            ++j;
-        if (j < s.size() && s[j] == ':')
-            return i;
-    }
-    return std::string_view::npos;
-}
-
-// Extracts #NN:... and #NL:... from x1, returning x1 with those tags stripped.
+// Extracts #NN:... and #NL:... from x1, returning x1 with those tags stripped. A payload runs to the next header, so
+// a '#' that starts no header stays in it.
 inline bool extract_nn_nl(std::string_view x1, std::string &stripped_x1, std::string &nn_payload,
                           std::string &nl_payload)
 {
@@ -908,49 +892,24 @@ inline bool extract_nn_nl(std::string_view x1, std::string &stripped_x1, std::st
     nl_payload.clear();
     bool found = false;
     stripped_x1.clear();
-    size_t pos = 0;
-    while (pos < x1.size())
+    size_t keep_from = 0;
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, nola::x1::End::next_header))
     {
-        size_t h = find_next_x1_tag(x1, pos);
-        if (h == std::string_view::npos)
+        if (f.tag != "NN" && f.tag != "NL")
+            continue;
+        if (!found)
         {
-            if (found)
-                stripped_x1.append(x1.substr(pos));
-            break;
+            found = true;
+            stripped_x1.reserve(x1.size());
         }
-        size_t col = x1.find(':', h + 1);
-        std::string_view tag = x1.substr(h + 1, col - h - 1);
-        size_t val_b = col + 1;
-        size_t val_e = find_next_x1_tag(x1, val_b);
-        if (val_e == std::string_view::npos)
-            val_e = x1.size();
-        if (tag == "NN" || tag == "NL")
-        {
-            if (!found)
-            {
-                found = true;
-                stripped_x1.reserve(x1.size());
-                stripped_x1.append(x1.substr(0, h));
-            }
-            else if (h > pos)
-            {
-                stripped_x1.append(x1.substr(pos, h - pos));
-            }
-            if (tag == "NN")
-                nn_payload.assign(x1.substr(val_b, val_e - val_b));
-            else
-                nl_payload.assign(x1.substr(val_b, val_e - val_b));
-            pos = val_e;
-        }
-        else
-        {
-            if (found)
-                stripped_x1.append(x1.substr(pos, val_e - pos));
-            pos = val_e;
-        }
+        stripped_x1.append(x1.substr(keep_from, f.begin - keep_from));
+        keep_from = f.end;
+        (f.tag == "NN" ? nn_payload : nl_payload).assign(f.payload);
     }
     if (!found)
         stripped_x1.assign(x1);
+    else
+        stripped_x1.append(x1.substr(keep_from));
     return found;
 }
 

@@ -536,6 +536,33 @@ static void test_nn_nl_extract_and_full_subrecord_roundtrip()
           "format_bin_stats formats diagnostics");
 }
 
+// NN/NL extraction reads '#TAG:payload' strings: a payload runs to the next '#TAG:' header, so a '#' that does not
+// start a header stays inside it.
+static std::string extract_str(const std::string &x1)
+{
+    std::string stripped, nn, nl;
+    const bool found = extract_nn_nl(x1, stripped, nn, nl);
+    return std::string(found ? "found" : "none") + " [" + stripped + "] nn[" + nn + "] nl[" + nl + "]";
+}
+static void test_x1_frame_split()
+{
+    check(extract_str("#NN:a#y") == "found [] nn[a#y] nl[]", "extract: '#' inside a payload stays in it");
+    check(extract_str("#NN:#") == "found [] nn[#] nl[]", "extract: lone '#' payload");
+    check(extract_str("#NN:a#NL:b") == "found [] nn[a] nl[b]", "extract: NN then NL");
+    check(extract_str("#NN:") == "found [] nn[] nl[]", "extract: empty payload is found");
+    check(extract_str("#NN a") == "none [#NN a] nn[] nl[]", "extract: missing ':' is not a frame");
+    check(extract_str("#H:1#NN:a#y#ND:z") == "found [#H:1#ND:z] nn[a#y] nl[]", "extract: neighbours are kept");
+    check(extract_str("lead#NN:a") == "found [lead] nn[a] nl[]", "extract: leading text is kept");
+    check(extract_str("lead#H:1") == "none [lead#H:1] nn[] nl[]", "extract: nothing to strip keeps the input");
+    check(extract_str("#NN:a#NN:b") == "found [] nn[b] nl[]", "extract: last duplicate wins");
+    check(extract_str("#nN:a") == "none [#nN:a] nn[] nl[]", "extract: lowercase tag is not a frame");
+    check(extract_str("#H:1#NN:a#") == "found [#H:1] nn[a#] nl[]", "extract: trailing '#' stays in the payload");
+    check(extract_str("#NN:a#y#NL:b#z#H:q") == "found [#H:q] nn[a#y] nl[b#z]", "extract: both payloads keep '#'");
+    check(extract_str("#H:1#y#NN:a") == "found [#H:1#y] nn[a] nl[]", "extract: '#' in a neighbour stays");
+    check(extract_str("#NN:a#:b#NL:c") == "found [] nn[a#:b] nl[c]", "extract: '#:' is payload");
+    check(extract_str("#N:a#NL:b") == "found [#N:a] nn[] nl[b]", "extract: a one-letter neighbour tag");
+}
+
 static void test_audit_regressions()
 {
     // #2: Cross-lane reordering (P0 arrives before delayed P1) + lane-change forces keyframe + no bogus future t
@@ -1739,6 +1766,7 @@ int main()
     test_explicit_despawn_and_presence();
     test_p0_unfragmented_budget_and_anti_starvation();
     test_nn_nl_extract_and_full_subrecord_roundtrip();
+    test_x1_frame_split();
     test_audit_regressions();
     test_encode_shared_sleep_and_settled_corpse();
     test_zomb_fake_pelvis_revive_roundtrip();

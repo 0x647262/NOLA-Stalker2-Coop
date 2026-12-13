@@ -67,9 +67,124 @@ static std::string get(const fs::path &p)
     return s.str();
 }
 
+// One '#TAG:payload' string is read by several relay-side readers; each keeps its own rule for a '#' inside a
+// payload. These pins fix every reader's behaviour on the same awkward inputs.
+static std::string sizes_str(std::string_view x1)
+{
+    std::string o;
+    for (auto &kv : proto::x1_tag_sizes(x1))
+        o += kv.first + "=" + std::to_string(kv.second) + ";";
+    return o;
+}
+static std::string lanes_str(std::string_view x1)
+{
+    const std::unordered_map<std::string, uint8_t> lanes{{"AB", 0}, {"CD", 2}};
+    std::string p0;
+    std::vector<std::pair<std::string, std::string>> p1, p2;
+    proto::split_x1_lanes(x1, &lanes, p0, p1, p2);
+    std::string o = "p0[" + p0 + "]";
+    for (auto &kv : p1)
+        o += " p1[" + kv.first + "=" + kv.second + "]";
+    for (auto &kv : p2)
+        o += " p2[" + kv.first + "=" + kv.second + "]";
+    return o;
+}
+static std::string assembled_str(const std::string &body)
+{
+    js::V hdr = js::V::Object();
+    hdr.set("sid", js::V::Str("x1pin"));
+    hdr.set("f", js::V::Int(1));
+    hdr.set("t", js::V::Real(1.0));
+    hdr.set("x", js::V::Real(0.0));
+    hdr.set("y", js::V::Real(0.0));
+    hdr.set("z", js::V::Real(0.0));
+    hdr.set("frag", js::V::Int(4));
+    hdr.set("x1", js::V::Str("#H:h"));
+    hdr.set("ids", js::V::Arr());
+    proto::Assembler rx;
+    std::string err;
+    rx.feed(proto::pack(proto::T_HDR, hdr), 1.0, err);
+    if (rx.feed(proto::pack_x1_lane(proto::T_X1_P1, 1, body), 1.1, err) != proto::Assembler::Err::none)
+        return "ERR";
+    const js::V *h = rx.hdr();
+    const js::V *x = h ? h->get("x1") : nullptr;
+    return x ? x->s : "NOHDR";
+}
+static void x1_frame_rules()
+{
+    // Tag sizes: a payload runs to the next '#TAG:' header, so a bare '#' stays inside it.
+    check(sizes_str("#AB:x#y") == "AB=3;", "x1 sizes: '#' inside a payload belongs to the payload");
+    check(sizes_str("#AB:#") == "AB=1;", "x1 sizes: a lone '#' payload counts one byte");
+    check(sizes_str("#AB:x#CD:z") == "AB=1;CD=1;", "x1 sizes: a header ends the previous payload");
+    check(sizes_str("#AB:") == "AB=0;", "x1 sizes: empty payload has size 0");
+    check(sizes_str("#AB x") == "", "x1 sizes: missing ':' is not a frame");
+    check(sizes_str("#AB:1#CD:2") == "AB=1;CD=1;", "x1 sizes: back-to-back frames");
+    check(sizes_str("lead#AB:x") == "AB=1;", "x1 sizes: leading text is skipped");
+    check(sizes_str("#aB:x") == "" && sizes_str("#:x") == "" && sizes_str("#1B:x") == "",
+          "x1 sizes: tag must be [A-Z][A-Z0-9]*");
+    check(sizes_str("#AB:x#y#CD:z") == "AB=3;CD=1;", "x1 sizes: stray '#' then header");
+    check(sizes_str("#AB:x#") == "AB=2;", "x1 sizes: trailing '#' stays in the payload");
+    check(sizes_str("#A#B:q") == "B=1;", "x1 sizes: header after a tagless '#'");
+
+    // Relay filter: a frame ends at the next '#' of any kind, so the payload is cut at a stray '#'.
+    const std::set<std::string> ab{"AB"}, cd{"CD"}, abcd{"AB", "CD"}, abw{"AB", "@W"};
+    check(s2r::x1_relay("#AB:x#y", ab) == "#AB:x", "x1 relay: '#' inside a payload cuts the frame");
+    check(s2r::x1_relay("#AB:#", ab) == "#AB:", "x1 relay: lone '#' payload is cut to empty");
+    check(s2r::x1_relay("#AB:x#CD:z", ab) == "#AB:x" && s2r::x1_relay("#AB:x#CD:z", cd) == "#CD:z",
+          "x1 relay: keeps only the listed tags");
+    check(s2r::x1_relay("#AB:", ab) == "#AB:", "x1 relay: empty payload is kept");
+    check(s2r::x1_relay("#AB x", ab).empty(), "x1 relay: missing ':' is not a frame");
+    check(s2r::x1_relay("#AB:1#CD:2", abcd) == "#AB:1#CD:2", "x1 relay: back-to-back frames");
+    check(s2r::x1_relay("#AB:x#y#CD:z", abcd) == "#AB:x#CD:z", "x1 relay: text after a stray '#' is dropped");
+    check(s2r::x1_relay("lead#AB:x", ab) == "#AB:x" && s2r::x1_relay("lead#AB:x", abw) == "lead#AB:x",
+          "x1 relay: leading text only with the @W pseudo tag");
+    check(s2r::x1_relay("#aB:x", abw).empty() && s2r::x1_relay("#:x", abw).empty() &&
+              s2r::x1_relay("#1B:x", abw).empty(),
+          "x1 relay: tag must be [A-Z][A-Z0-9]*");
+    check(s2r::x1_relay("#AB:x#", ab) == "#AB:x", "x1 relay: trailing '#' is cut");
+    check(s2r::x1_relay("lead#y#AB:x", abw) == "lead#AB:x", "x1 relay: lead ends at the first '#'");
+
+    // Lane splitter: payload runs to the next header, the lead is the text before the first header.
+    check(lanes_str("#AB:x#y") == "p0[#AB:x#y]", "x1 lanes: '#' inside a lane-0 payload is forwarded");
+    check(lanes_str("#AB:#") == "p0[#AB:#]", "x1 lanes: lone '#' payload is forwarded");
+    check(lanes_str("#AB:x#CD:z") == "p0[#AB:x] p2[CD=z]", "x1 lanes: header splits lanes");
+    check(lanes_str("#AB:") == "p0[#AB:]", "x1 lanes: empty lane-0 payload");
+    check(lanes_str("#ZZ:") == "p0[] p1[ZZ=]", "x1 lanes: empty lane-1 payload is kept");
+    check(lanes_str("#AB x") == "p0[#AB x]", "x1 lanes: no header means all of it is lane 0");
+    check(lanes_str("lead#AB:x") == "p0[lead#AB:x]", "x1 lanes: lead stays in lane 0");
+    check(lanes_str("lead#CD:x") == "p0[lead] p2[CD=x]", "x1 lanes: lead before a lane-2 frame");
+    check(lanes_str("#AB:x#y#CD:z") == "p0[#AB:x#y] p2[CD=z]", "x1 lanes: stray '#' stays with the lane-0 frame");
+    check(lanes_str("#CD:x#aB:y") == "p0[] p2[CD=x#aB:y]", "x1 lanes: a lowercase tag is payload");
+    check(lanes_str("#AB:x#") == "p0[#AB:x#]", "x1 lanes: trailing '#' is forwarded");
+    check(lanes_str("#CD:1#ZZ:2") == "p0[] p1[ZZ=2] p2[CD=1]", "x1 lanes: back-to-back frames");
+    check(lanes_str("") == "p0[]", "x1 lanes: empty input");
+    check(lanes_str("#:x") == "p0[#:x]" && lanes_str("#1B:x") == "p0[#1B:x]", "x1 lanes: bad tag is lead text");
+    check(lanes_str("#CD:#") == "p0[] p2[CD=#]", "x1 lanes: lone '#' payload on lane 2");
+
+    // Assembler: tags are rebuilt in sorted order, an empty payload erases, lead text is not kept.
+    check(assembled_str("#AB:x#y") == "#H:h#AB:x#y", "x1 assembler: '#' inside a payload is kept");
+    check(assembled_str("#AB:#") == "#H:h#AB:#", "x1 assembler: lone '#' payload is kept");
+    check(assembled_str("#AB:x#CD:z") == "#H:h#AB:x#CD:z", "x1 assembler: two frames");
+    check(assembled_str("#AB:") == "#H:h", "x1 assembler: empty payload erases the tag");
+    check(assembled_str("#AB x") == "#H:h", "x1 assembler: missing ':' adds nothing");
+    check(assembled_str("lead#AB:x") == "#H:h#AB:x", "x1 assembler: lead is dropped");
+    check(assembled_str("#AB:x#y#CD:z") == "#H:h#AB:x#y#CD:z", "x1 assembler: stray '#' stays with its frame");
+    check(assembled_str("#AB:x#") == "#H:h#AB:x#", "x1 assembler: trailing '#' is kept");
+    check(assembled_str("#aB:x") == "#H:h" && assembled_str("#:x") == "#H:h" && assembled_str("#1B:x") == "#H:h",
+          "x1 assembler: tag must be [A-Z][A-Z0-9]*");
+    check(assembled_str("#CD:2#AB:1") == "#H:h#AB:1#CD:2", "x1 assembler: sorted by tag");
+    check(assembled_str("#AB:1#AB:2") == "#H:h#AB:2", "x1 assembler: last duplicate wins");
+
+    // Urgency compares the relayed lead (cut at the first '#') with the lane-0 text (cut at the first header).
+    check(s2r::x1_has_urgent_tag("a#b#K:1", nullptr) && s2r::x1_has_urgent_tag("a#b", nullptr) &&
+              s2r::x1_has_urgent_tag("#H:x", nullptr) && !s2r::x1_has_urgent_tag("a#K:1", nullptr),
+          "x1 urgency: lead text with a stray '#' counts as lane-0 text");
+}
+
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    x1_frame_rules();
     fs::path d = fs::temp_directory_path() / "s2r_sxreq_test";
     std::error_code ec;
     fs::remove_all(d, ec);

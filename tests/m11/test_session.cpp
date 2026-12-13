@@ -2652,6 +2652,23 @@ static void tBudget()
     CHECK(mh.find("#NN:t1") != std::string::npos && mh.find("#AS:16") != std::string::npos);
     CHECK(strip(x1, "ZZ") == x1);
     CHECK(present("#NN:t1;#CL:x;#QB:y;#X:z;#AS:16").empty());
+
+    // A stripped frame runs to the next '#TAG:' header; a '#' that starts no header stays in the payload.
+    CHECK(strip("#AB:x#y", "AB").empty());
+    CHECK(strip("#AB:#", "AB").empty());
+    CHECK(strip("#AB:x#CD:z", "AB") == "#CD:z" && strip("#AB:x#CD:z", "CD") == "#AB:x");
+    CHECK(strip("#AB:", "AB").empty());
+    CHECK(strip("#AB x", "AB") == "#AB x");
+    CHECK(strip("#AB:1#CD:2", "AB") == "#CD:2");
+    CHECK(strip("lead#AB:x", "AB") == "lead");
+    CHECK(strip("#AB:x#y#CD:z", "AB") == "#CD:z" && strip("#AB:x#y#CD:z", "CD") == "#AB:x#y");
+    CHECK(strip("#AB:1#AB:2#CD:3", "AB") == "#CD:3");
+    CHECK(strip("#AB:x#", "AB").empty());
+    CHECK(strip("#H:1#y#AB:x#CD:z", "AB") == "#H:1#y#CD:z");
+    CHECK(strip("#aB:x#CD:z", "aB") == "#CD:z" && strip("#aB:x#CD:z", "AB") == "#aB:x#CD:z");
+    CHECK(has_tag("#AB:x", "AB") && has_tag("lead#AB:", "AB") && !has_tag("#AB x", "AB") && !has_tag("#ABC:x", "AB"));
+    CHECK(present("#X:1#y#MH:2").size() == 1 && present("#MH:").size() == 1 && present("#MH x").empty() &&
+          present("x#MH").empty());
 }
 
 static void tRegressions()

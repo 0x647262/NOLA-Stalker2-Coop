@@ -7,6 +7,7 @@
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
 #include "nola_seh.h"
+#include "nola_x1.h"
 #include "s2n_dead_logic.h"
 #include "s2n_destroy_logic.h"
 #include "s2n_probe_logic.h"
@@ -9471,20 +9472,14 @@ auto poll_in() -> void
     g_poll.ft = fa.ftLastWriteTime;
     ++g_pollRead;
     std::string_view x1(t.data() + q + 1, q2 - q - 1);
-    auto part = [&](std::string_view tag) -> std::string_view {
-        size_t i = x1.find(tag);
-        if (i == std::string_view::npos)
-            return {};
-        i += tag.size();
-        size_t j = x1.find('#', i);
-        return x1.substr(i, j == std::string_view::npos ? std::string_view::npos : j - i);
-    };
+    // The polled x1 text ends a frame at the next '#' of any kind.
+    auto part = [&](std::string_view tag) { return nola::x1::payload_of(x1, tag, nola::x1::End::any_hash); };
     g_pollMs += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
-    if (client_run(1, part("#NN:"), part("#NL:"), g_poll.meA, g_poll.pupA, g_poll.tgtA, g_poll.busy, 2))
+    if (client_run(1, part("NN"), part("NL"), g_poll.meA, g_poll.pupA, g_poll.tgtA, g_poll.busy, 2))
         g_poll.lastRun = now;
     try
     {
-        dmg_client(part("#ND:"), now_s());
+        dmg_client(part("ND"), now_s());
     }
     catch (...)
     {

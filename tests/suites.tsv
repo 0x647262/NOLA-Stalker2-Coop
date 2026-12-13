@@ -10,8 +10,8 @@ wsplice_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	b
 strip_be	par	60	%NOLA_OFFLINE_DIR%\testsave\be_26123434,%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	build strip/build_be	src/s2m_strip*;src/s2m_savefile*;src/s2m_wsplice*;tests/strip/*
 wsplice	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	build wsplice/build_test	
 wsplice_unit	par	40		build wsplice/build_override_pos ;; build wsplice/build_cap	src/s2m_wsplice*;src/s2m_strip*;src/s2m_savefile*;tests/wsplice/*
-net	par	60		build net/build_test:core ;; build net/build_sxreq	src/s2r_net*;src/s2r_bin*;tests/net/*
-x0	par	45		build x0/build_test ;; exe x0/out/test_x0.exe	src/s2x_*;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/test_build.py;tests/baseline.tsv;cppbuild/*
+net	par	60		build net/build_test:core ;; build net/build_sxreq	src/s2r_net*;src/s2r_bin*;src/nola_x1.h;tests/net/*
+x0	par	45		build x0/build_test ;; exe x0/out/test_x0.exe	src/s2x_*;src/nola_x1.h;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/test_build.py;tests/baseline.tsv;cppbuild/*
 modbus	par	10		build modbus/build_test	src/s2x_modbus*;include/nola_mod_api.h;tests/modbus/*
 lock	par	40		build lock/build_test ;; exe lock/out/test_lock.exe --self ;; py lock/run_mc.py ;; build lock/build_prod_check	src/s2m_lock*;src/s2m_pop*;tests/lock/*
 damage	par	30		build damage/build_test	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv
@@ -35,15 +35,15 @@ title	par	10		build title/build_test	assets/*
 pcompass	par	10		build pcompass/build_test	src/s2m_pcompass*
 text	par	10		build text/build_test ;; py text/check.py	data/nola_texts.tsv;tools/gen_texts.py
 wpkg	par	15	{tests}\wpkg\fixtures\host_save.sav	build wpkg/build_test	
-nat	par	10		build nat/build ;; py nat/test_gen_nat_abilities.py	data/nat_classes.tsv;data/nat_abilities.tsv;tools/gen_nat_classes.py;src/s2n_dsdrop.h;src/s2n_ability_logic.h;src/s2n_nat_api.h;tests/nat/*.cpp;tests/nat/*.py;src/s2n_dead_logic.h;src/s2n_wpn_logic.h;src/s2n_destroy_logic.h;src/s2n_probe_logic.h;src/s2n_look_logic.h
-net_udp_core	excl	70		build net/build_test:core --if-missing ;; py net/hub_world.py out/hub_core ;; py net/udp_test.py out/udp_core --no-glue	src/s2r_net*;src/s2r_bin*;tests/net/*
-net_glue	excl	50	{repo}\cppbuild\Output\_deps\polyhook2-src	build net/build_test:glue ;; py net/udp_test.py out_glue/udp --only-glue --glue-exe out_glue/glue_test.exe --port 28000	src/s2r_net*;src/s2r_x0*;tests/net/*
+nat	par	10		build nat/build ;; py nat/test_gen_nat_abilities.py	data/nat_classes.tsv;data/nat_abilities.tsv;tools/gen_nat_classes.py;src/s2n_dsdrop.h;src/s2n_ability_logic.h;src/s2n_nat_api.h;tests/nat/*.cpp;tests/nat/*.py;src/s2n_dead_logic.h;src/s2n_wpn_logic.h;src/s2n_destroy_logic.h;src/s2n_probe_logic.h;src/s2n_look_logic.h;src/s2r_bin*;src/nola_x1.h
+net_udp_core	excl	70		build net/build_test:core --if-missing ;; py net/hub_world.py out/hub_core ;; py net/udp_test.py out/udp_core --no-glue	src/s2r_net*;src/s2r_bin*;src/nola_x1.h;tests/net/*
+net_glue	excl	50	{repo}\cppbuild\Output\_deps\polyhook2-src	build net/build_test:glue ;; py net/udp_test.py out_glue/udp --only-glue --glue-exe out_glue/glue_test.exe --port 28000	src/s2r_net*;src/s2r_x0*;src/nola_x1.h;tests/net/*
 strip_full	full	600	%NOLA_OFFLINE_DIR%\s1\port\oracle	build strip/build_test	
 natlayer	par	120	{repo}\cppbuild\Output\Game__Shipping__Win64\lib\Unreal.lib	build natlayer/build_test	
 paknodes	par	15	{repo}\.tools\paksrc	py paknodes/check.py	
 flight	par	20		build flight/build_test ;; exe flight/out/test_fr.exe wrap.frd ;; py flight/check_fr.py	
 census	par	15		build census/build_test ;; py census/worlddiff_test.py	
-fuzz	par	120		build fuzz/build_test	tests/fuzz/*;src/s2m_savefile*;src/s2m_strip*;src/s2m_wsplice*;src/s2m_wpkg*;src/s2r_bin*;src/s2r_net_*;src/s2x_overlay_logic.h;src/nola_parse*;src/s2m_equip_parse*;src/nola_tlv.h;src/s2m_vault_meta.h;src/nola_fastcdc.h
+fuzz	par	120		build fuzz/build_test	tests/fuzz/*;src/s2m_savefile*;src/s2m_strip*;src/s2m_wsplice*;src/s2m_wpkg*;src/s2r_bin*;src/s2r_net_*;src/s2x_overlay_logic.h;src/nola_parse*;src/nola_x1.h;src/s2m_equip_parse*;src/nola_tlv.h;src/s2m_vault_meta.h;src/nola_fastcdc.h
 nbot	par	10		build nbot/build_test	
 buildchk_self	par	15		build buildchk/build_test ;; exe buildchk/out/test_buildchk.exe self ;; py buildchk/test_pe_re.py	
 buildchk	excl	60	C:\Program Files (x86)\Steam\steamapps\common\S.T.A.L.K.E.R. 2 Heart of Chornobyl\Stalker2\Binaries\Win64\Stalker2-Win64-Shipping.exe	build buildchk/build_test ;; py buildchk/run.py	

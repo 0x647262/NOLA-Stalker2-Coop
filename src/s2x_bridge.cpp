@@ -2,6 +2,7 @@
 #include "s2x_fr.h"
 #include "nola_diag.h"
 #include "nola_hash.h"
+#include "nola_x1.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -24,88 +25,38 @@ void set_npc_bin_blob(std::string blob)
     std::lock_guard<std::mutex> lk(g_npcBinMu);
     g_pendingNpcBin = std::move(blob);
 }
-static bool up_az(char c)
-{
-    return c >= 'A' && c <= 'Z';
-}
-static bool tag_ch(char c)
-{
-    return up_az(c) || (c >= '0' && c <= '9');
-}
 static bool lspace(char c)
 {
     return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r';
 }
 using nola::lf_q;
 
+// The bridge reads x1 with the rule that a frame ends at the next '#' of any kind.
+constexpr nola::x1::End kEnd = nola::x1::End::any_hash;
+
 std::vector<TagSpan> x1_tags(std::string_view x1)
 {
     std::vector<TagSpan> v;
-    size_t i = 0;
-    while (i < x1.size())
-    {
-        if (x1[i] != '#')
-        {
-            ++i;
-            continue;
-        }
-        size_t j = i + 1;
-        if (j < x1.size() && up_az(x1[j]))
-        {
-            while (j < x1.size() && tag_ch(x1[j]))
-                ++j;
-            if (j < x1.size() && x1[j] == ':')
-            {
-                size_t pb = j + 1, pe = x1.find('#', pb);
-                if (pe == std::string_view::npos)
-                    pe = x1.size();
-                v.push_back({x1.substr(i + 1, j - i - 1), x1.substr(pb, pe - pb), i, pe});
-                i = pe;
-                continue;
-            }
-        }
-        ++i;
-    }
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, kEnd))
+        v.push_back({f.tag, f.payload, f.begin, f.end});
     return v;
 }
 bool x1_first(std::string_view x1, std::string_view tag, std::string &out)
 {
-    char stackBuf[64];
-    std::string heapBuf;
-    std::string_view pat;
-    if (tag.size() + 2 <= sizeof(stackBuf))
-    {
-        stackBuf[0] = '#';
-        std::memcpy(stackBuf + 1, tag.data(), tag.size());
-        stackBuf[1 + tag.size()] = ':';
-        pat = std::string_view(stackBuf, tag.size() + 2);
-    }
-    else
-    {
-        heapBuf.reserve(tag.size() + 2);
-        heapBuf += '#';
-        heapBuf += tag;
-        heapBuf += ':';
-        pat = heapBuf;
-    }
-    size_t p = x1.find(pat);
-    if (p == std::string_view::npos)
+    nola::x1::Frame f;
+    if (!nola::x1::find_frame(x1, tag, kEnd, f))
         return false;
-    size_t b = p + pat.size(), e = x1.find('#', b);
-    out.assign(x1.substr(b, e == std::string_view::npos ? std::string_view::npos : e - b));
+    out.assign(f.payload);
     return true;
 }
 std::string_view x1_lead(std::string_view x1)
 {
-    size_t p = x1.find('#');
-    return x1.substr(0, p);
+    return nola::x1::lead(x1, kEnd);
 }
 std::string x1_strip(std::string_view x1, const std::set<std::string> &tags, bool strip_lead)
 {
     std::string o;
-    size_t lead = x1.find('#');
-    if (lead == std::string_view::npos)
-        lead = x1.size();
+    size_t lead = nola::x1::lead_end(x1, kEnd);
     size_t cur = 0;
     if (strip_lead)
         cur = lead;
@@ -712,9 +663,9 @@ std::string NetRel::x1in(const std::string &x1, double now, const std::string *p
         if (now - h.at < hold_s)
         {
             size_t eq = h.k.find('=');
-            bool ok = eq != std::string::npos && eq > 0 && up_az(h.k[0]) && eq + 1 < h.k.size();
+            bool ok = eq != std::string::npos && eq > 0 && nola::x1::tag_first(h.k[0]) && eq + 1 < h.k.size();
             for (size_t j = 1; ok && j < eq; ++j)
-                if (!tag_ch(h.k[j]))
+                if (!nola::x1::tag_char(h.k[j]))
                     ok = false;
             if (ok)
             {
@@ -1920,39 +1871,17 @@ const Bridge::Own *Bridge::pseudo(std::string_view tag) const
 static void build_x1_idx(std::string_view x1, std::vector<Bridge::View::X1Span> &out)
 {
     out.clear();
-    size_t i = 0;
-    while (i < x1.size())
-    {
-        if (x1[i] != '#')
-        {
-            ++i;
-            continue;
-        }
-        size_t j = i + 1;
-        if (j < x1.size() && up_az(x1[j]))
-        {
-            while (j < x1.size() && tag_ch(x1[j]))
-                ++j;
-            if (j < x1.size() && x1[j] == ':')
-            {
-                size_t pb = j + 1, pe = x1.find('#', pb);
-                if (pe == std::string_view::npos)
-                    pe = x1.size();
-                out.push_back({(uint32_t)(i + 1), (uint32_t)(j - i - 1), (uint32_t)pb, (uint32_t)(pe - pb)});
-                i = pe;
-                continue;
-            }
-        }
-        ++i;
-    }
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, kEnd))
+        out.push_back({(uint32_t)(f.begin + 1), (uint32_t)f.tag.size(), (uint32_t)(f.begin + 1 + f.tag.size() + 1),
+                       (uint32_t)f.payload.size()});
 }
 
 static bool is_std_tag(std::string_view tg)
 {
-    if (tg.empty() || !up_az(tg[0]))
+    if (tg.empty() || !nola::x1::tag_first(tg[0]))
         return false;
     for (size_t i = 1; i < tg.size(); ++i)
-        if (!tag_ch(tg[i]))
+        if (!nola::x1::tag_char(tg[i]))
             return false;
     return true;
 }

@@ -12,6 +12,7 @@
 #include "nola_hash.h"
 #include "nola_parse.h"
 #include "nola_tlv.h"
+#include "nola_x1.h"
 #include "nola_zlib.h"
 #include "nola_seh.h"
 #include <Windows.h>
@@ -2577,6 +2578,205 @@ static void t_parse()
     check(!nola::parse_f64("notanumber", f64) && f64 == 3.5, "parse_f64 non-numeric");
 }
 
+// The bridge reads '#TAG:payload' strings with one rule: a frame ends at the next '#' of any kind, so a payload never
+// contains '#'. These pins fix that rule for each reader on the same awkward inputs.
+static std::string tags_str(std::string_view x1)
+{
+    std::string o;
+    for (auto &t : x1_tags(x1))
+        o += std::string(t.tag) + "=" + std::string(t.pay) + "@" + std::to_string(t.begin) + "-" +
+             std::to_string(t.end) + ";";
+    return o;
+}
+static std::string first_str(std::string_view x1, std::string_view tag)
+{
+    std::string o;
+    return x1_first(x1, tag, o) ? "[" + o + "]" : "none";
+}
+static std::string strip_str(std::string_view x1, std::set<std::string> tags, bool lead)
+{
+    return x1_strip(x1, tags, lead);
+}
+static std::string rpart_str(const std::string &x1, const char *tag)
+{
+    Bridge &B = bridge();
+    coop_session_reset();
+    bool ch = false;
+    const std::string js = "{\"v\":2,\"sid\":\"fr1\",\"t\":%T%,\"x\":1,\"y\":2,\"z\":3,\"x1\":\"" + x1 + "\"}";
+    for (const char *t : {"1.0", "2.0"})
+    {
+        std::string j = js;
+        j.replace(j.find("%T%"), 3, t);
+        B.take_in(j, 100.0, ch);
+    }
+    std::string v;
+    const bool ok = rpart(tag, v);
+    coop_session_reset();
+    return ok ? "[" + v + "]" : "none";
+}
+static std::string pure_frames(std::string_view s, nola::x1::End end)
+{
+    std::string o;
+    for (const nola::x1::Frame &f : nola::x1::frames(s, end))
+        o += std::string(f.tag) + "=" + std::string(f.payload) + "@" + std::to_string(f.begin) + "-" +
+             std::to_string(f.end) + ";";
+    return o;
+}
+static void t_x1_parser()
+{
+    using nola::x1::End;
+    const End any = End::any_hash, nxt = End::next_header;
+    struct Row
+    {
+        const char *in;
+        const char *any;
+        const char *nxt;
+    };
+    const Row rows[] = {
+        {"#AB:x#y", "AB=x@0-5;", "AB=x#y@0-7;"},
+        {"#AB:#", "AB=@0-4;", "AB=#@0-5;"},
+        {"#AB:x#CD:z", "AB=x@0-5;CD=z@5-10;", "AB=x@0-5;CD=z@5-10;"},
+        {"#AB:", "AB=@0-4;", "AB=@0-4;"},
+        {"#AB x", "", ""},
+        {"#AB:1#CD:2", "AB=1@0-5;CD=2@5-10;", "AB=1@0-5;CD=2@5-10;"},
+        {"lead#AB:x", "AB=x@4-9;", "AB=x@4-9;"},
+        {"#aB:x", "", ""},
+        {"#:x", "", ""},
+        {"#1B:x", "", ""},
+        {"#AB:x#y#CD:z", "AB=x@0-5;CD=z@7-12;", "AB=x#y@0-7;CD=z@7-12;"},
+        {"#AB:x#", "AB=x@0-5;", "AB=x#@0-6;"},
+        {"#A#B:q", "B=q@2-6;", "B=q@2-6;"},
+        {"#AB:x#CD:", "AB=x@0-5;CD=@5-9;", "AB=x@0-5;CD=@5-9;"},
+        {"#AB:x#aB:y#CD:z", "AB=x@0-5;CD=z@10-15;", "AB=x#aB:y@0-10;CD=z@10-15;"},
+        {"", "", ""},
+        {"#", "", ""},
+        {"#A:", "A=@0-3;", "A=@0-3;"},
+        {"#A", "", ""},
+    };
+    for (const Row &r : rows)
+    {
+        check(pure_frames(r.in, any) == r.any, ("x1 frames any_hash: " + std::string(r.in)).c_str());
+        check(pure_frames(r.in, nxt) == r.nxt, ("x1 frames next_header: " + std::string(r.in)).c_str());
+    }
+    check(nola::x1::lead("lead#AB:x", any) == "lead" && nola::x1::lead("a#b#CD:x", any) == "a" &&
+              nola::x1::lead("a#b#CD:x", nxt) == "a#b" && nola::x1::lead("plain", nxt) == "plain" &&
+              nola::x1::lead("#AB:x", nxt).empty(),
+          "x1 lead: ends at the first '#' or the first header");
+
+    size_t colon = 0;
+    check(nola::x1::find_header("a#b#CD:x", 0, colon) == 3 && colon == 6 &&
+              nola::x1::find_header("#A:", 0, colon) == 0 &&
+              nola::x1::find_header("#A", 0, colon) == std::string_view::npos &&
+              nola::x1::find_header("#:x", 0, colon) == std::string_view::npos &&
+              nola::x1::find_header("#aB:x", 0, colon) == std::string_view::npos &&
+              nola::x1::find_header("#AB:x#CD:y", 1, colon) == 5 &&
+              nola::x1::find_header("#AB:x", 1, colon) == std::string_view::npos,
+          "x1 header: [A-Z][A-Z0-9]* then ':' and the start offset");
+
+    nola::x1::Frame f;
+    check(nola::x1::find_frame("#AB:1#AB:2", "AB", any, f) && f.payload == "1" && f.begin == 0 && f.end == 5 &&
+              nola::x1::find_frame("#AB:1#AB:2", "AB", any, f, 1) && f.payload == "2" && f.begin == 5,
+          "x1 find: first match at or after the offset");
+    check(nola::x1::find_frame("#AB:x#y", "AB", nxt, f) && f.payload == "x#y" &&
+              nola::x1::find_frame("#AB:x#y", "AB", any, f) && f.payload == "x",
+          "x1 find: payload end follows the rule given");
+    check(!nola::x1::find_frame("#AB:x", "A", any, f) && !nola::x1::find_frame("#AB x", "AB", any, f) &&
+              !nola::x1::find_frame("", "AB", any, f) && !nola::x1::find_frame("#AB:", "ABC", any, f),
+          "x1 find: exact tag and ':' required");
+    check(nola::x1::find_frame("#low:v#AB:1", "low", any, f) && f.payload == "v",
+          "x1 find: a tag outside the header charset matches literally");
+    check(nola::x1::payload_of("#AB:x#CD:z", "CD", any) == "z" && nola::x1::payload_of("#AB:x", "CD", any).empty() &&
+              nola::x1::payload_of("#AB:", "AB", any).empty(),
+          "x1 payload_of: empty when absent or empty");
+
+    // Over every short string on a small alphabet: frames never overlap, stay in order, and a '#' in an any_hash
+    // payload is impossible; next_header frames tile the text after the lead exactly.
+    const char alpha[] = {'#', 'A', '1', ':', 'x', 'a'};
+    bool tiled = true, ordered = true, no_hash = true, lead_ok = true;
+    std::string s;
+    std::function<void(int)> rec = [&](int left) {
+        for (End end : {any, nxt})
+        {
+            size_t prev = 0;
+            std::string rebuilt(nola::x1::lead(s, end));
+            for (const nola::x1::Frame &fr : nola::x1::frames(s, end))
+            {
+                if (fr.begin < prev || fr.end < fr.begin + 3 || fr.end > s.size())
+                    ordered = false;
+                prev = fr.end;
+                if (end == any && fr.payload.find('#') != std::string_view::npos)
+                    no_hash = false;
+                if (end == nxt)
+                    rebuilt += s.substr(fr.begin, fr.end - fr.begin);
+            }
+            if (end == nxt && rebuilt != s)
+                tiled = false;
+            if (end == any && nola::x1::lead(s, any).find('#') != std::string_view::npos)
+                lead_ok = false;
+        }
+        if (!left)
+            return;
+        for (char c : alpha)
+        {
+            s.push_back(c);
+            rec(left - 1);
+            s.pop_back();
+        }
+    };
+    rec(7);
+    check(tiled && ordered && no_hash && lead_ok,
+          "x1 frames: tiling, order and payload rules hold on all short strings");
+}
+
+static void t_x1_frame_rules()
+{
+    check(tags_str("#AB:x#y") == "AB=x@0-5;", "x1 tags: '#' inside a payload ends the frame");
+    check(tags_str("#AB:#") == "AB=@0-4;", "x1 tags: lone '#' payload is empty");
+    check(tags_str("#AB:x#CD:z") == "AB=x@0-5;CD=z@5-10;", "x1 tags: two frames");
+    check(tags_str("#AB:") == "AB=@0-4;", "x1 tags: empty payload");
+    check(tags_str("#AB x").empty(), "x1 tags: missing ':' is not a frame");
+    check(tags_str("#AB:1#CD:2") == "AB=1@0-5;CD=2@5-10;", "x1 tags: back-to-back frames");
+    check(tags_str("lead#AB:x") == "AB=x@4-9;", "x1 tags: leading text is skipped");
+    check(tags_str("#aB:x").empty() && tags_str("#:x").empty() && tags_str("#1B:x").empty(),
+          "x1 tags: tag must be [A-Z][A-Z0-9]*");
+    check(tags_str("#AB:x#y#CD:z") == "AB=x@0-5;CD=z@7-12;", "x1 tags: text after a stray '#' is dropped");
+    check(tags_str("#AB:x#") == "AB=x@0-5;", "x1 tags: trailing '#' is dropped");
+    check(tags_str("#A#B:q") == "B=q@2-6;", "x1 tags: header after a tagless '#'");
+    check(tags_str("#AB:x#CD:") == "AB=x@0-5;CD=@5-9;", "x1 tags: empty last payload");
+
+    check(first_str("#AB:x#y", "AB") == "[x]" && first_str("#AB:#", "AB") == "[]", "x1 first: payload cut at '#'");
+    check(first_str("#AB:x#CD:z", "CD") == "[z]" && first_str("#AB:x#y#CD:z", "CD") == "[z]",
+          "x1 first: finds a later frame");
+    check(first_str("#AB x", "AB") == "none" && first_str("#AB:x", "A") == "none" && first_str("", "AB") == "none",
+          "x1 first: needs the exact tag and ':'");
+    check(first_str("#AB:1#AB:2", "AB") == "[1]", "x1 first: first duplicate wins");
+    check(first_str("#low:v#AB:1", "low") == "[v]" && first_str("#aB:x", "aB") == "[x]",
+          "x1 first: a tag outside [A-Z][A-Z0-9]* still matches literally");
+    check(first_str("#AB:", "AB") == "[]", "x1 first: empty payload is found");
+
+    check(x1_lead("lead#AB:x") == "lead" && x1_lead("a#b#AB:x") == "a" && x1_lead("#AB:x").empty() &&
+              x1_lead("plain") == "plain" && x1_lead("").empty(),
+          "x1 lead: text before the first '#'");
+
+    check(strip_str("#AB:x#y#CD:z", {"AB"}, false) == "#y#CD:z", "x1 strip: text after a stray '#' stays");
+    check(strip_str("#AB:x#y#CD:z", {"CD"}, false) == "#AB:x#y", "x1 strip: a later frame is removed");
+    check(strip_str("lead#AB:x#CD:z", {"AB"}, true) == "#CD:z" &&
+              strip_str("lead#AB:x#CD:z", {"AB"}, false) == "lead#CD:z",
+          "x1 strip: lead removed only on request");
+    check(strip_str("a#b#AB:x", {"CD"}, true) == "#b#AB:x", "x1 strip: lead ends at the first '#'");
+    check(strip_str("#AB:1#AB:2#CD:3", {"AB"}, false) == "#CD:3", "x1 strip: every duplicate is removed");
+
+    check(rpart_str("W0#H:host,v1,b1,Medium,nx1#AB1:he#llo#CD1:z", "AB1") == "[he]" &&
+              rpart_str("W0#H:host,v1,b1,Medium,nx1#AB1:he#llo#CD1:z", "CD1") == "[z]",
+          "x1 index: '#' inside a payload ends the frame");
+    check(rpart_str("W0#H:host,v1,b1,Medium,nx1#AB1:#CD1:z", "AB1") == "[]" &&
+              rpart_str("W0#H:host,v1,b1,Medium,nx1#AB1:#CD1:z", "CD1") == "[z]",
+          "x1 index: empty payload then a frame");
+    check(rpart_str("W0#H:host,v1,b1,Medium,nx1#AB1 x#CD1:z", "AB1") == "none", "x1 index: missing ':' is not a frame");
+    check(rpart_str("W0#H:host,v1,b1,Medium,nx1#ab1:q#CD1:z", "ab1") == "[q]",
+          "x1 index: non-standard tag falls back to the literal lookup");
+}
+
 static void t_slow_x1_tags()
 {
     fset("netrel", Val::I(0), "test");
@@ -4436,6 +4636,8 @@ int main(int argc, char **argv)
     t_views();
     t_hub_tag();
     t_views_ur();
+    t_x1_parser();
+    t_x1_frame_rules();
     t_slow_x1_tags();
     t_round9e_bridge();
     t_round10b();

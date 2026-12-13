@@ -85,46 +85,16 @@ std::unordered_map<std::string, uint8_t> tag_lanes_d1(std::string_view tsv)
     return out;
 }
 
-static bool rt_up(char c)
-{
-    return c >= 'A' && c <= 'Z';
-}
-static bool rt_ch(char c)
-{
-    return rt_up(c) || (c >= '0' && c <= '9');
-}
-
+// The relay filter ends a frame at the next '#' of any kind.
 std::string x1_relay(std::string_view x1, const std::set<std::string> &keep)
 {
+    constexpr nola::x1::End end = nola::x1::End::any_hash;
     std::string o;
     if (keep.count("@W"))
-        o.append(x1.substr(0, x1.find('#')));
-    size_t i = 0;
-    while (i < x1.size())
-    {
-        if (x1[i] != '#')
-        {
-            ++i;
-            continue;
-        }
-        size_t j = i + 1;
-        if (j < x1.size() && rt_up(x1[j]))
-        {
-            while (j < x1.size() && rt_ch(x1[j]))
-                ++j;
-            if (j < x1.size() && x1[j] == ':')
-            {
-                size_t pe = x1.find('#', j + 1);
-                if (pe == std::string_view::npos)
-                    pe = x1.size();
-                if (keep.count(std::string(x1.substr(i + 1, j - i - 1))))
-                    o.append(x1.substr(i, pe - i));
-                i = pe;
-                continue;
-            }
-        }
-        ++i;
-    }
+        o.append(nola::x1::lead(x1, end));
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, end))
+        if (keep.count(std::string(f.tag)))
+            o.append(x1.substr(f.begin, f.end - f.begin));
     return o;
 }
 

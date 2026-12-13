@@ -93,6 +93,26 @@ int main(int argc, char **argv)
         check(n == 3 && tags == "QB=1;a|b;c HC=x Q9=z ", "x1 tag split matches the bridge rules", tags);
     }
     {
+        auto split = [](std::string_view x1) {
+            std::string o;
+            each_tag(x1,
+                     [&](std::string_view t, std::string_view p) { o += std::string(t) + "=" + std::string(p) + ";"; });
+            return o;
+        };
+        check(split("#AB:x#y") == "AB=x;", "x1 tag split: '#' inside a payload ends the frame");
+        check(split("#AB:#") == "AB=;", "x1 tag split: lone '#' payload is empty");
+        check(split("#AB:x#CD:z") == "AB=x;CD=z;", "x1 tag split: two frames");
+        check(split("#AB:") == "AB=;", "x1 tag split: empty payload");
+        check(split("#AB x").empty(), "x1 tag split: missing ':' is not a frame");
+        check(split("#AB:1#CD:2") == "AB=1;CD=2;", "x1 tag split: back-to-back frames");
+        check(split("lead#AB:x") == "AB=x;", "x1 tag split: leading text is skipped");
+        check(split("#aB:x").empty() && split("#:x").empty() && split("#1B:x").empty(),
+              "x1 tag split: tag must be [A-Z][A-Z0-9]*");
+        check(split("#AB:x#y#CD:z") == "AB=x;CD=z;", "x1 tag split: text after a stray '#' is dropped");
+        check(split("#AB:x#") == "AB=x;", "x1 tag split: trailing '#' is dropped");
+        check(split("#A#B:q") == "B=q;", "x1 tag split: header after a tagless '#'");
+    }
+    {
         const uint32_t cap = 256;
         std::vector<uint8_t> mem(bytes_for(cap));
         Ring r;

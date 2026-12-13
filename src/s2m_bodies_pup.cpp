@@ -1,4 +1,5 @@
 #include "nola_seh.h"
+#include "nola_x1.h"
 #include "s2m_bodies_internal.h"
 #include "s2n_equip_raw.h"
 #include <algorithm>
@@ -3186,9 +3187,7 @@ void pup_weapon(Body &P)
         pw_snap(P);
     std::string x1;
     x0::rpart("@W", x1, g_cv);
-    size_t h = x1.find('#');
-    if (h != std::string::npos)
-        x1 = x1.substr(0, h);
+    x1.resize(nola::x1::lead_end(x1, nola::x1::End::any_hash));
     std::string wHash, wFam;
     if (lg::w2_parse(x1, wHash, wFam))
     {
@@ -6156,9 +6155,7 @@ bool remote_detector(int view, std::string &detSid)
         std::string x1;
         if (x0::rpart("@W", x1, view))
         {
-            size_t h = x1.find('#');
-            if (h != std::string::npos)
-                x1.resize(h);
+            x1.resize(nola::x1::lead_end(x1, nola::x1::End::any_hash));
             std::string wHash, wFam;
             if (lg::w2_parse(x1, wHash, wFam))
             {

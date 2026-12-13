@@ -11,6 +11,7 @@
 #include "nola_diag.h"
 #include "nola_strmap.h"
 #include "nola_utf.h"
+#include "nola_x1.h"
 #include "nola_zlib.h"
 
 #include <algorithm>
@@ -626,7 +627,7 @@ inline bool x1_has_urgent_tag(std::string_view relayed, const std::unordered_map
     std::string p0;
     std::vector<std::pair<std::string, std::string>> p1, p2;
     proto::split_x1_lanes(relayed, tag_lanes, p0, p1, p2);
-    return p0.size() > relayed.substr(0, relayed.find('#')).size();
+    return p0.size() > nola::x1::lead(relayed, nola::x1::End::any_hash).size();
 }
 
 // Byte budget for fast-lane T_PEER frames from one source to one recipient. The fast lane drains ahead of everything
@@ -1639,11 +1640,11 @@ struct Hub
                            std::string &msg, bool netbin_on, std::string_view bin_sv = {})
     {
         auto extract_nonce = [&] {
-            size_t h = txt.find("#H:");
-            if (h != std::string::npos)
+            nola::x1::Frame hf;
+            if (nola::x1::find_frame(txt, "H", nola::x1::End::any_hash, hf))
             {
-                size_t he = txt.find_first_of("#\"", h + 3);
-                std::string hp = txt.substr(h + 3, he == std::string::npos ? std::string::npos : he - h - 3);
+                // The text is JSON, so the frame also stops at the closing quote of the "x1" string.
+                std::string hp(hf.payload.substr(0, hf.payload.find('"')));
                 size_t lc = hp.rfind(',');
                 if (lc != std::string::npos)
                     nonce = hp.substr(lc + 1);

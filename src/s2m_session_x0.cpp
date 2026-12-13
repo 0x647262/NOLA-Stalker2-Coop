@@ -16,6 +16,7 @@
 #include "nola_hash.h"
 #include "nola_seh.h"
 #include "nola_time.h"
+#include "nola_x1.h"
 #include "s2m_digest_logic.h"
 #include "s2m_items.h"
 #include "s2m_quest.h"
@@ -64,6 +65,12 @@ std::wstring W(const char *s)
 std::string u8(const std::wstring &w)
 {
     return nola::utf::w2u(w);
+}
+
+// A peer's x1 text ends a frame at the next '#' of any kind.
+std::string x1_payload(std::string_view x1, std::string_view tag)
+{
+    return std::string(nola::x1::payload_of(x1, tag, nola::x1::End::any_hash));
 }
 
 std::wstring module_file()
@@ -611,27 +618,9 @@ class XEnv : public Env
         o.left = pr.left;
         o.bye = pr.bye;
         o.local = pr.local;
-        o.hello.clear();
-        o.manifest.clear();
-        o.detail.clear();
-        size_t p = s.x1raw.find("#H:");
-        if (p != std::string::npos)
-        {
-            size_t e = s.x1raw.find('#', p + 3);
-            o.hello = s.x1raw.substr(p + 3, e == std::string::npos ? std::string::npos : e - p - 3);
-        }
-        size_t q = s.x1raw.find("#HM:");
-        if (q != std::string::npos)
-        {
-            size_t e = s.x1raw.find('#', q + 4);
-            o.manifest = s.x1raw.substr(q + 4, e == std::string::npos ? std::string::npos : e - q - 4);
-        }
-        size_t z = s.x1raw.find("#MH:");
-        if (z != std::string::npos)
-        {
-            size_t e = s.x1raw.find('#', z + 4);
-            o.detail = s.x1raw.substr(z + 4, e == std::string::npos ? std::string::npos : e - z - 4);
-        }
+        o.hello = x1_payload(s.x1raw, "H");
+        o.manifest = x1_payload(s.x1raw, "HM");
+        o.detail = x1_payload(s.x1raw, "MH");
         return true;
     }
     bool remotePos(RemotePos &o) override
@@ -736,27 +725,9 @@ class XEnv : public Env
         o.left = pr.left;
         o.bye = pr.bye;
         o.local = pr.local;
-        o.hello.clear();
-        o.manifest.clear();
-        o.detail.clear();
-        size_t p = s.x1raw.find("#H:");
-        if (p != std::string::npos)
-        {
-            size_t e = s.x1raw.find('#', p + 3);
-            o.hello = s.x1raw.substr(p + 3, e == std::string::npos ? std::string::npos : e - p - 3);
-        }
-        size_t q = s.x1raw.find("#HM:");
-        if (q != std::string::npos)
-        {
-            size_t e = s.x1raw.find('#', q + 4);
-            o.manifest = s.x1raw.substr(q + 4, e == std::string::npos ? std::string::npos : e - q - 4);
-        }
-        size_t z = s.x1raw.find("#MH:");
-        if (z != std::string::npos)
-        {
-            size_t e = s.x1raw.find('#', z + 4);
-            o.detail = s.x1raw.substr(z + 4, e == std::string::npos ? std::string::npos : e - z - 4);
-        }
+        o.hello = x1_payload(s.x1raw, "H");
+        o.manifest = x1_payload(s.x1raw, "HM");
+        o.detail = x1_payload(s.x1raw, "MH");
         return true;
     }
     void onPeerSilent() override
@@ -1590,22 +1561,8 @@ X0_MODULE(session)
         std::string o = s->outEm();
         return o.size() > 3 ? o.substr(3) : std::string();
     });
-    x0::own_tag(x0::Mod::session, "SL", [s] {
-        std::string o = s->outTail();
-        size_t p = o.find("#SL:");
-        if (p == std::string::npos)
-            return std::string();
-        size_t e = o.find('#', p + 4);
-        return o.substr(p + 4, e == std::string::npos ? std::string::npos : e - p - 4);
-    });
-    x0::own_tag(x0::Mod::session, "SB", [s] {
-        std::string o = s->outTail();
-        size_t p = o.find("#SB:");
-        if (p == std::string::npos)
-            return std::string();
-        size_t e = o.find('#', p + 4);
-        return o.substr(p + 4, e == std::string::npos ? std::string::npos : e - p - 4);
-    });
+    x0::own_tag(x0::Mod::session, "SL", [s] { return x1_payload(s->outTail(), "SL"); });
+    x0::own_tag(x0::Mod::session, "SB", [s] { return x1_payload(s->outTail(), "SB"); });
     x0::own_tag(x0::Mod::session, "HC", [s] {
         std::string o = s->outHc();
         return o.size() > 4 ? o.substr(4) : std::string();
