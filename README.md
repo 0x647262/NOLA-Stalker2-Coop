@@ -95,7 +95,7 @@ Check [Known issues](KNOWN_ISSUES.md) first. Your bug might already be on the li
 Most wanted: **4 and 5 player** sessions, **long sessions**, **missions further into the story**, and **other mods** next to NOLA. Tell us how it went in an issue with **[Test]** in the title, even if everything worked.
 
 ### 🌍 Translations
-NOLA ships with **17 built-in languages** (English, Ukrainian, Arabic, Czech, French, German, Italian, Japanese, Korean, Polish, Portuguese, Russian, Serbian, Simplified Chinese, Traditional Chinese, Spanish, and Turkish — 130 UI strings in `data/nola_texts.tsv`), auto-following the game's language or forced via `lang` in `flags.txt`. Community translation overlays can also be dropped into `%LOCALAPPDATA%\Stalker2\Saved\NOLA\texts\<tag>.tsv` without rebuilding. Open an issue or a pull request with **[Translation]** in the title.
+NOLA ships with **17 built-in languages** (English, Ukrainian, Arabic, Czech, French, German, Italian, Japanese, Korean, Polish, Portuguese, Russian, Serbian, Simplified Chinese, Traditional Chinese, Spanish, and Turkish — 131 UI strings in `data/nola_texts.tsv`), auto-following the game's language or forced via `lang` in `flags.txt`. Community translation overlays can also be dropped into `%LOCALAPPDATA%\Stalker2\Saved\NOLA\texts\<tag>.tsv` without rebuilding. Open an issue or a pull request with **[Translation]** in the title.
 
 ### 🛠️ Code
 Fixes and features are welcome as pull requests. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it has the rules, the PR checklist and how CI checks your change.
