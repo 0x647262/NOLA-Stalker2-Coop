@@ -2283,8 +2283,17 @@ auto is_vend_inline(UObject *a) -> bool
     return false;
 }
 
+// Copy-spawn timeouts per host NPC (back-off episode), the same timeouts counted per stat window without the log
+// throttle, and the dead-copy latch that outlives the copy itself. All keyed by the entry key.
+std::unordered_map<int32_t, s2n_cli::SpawnRetry> g_spawnRetry;
+std::unordered_map<int32_t, int> g_spawnToWin;
+std::unordered_map<int32_t, s2n_cli::DeadLatch> g_deadLatch;
+int g_deadQuietN = 0;
+
 auto take(Ent &e, UObject *a, int how, double now, UObject *me, UObject *pup, UObject *tgt) -> void
 {
+    if (!g_spawnRetry.empty())
+        g_spawnRetry.erase(ent_key(e.h.uid, e.h.nm));
     e.body.set(a);
     e.copyActorGen = e.actorGen;
     K.own.insert(reinterpret_cast<uintptr_t>(a));
@@ -4144,10 +4153,35 @@ auto hide_refused_native(const Ent &e, UObject *o) -> void
          " act=hide_far_corpse");
 }
 
+// A host NPC waiting out a spawn back-off is retried early once the host NPC or the client has moved far enough
+// for the earlier timeouts to say nothing about the new situation.
+auto spawn_retry_woken(const Ent &e, int32_t key, double now, UObject *me) -> bool
+{
+    auto it = g_spawnRetry.find(key);
+    if (it == g_spawnRetry.end() || now - it->second.chkAt < 0.5)
+        return false;
+    s2n_cli::SpawnRetry &r = it->second;
+    r.chkAt = now;
+    double mx = 0, my = 0, mz = 0;
+    const bool haveMe = me && loc_of(me, mx, my, mz);
+    if (!s2n_cli::spawn_retry_moved(r, e.h.x, e.h.y, mx, my, haveMe))
+        return false;
+    if (C.natlog && r.parked)
+        logl("npc.spawn_unpark uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm + " tries=" + std::to_string(r.tries));
+    g_spawnRetry.erase(it);
+    return true;
+}
+
 auto try_body(Ent &e, int32_t key, double now, int busy, UObject *me, UObject *pup, UObject *tgt) -> void
 {
-    if (now < e.failUntil || !s2nmc::dead_row_copy(C.natfd != 0, (e.h.fl & 1) != 0,
-                                                   s2nmc::far_had_body(C.natfar != 0, e.takeAt > 0, e.farLost)))
+    if (now < e.failUntil)
+    {
+        if (g_spawnRetry.empty() || !spawn_retry_woken(e, key, now, me))
+            return;
+        e.failUntil = 0;
+    }
+    if (!s2nmc::dead_row_copy(C.natfd != 0, (e.h.fl & 1) != 0,
+                              s2nmc::far_had_body(C.natfar != 0, e.takeAt > 0, e.farLost)))
         return;
     if (!(e.h.fl & 1) && e.fdLog == 0)
     {
@@ -4713,7 +4747,19 @@ auto pend_tick(double now, UObject *me, UObject *pup, UObject *tgt, const std::v
             K.pendOrphs.push_back({K.pend.x, K.pend.y, now + 3.0, std::move(K.pend.before)});
         }
         e.st = NONE;
-        e.failUntil = now + 1.5;
+        double mx = 0, my = 0, mz = 0;
+        const bool haveMe = me && loc_of(me, mx, my, mz);
+        const s2n_cli::SpawnFailStep step =
+            s2n_cli::spawn_retry_fail(g_spawnRetry[K.pend.key], e.actorGen, K.pend.x, K.pend.y, mx, my, haveMe);
+        e.failUntil = now + step.backoffS;
+        ++g_spawnToWin[K.pend.key];
+        if (C.natlog && step.park)
+        {
+            char pb[260];
+            snprintf(pb, sizeof pb, "npc.spawn_park uid=%d nm=%s tries=%d backoff_s=%.0f x=%.0f y=%.0f z=%.0f", e.h.uid,
+                     e.h.nm.c_str(), step.tries, step.backoffS, K.pend.x, K.pend.y, K.pend.z);
+            logl(pb);
+        }
         ++K.spawnFail;
         K.lastErr = "spawn_timeout";
         ++g_pdTo;
@@ -7093,6 +7139,9 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
         g_natHiddenDead.clear();
         g_wpnHide.clear();
         g_wsCli.clear();
+        g_spawnRetry.clear();
+        g_spawnToWin.clear();
+        g_deadLatch.clear();
         g_wsArmAt.clear();
         g_in.clear();
         g_dsBy.clear();
@@ -7679,7 +7728,20 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 e.knockActive = false;
                 e.kfTries = 0;
                 e.knockUpUntil = -100;
-                const bool silentCorpse = (now - e.takeAt < 0.5) || !e.shown;
+                // The copy of an NPC already seen dead was lost and made again: the new body dies unseen and
+                // silent, so the death does not play a second time.
+                bool deadAgain = false;
+                if (a && !g_deadLatch.empty())
+                {
+                    auto dl = g_deadLatch.find(it->first);
+                    deadAgain = dl != g_deadLatch.end() && dl->second.respawn_silent(e.actorGen, false) && alive_of(a);
+                }
+                if (deadAgain)
+                {
+                    set_hidden(a, true);
+                    e.shown = false;
+                }
+                const bool silentCorpse = deadAgain || (now - e.takeAt < 0.5) || !e.shown;
                 if (silentCorpse)
                 {
                     mute_ak(a, true);
@@ -7798,6 +7860,20 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                     set_hidden(a, false, false);
                     e.shown = true;
                 }
+                if (deadAgain)
+                {
+                    stop_dead_audio(a);
+                    ++g_deadQuietN;
+                    if (C.natlog && (g_deadQuietN <= 30 || g_deadQuietN % 50 == 0))
+                        logl("npc.dead_respawn_quiet uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                             " age_s=" + std::to_string((int)(now - e.takeAt)) + " n=" + std::to_string(g_deadQuietN));
+                }
+                if (!g_deadLatch.empty())
+                {
+                    auto dl = g_deadLatch.find(it->first);
+                    if (dl != g_deadLatch.end())
+                        dl->second.noteState = -1;
+                }
                 interaction_off(a);
                 e.st = DEAD;
                 e.killAt = now;
@@ -7907,6 +7983,11 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 if (e.zombFake && a && !alive_of(a))
                     e.zombFakeDown = true;
                 const bool hostAlive = (e.h.fl & 1) != 0;
+                s2n_cli::DeadLatch &dlatch = g_deadLatch[it->first];
+                if (hostAlive)
+                    dlatch.revived();
+                else if (!dlatch.confirmed && !e.zombFake && !(e.h.fl & kHostZombFake) && a && !alive_of(a))
+                    dlatch.confirm(e.actorGen);
                 if (!hostAlive && (e.h.uid || e.lastUid))
                 {
                     bool had = K.deadMask.count(dm_key(e)) != 0;
@@ -8014,11 +8095,12 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 }
                 else
                     e.aliveAt = -1;
-                nola::diag::note("L1|client|" + std::to_string(e.h.uid), hostAlive ? "alive" : "dead", now, [&] {
-                    return "npc.cli_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
-                           " host_alive=" + (hostAlive ? "1" : "0") + " luid=" + std::to_string(e.luid) +
-                           " kill_try=" + std::to_string(e.killTry) + " dead_rm=" + std::to_string(e.deadRm);
-                });
+                if (dlatch.note_due(e.actorGen, hostAlive))
+                    nola::diag::note("L1|client|" + std::to_string(e.h.uid), hostAlive ? "alive" : "dead", now, [&] {
+                        return "npc.cli_dead uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                               " host_alive=" + (hostAlive ? "1" : "0") + " luid=" + std::to_string(e.luid) +
+                               " kill_try=" + std::to_string(e.killTry) + " dead_rm=" + std::to_string(e.deadRm);
+                    });
                 if (!hostAlive)
                 {
                     if (!e.shown && !host_hid(e) && (!alive_of(a) || now - e.killAt >= 0.45))
@@ -8759,6 +8841,27 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
         g_lgUs = g_lgUsMax = 0;
         g_lgCalls = 0;
         g_lsNull = g_lsPool = g_lsKill = g_lsGive = g_lsFarSkip = 0;
+        if (C.natlog && !g_spawnToWin.empty())
+        {
+            std::vector<std::pair<int32_t, int>> toRank(g_spawnToWin.begin(), g_spawnToWin.end());
+            const size_t toKeep = std::min<size_t>(toRank.size(), 5);
+            std::partial_sort(toRank.begin(), toRank.begin() + toKeep, toRank.end(),
+                              [](const auto &ta, const auto &tb) {
+                                  return ta.second != tb.second ? ta.second > tb.second : ta.first < tb.first;
+                              });
+            std::string toWho;
+            for (size_t ti = 0; ti < toKeep; ++ti)
+            {
+                auto sr = g_spawnRetry.find(toRank[ti].first);
+                if (!toWho.empty())
+                    toWho += ",";
+                toWho += std::to_string(toRank[ti].first) + ":" + std::to_string(toRank[ti].second) + ":" +
+                         std::to_string(sr != g_spawnRetry.end() ? sr->second.tries : 0) +
+                         (sr != g_spawnRetry.end() && sr->second.parked ? "p" : "");
+            }
+            logl("npc.spawn_to_uid uids=" + std::to_string(toRank.size()) + " top=" + toWho);
+        }
+        g_spawnToWin.clear();
         g_pdNear = g_pdCls = g_pdHp = g_pdDead = g_pdWorld = g_pdTo = 0;
         g_eqNoFx = 0;
         g_luCall = g_luCp = g_luWr = g_luFail = g_luBad = g_luIdle = g_luMove = g_luKeep = g_luPrmOk = g_luPrmBad =

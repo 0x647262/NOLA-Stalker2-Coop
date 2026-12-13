@@ -349,8 +349,83 @@ static void test_ability_kind()
           "throw and psy families");
 }
 
+static void test_spawn_backoff()
+{
+    using namespace s2n_cli;
+    CHECK(spawn_backoff_s(0) == 0.0, "no failure, no wait");
+    CHECK(spawn_backoff_s(1) == kSpawnRetryBaseS, "first timeout waits the base delay");
+    CHECK(spawn_backoff_s(2) == 2 * kSpawnRetryBaseS && spawn_backoff_s(3) == 4 * kSpawnRetryBaseS,
+          "the delay doubles per timeout");
+    CHECK(spawn_backoff_s(40) == kSpawnRetryMaxS, "the delay never passes the cap");
+
+    // The logged storm: one uid timing out again and again at the same spot with the client standing still.
+    SpawnRetry r;
+    double wait = 0.0;
+    int parks = 0, attempts = 0;
+    for (int i = 0; i < 40; ++i)
+    {
+        const SpawnFailStep s = spawn_retry_fail(r, 7, 516224.0, 469632.0, 1000.0, 2000.0, true);
+        wait += s.backoffS;
+        parks += s.park ? 1 : 0;
+        ++attempts;
+        if (wait > 60.0)
+            break;
+    }
+    CHECK(attempts <= 6, "a minute of timeouts at one spot costs a handful of attempts, not one per 1.5 s");
+    CHECK(parks == 1 && r.parked, "the uid is parked exactly once");
+
+    // A parked uid stays parked for the rest of the episode; only a move wakes it.
+    CHECK(!spawn_retry_moved(r, 516224.0, 469632.0, 1000.0, 2000.0, true), "nothing moved: keep waiting");
+    CHECK(!spawn_retry_moved(r, 516224.0 + kSpawnRetryHostMoveCm - 1.0, 469632.0, 1000.0, 2000.0, true),
+          "a host drift inside the limit keeps waiting");
+    CHECK(spawn_retry_moved(r, 516224.0 + kSpawnRetryHostMoveCm + 1.0, 469632.0, 1000.0, 2000.0, true),
+          "the host NPC moving on ends the wait");
+    CHECK(spawn_retry_moved(r, 516224.0, 469632.0, 1000.0 + kSpawnRetryClientMoveCm + 1.0, 2000.0, true),
+          "the client travelling far ends the wait");
+    CHECK(!spawn_retry_moved(r, 516224.0, 469632.0, 1e9, 1e9, false), "an unknown client position never wakes it");
+    CHECK(!spawn_retry_moved(SpawnRetry{}, 1e9, 1e9, 1e9, 1e9, true), "a uid with no failures has nothing to wake");
+
+    // A timeout after a move starts a fresh episode at the base delay and can park again.
+    const SpawnFailStep again = spawn_retry_fail(r, 7, 516224.0 + 5000.0, 469632.0, 1000.0, 2000.0, true);
+    CHECK(again.tries == 1 && again.backoffS == kSpawnRetryBaseS && !again.park, "a move restarts the back-off");
+    // A reused uid (new host actor generation) never inherits the old wait.
+    const SpawnFailStep reuse = spawn_retry_fail(r, 8, 516224.0 + 5000.0, 469632.0, 1000.0, 2000.0, true);
+    CHECK(reuse.tries == 1 && reuse.backoffS == kSpawnRetryBaseS, "a new actor generation starts fresh");
+}
+
+static void test_dead_latch()
+{
+    using namespace s2n_cli;
+    DeadLatch l;
+    CHECK(!l.respawn_silent(3, false), "an NPC never seen dead respawns normally");
+    l.confirm(3);
+    CHECK(l.respawn_silent(3, false), "a confirmed-dead NPC respawns as a silent corpse");
+    CHECK(!l.respawn_silent(3, true), "a host row that is alive again is not a corpse respawn");
+    CHECK(!l.respawn_silent(4, false), "a reused uid (new actor generation) does not inherit the latch");
+    l.revived();
+    CHECK(!l.respawn_silent(3, false), "a revive clears the latch so a later death plays normally");
+    l.confirm(4);
+    CHECK(!l.respawn_silent(3, false) && l.respawn_silent(4, false), "confirming a new generation replaces the old");
+
+    // The per-tick report of a dead entry fires on state changes only.
+    DeadLatch n;
+    int fired = 0;
+    for (int i = 0; i < 1000; ++i)
+        fired += n.note_due(5, false) ? 1 : 0;
+    CHECK(fired == 1, "a thousand dead ticks report once");
+    CHECK(n.note_due(5, true) && !n.note_due(5, true), "the host revive reports once");
+    CHECK(n.note_due(5, false), "dying again reports again");
+    n.noteState = -1;
+    CHECK(n.note_due(5, false), "a re-armed latch reports the next kill");
+    n.confirm(5);
+    n.revived();
+    CHECK(!n.note_due(5, false), "a revive on the latch keeps the report state");
+}
+
 int main()
 {
+    test_spawn_backoff();
+    test_dead_latch();
     test_phantom_rows();
     test_summon_clone_marking();
     test_ability_kind();

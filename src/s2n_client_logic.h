@@ -409,6 +409,116 @@ inline bool giveup_expired(double giveupS, double gaveAt, double now) noexcept
     return giveupS > 0.0 && now - gaveAt >= giveupS;
 }
 
+// A host NPC whose copy never shows up (the client has not streamed that spot in) is retried with a growing delay
+// instead of at a fixed rate. The delay doubles per consecutive timeout up to `kSpawnRetryMaxS`, at which point the
+// NPC is parked (reported once). The episode starts over when the host NPC has moved on, or when the client has
+// moved far enough that the area around the spot may have streamed in.
+constexpr double kSpawnRetryBaseS = 1.5;
+constexpr double kSpawnRetryMaxS = 30.0;
+constexpr double kSpawnRetryHostMoveCm = 2000.0;
+constexpr double kSpawnRetryClientMoveCm = 3000.0;
+
+struct SpawnRetry
+{
+    int tries = 0;
+    bool parked = false;
+    uint32_t gen = 0;
+    double hx = 0, hy = 0; // host position when the episode started
+    double cx = 0, cy = 0; // client position at the last timeout
+    double chkAt = -100;   // last time the movement check ran while waiting
+};
+
+inline double spawn_backoff_s(int tries) noexcept
+{
+    if (tries <= 0)
+        return 0.0;
+    double b = kSpawnRetryBaseS;
+    for (int i = 1; i < tries && b < kSpawnRetryMaxS; ++i)
+        b *= 2.0;
+    return std::min(b, kSpawnRetryMaxS);
+}
+
+// `haveClient` is false when the client position is unknown; only the host movement counts then.
+inline bool spawn_retry_moved(const SpawnRetry &r, double hx, double hy, double cx, double cy, bool haveClient) noexcept
+{
+    if (r.tries <= 0)
+        return false;
+    if (std::hypot(hx - r.hx, hy - r.hy) > kSpawnRetryHostMoveCm)
+        return true;
+    return haveClient && std::hypot(cx - r.cx, cy - r.cy) > kSpawnRetryClientMoveCm;
+}
+
+struct SpawnFailStep
+{
+    double backoffS = 0.0;
+    bool park = false; // true on the one failure that reaches the cap
+    int tries = 0;
+};
+
+// Records one spawn timeout and returns how long to wait before the next attempt.
+inline SpawnFailStep spawn_retry_fail(SpawnRetry &r, uint32_t gen, double hx, double hy, double cx, double cy,
+                                      bool haveClient) noexcept
+{
+    if (r.gen != gen || spawn_retry_moved(r, hx, hy, cx, cy, haveClient))
+        r = SpawnRetry{};
+    if (r.tries == 0)
+    {
+        r.gen = gen;
+        r.hx = hx;
+        r.hy = hy;
+    }
+    ++r.tries;
+    r.cx = cx;
+    r.cy = cy;
+    SpawnFailStep s;
+    s.tries = r.tries;
+    s.backoffS = spawn_backoff_s(r.tries);
+    if (!r.parked && s.backoffS >= kSpawnRetryMaxS)
+    {
+        r.parked = true;
+        s.park = true;
+    }
+    return s;
+}
+
+// A host NPC whose copy was seen dead. The latch outlives the copy itself: when the copy is lost and respawned
+// while the host row is still dead, the new body is made a corpse quietly instead of dying on screen again.
+// `gen` is the host actor generation, so a reused uid never inherits the latch.
+struct DeadLatch
+{
+    uint32_t gen = 0;
+    bool confirmed = false;
+    int noteState = -1; // last per-tick state reported: 0 dead, 1 host alive, -1 none
+
+    void confirm(uint32_t g) noexcept
+    {
+        if (gen != g)
+            *this = DeadLatch{};
+        gen = g;
+        confirmed = true;
+    }
+    bool respawn_silent(uint32_t g, bool hostAlive) const noexcept
+    {
+        return confirmed && gen == g && !hostAlive;
+    }
+    // True once per state change of a dead entry; repeated ticks in the same state stay quiet.
+    bool note_due(uint32_t g, bool hostAlive) noexcept
+    {
+        if (gen != g)
+            *this = DeadLatch{};
+        gen = g;
+        const int s = hostAlive ? 1 : 0;
+        if (s == noteState)
+            return false;
+        noteState = s;
+        return true;
+    }
+    void revived() noexcept
+    {
+        confirmed = false;
+    }
+};
+
 // How a copy owns its actor. A soft adoption leaves the native actor to its own
 // AI, so none of the drive, kinematic or kill paths apply to it.
 namespace CopyHow
