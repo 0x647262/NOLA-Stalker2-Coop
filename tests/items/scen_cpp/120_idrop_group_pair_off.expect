@@ -19,11 +19,11 @@ h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=
 h LOG drop.claim_host ok=1 id=1.0.1
 c1 STUB hide drop1 1
 c1 STUB inter drop1 0
-c1 LOG drop.local_hide why=gone_from_registry id=1.0.1
+c1 LOG drop.local_hide why=gone_from_registry id=1.0.1 actor=drop1 valid_after_destroy=1 retired=1 pos=5100,100,-50000
 h LOG drop.claim_host ok=1 id=1.0.2
 c1 STUB hide drop2 1
 c1 STUB inter drop2 0
-c1 LOG drop.local_hide why=gone_from_registry id=1.0.2
+c1 LOG drop.local_hide why=gone_from_registry id=1.0.2 actor=drop2 valid_after_destroy=1 retired=1 pos=5100,100,-50000
 h LOG items.itake_local ok=1 kind=P a=Medkit b=1 c=nil queued=1
 h LOG drop.settle ok=1 act=remove id=1.0.1 sid=Medkit got=2 want=1 rm=1
 h STUB node S2U_P_Medkit_1

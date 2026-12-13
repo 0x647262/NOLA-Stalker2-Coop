@@ -338,6 +338,7 @@ idropsettle	f	1.0			internal	0	0
 idropslide	f	10			internal	0	0
 idropslidegap	f	0.5			internal	0	0
 idropspawn	i	4000			internal	0	0
+idroptomb	i	1			internal	0	0
 idropui	i	1			internal	0	0
 idropverdict	i	12			internal	0	0
 idropwin	i	6			internal	0	0

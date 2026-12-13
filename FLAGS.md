@@ -75,6 +75,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `idropslide` | `10` | Seconds a dropped item may keep moving before NOLA treats it as sliding. | Not a switch. Works with `idropslidegap`. |
 | `idropslidegap` | `0.5` | A sliding item's position is sent at most once every this many seconds. | Not a switch. Lower values follow a sliding item more closely but send more. |
 | `idropdelta` | `1` | The host sends only the dropped items that moved, plus the full list every 5 s and whenever a drop appears, disappears or settles. | The host sends the full list of drops every time, which uses much more bandwidth when many drops are moving. |
+| `idroptomb` | `1` | After the other player picks up an item you dropped, a leftover copy of it that shows up within about 3 m for the next 2 minutes is removed from your game. | `0` turns this off, so a leftover copy can stay on the ground. |
 | `ground` 🔗 | `1` | When one player picks up an item lying on the ground, it disappears for the other players. | The same item can be picked up again by the other player. |
 | `lootshare` 🔗 | `1` | A dead body has one shared list of loot, so every player sees the same items on it. | Each player can see a different list on the same body. |
 | `sharedstash` 🔗 | `1` | Shared player stash with 1-at-a-time locking, so everyone shares the hub stash safely without item duplication. Legacy `sstash` defaults to `0`. | Turns off the locked shared stash. Each player uses their own stash. |

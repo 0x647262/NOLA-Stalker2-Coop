@@ -133,37 +133,66 @@ void dropWakeArtifact(Obj o)
     E().setArtShootable(o);
     apSilence(S().ap, E().name(o), o, false);
 }
-void dropRetireHidden(Obj o, double now)
+// What a retire left behind, for the log: whether the actor outlived its destroy call, whether it is out of the
+// scene (gone, or hidden and parked far from where it was), and where it is now.
+struct DRetire
 {
+    bool validAfterDestroy = false;
+    bool retired = true;
+    bool hasPos = false;
+    V3 pos{};
+};
+static std::string dRetirePos(const DRetire &r)
+{
+    return r.hasPos ? sf("%.0f,%.0f,%.0f", r.pos.x, r.pos.y, r.pos.z) : std::string("-");
+}
+static DRetire dropRetireHidden(Obj o, double now)
+{
+    DRetire r;
     if (!VAL(o))
-        return;
+        return r;
     Drop &D = S().drop;
+    V3 before{};
+    const bool hadPos = E().loc(o, before);
     gHide(o);
     D.done[o] = now;
     if (!isArtifactActor(o))
     {
         E().destroyActor(o);
+        r.validAfterDestroy = VAL(o);
         // GSC item containers are Blueprint-managed and can ignore `K2_DestroyActor()`. Cancelling
         // collision and interaction alone left their child meshes rendered on the floor: visible,
         // uninteractable ghosts after the other player already took the item. Force the visuals
         // off and park the survivor out of the scene.
-        if (VAL(o))
+        if (r.validAfterDestroy)
             E().retireGroundActor(o);
-        return;
     }
-    std::string nm = E().name(o);
-    S().ap.retiredMirrors.insert(nm);
-    const double parkOffset = std::max(50000.0, apDetSuppressRad(S().ap));
-    V3 orig{};
-    const bool destroyed = apRetireActor(S().ap, nm, o, parkOffset, &orig);
-    if (!destroyed && (std::fabs(orig.x) + std::fabs(orig.y) >= 1000))
+    else
     {
-        auto it = D.parked.find(nm);
-        if (it != D.parked.end())
-            orig = it->second.origPos;
-        D.parked[nm] = AuthParked{o, orig};
-        D.parkedObjs.insert(o);
+        std::string nm = E().name(o);
+        S().ap.retiredMirrors.insert(nm);
+        const double parkOffset = std::max(50000.0, apDetSuppressRad(S().ap));
+        V3 orig{};
+        const bool destroyed = apRetireActor(S().ap, nm, o, parkOffset, &orig);
+        if (!destroyed && (std::fabs(orig.x) + std::fabs(orig.y) >= 1000))
+        {
+            auto it = D.parked.find(nm);
+            if (it != D.parked.end())
+                orig = it->second.origPos;
+            D.parked[nm] = AuthParked{o, orig};
+            D.parkedObjs.insert(o);
+        }
+        r.validAfterDestroy = VAL(o);
     }
+    if (VAL(o))
+    {
+        bool hid = false;
+        r.hasPos = E().loc(o, r.pos);
+        const bool parked =
+            !r.hasPos || std::fabs(r.pos.x) + std::fabs(r.pos.y) < 1000 || (hadPos && r.pos.z < before.z - 1000.0);
+        r.retired = E().hidden(o, hid) && hid && parked;
+    }
+    return r;
 }
 std::string dKey(Obj o)
 {
@@ -1989,6 +2018,152 @@ void dropPosRxDrain(double now)
     if (HOST() || D.snap)
         dropApplyPosTargets(now);
 }
+// The other player took this local drop: remember where it rested so a ghost of it can be retired too. A drop that
+// is waiting for its actor to spawn leaves one as well, because that actor may still arrive. Artifacts keep their
+// own park logic.
+static void dropTombAdd(const DLoc &L, double now)
+{
+    if (F("idroptomb", 1) != 1)
+        return;
+    Obj o = L.o;
+    if (VAL(o) && isArtifactActor(o))
+        return;
+    droptomb::Tomb t;
+    t.sid = L.sid;
+    t.mesh = L.mesh;
+    V3 q = L.last;
+    if (VAL(o))
+    {
+        t.obj = o;
+        t.actor = E().name(o);
+        V3 live{};
+        if (dFar(o, live))
+            q = live;
+    }
+    if (std::fabs(q.x) + std::fabs(q.y) < 1000)
+        q = L.p;
+    t.x = q.x;
+    t.y = q.y;
+    t.z = q.z;
+    for (Obj c : E().all("BP_StaticItemContainer_C"))
+    {
+        V3 cq;
+        if (t.pre.size() >= droptomb::kMaxPre)
+            break;
+        if (c != o && VAL(c) && dFar(c, cq) && droptomb::dist(t, cq.x, cq.y, cq.z) <= droptomb::kRadiusCm)
+            t.pre.insert(E().addr(c));
+    }
+    droptomb::add(S().drop.mot.tomb, std::move(t), now);
+}
+// Tombstone a ground container falls under (nullptr: none). `same` is set when it is the actor that was retired.
+static droptomb::Tomb *dropTombFor(Drop &D, Obj o, const V3 &q, double &distCm, bool &same)
+{
+    droptomb::Tomb *best = nullptr;
+    bool bestSame = false;
+    std::string mesh, cls, name;
+    bool known = false;
+    for (auto &t : D.mot.tomb.t)
+    {
+        const double d = droptomb::dist(t, q.x, q.y, q.z);
+        if (d > droptomb::kRadiusCm)
+            continue;
+        if (!known)
+        {
+            known = true;
+            mesh = meshOf(o);
+            cls = E().cls(o);
+            name = E().name(o);
+        }
+        const bool isSame = t.obj == o && t.actor == name;
+        if (!isSame)
+        {
+            if (t.pre.count(E().addr(o)))
+                continue;
+            bool ok = sameMesh(t.mesh, mesh);
+            if (!ok)
+            {
+                auto m = D.m2s.find(mesh);
+                ok = m != D.m2s.end() && std::find(m->second.begin(), m->second.end(), t.sid) != m->second.end();
+            }
+            if (!ok)
+            {
+                auto bp = D.s2bp.find(t.sid);
+                ok = bp != D.s2bp.end() && !bp->second.empty() && bp->second == cls;
+            }
+            if (!ok)
+                continue;
+        }
+        if (!best || (isSame && !bestSame) || (isSame == bestSame && d < distCm))
+        {
+            best = &t;
+            bestSame = isSame;
+            distCm = d;
+        }
+    }
+    same = bestSame;
+    return best;
+}
+// Retires a ground container that is the item whose local drop was already retired (see dropTombAdd). Returns true
+// when it was retired now.
+static bool dropTombRetire(Obj o, double now)
+{
+    Drop &D = S().drop;
+    droptomb::Set &T = D.mot.tomb;
+    V3 q;
+    if (!VAL(o) || !dFar(o, q))
+        return false;
+    double d = 0;
+    bool same = false;
+    droptomb::Tomb *t = dropTombFor(D, o, q, d, same);
+    if (!t || dropHas(o))
+        return false;
+    if (!same)
+    {
+        bool hid = false;
+        if (E().hidden(o, hid) && hid)
+            return false;
+        // A drop still waiting for its actor is not a ghost.
+        for (const auto &L : D.loc)
+            if (L.wait && !L.o && sq(q.x - L.p.x) + sq(q.y - L.p.y) < sq(droptomb::kRadiusCm))
+                return false;
+        if (isOn())
+        {
+            bool ok = false;
+            auto hv = isRead(o, InvWhere::Ground, ok, false);
+            if (ok && !hv.empty() &&
+                std::none_of(hv.begin(), hv.end(), [&](const auto &i) { return i.st.sid == t->sid; }))
+                return false;
+        }
+        if (!droptomb::settled(T, E().addr(o), now))
+            return false;
+    }
+    const std::string actor = E().name(o);
+    const DRetire r = dropRetireHidden(o, now);
+    if (droptomb::firstReport(T, actor))
+        LOG(sf("drop.local_hide act=rehide why=tombstone actor=%s dist_cm=%.0f same=%d valid_after_destroy=%d "
+               "retired=%d pos=%s",
+               actor.c_str(), d, same ? 1 : 0, r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0, dRetirePos(r).c_str()));
+    return true;
+}
+// Looks for a retired drop's ghost: the container the player is looking at every call, and once per kScanSec every
+// container near a tombstone. Nothing runs while no tombstone lives.
+static void dropTombTick(Obj pw, double now)
+{
+    droptomb::Set &T = S().drop.mot.tomb;
+    droptomb::expire(T, now);
+    if (T.t.empty() || F("idroptomb", 1) != 1)
+        return;
+    static const char *const kCls = "BP_StaticItemContainer_C";
+    Obj focus = interacted(pw);
+    if (focus && E().cls(focus) == kCls)
+        dropTombRetire(focus, now);
+    if (now - T.scanAt < droptomb::kScanSec)
+        return;
+    T.scanAt = now;
+    for (Obj o : E().all(kCls))
+        if (o != focus)
+            dropTombRetire(o, now);
+}
 void dropSync(Obj pw, double now)
 {
     Drop &D = S().drop;
@@ -2037,9 +2212,18 @@ void dropSync(Obj pw, double now)
             DLoc &L = D.loc[i];
             if (L.id.empty() || dEnt(L.id))
                 continue;
+            DRetire r;
+            std::string actor = "-";
             if (VAL(L.o))
-                dropRetireHidden(L.o, now);
-            LOG(sf("drop.local_hide why=gone_from_registry id=%s", L.id.c_str()));
+            {
+                actor = E().name(L.o);
+                dropTombAdd(L, now);
+                r = dropRetireHidden(L.o, now);
+            }
+            else if (L.wait)
+                dropTombAdd(L, now);
+            LOG(sf("drop.local_hide why=gone_from_registry id=%s actor=%s valid_after_destroy=%d retired=%d pos=%s",
+                   L.id.c_str(), actor.c_str(), r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0, dRetirePos(r).c_str()));
             D.loc.erase(D.loc.begin() + (long)i);
         }
         dropApplyPosTargets(now);
@@ -2478,6 +2662,7 @@ void dropTick()
         dropSnapIn();
     dropGone(pw, now);
     dropSync(pw, now);
+    dropTombTick(pw, now);
     dropSettle(pw, now);
     std::set<std::string> want;
     for (auto &L : D.loc)

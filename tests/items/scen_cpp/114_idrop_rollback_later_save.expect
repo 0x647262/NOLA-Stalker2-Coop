@@ -15,7 +15,7 @@ MARK t=dropped
 h LOG drop.claim_host ok=1 id=1.0.1
 c1 STUB hide dropv 1
 c1 STUB inter dropv 0
-c1 LOG drop.local_hide why=gone_from_registry id=1.0.1
+c1 LOG drop.local_hide why=gone_from_registry id=1.0.1 actor=dropv valid_after_destroy=1 retired=1 pos=5100,100,-50000
 h LOG drop.settle ok=1 act=exact id=1.0.1 sid=GunAK74_ST got=1
 MARK t=picked
 MARK t=loaded

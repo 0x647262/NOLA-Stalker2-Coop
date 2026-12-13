@@ -1203,7 +1203,10 @@ class XEnv : public Env
         if (!a.valid())
             return 0;
         int n = 0;
-        for (const x0::Ref &c : compsX(a, L"/Script/Engine.PrimitiveComponent"))
+        // Every primitive of the actor and of the actors it carries as children, found by class rather than by
+        // property name: container Blueprints do not share a mesh property. Collision and tick go off with the
+        // visuals so the Blueprint has nothing left to answer a pickup with.
+        for (const x0::Ref &c : artComps(a, L"PrimitiveComponent"))
         {
             if (!c.valid())
                 continue;
@@ -1213,6 +1216,10 @@ class XEnv : public Env
             if (x0::Call(c, L"SetHiddenInGame").b(L"NewHidden", true).b(L"bPropagateToChildren", true).run())
                 any = true;
             if (x0::Call(c, L"SetSimulatePhysics").b(L"bSimulate", false).run())
+                any = true;
+            if (x0::Call(c, L"SetCollisionEnabled").i(L"NewType", 0).run())
+                any = true;
+            if (x0::Call(c, L"SetComponentTickEnabled").b(L"bEnabled", false).run())
                 any = true;
             if (any)
                 ++n;

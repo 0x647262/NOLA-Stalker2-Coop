@@ -7142,6 +7142,173 @@ static int lootDropArtifactFixes()
               "drop retire: the retired container is never respawned or rebound");
     }
 
+    // A retired drop leaves a tombstone: the retired container coming back, or a replacement with the same item
+    // at the same place, is retired as well; anything else is left alone, and so is everything once it expired.
+    {
+        const char *const kCont = "BP_StaticItemContainer_C";
+        V3 rest;
+        auto retiredDrop = [&](DropWorld &c, const std::function<void(DropWorld &)> &beforeRetire = {}) {
+            c.isHost = false;
+            c.me = 1;
+            c.dropTsv = artDrop;
+            c.fl["idrop"] = FlagV{true, 1, ""};
+            c.fl["idropui"] = FlagV{true, 1, ""};
+            c.acts[0].pos = {5000, 300, 100};
+            c.parts["IDS"] = "V;ep1;1|E;1.0.1;1;1;Medkit;1;5020;300;100;SM_Medkit";
+            c.step(1.0);
+            int ci = -1;
+            for (size_t i = 1; i < c.acts.size(); ++i)
+                if (c.acts[i].cls == kCont)
+                    ci = (int)i;
+            rest = c.acts[ci].pos;
+            if (beforeRetire)
+                beforeRetire(c);
+            c.parts["IDS"] = "V;ep1;2|T;1.0.1;0";
+            c.step(2.0);
+            return ci;
+        };
+        // A container `dx`, `dy` cm from the retired drop's rest position.
+        auto addContainer = [&](DropWorld &c, const std::string &mesh, double dx, double dy) {
+            Act a;
+            a.name = "late_" + std::to_string(c.acts.size());
+            a.cls = kCont;
+            a.mesh = mesh;
+            a.pos = {rest.x + dx, rest.y + dy, rest.z};
+            a.cont = true;
+            c.acts.push_back(a);
+            return (int)c.acts.size() - 1;
+        };
+        auto rehides = [&](const DropWorld &c) {
+            int n = 0;
+            for (const auto &l : c.logs)
+                if (l.find("drop.local_hide act=rehide why=tombstone") != std::string::npos)
+                    ++n;
+            return n;
+        };
+
+        // The retired container comes back (hidden flag, collision, interaction and position undone).
+        {
+            DropWorld c;
+            const int ci = retiredDrop(c);
+            check(ci > 0 && c.acts[ci].hid, "drop tombstone: the drop is retired when the registry loses it");
+            check(c.hasLog("drop.local_hide why=gone_from_registry id=1.0.1 actor=" + c.acts[ci].name +
+                           " valid_after_destroy=1 retired=1 pos=" +
+                           s2m_items::detail::sf("%.0f,%.0f,%.0f", rest.x, rest.y, rest.z - 50000.0)),
+                  "drop tombstone: the retire log names the actor, whether it outlived destroy and where it ended up");
+            const Obj o = c.objOf(ci);
+            for (int round = 0; round < 2; ++round)
+            {
+                c.acts[ci].hid = false;
+                c.acts[ci].pos = {rest.x - 83.0, rest.y + 43.0, rest.z};
+                c.coll[o] = true;
+                c.inter[o] = true;
+                c.ia = ci;
+                c.step(3.0 + round * 2.0);
+                check(c.acts[ci].hid && !c.coll[o] && !c.inter[o] && c.acts[ci].pos.z <= -49000.0,
+                      "drop tombstone: the retired container that comes back is retired again at once");
+            }
+            check(rehides(c) == 1, "drop tombstone: a returning ghost is reported once");
+            check(!c.hasLog("items.ground_take"), "drop tombstone: retiring the ghost is not a pickup");
+        }
+
+        // A replacement actor: retired once it has been in view long enough to rule out a fresh local drop.
+        {
+            DropWorld c;
+            retiredDrop(c);
+            const int ri = addContainer(c, "SM_Medkit", 60.0, 80.0);
+            c.step(3.0);
+            check(!c.acts[ri].hid, "drop tombstone: a replacement is not retired on first sight");
+            c.step(4.0);
+            c.step(5.0);
+            check(c.acts[ri].hid && c.acts[ri].pos.z <= -49000.0 && rehides(c) == 1,
+                  "drop tombstone: a replacement with the same mesh within the radius is retired");
+            check(c.hasLog("actor=" + c.acts[ri].name + " dist_cm=100 same=0"),
+                  "drop tombstone: the replacement is logged with its distance");
+        }
+
+        // Looking at the ghost retires it between two timer scans.
+        {
+            DropWorld c;
+            retiredDrop(c);
+            const int ri = addContainer(c, "SM_Medkit", 60.0, 0.0);
+            c.step(3.0);
+            c.step(4.0);
+            c.ia = ri;
+            c.step(4.6);
+            check(c.acts[ri].hid && rehides(c) == 1,
+                  "drop tombstone: the container the player is looking at is retired before it can be picked up");
+        }
+
+        // Another item, a far container and a ground container that is a registered drop stay.
+        {
+            DropWorld c;
+            retiredDrop(c);
+            const int other = addContainer(c, "SM_Bandage", 40.0, 0.0);
+            const int far = addContainer(c, "SM_Medkit", 400.0, 0.0);
+            c.step(3.0);
+            c.step(5.0);
+            c.step(7.0);
+            check(!c.acts[other].hid && c.acts[other].pos.z == rest.z,
+                  "drop tombstone: a container with another mesh is left alone");
+            check(!c.acts[far].hid && c.acts[far].pos.z == rest.z,
+                  "drop tombstone: a container outside the radius is left alone");
+            check(rehides(c) == 0, "drop tombstone: nothing is reported when nothing matches");
+        }
+
+        // Once the tombstone expired nothing is touched.
+        {
+            DropWorld c;
+            const int ci = retiredDrop(c);
+            const int ri = addContainer(c, "SM_Medkit", 60.0, 0.0);
+            c.step(3.0);
+            c.step(5.0);
+            check(c.acts[ri].hid, "drop tombstone: a replacement is retired while the tombstone lives");
+            const Obj o = c.objOf(ci);
+            const int late = addContainer(c, "SM_Medkit", 60.0, -50.0);
+            c.acts[ci].hid = false;
+            c.acts[ci].pos = rest;
+            c.coll[o] = true;
+            for (double t : {123.0, 125.0, 127.0, 129.0})
+                c.step(t);
+            check(!c.acts[late].hid && c.acts[late].pos.z == rest.z && !c.acts[ci].hid && c.acts[ci].pos.z == rest.z &&
+                      c.coll[o] && rehides(c) == 1,
+                  "drop tombstone: an expired tombstone retires nothing");
+        }
+
+        // World loot with the same mesh that already lay nearby when the drop was retired is never a ghost; a
+        // container that shows up afterwards is.
+        {
+            DropWorld c;
+            int loot = -1;
+            retiredDrop(c, [&](DropWorld &w) { loot = addContainer(w, "SM_Medkit", -70.0, 30.0); });
+            const int late = addContainer(c, "SM_Medkit", 60.0, 80.0);
+            for (double t : {3.0, 4.0, 5.0, 7.0})
+                c.step(t);
+            check(c.acts[late].hid && rehides(c) == 1,
+                  "drop tombstone: a same-mesh container that appears after the retire is retired");
+            check(!c.acts[loot].hid && c.acts[loot].pos.z == rest.z,
+                  "drop tombstone: a same-mesh container that was already lying nearby is left alone");
+        }
+
+        // Tombstones are bounded and expire.
+        {
+            namespace tb = s2m_items::droptomb;
+            tb::Set s;
+            for (int i = 0; i < 40; ++i)
+            {
+                tb::Tomb t;
+                t.sid = "s" + std::to_string(i);
+                tb::add(s, t, 10.0 + i);
+            }
+            check(s.t.size() == tb::kMax && s.t.front().sid == "s24" && s.t.back().sid == "s39",
+                  "drop tombstone: the newest tombstones are kept up to the cap");
+            tb::expire(s, 49.0 + tb::kTtlSec - 0.5);
+            check(s.t.size() == 1 && s.t.back().sid == "s39", "drop tombstone: expiry drops only the old ones");
+            tb::expire(s, 49.0 + tb::kTtlSec + 1.0);
+            check(s.t.empty(), "drop tombstone: every tombstone expires");
+        }
+    }
+
     struct ArtWorld : public GroundWorld
     {
         std::map<Obj, bool> coll, inter, phys, artVis, shoot;

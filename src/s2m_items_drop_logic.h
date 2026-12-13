@@ -4,13 +4,91 @@
 // functions; the drop module owns the engine calls.
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace s2m_items
 {
+// Retired-drop tombstones. A local drop that is retired because another player took it leaves a short-lived marker.
+// While it lives, a ground container that shows up at the same place with the same item (the retired actor coming
+// back, or a replacement spawned by the game) is the item that was taken, so it is retired as well. Plain data and
+// pure functions; the drop module owns the engine calls and the matching of meshes and sids.
+namespace droptomb
+{
+constexpr double kTtlSec = 120.0;
+constexpr double kRadiusCm = 300.0;
+// How often the world is searched for a returning actor while a tombstone lives.
+constexpr double kScanSec = 1.0;
+// A replacement actor must have been in view this long before it is retired, so a drop the local player just made
+// (not yet registered) is never taken for a ghost. The retired actor itself is retired at once.
+constexpr double kSettleSec = 1.5;
+constexpr size_t kMax = 16;
+constexpr size_t kMaxSeen = 64;
+// Containers already lying within the radius when a tombstone is made (world loot) are never its ghosts.
+constexpr size_t kMaxPre = 32;
+
+struct Tomb
+{
+    std::string sid, mesh;
+    double x = 0, y = 0, z = 0;
+    double at = 0;
+    uint64_t obj = 0;       // the actor that was retired
+    std::string actor;      // and its name
+    std::set<uint64_t> pre; // addresses of the other containers within kRadiusCm at that moment
+};
+
+struct Set
+{
+    std::vector<Tomb> t;
+    std::map<uint64_t, double> seen; // first sighting of a replacement candidate, by actor handle
+    std::set<std::string> logged;    // actors already reported
+    double scanAt = -1e9;
+};
+
+inline void expire(Set &s, double now)
+{
+    s.t.erase(std::remove_if(s.t.begin(), s.t.end(), [&](const Tomb &t) { return now - t.at > kTtlSec; }), s.t.end());
+    if (s.t.empty())
+    {
+        s.seen.clear();
+        s.logged.clear();
+    }
+}
+// Newest kMax tombstones are kept.
+inline void add(Set &s, Tomb t, double now)
+{
+    expire(s, now);
+    t.at = now;
+    if (s.t.size() >= kMax)
+        s.t.erase(s.t.begin());
+    s.t.push_back(std::move(t));
+}
+inline double dist(const Tomb &t, double x, double y, double z)
+{
+    return std::sqrt((x - t.x) * (x - t.x) + (y - t.y) * (y - t.y) + (z - t.z) * (z - t.z));
+}
+// True once `obj` has been in view for kSettleSec; the first call starts the clock.
+inline bool settled(Set &s, uint64_t obj, double now)
+{
+    if (s.seen.size() >= kMaxSeen && !s.seen.count(obj))
+        s.seen.clear();
+    const double first = s.seen.emplace(obj, now).first->second;
+    return now - first >= kSettleSec;
+}
+inline bool firstReport(Set &s, const std::string &actor)
+{
+    if (s.logged.size() >= kMaxSeen)
+        s.logged.clear();
+    return s.logged.insert(actor).second;
+}
+} // namespace droptomb
+
 namespace dropmot
 {
 // A drop counts as at rest after it has not moved for this long.
@@ -125,6 +203,7 @@ struct State
     std::map<std::string, Motion> loc;
     std::map<std::string, PubRow> pub;
     std::map<std::string, EmitRow> em;
+    droptomb::Set tomb;
     double pubAt = -1e9, scanAt = -1e9;
     void clear()
     {

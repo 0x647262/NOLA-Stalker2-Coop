@@ -174,14 +174,16 @@ class Env
     }
     // Some GSC item containers ignore `K2_DestroyActor()`. The actor would keep its child meshes
     // rendered while collision and interaction are already off, i.e. a ghost that sits on the
-    // floor and cannot be picked up. Strip the visuals, stop the physics and park it far below
-    // the map so the engine's own culling takes it out of the scene.
+    // floor and cannot be picked up. Strip the visuals, stop the physics and the actor's tick
+    // (so the Blueprint cannot switch them back on) and park it far below the map so the
+    // engine's own culling takes it out of the scene.
     virtual void retireGroundActor(Obj o)
     {
         if (!o)
             return;
         hideChildPrims(o);
         setPhysSim(o, false);
+        setActorTick(o, false);
         V3 q{};
         if (loc(o, q))
         {
@@ -189,7 +191,8 @@ class Env
             setLoc(o, q);
         }
     }
-    // Hide every child primitive a ground actor renders; returns the number of primitives touched.
+    // Hide every child primitive a ground actor renders and switch off its collision, physics and tick; returns the
+    // number of primitives touched.
     virtual int hideChildPrims(Obj o)
     {
         (void)o;
