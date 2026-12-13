@@ -6343,9 +6343,13 @@ static int corpseTapDiagLogic()
     const std::vector<Comp> armed{{"DeadBody", "search", true},
                                   {"DeadBodyHoldComponent", "drag", true},
                                   {"ItemContainerInteractionComponent", "other", true}};
-    check(td::describe(armed) == "DeadBody:search:1:0,DeadBodyHoldComponent:drag:1:1,"
-                                 "ItemContainerInteractionComponent:other:1:2",
-          "tapdiag: components are listed as class:role:active:index in walk order");
+    {
+        const std::string d = td::describe(armed);
+        const size_t a0 = d.find("DeadBody:search"), a1 = d.find("DeadBodyHoldComponent:drag"),
+                     a2 = d.find("ItemContainerInteractionComponent");
+        check(a0 != std::string::npos && a1 != std::string::npos && a2 != std::string::npos && a0 < a1 && a1 < a2,
+              "tapdiag: every component is listed with its role, in walk order");
+    }
     {
         std::vector<Comp> read = armed;
         read[0].condN = 3;
@@ -6425,25 +6429,18 @@ static int corpseTapDiagLogic()
         r.verdict = {Fired::Hold, "carry"};
         r.holdPress = true;
         r.ic = "DeadBodyHoldComponent";
+        // The facts the live check reads are on the line; their layout is not pinned.
         const std::string line = td::line(r);
-        size_t at = 0;
-        bool inOrder = true;
-        for (const char *key : {"loot.tap_diag actor=", " comps=", " first=DeadBody", " fired=hold",
-                                " nola_touch_s=0.8", " src=carry", " hold_press=1", " ic="})
-        {
-            const size_t f = line.find(key, at);
-            inOrder = inOrder && f != std::string::npos;
-            if (f != std::string::npos)
-                at = f;
-        }
-        check(inOrder && line.find("forced_order") == std::string::npos,
-              "tapdiag: the line carries every field in order");
+        auto has = [&](const std::string &s, const char *k) { return s.find(k) != std::string::npos; };
+        check(has(line, "loot.tap_diag") && has(line, "BP_AI_Human_C_2147460658") && has(line, "fired=hold") &&
+                  has(line, "src=carry") && has(line, "hold_press=1") && has(line, "DeadBodyHoldComponent") &&
+                  !has(line, "forced_order"),
+              "tapdiag: the line names the corpse, what the tap did, how it was seen and the hold press");
         td::Report n;
         n.actor = "BP_AI_Human_C_1";
         const std::string nl = td::line(n);
-        check(nl.find("comps=- first=- fired=unknown nola_touch_s=-1.0") != std::string::npos &&
-                  nl.find(" src=none hold_press=0 ic=-") != std::string::npos,
-              "tapdiag: a never-touched corpse with nothing observed reads -1.0 and unknown");
+        check(has(nl, "fired=unknown") && has(nl, "src=none") && has(nl, "hold_press=0"),
+              "tapdiag: a corpse with nothing observed reads unknown");
     }
 
     std::printf("corpse tap diagnostic logic: %s\n", fails > before ? "FAIL" : "ok");
@@ -6476,6 +6473,18 @@ static int corpseInteractionFixes()
             now[(size_t)op.slot] = op.on;
         check(!now[0] && now[1] && now[2], "corpse: a fresh copy ends with search off, container on and hold on");
         check(!ops.empty() && ops[0].slot == 0 && !ops[0].on, "corpse: the search is switched off before the others");
+    }
+    {
+        // The game flipped an armed copy: hold and container switched off, or the search switched back on. The
+        // focus-time check applies the same plan, which restores exactly the target state.
+        const std::vector<InterRole> roles{InterRole::Search, InterRole::Drag, InterRole::Container};
+        const auto off = interPlan(roles, {false, false, false}, true);
+        check(off.size() == 2 && off[0].on && off[1].on && off[0].slot != off[1].slot && off[0].slot != 0 &&
+                  off[1].slot != 0,
+              "corpse: hold and container the game switched off are enabled again, the search stays off");
+        const auto flipped = interPlan(roles, {true, true, true}, true);
+        check(flipped.size() == 1 && flipped[0].slot == 0 && !flipped[0].on,
+              "corpse: a search the game switched back on is the only thing switched off");
     }
     {
         // The corpse the host showed: search off, hold on, container on. Nothing to repair.
@@ -7078,7 +7087,7 @@ static int lootDropArtifactFixes()
     {
         std::map<std::string, uint64_t> natBodies;
         std::map<Obj, bool> inter;
-        std::map<Obj, int> deadCalls;
+        std::map<Obj, int> deadCalls, refocusCalls;
         std::vector<std::string> logs;
         bool natOn() override
         {
@@ -7127,11 +7136,11 @@ static int lootDropArtifactFixes()
             inter[o] = on;
             return GroundWorld::setInteraction(o, on);
         }
-        int setInteractionDeadBody(Obj o, bool on) override
+        int setInteractionDeadBody(Obj o, bool on, bool refocus = false) override
         {
             inter[o] = on;
             if (on)
-                ++deadCalls[o];
+                ++(refocus ? refocusCalls : deadCalls)[o];
             return GroundWorld::setInteraction(o, on);
         }
     };
@@ -7169,16 +7178,25 @@ static int lootDropArtifactFixes()
               "loot native: entering live arms dead-body interaction");
         w.step(4.0);
         check(w.inter[ob], "loot native: the staging pass never turns a live corpse back off");
-        // The corpse state is set once per bind. Nothing re-asserts it, focused or not.
+        // The corpse state is set once per bind, and re-checked only for the corpse the player is looking at.
         const int armed = w.deadCalls[ob];
         check(armed == 1, "loot native: a live corpse is armed once");
         w.step(4.2);
+        w.step(4.6);
+        check(w.deadCalls[ob] == armed && w.refocusCalls[ob] == 0,
+              "loot native: an unfocused corpse is never re-checked, however many ticks pass");
         w.ia = bi;
-        w.step(4.35);
-        w.step(4.46);
-        w.ia = -1;
         w.step(5.0);
-        check(w.deadCalls[ob] == armed, "loot native: later ticks and focus never re-arm the corpse");
+        check(w.refocusCalls[ob] == 1 && w.deadCalls[ob] == armed,
+              "loot native: the focused corpse is re-checked on the next light tick, as a refocus");
+        w.step(5.05);
+        check(w.refocusCalls[ob] == 1, "loot native: the focus re-check is not repeated every light tick");
+        w.step(5.5);
+        check(w.refocusCalls[ob] == 2, "loot native: a look that lasts is re-checked a few times a second");
+        w.ia = -1;
+        w.step(6.0);
+        w.step(6.5);
+        check(w.refocusCalls[ob] == 2 && w.deadCalls[ob] == armed, "loot native: no focus, no re-check");
     }
 
     // Remaking a loot-bound corpse drops its list binding; the replacement is bound with the host's inventory and

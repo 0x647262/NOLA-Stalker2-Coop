@@ -3582,6 +3582,30 @@ bool clByOther(const std::string &hid)
     auto f = m.find(hid);
     return f != m.end() && f->second != E().myPid();
 }
+// The game can put its own state back on a copy (search on, or the hold and container prompts off) after it was
+// armed. The corpse the player looks at is checked against the target state: a corpse already there is left alone,
+// one that differs is moved back before the tap. Only the focused corpse, a few times a second.
+void clFocusArm(Cl &C, Obj lp, double now)
+{
+    if (HOST() || !clNatOn())
+        return;
+    Obj a = interacted(lp);
+    if (!a)
+        return;
+    const uint64_t ad = E().addr(a);
+    for (auto &kv : C.B)
+    {
+        ClB &B = kv.second;
+        if (!B.nat || B.ad != ad || B.st != "live" || B.gv.empty() || !B.interArmed)
+            continue;
+        if (now - B.refocusAt >= 0.25)
+        {
+            B.refocusAt = now;
+            E().setInteractionDeadBody(a, true, true);
+        }
+        return;
+    }
+}
 void clLight(Cl &C, Obj lp, double now)
 {
     bool host = HOST();
@@ -4634,6 +4658,7 @@ void clTick()
     try
     {
         clLight(C, lp, now);
+        clFocusArm(C, lp, now);
     }
     catch (const std::exception &e)
     {

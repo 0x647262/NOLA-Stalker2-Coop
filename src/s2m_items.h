@@ -182,8 +182,11 @@ class Env
     virtual bool meshVisible(Obj o, bool &out) = 0;
     virtual bool setMeshVisible(Obj o, bool on) = 0;
     virtual int setInteraction(Obj o, bool on) = 0;
-    virtual int setInteractionDeadBody(Obj o, bool on)
+    // Moves a corpse's interaction components to the state the game gives its own corpses; a corpse already there is
+    // left alone. `refocus` marks a re-check made because the player looks at the corpse.
+    virtual int setInteractionDeadBody(Obj o, bool on, bool refocus = false)
     {
+        (void)refocus;
         return setInteraction(o, on);
     }
     virtual bool destroyActor(Obj o)

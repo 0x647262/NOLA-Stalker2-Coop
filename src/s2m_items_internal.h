@@ -757,6 +757,7 @@ struct ClB
     Counts gv, held;
     bool nat = false;
     bool interArmed = false; // the corpse interaction state was set for this bind
+    double refocusAt = -1e9; // last focus-time re-check of the corpse state
     double at = 0, rcAt = 0, natAt = -1e9;
 };
 struct ClM

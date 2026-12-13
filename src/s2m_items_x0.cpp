@@ -1332,7 +1332,7 @@ class XEnv : public Env
         else
             tapDiagBegin();
     }
-    int setInteractionImpl(Obj o, bool on, bool allowDeadBody)
+    int setInteractionImpl(Obj o, bool on, bool allowDeadBody, bool refocus = false)
     {
         x0::Ref a = to_x(o);
         if (!a.valid())
@@ -1391,7 +1391,9 @@ class XEnv : public Env
         }
         if (ok > 0)
             noteInterTouch(a);
-        if (allowDeadBody && !comps.empty() && x0::log_enabled(x0::LogLevel::Debug) && !plan.empty())
+        // A change made because the player looked at the corpse is always worth a line; the first arming is Debug.
+        const x0::LogLevel lvl = refocus ? x0::LogLevel::Info : x0::LogLevel::Debug;
+        if (allowDeadBody && !comps.empty() && ok > 0 && x0::log_enabled(lvl))
         {
             const uint64_t key = static_cast<uint64_t>(a.address());
             const double t = x0::now();
@@ -1418,10 +1420,10 @@ class XEnv : public Env
                     before += active[i] ? ":1" : ":0";
                     after += act ? ":1" : ":0";
                 }
-                x0::logf(x0::LogLevel::Debug, "loot.inter_dead actor=%s ok=%d want=%d n=%d order=%s before=%s after=%s",
-                         lf_q(x0::obj_name(a)).c_str(), ok, (int)plan.size(), (int)comps.size(),
-                         lf_q(order.empty() ? std::string("-") : order).c_str(), lf_q(before).c_str(),
-                         lf_q(after).c_str());
+                x0::logf(lvl, "loot.inter_dead act=%s actor=%s ok=%d want=%d n=%d order=%s before=%s after=%s",
+                         refocus ? "refocus" : "arm", lf_q(x0::obj_name(a)).c_str(), ok, (int)plan.size(),
+                         (int)comps.size(), lf_q(order.empty() ? std::string("-") : order).c_str(),
+                         lf_q(before).c_str(), lf_q(after).c_str());
             }
         }
         return ok;
@@ -1430,9 +1432,9 @@ class XEnv : public Env
     {
         return setInteractionImpl(o, on, false);
     }
-    int setInteractionDeadBody(Obj o, bool on) override
+    int setInteractionDeadBody(Obj o, bool on, bool refocus = false) override
     {
-        return setInteractionImpl(o, on, true);
+        return setInteractionImpl(o, on, true, refocus);
     }
     bool destroyActor(Obj o) override
     {
