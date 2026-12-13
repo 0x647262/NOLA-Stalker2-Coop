@@ -168,6 +168,8 @@ struct World : Env
     std::string wpTakeCid;
     long long wpTakeSz = 100;
     bool hostUp = true;
+    bool metaReady = false;
+    int metaProbeN = 0;
 
     std::string mask(std::string s)
     {
@@ -697,6 +699,11 @@ struct World : Env
     bool lsHostUp() const override
     {
         return hostUp;
+    }
+    bool vaultHostMetaReady(const std::string &) override
+    {
+        ++metaProbeN;
+        return metaReady;
     }
     void leashSet(const std::string &name, double m, double secs, const std::string &why, bool hard) override
     {
@@ -1464,6 +1471,74 @@ static int runUnitTests()
         tick100();
         chk(n7B().find(",1,0,") == 0 && sink.str().find("save.host_save hs=") == std::string::npos,
             "R5-R1d: a pre-load .sav stamp is baselined away, so no stale host_save is detected");
+    }
+
+    // 10b. A reload whose save carries a usable NolaMeta envelope starts the vault load as soon as the new pawn
+    // appears, so the save transfer is not held for the quest rollback check; that check still gates the settle
+    // (hl bump) and no second load runs. Without an envelope the load keeps waiting for the settle.
+    for (const bool metaReady : {true, false})
+    {
+        std::ostringstream sink;
+        World w = makeWorld(metaReady ? "t10b_early_meta_load" : "t10b_no_meta_waits", sink);
+        w.host = true;
+        w.wpAsync = true;
+        w.wpPollDone = true;
+        w.metaReady = metaReady;
+        w.flags["hostinvsave"] = 1;
+        w.flags["wpkg"] = 1;
+        w.flags["sxjoin"] = 1;
+        w.flags["csave"] = 1;
+        w.flags["qrollback"] = 1;
+        w.pw = 100;
+        w.kh = 3;
+        w.gen = 10;
+        w.loadN = 1;
+        w.loadGuid = G1;
+        reset();
+        bind(&w);
+        setLootSids({});
+        qs().qlOk = true;
+        qs().rbAddrKnown = true;
+        tick100(); // first pawn arms N.pend
+        w.t += 12.0;
+        tick100(); // first settle
+        w.t += 1.0;
+        tick100();
+        w.vaultLoadN = 0;
+
+        // The host reloads: new pawn, rollback check still pending.
+        qs().rbCheckPending = true;
+        w.pw = 200;
+        w.loadN = 2;
+        w.t += 1.0;
+        tick100();
+        w.t += 0.2;
+        tick100();
+        chk(w.vaultLoadN == (metaReady ? 1 : 0),
+            metaReady ? "10b: vault load runs right after the new pawn appears, not after the settle"
+                      : "10b: without a usable envelope the vault load still waits for the settle");
+        if (!metaReady)
+            chk(w.metaProbeN == 1, "10b: a failed envelope probe is not repeated on the next save tick");
+        if (metaReady)
+        {
+            w.sxHostArgs.clear();
+            w.t += 0.5;
+            tick100();
+            chk(!w.sxHostArgs.empty() && w.sxHostArgs.back() >= 0,
+                "10b: the save transfer is open before the settle (not held at -1)");
+        }
+        // Past the 11 s settle window with the rollback check still pending: no hl bump, no second load.
+        w.t += 12.0;
+        tick100();
+        chk(n7B().find(",0,0,") == 0 && w.vaultLoadN == (metaReady ? 1 : 0),
+            "10b: the settle still waits while the rollback check is pending");
+        qs().rbCheckPending = false;
+        w.t += 1.0;
+        tick100();
+        w.t += 1.0;
+        tick100();
+        chk(n7B().find(",1,0,") == 0 && w.vaultLoadN == 1,
+            "10b: once the check clears the settle bumps hl and the load has run exactly once");
     }
 
     // 11. leaveAsk returns 0 ("pawn dead: no save") when pawnAlive(pw) is false

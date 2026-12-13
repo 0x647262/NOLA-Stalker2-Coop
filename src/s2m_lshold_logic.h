@@ -141,6 +141,14 @@ inline bool fits_in_place(const void *dst, int32_t cap, size_t bytes)
     return dst != nullptr && cap > 0 && bytes > 0 && bytes <= (size_t)cap;
 }
 
+// A save transfer delivers hundreds of packets per second where ordinary traffic stays far below: true when the
+// packets received between two samples (at least a quarter second apart) arrived at a bulk-transfer rate.
+inline bool tx_burst(uint64_t rxPrev, double prevAt, uint64_t rx, double now, double minPktPerSec = 250.0)
+{
+    return prevAt > 0.0 && now - prevAt >= 0.25 && rx >= rxPrev &&
+           static_cast<double>(rx - rxPrev) / (now - prevAt) >= minPktPerSec;
+}
+
 inline long long epoch_ms()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())

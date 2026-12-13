@@ -138,7 +138,77 @@ struct W
     }
 };
 
-void write_unit(W &w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withInv, uint32_t invRef)
+// The first unit component (c660) carrying a brain whose p50 block lists one known-unit entry per `mem` element.
+void write_brain_memory(W &w, const std::vector<uint32_t> &mem)
+{
+    constexpr uint32_t kNull = 0xffffffffu;
+    w.u32(kNull); // ref
+    w.u8(0);      // no path
+    w.u32(kNull); // squad
+    w.u8(1);      // brain present
+    w.u32(0);     // brain type
+    w.u32(kNull); // b82634d
+    w.u8(0);
+    w.u8(0);
+    w.u8(0);
+    w.u8(0); // b826d7c
+    w.u8(0);
+    w.u8(0);
+    w.zeros(4);
+    w.u32(kNull);
+    w.u8(0);
+    w.u8(0);
+    w.u8(0);
+    w.u8(0);
+    w.u32(0);
+    w.u8(0);  // p48 absent
+    w.u8(1);  // p50 present
+    w.u32(0); // p50 type 0
+    w.u32(kNull);
+    w.u16(static_cast<uint16_t>(mem.size()));
+    for (uint32_t ref : mem)
+    {
+        w.u32(ref);
+        w.u8(0);
+        w.zeros(24);
+        w.u32(0);
+        w.zeros(24);
+        w.u32(0);
+        w.u8(0);
+        w.u32(0);
+        w.u32(0);
+        w.u32(0);
+    }
+    w.u32(0);
+    w.u16(0);
+    w.u16(0);
+    w.u16(0);
+    w.sid(0);
+    w.u32(0);
+    w.u16(0);
+    w.u16(0);
+    w.u8(0); // p50_0 tail
+    w.u8(0);
+    w.u32(0);
+    w.u32(kNull);
+    w.u32(kNull);
+    w.u16(0);
+    w.u32(kNull);
+    w.u8(0);
+    w.u32(0);
+    w.u8(0); // p58 absent
+    w.u8(0); // b827dea absent
+    w.u16(0);
+    w.u16(0);
+    w.u32(0);
+    w.u8(0);
+    w.u8(0); // c660 tail
+    w.u8(0);
+    w.u8(0);
+}
+
+void write_unit(W &w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withInv, uint32_t invRef,
+                const std::vector<uint32_t> *brainMem = nullptr)
 {
     constexpr uint32_t kNull = 0xffffffffu;
     w.u32(ref58);
@@ -184,7 +254,12 @@ void write_unit(W &w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withI
     // 14 component bools: c660(0), c668(1), c670(2), c678(3), ... c6c8(13)
     for (int c = 0; c < 14; ++c)
     {
-        if (c == 3 && withInv)
+        if (c == 0 && brainMem)
+        {
+            w.u8(1);
+            write_brain_memory(w, *brainMem);
+        }
+        else if (c == 3 && withInv)
         {
             w.u8(1);
             w.u32(kNull);
@@ -224,7 +299,8 @@ void write_unit(W &w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withI
 }
 
 auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0Ref58 = 0xffffffffu,
-                         bool corruptBark = false, bool withSyntheticMarker = false) -> std::string
+                         bool corruptBark = false, bool withSyntheticMarker = false,
+                         const std::vector<uint32_t> *unit0BrainMem = nullptr) -> std::string
 {
     constexpr uint32_t kNull = 0xffffffffu;
     constexpr uint64_t kSubj = 0x1122334455667788ULL;
@@ -243,7 +319,7 @@ auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0
     w.u32(withPuppet ? 2 : 1);
     w.u16(0);
     w.u8(1);
-    write_unit(w, 0, 0x9999ULL, unit0Ref58, false, kNull);
+    write_unit(w, 0, 0x9999ULL, unit0Ref58, false, kNull, unit0BrainMem);
     if (withPuppet)
     {
         w.u8(1);
@@ -617,6 +693,46 @@ auto run_unit_tests() -> int
         int rc2 = s2m_strip::strip(rep.raw, r2, e2, false);
         chk(rc2 == s2m_strip::kOk && r2.removed[0] == 0 && r2.removed[3] == 0 && r2.raw.empty(),
             "re-stripping marker-cleaned save is clean");
+    }
+
+    // 7. A live unit's brain lists the puppet among the units it knows: the entry is dropped, the live entries and
+    // the count stay consistent, and the result matches a save that never had the puppet entry.
+    {
+        const std::vector<uint32_t> withPuppetEntry{0u, 1u};
+        const std::vector<uint32_t> liveOnly{0u};
+        const std::vector<uint32_t> onlyPuppetEntry{1u};
+        const std::vector<uint32_t> empty{};
+        std::string raw = make_synthetic_save(true, 1u, 0xffffffffu, false, false, &withPuppetEntry);
+        s2m_strip::Report rep, ref;
+        std::string err, refErr;
+        int rc = s2m_strip::strip(raw, rep, err);
+        int refRc = s2m_strip::strip(make_synthetic_save(true, 1u, 0xffffffffu, false, false, &liveOnly), ref, refErr);
+        chk(rc == s2m_strip::kOk && refRc == s2m_strip::kOk && rep.raw == ref.raw,
+            "known-unit brain entry for a puppet is dropped and the rest of the list kept");
+        chk(rep.fixes.count({"del-elem", "Unit", "hid2_e2f"}) == 1,
+            "dropped entry is reported as a list-element delete");
+        s2m_strip::Report r2;
+        std::string e2;
+        chk(s2m_strip::strip(rep.raw, r2, e2) == s2m_strip::kOk && r2.removed[0] == 0 && r2.fixTotal == 0,
+            "stripped brain-entry save is clean on a second pass");
+        s2m_strip::Report r3, r4;
+        std::string e3, e4;
+        int rc3 = s2m_strip::strip(make_synthetic_save(true, 1u, 0xffffffffu, false, false, &onlyPuppetEntry), r3, e3);
+        int rc4 = s2m_strip::strip(make_synthetic_save(true, 1u, 0xffffffffu, false, false, &empty), r4, e4);
+        chk(rc3 == s2m_strip::kOk && rc4 == s2m_strip::kOk && r3.raw == r4.raw,
+            "dropping the only entry leaves the same bytes as an empty list");
+    }
+
+    // 8. A reference with no rule says which record holds it and what it points at.
+    {
+        std::string raw = make_synthetic_save(true, 1u, 1u);
+        s2m_strip::Report rep;
+        std::string err;
+        int rc = s2m_strip::strip(raw, rep, err);
+        chk(rc == s2m_strip::kUnhandled && err.find("owner_class=NPC_Normal") != std::string::npos &&
+                err.find("target_unit_class=Nola_Coop_1") != std::string::npos &&
+                err.find("in_list_elem=0") != std::string::npos,
+            "unhandled reference names the owner unit class, the target unit class and list membership");
     }
 
     std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);

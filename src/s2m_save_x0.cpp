@@ -1123,6 +1123,10 @@ class XEnv : public Env
         s2r::x0_link_world_save(guid);
         s2m_vault::host_on_load(guid);
     }
+    bool vaultHostMetaReady(const std::string &guid) override
+    {
+        return s2m_vault::host_meta_ready(guid);
+    }
     void linkTimeline(int kh) override
     {
         s2r::x0_link_world_kh(kh);

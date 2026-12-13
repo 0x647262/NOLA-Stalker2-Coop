@@ -379,6 +379,12 @@ class Env
     virtual void vaultHostLoad(const std::string &)
     {
     }
+    // The loaded save carries a usable NolaMeta envelope, so vaultHostLoad() may run before the quest rollback
+    // check settles (the load replaces the log that check would cut).
+    virtual bool vaultHostMetaReady(const std::string &)
+    {
+        return false;
+    }
     // The host's current timeline kh (-1 unknown), for the link identity peers log.
     virtual void linkTimeline(int)
     {

@@ -390,6 +390,7 @@ struct UnitX
 {
     uint64_t q140 = 0;
     uint32_t ref58 = kNull, ref90 = kNull, inv = kNull, ref18 = kNull;
+    uint32_t sid = 0; // packed sidref of the unit's class name, for diagnostics
     bool puppet = false, hasInv = false, hasRef18 = false;
 };
 struct ContX
@@ -619,7 +620,9 @@ auto e8337b6(R &r) -> void
 auto b83255b(R &r) -> void
 {
     r.ref();
-    r.arr([&] { e2f96ae8(r); });
+    // One self-contained record per known unit, keyed by its first field: a deletable list, so an entry whose
+    // unit is removed can be dropped whole.
+    r.lst([&] { e2f96ae8(r); });
     r.u32();
     r.arr([&] { r.ref(K("hid2_b832a")); });
     r.u16a_u32();
@@ -1172,6 +1175,7 @@ auto unit_head(R &r, UnitX &x) -> void
     r.u64();
     r.u64();
     uint32_t sid = r.sidref();
+    x.sid = sid;
     std::string_view nm = r.sidName(sid);
     x.puppet =
         (nm.size() >= 7 && nm.compare(0, 7, "S2Coop_") == 0) || (nm.size() >= 5 && nm.compare(0, 5, "Nola_") == 0);
@@ -3629,6 +3633,7 @@ auto build_rule_table(const std::vector<std::string> &kn) -> std::vector<uint8_t
         {S_Unit, "brain_r550", R_Null},
         {S_Unit, "u470_hid", R_Null},
         {S_Unit, "brain_p50k1_unit", R_Del},
+        {S_Unit, "hid2_e2f", R_Del},
         {S_Zone, "zone_unit_list", R_Del},
         {S_Patrol, "patrol_member_hid", R_Null},
         {S_ContextualAction, "ctx_slot_unit", R_Null},
@@ -3686,6 +3691,7 @@ struct Pend
     std::string kn;
     uint32_t pos;
     uint64_t val;
+    bool inList = false; // the tag sits inside an element of a deletable list
 };
 struct Op
 {
@@ -3693,6 +3699,35 @@ struct Op
     uint32_t val;
     bool hasVal;
 };
+
+// Innermost deletable-list element of record `d` that holds byte `pos`.
+auto enclosing_elem(const Parsed &P, const Rec &d, uint32_t pos, Span &bs, uint32_t &bcp, uint8_t &bw) -> bool
+{
+    bool have = false;
+    for (uint32_t li = d.l0; li < d.l1; ++li)
+    {
+        const Lst &L = P.T.lsts[li];
+        if (!L.n)
+            continue;
+        const Span *beg = P.T.spans.data() + L.s0;
+        const Span *end = beg + L.n;
+        if (pos < beg->s || pos >= (end - 1)->e)
+            continue;
+        const Span *it = std::upper_bound(beg, end, pos, [](uint32_t p, const Span &sp) { return p < sp.s; });
+        if (it != beg)
+        {
+            --it;
+            if (it->s <= pos && pos < it->e && (!have || it->e - it->s < bs.e - bs.s))
+            {
+                have = true;
+                bs = *it;
+                bcp = L.cp;
+                bw = L.w;
+            }
+        }
+    }
+    return have;
+}
 
 auto plan_edits(const Parsed &P, const Removal &rm, const std::vector<std::string> &kn, std::vector<Edit> &edits,
                 Report &rep, std::vector<Pend> &unknown) -> void
@@ -3750,33 +3785,10 @@ auto plan_edits(const Parsed &P, const Removal &rm, const std::vector<std::strin
                 }
                 else if (rule == R_Del)
                 {
-                    bool have = false;
                     Span bs{0, 0};
                     uint32_t bcp = 0;
                     uint8_t bw = 0;
-                    for (uint32_t li = d.l0; li < d.l1; ++li)
-                    {
-                        const Lst &L = P.T.lsts[li];
-                        if (!L.n)
-                            continue;
-                        const Span *beg = P.T.spans.data() + L.s0;
-                        const Span *end = beg + L.n;
-                        if (t.pos < beg->s || t.pos >= (end - 1)->e)
-                            continue;
-                        const Span *it =
-                            std::upper_bound(beg, end, t.pos, [](uint32_t p, const Span &sp) { return p < sp.s; });
-                        if (it != beg)
-                        {
-                            --it;
-                            if (it->s <= t.pos && t.pos < it->e && (!have || it->e - it->s < bs.e - bs.s))
-                            {
-                                have = true;
-                                bs = *it;
-                                bcp = L.cp;
-                                bw = L.w;
-                            }
-                        }
-                    }
+                    const bool have = enclosing_elem(P, d, t.pos, bs, bcp, bw);
                     if (!have)
                     {
                         pend.push_back({"del-without-list", key, idx, k, t.pos, v});
@@ -3787,7 +3799,12 @@ auto plan_edits(const Parsed &P, const Removal &rm, const std::vector<std::strin
                     rep.fixTotal++;
                 }
                 else
-                    pend.push_back({"no-rule", key, idx, k, t.pos, v});
+                {
+                    Span bs{0, 0};
+                    uint32_t bcp = 0;
+                    uint8_t bw = 0;
+                    pend.push_back({"no-rule", key, idx, k, t.pos, v, enclosing_elem(P, d, t.pos, bs, bcp, bw)});
+                }
             }
         }
     }
@@ -3825,6 +3842,41 @@ auto plan_edits(const Parsed &P, const Removal &rm, const std::vector<std::strin
         else
             unknown.push_back(u);
     }
+}
+
+// Class name of the unit stored under pool index `idx`, or "-" when the record is not a decoded unit.
+auto unit_class_of(const Parsed &P, uint32_t idx) -> std::string
+{
+    const Sec &SU = P.secs[S_Unit];
+    for (size_t i = 0; i < SU.recs.size() && i < SU.ux.size(); ++i)
+    {
+        if (!SU.recs[i].hasIdx || SU.recs[i].idx != idx)
+            continue;
+        const uint32_t sid = SU.ux[i].sid;
+        if ((sid >> 16) >= P.nt.sid.size() || (sid & 0xffff) >= P.nt.sid[sid >> 16].size())
+            return "-";
+        const auto &e = P.nt.sid[sid >> 16][sid & 0xffff];
+        return std::string(reinterpret_cast<const char *>(P.b) + e.first, e.second);
+    }
+    return "-";
+}
+
+// One line naming what a reference the strip cannot rewrite belongs to: the section and record that hold it, the
+// tag kind (struct hash + field), that record's unit class, what it points at, and whether it sits in a list
+// element (an element that a delete rule could drop).
+auto describe_unhandled(const Parsed &P, const Pend &u) -> std::string
+{
+    std::string s = std::string(u.what) + " " + kSecs[u.key].key + " idx " + std::to_string((int32_t)u.idx) + " " +
+                    u.kn + " at " + hex8(u.pos) + " value " + hex8(u.val);
+    if (u.key == S_Unit)
+        s += " owner_class=" + unit_class_of(P, u.idx);
+    const uint32_t type = static_cast<uint32_t>(u.val) >> 27;
+    if (u.val <= 0xffffffffu && type == 0)
+        s += " target_unit_class=" + unit_class_of(P, static_cast<uint32_t>(u.val));
+    else
+        s += " target_type=" + std::to_string(u.val > 0xffffffffu ? 64u : type);
+    s += u.inList ? " in_list_elem=1" : " in_list_elem=0";
+    return s;
 }
 
 auto norm_edits(const Parsed &P, const std::vector<Edit> &edits, std::vector<Op> &ops) -> void
@@ -4114,10 +4166,10 @@ auto strip(const std::string &raw, Report &rep, std::string &err, bool copyClean
         if (!unknown.empty())
         {
             for (const Pend &u : unknown)
-                rep.unhandled.push_back(std::string(u.what) + " " + kSecs[u.key].key + " idx " +
-                                        std::to_string((int32_t)u.idx) + " " + u.kn + " at " + hex8(u.pos) + " value " +
-                                        hex8(u.val));
+                rep.unhandled.push_back(describe_unhandled(P, u));
             err = "unhandled reference: " + rep.unhandled.front();
+            if (rep.unhandled.size() > 1)
+                err += " (+" + std::to_string(rep.unhandled.size() - 1) + " more)";
             return kUnhandled;
         }
         std::vector<Op> ops;

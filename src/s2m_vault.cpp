@@ -12,6 +12,9 @@
 #include "s2m_wpkg.h"
 #include "s2n_save_api.h"
 #include "s2r_x0.h"
+#ifndef S2M_VAULT_TEST
+#include "s2r_net.h"
+#endif
 #include "s2x.h"
 #include "s2x_extern.h"
 #include "s2x_hot.h"
@@ -2046,6 +2049,83 @@ void set_cached_load_busy_locked(bool busy)
     H.cachedLoadBusy = busy;
 }
 
+// Host-side rejoin timeline, seconds from the moment a load began: the loaded save was ready to send, the first
+// package was built, the transfer ended (the send queue drained) and the peer confirmed it is in game.
+struct RejoinTl
+{
+    bool on = false;
+    double t0 = 0, save = -1, tx = -1, done = -1;
+    bool sawBusy = false;
+};
+std::mutex g_rtlMu;
+RejoinTl g_rtl;
+
+double rtl_clock()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void rtl_begin()
+{
+    std::lock_guard<std::mutex> lk(g_rtlMu);
+    g_rtl = RejoinTl{};
+    g_rtl.on = true;
+    g_rtl.t0 = rtl_clock();
+}
+
+void rtl_mark_save()
+{
+    std::lock_guard<std::mutex> lk(g_rtlMu);
+    if (g_rtl.on && g_rtl.save < 0)
+        g_rtl.save = rtl_clock() - g_rtl.t0;
+}
+
+// Net thread: the first package built after the save became ready is the start of the transfer.
+void rtl_mark_tx_start()
+{
+    std::lock_guard<std::mutex> lk(g_rtlMu);
+    if (g_rtl.on && g_rtl.save >= 0 && g_rtl.tx < 0)
+        g_rtl.tx = rtl_clock() - g_rtl.t0;
+}
+
+bool rtl_wants_busy_poll()
+{
+    std::lock_guard<std::mutex> lk(g_rtlMu);
+    return g_rtl.on && g_rtl.tx >= 0 && g_rtl.done < 0;
+}
+
+void rtl_note_busy(bool busy)
+{
+    std::lock_guard<std::mutex> lk(g_rtlMu);
+    if (!g_rtl.on || g_rtl.tx < 0 || g_rtl.done >= 0)
+        return;
+    if (busy)
+        g_rtl.sawBusy = true;
+    else if (g_rtl.sawBusy)
+        g_rtl.done = rtl_clock() - g_rtl.t0;
+}
+
+void rtl_emit_in_game()
+{
+    RejoinTl r;
+    {
+        std::lock_guard<std::mutex> lk(g_rtlMu);
+        if (!g_rtl.on)
+            return;
+        r = g_rtl;
+        g_rtl.on = false;
+    }
+    auto fmtT = [](double v) {
+        char b[32];
+        if (v < 0)
+            return std::string("-");
+        std::snprintf(b, sizeof b, "%.1f", v);
+        return std::string(b);
+    };
+    x0::logf("vault.rejoin_tl side=host t_save=%s t_tx_start=%s t_tx_done=%s t_in_game=%s", fmtT(r.save).c_str(),
+             fmtT(r.tx).c_str(), fmtT(r.done).c_str(), fmtT(rtl_clock() - r.t0).c_str());
+}
+
 // "<class tail>:<raw bytes>:<hash>" per mod record, comma separated: lets a log line show which blob a record
 // carries (the hash is the one modsub.restore / modsub.verify print).
 std::string mod_blobs_brief(std::string_view blobs)
@@ -2549,7 +2629,10 @@ void host_in_vb(int vi, std::string_view val)
             return;
         hv.ckey = ckey;
         if (vs_peer_guid_matches(hguid))
+        {
             host_unfence_vs(vi, "peer_synced", hguid);
+            rtl_emit_in_game();
+        }
         else if (hv.vsFence && now - hv.vsFenceLogAt >= kVsFenceLogGap)
         {
             hv.vsFenceLogAt = now;
@@ -3197,7 +3280,16 @@ void host_tick()
         {
             H.lastLoadBegins = curLb;
             H.loadBeginsBusy = true;
+            rtl_begin();
         }
+#ifndef S2M_VAULT_TEST
+        if (rtl_wants_busy_poll())
+        {
+            s2r::Stats st;
+            if (s2r::x0_stats(st))
+                rtl_note_busy(st.sx_busy);
+        }
+#endif
         {
             std::lock_guard<std::mutex> lk(g_shadowMu);
             set_cached_load_busy_locked(H.hostLoadBusy || H.loadBeginsBusy);
@@ -5176,6 +5268,7 @@ bool host_build_sx_pkg(const std::string &, const std::string &base_hguid, std::
     x0::logf("vault.cdc_build save=%s base=%s same_cid=%d chunks=%zu hits=%zu lit_b=%zu enc_b=%zu wire_b=%zu",
              sub8(target.hguid).c_str(), hasBase ? sub8(base.contentId).c_str() : "-", sameCid ? 1 : 0, st.totalChunks,
              st.hitChunks, st.literalBytes, st.encodedLiteralBytes, out_buf.size());
+    rtl_mark_tx_start();
     return true;
 }
 
@@ -5697,6 +5790,68 @@ double host_now_unix_sec()
     return t <= kUnixEpochFiletime ? 0.0 : static_cast<double>(t - kUnixEpochFiletime) / 1e7;
 }
 
+// Reads and judges the NolaMeta envelope stored for <hguid>. Absent, undecodable and stale envelopes all come back
+// as "no usable meta". `quiet` is for probes that must not repeat the stale/verdict log of the real load.
+std::expected<meta::EnvEnvelope, meta::MetaErr> host_read_meta(const std::string &hguid, const std::wstring &hostRoot,
+                                                               bool quiet)
+{
+    const std::wstring metaPath = hostRoot + L"NolaMeta\\nola_" + wide(hguid) + L".sav";
+    std::vector<uint8_t> rawMeta;
+    std::expected<meta::EnvEnvelope, meta::MetaErr> dec = std::unexpected(meta::MetaErr{});
+    // A save made just before this load may still be queued: read the envelope it wrote.
+    cdc_commit_pending_for(slot_key(hguid));
+    if (read_binary_all(metaPath, rawMeta))
+        dec = meta::decode_envelope_expected(rawMeta);
+    if (!dec)
+        return dec;
+    // The game reuses a slot GUID when it overwrites a save, so a same-named envelope may belong to an
+    // older version of the slot. Stale ones take the no_nola_meta path of host_on_load.
+    const std::wstring judgeSavPath = hostRoot + L"Data\\" + wide(hguid) + L".sav";
+    meta::SavFileId sf;
+    sf.present = stat_file_unix_ms(judgeSavPath, sf.size, sf.mtime_ms);
+    uint64_t metaSize = 0, metaFileAt = 0;
+    (void)stat_file_unix_ms(metaPath, metaSize, metaFileAt);
+    const char *why = "";
+    // Hashing the .sav (only when its size matches but its write time does not, e.g. a copied
+    // slot) is the one expensive step on the game thread: it is timed and logged.
+    bool hashed = false;
+    const auto t0 = std::chrono::steady_clock::now();
+    const meta::MetaVerdict verdict = meta::judge_meta(
+        dec->header, sf, metaFileAt,
+        [&] {
+            hashed = true;
+            return hash_file_xxh64(judgeSavPath);
+        },
+        &why);
+    const long long judgeMs = static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+    if (verdict == meta::MetaVerdict::Stale)
+    {
+        if (!quiet)
+            x0::logf(x0::LogLevel::Warn,
+                     "vault.meta_stale save=%s why=%s stamped=%d seq=%llu meta_file_at=%llu save_at=%llu "
+                     "hashed=%d ms=%lld",
+                     sub8(hguid).c_str(), why, dec->header.stamped() ? 1 : 0, (unsigned long long)dec->header.enq_seq,
+                     (unsigned long long)metaFileAt, (unsigned long long)sf.mtime_ms, hashed ? 1 : 0, judgeMs);
+        return std::unexpected(meta::MetaErr{});
+    }
+    if (quiet)
+        return dec;
+    if (hashed)
+        x0::logf("vault.meta_verdict save=%s why=%s hashed=1 ms=%lld", sub8(hguid).c_str(), why, judgeMs);
+    else
+        NOLA_LOG_DEBUG("vault.meta_verdict save=%s why=%s", sub8(hguid).c_str(), why);
+    return dec;
+}
+
+bool host_meta_ready(const std::string &hguid)
+{
+    if (!x0::is_host() || !enabled() || !tok_ok(hguid, 40))
+        return false;
+    const std::wstring hostRoot = active_host_root();
+    return !hostRoot.empty() && host_read_meta(hguid, hostRoot, true).has_value();
+}
+
 void host_on_load(const std::string &hguid)
 {
     if (!x0::is_host())
@@ -5744,53 +5899,7 @@ void host_on_load(const std::string &hguid)
             const std::wstring hostRoot = active_host_root();
             if (!hostRoot.empty())
             {
-                const std::wstring metaPath = hostRoot + L"NolaMeta\\nola_" + wide(hguid) + L".sav";
-                std::vector<uint8_t> rawMeta;
-                std::expected<meta::EnvEnvelope, meta::MetaErr> dec = std::unexpected(meta::MetaErr{});
-                // A save made just before this load may still be queued: read the envelope it wrote.
-                cdc_commit_pending_for(slot_key(hguid));
-                if (read_binary_all(metaPath, rawMeta))
-                    dec = meta::decode_envelope_expected(rawMeta);
-                if (dec)
-                {
-                    // The game reuses a slot GUID when it overwrites a save, so a same-named envelope may belong to an
-                    // older version of the slot. Stale ones take the no_nola_meta path below.
-                    const std::wstring judgeSavPath = hostRoot + L"Data\\" + wide(hguid) + L".sav";
-                    meta::SavFileId sf;
-                    sf.present = stat_file_unix_ms(judgeSavPath, sf.size, sf.mtime_ms);
-                    uint64_t metaSize = 0, metaFileAt = 0;
-                    (void)stat_file_unix_ms(metaPath, metaSize, metaFileAt);
-                    const char *why = "";
-                    // Hashing the .sav (only when its size matches but its write time does not, e.g. a copied
-                    // slot) is the one expensive step on the game thread: it is timed and logged.
-                    bool hashed = false;
-                    const auto t0 = std::chrono::steady_clock::now();
-                    const meta::MetaVerdict verdict = meta::judge_meta(
-                        dec->header, sf, metaFileAt,
-                        [&] {
-                            hashed = true;
-                            return hash_file_xxh64(judgeSavPath);
-                        },
-                        &why);
-                    const long long judgeMs = static_cast<long long>(
-                        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
-                            .count());
-                    if (verdict == meta::MetaVerdict::Stale)
-                    {
-                        x0::logf(x0::LogLevel::Warn,
-                                 "vault.meta_stale save=%s why=%s stamped=%d seq=%llu meta_file_at=%llu save_at=%llu "
-                                 "hashed=%d ms=%lld",
-                                 sub8(hguid).c_str(), why, dec->header.stamped() ? 1 : 0,
-                                 (unsigned long long)dec->header.enq_seq, (unsigned long long)metaFileAt,
-                                 (unsigned long long)sf.mtime_ms, hashed ? 1 : 0, judgeMs);
-                        dec = std::unexpected(meta::MetaErr{});
-                    }
-                    else if (hashed)
-                        x0::logf("vault.meta_verdict save=%s why=%s hashed=1 ms=%lld", sub8(hguid).c_str(), why,
-                                 judgeMs);
-                    else
-                        NOLA_LOG_DEBUG("vault.meta_verdict save=%s why=%s", sub8(hguid).c_str(), why);
-                }
+                std::expected<meta::EnvEnvelope, meta::MetaErr> dec = host_read_meta(hguid, hostRoot, false);
                 auto [curPak, curMan] = extract_mod_sig_and_manifest();
                 const std::string &hkey = client_key();
                 if (dec)
@@ -5955,6 +6064,7 @@ void host_on_load(const std::string &hguid)
             }
         }
     }
+    rtl_mark_save();
     if (stash_on())
     {
         H.stash.isOpen = false;

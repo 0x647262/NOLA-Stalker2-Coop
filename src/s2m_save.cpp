@@ -146,6 +146,10 @@ struct N7
     int hldReloadSeq = 0;
     bool hldReloadPend = false;
     std::optional<double> pend;
+    // The vault load of the current pawn epoch was started early (pendEarly) / already ran (pendLoaded).
+    bool pendEarly = false;
+    bool pendLoaded = false;
+    double pendProbeAt = -1e9; // last envelope probe of the early load (at most one per second)
     bool first = false;
     std::optional<SvPend> sv;
     std::optional<int> kh;
@@ -2499,6 +2503,8 @@ void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, bool bumpHl, uin
             {
                 N.sxLd = false;
                 E->vaultHostLoad(g);
+                if (N.pend)
+                    N.pendLoaded = true;
                 // vaultHostLoad() unpacked the save's quest_log: the count read before it belongs to whatever
                 // save was on disk before the load, not to this timeline.
                 refreshHostKhAfterLoad();
@@ -3033,7 +3039,7 @@ void syncHostTimeline()
 {
     const std::string cid = N.cid.value_or("");
     const int kh = N.kh.value_or(-1);
-    const bool busy = N.pend.has_value() || N.wpFreezing || N.hldReloadPend;
+    const bool busy = (N.pend.has_value() && !N.pendLoaded) || N.wpFreezing || N.hldReloadPend;
     if (!N.tlInit || cid != N.tlCid || kh != N.tlKh || busy != N.tlBusy)
     {
         N.tlInit = true;
@@ -3080,8 +3086,8 @@ void n7Host()
         N.lostPawn = false;
         N.lostPawnAt = -1e9;
     }
-    const bool holdSx =
-        !valid(pw) || N.sxLd || N.pend || N.wpFreezing || N.lostPawn || N.hldReloadPend || !E->lsHostUp();
+    const bool holdSx = !valid(pw) || N.sxLd || (N.pend && !N.pendLoaded) || N.wpFreezing || N.lostPawn ||
+                        N.hldReloadPend || !E->lsHostUp();
     std::string hst = fl("sxjoin") == 1 ? E->sxHost(holdSx ? -1 : (N.kh ? *N.kh : -1)) : std::string();
     if (!valid(pw))
     {
@@ -3098,6 +3104,9 @@ void n7Host()
     {
         N.addr = pw;
         N.pend = t;
+        N.pendEarly = false;
+        N.pendLoaded = false;
+        N.pendProbeAt = -1e9;
         N.first = true;
         N.lostPawn = false;
         N.lostPawnAt = -1e9;
@@ -3108,6 +3117,9 @@ void n7Host()
     {
         N.addr = pw;
         N.pend = t;
+        N.pendEarly = false;
+        N.pendLoaded = false;
+        N.pendProbeAt = -1e9;
         N.first = false;
         N.lostPawn = false;
         N.lostPawnAt = -1e9;
@@ -3125,13 +3137,38 @@ void n7Host()
         N.lostPawn = false;
         N.lostPawnAt = -1e9;
     }
-    if (N.pend && t >= *N.pend + 11 && !Q.rbCheckPending && qlSettled())
+    // A reload whose save has a usable NolaMeta envelope does not have to wait for the quest rollback check to settle
+    // before the transfer can start: the vault load replaces the quest log, ledgers and timeline from that envelope
+    // (and resets the quest state, which drops the pending check), so the check has nothing left to cut and the
+    // package carries the same content at any later time. Saves without an envelope take the settled path below.
+    if (N.pend && !N.first && !N.pendEarly && !N.pendLoaded && !N.wpFreezing && N.kh && t - N.pendProbeAt >= 1.0 &&
+        !E->lsholdBusy() && fl("hostinvsave", 1) == 1 && fl("csave") == 1 && fl("qrollback") == 1 &&
+        fl("wpkg", 1) == 1 && fl("sxjoin") == 1)
     {
+        N.pendProbeAt = t;
+        std::string loadedGuid;
+        E->loadBegins(loadedGuid);
+        if (loadedGuid.size() == 32 && loadedGuid != "none" && E->vaultHostMetaReady(loadedGuid))
+        {
+            N.pendEarly = true;
+            L(F("save.host_load act=early save=%s elapsed_s=%.1f", loadedGuid.substr(0, 8).c_str(), t - *N.pend));
+            wpFreezeBegin(loadedGuid, true, false);
+        }
+    }
+    if (N.pend && t >= *N.pend + 11 && !Q.rbCheckPending && qlSettled() &&
+        !(N.pendEarly && !N.pendLoaded && N.wpFreezing))
+    {
+        const bool earlyLoaded = N.pendLoaded;
         N.pend.reset();
-        N.kh = E->hostLogSize();
+        N.pendEarly = false;
+        N.pendLoaded = false;
+        // After an early load N.kh is the loaded timeline's count: keep it, and keep the transfer open.
+        if (!earlyLoaded)
+            N.kh = E->hostLogSize();
         if (std::string hc = hostReadCid(); !hc.empty())
             N.cid = hc;
-        N.sxLd = true;
+        if (!earlyLoaded)
+            N.sxLd = true;
         N.sig = n7Sig();
         const bool wasFirst = N.first;
         const bool deferHl = !wasFirst && fl("hostinvsave", 1) == 1 && fl("wpkg", 1) == 1 && fl("sxjoin") == 1;
@@ -3155,7 +3192,19 @@ void n7Host()
             auto gen = E->hostGen();
             L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, gen ? std::to_string(*gen).c_str() : "nil", *N.kh));
         }
-        if (loadWillRun)
+        if (loadWillRun && earlyLoaded)
+        {
+            // The vault load already ran for this pawn. Finish what wpFreezeFinish does for a deferred bump.
+            if (deferHl)
+            {
+                N.hl += 1;
+                auto hgen = E->hostGen();
+                L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, hgen ? std::to_string(*hgen).c_str() : "nil",
+                    N.kh ? *N.kh : -1));
+            }
+            publishSettleLogs();
+        }
+        else if (loadWillRun)
         {
             std::string loadedGuid;
             E->loadBegins(loadedGuid);
@@ -3378,6 +3427,9 @@ void host_session_end()
     N.cid.reset();
     N.kh.reset();
     N.pend.reset();
+    N.pendEarly = false;
+    N.pendLoaded = false;
+    N.pendProbeAt = -1e9;
     N.sxLd = false;
     N.wpJobs.clear();
     N.wpFreezing = false;

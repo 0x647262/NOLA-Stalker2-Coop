@@ -92,6 +92,65 @@ double g_prefetchAt = -1e9;
 long long g_lastReqMs = 0;
 constexpr double kPrefetchMaxAge = 60.0;
 
+// Rejoin timeline of one host-driven reload, in seconds from the moment the load began on this peer (the early
+// follow of the host's load; the hold itself when there was none): the host world became current, the first
+// bulk of the transfer arrived, the transfer completed, the peer was back in game.
+struct RejoinTl
+{
+    bool pending = false;
+    double t0 = 0, save = -1, tx = -1, done = -1;
+    uint64_t rxPrev = 0;
+    double rxPrevAt = 0;
+};
+RejoinTl g_rtl;
+double g_rtlRearmAt = -1e9;
+
+void rtl_begin(double now)
+{
+    g_rtl = RejoinTl{};
+    g_rtl.pending = true;
+    g_rtl.t0 = (now - g_rtlRearmAt) < 60.0 ? g_rtlRearmAt : now;
+    g_rtlRearmAt = -1e9;
+}
+
+void rtl_mark(double &slot, double now)
+{
+    if (g_rtl.pending && slot < 0)
+        slot = now - g_rtl.t0;
+}
+
+std::string rtl_fmt(double v)
+{
+    if (v < 0)
+        return "-";
+    char b[32];
+    std::snprintf(b, sizeof b, "%.1f", v);
+    return b;
+}
+
+void rtl_rx(uint64_t rx, double now)
+{
+    if (!g_rtl.pending || g_rtl.tx >= 0)
+        return;
+    if (lsh::tx_burst(g_rtl.rxPrev, g_rtl.rxPrevAt, rx, now))
+        g_rtl.tx = g_rtl.rxPrevAt - g_rtl.t0;
+    if (g_rtl.rxPrevAt <= 0 || now - g_rtl.rxPrevAt >= 0.25)
+    {
+        g_rtl.rxPrev = rx;
+        g_rtl.rxPrevAt = now;
+    }
+}
+
+void rtl_emit_in_game(double now)
+{
+    if (!g_rtl.pending)
+        return;
+    g_rtl.pending = false;
+    x0::logf("vault.rejoin_tl side=client t_save=%s t_tx_start=%s t_tx_done=%s t_in_game=%s",
+             rtl_fmt(g_rtl.save).c_str(), rtl_fmt(g_rtl.tx).c_str(), rtl_fmt(g_rtl.done).c_str(),
+             rtl_fmt(now - g_rtl.t0).c_str());
+}
+
 std::string next_world_id()
 {
     long long ms = lsh::epoch_ms();
@@ -282,6 +341,7 @@ void track_joined()
             g_rearmPawn = 0;
             g_joined = true;
             x0::log("lshold.session act=joined");
+            rtl_emit_in_game(x0::now());
         }
     }
 }
@@ -960,16 +1020,22 @@ void tick()
                     x0::log(g_wf.finish("host_cancelled"));
                 return;
             }
+            if (hw == lsx::Hw::held || hw == lsx::Hw::up)
+                rtl_mark(g_rtl.save, t);
             g_h.host = hw;
         }
         g_h.waitBase = lsh::host_wait_base(t, g_h.t0, g_h.waitBase, hw == lsx::Hw::loading || hw == lsx::Hw::held,
                                            x0::fd("lsholdhostmax", 600));
     }
     uint64_t rx = 0;
-    if (relay_rx(rx) && rx != g_h.rx)
+    if (relay_rx(rx))
     {
-        g_h.rx = rx;
-        g_h.rxAt = t;
+        rtl_rx(rx, t);
+        if (rx != g_h.rx)
+        {
+            g_h.rx = rx;
+            g_h.rxAt = t;
+        }
     }
     lsh::Step s = lsh::step(t, g_h.waitBase, x0::fd("lsholdwait", 120), g_h.rxAt, 20);
     if (s == lsh::Step::timeout)
@@ -1019,6 +1085,7 @@ void tick()
                 return;
             }
             g_wf.mark("sx_xfer");
+            rtl_mark(g_rtl.done, t);
             take_pkg_from_blob(std::move(ramBlob), true);
             return;
         }
@@ -1040,6 +1107,7 @@ void tick()
             return;
         }
         g_wf.mark("sx_xfer");
+        rtl_mark(g_rtl.done, t);
         take_pkg();
         return;
     }
@@ -1134,6 +1202,7 @@ void gate_detour(Del *del, uint64_t code, Arr *raw)
         g_h.hostSeenWorld = g_h.host != lsx::Hw::none;
     }
     g_wf.begin("join_load");
+    rtl_begin(now);
     g_h.rxAt = g_h.t0;
     relay_rx(g_h.rx);
     g_h.id = std::move(reqId);
@@ -1199,6 +1268,7 @@ extern "C" void s2m_lshold_rearm()
     x0::Ref pw = x0::first_of(L"BP_Stalker2Character_C");
     g_rearmPawn = pw.valid() ? pw.address() : 0;
     g_rearmUntil = x0::now() + 45.0;
+    g_rtlRearmAt = x0::now();
     x0::logf("lshold.rearm pawn=0x%llx grace_s=45", (unsigned long long)g_rearmPawn);
 }
 extern "C" void s2m_lshold_adopt_prefetch(const std::string *reqId)

@@ -17,6 +17,9 @@
 namespace s2m_vault
 {
 void host_on_load(const std::string &hguid);
+// True when <hguid> has a usable NolaMeta envelope: loading it would replace the host's quest log, ledgers and
+// timeline wholesale, so nothing later in the load settle can change what the load carries.
+bool host_meta_ready(const std::string &hguid);
 // `fileWriteTime` is the unix write time of the .sav this tick named (0 = unknown, probe the file). A candidate
 // written before the load that is now current is a pre-existing file, not a new save, and is rejected.
 void host_on_save(const std::string &hguid, double fileWriteTime = 0.0);

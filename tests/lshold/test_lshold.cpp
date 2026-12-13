@@ -600,6 +600,15 @@ int main()
         check(!lsh::fits_in_place((const void *)0x1000, 10, 0), "L5: empty payload is not installed");
     }
 
+    {
+        // Rejoin timeline: the start of the save transfer is the first sample pair that shows a bulk packet rate.
+        check(lsh::tx_burst(1000, 10.0, 1200, 10.5), "L6: 400 packets/s is a transfer");
+        check(!lsh::tx_burst(1000, 10.0, 1030, 10.5), "L6: ordinary traffic (60 packets/s) is not");
+        check(!lsh::tx_burst(1000, 10.0, 1100, 10.1), "L6: a window shorter than a quarter second is not judged");
+        check(!lsh::tx_burst(1000, 0.0, 9000, 10.5), "L6: no previous sample means no verdict");
+        check(!lsh::tx_burst(9000, 10.0, 1000, 10.5), "L6: a counter that went backwards (new session) is ignored");
+    }
+
     std::printf("%s %d fail(s)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }
