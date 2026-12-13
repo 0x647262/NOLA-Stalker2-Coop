@@ -1192,14 +1192,13 @@ class XEnv : public Env
     struct InterTouch
     {
         double at = 0.0;
-        bool forced = false;
     };
     std::unordered_map<uint64_t, InterTouch> interTouch_;
-    void noteInterTouch(const x0::Ref &a, bool forced)
+    void noteInterTouch(const x0::Ref &a)
     {
         if (interTouch_.size() > 256)
             interTouch_.clear();
-        interTouch_[static_cast<uint64_t>(a.address())] = {x0::now(), forced};
+        interTouch_[static_cast<uint64_t>(a.address())] = {x0::now()};
     }
     // Corpse tap diagnostic (`loot.tap_diag`). A tap on a corpse is recorded just before the game acts on it
     // (components in the game's order, the mod's last touch) and just after (the pawn's interacted component). The
@@ -1299,7 +1298,6 @@ class XEnv : public Env
         if (it != interTouch_.end())
         {
             d.rep.touchS = d.at - it->second.at;
-            d.rep.forcedOrder = it->second.forced;
         }
         d.dragPre = tapDiagDragging(pw, d.addr);
         d.windowPre = tapDiagWindow(pw, d.addr);
@@ -1334,7 +1332,7 @@ class XEnv : public Env
         else
             tapDiagBegin();
     }
-    int setInteractionImpl(Obj o, bool on, bool allowDeadBody, bool forceOrder = false)
+    int setInteractionImpl(Obj o, bool on, bool allowDeadBody)
     {
         x0::Ref a = to_x(o);
         if (!a.valid())
@@ -1357,13 +1355,12 @@ class XEnv : public Env
                 }
             }
             if (n > 0)
-                noteInterTouch(a, false);
+                noteInterTouch(a);
             return n;
         }
-        // A corpse has separate search and hold interaction components. The game leaves only the search on
-        // a body that holds loot, and a tap lands on the pickup hold when that is on next to it. Enable
-        // the search and switch off a hold or container prompt that is active beside it (see interPlan);
-        // never switch one on. Live NPC talk/trade components are never enabled on a corpse.
+        // A corpse has separate search, hold and item-container interaction components; the plan moves it to
+        // the state the game gives its own corpses (see interPlan). Live NPC talk/trade components are never
+        // enabled on a corpse.
         std::vector<x0::Ref> comps;
         std::vector<std::string> classes;
         std::vector<pure::InterRole> roles;
@@ -1380,46 +1377,7 @@ class XEnv : public Env
         }
         int ok = 0;
         std::string order;
-        // An already armed corpse that has lost its search prompt: nothing of ours switches the search
-        // component off, so the game did. The forced order is re-run at once (hold off, search on, hold
-        // on) and the state the game did it in is recorded.
-        const int searchOffBefore = on ? pure::interSearchOff(roles, active) : 0;
-        const bool lost = allowDeadBody && !forceOrder && searchOffBefore > 0;
-        const auto plan = pure::interPlan(roles, active, on, forceOrder || lost);
-        if (lost)
-        {
-            const uint64_t key = static_cast<uint64_t>(a.address());
-            const double t = x0::now();
-            auto it = deadInterLostAt_.find(key);
-            if (it == deadInterLostAt_.end() || t - it->second >= 10.0)
-            {
-                if (deadInterLostAt_.size() > 64)
-                    deadInterLostAt_.clear();
-                deadInterLostAt_[key] = t;
-                bool isAlive = false;
-                x0::Call ca(a, L"IsAlive");
-                if (ca.run())
-                    isAlive = ca.rb();
-                double hp = -1.0;
-                x0::Call ch(a, L"GetHP");
-                if (ch.run())
-                    hp = ch.rd();
-                int dragOn = 0, otherOn = 0, contOn = 0;
-                for (size_t i = 0; i < roles.size(); ++i)
-                {
-                    if (roles[i] == pure::InterRole::Drag && active[i])
-                        ++dragOn;
-                    else if (roles[i] == pure::InterRole::Container && active[i])
-                        ++contOn;
-                    else if (roles[i] == pure::InterRole::Other && active[i])
-                        ++otherOn;
-                }
-                x0::logf(x0::LogLevel::Info,
-                         "loot.inter_lost actor=%s search_off=%d drag_on=%d container_on=%d other_on=%d alive=%d "
-                         "hp=%.1f",
-                         lf_q(x0::obj_name(a)).c_str(), searchOffBefore, dragOn, contOn, otherOn, isAlive ? 1 : 0, hp);
-            }
-        }
+        const auto plan = pure::interPlan(roles, active, on);
         for (const pure::InterOp &op : plan)
         {
             if (op.slot < 0 || op.slot >= (int)comps.size())
@@ -1432,49 +1390,38 @@ class XEnv : public Env
             order += op.on ? ":1" : ":0";
         }
         if (ok > 0)
-            noteInterTouch(a, forceOrder || lost);
-        // The plan enabled the search but the game left it off: the engine refuses the prompt on this body.
-        if (on && searchOffBefore > 0)
-        {
-            int refused = 0;
-            for (size_t i = 0; i < comps.size(); ++i)
-            {
-                if (roles[i] != pure::InterRole::Search)
-                    continue;
-                bool act = false;
-                x0::prop<bool>(comps[i], "bIsInteractionActive", act);
-                if (!act)
-                    ++refused;
-            }
-            if (refused > 0)
-                x0::log_every(x0::LogLevel::Info, "items_inter_refused", 10.0,
-                              "loot.inter_refused actor=" + lf_q(x0::obj_name(a)) +
-                                  " search_off=" + std::to_string(refused) + " forced=" + (forceOrder ? "1" : "0"));
-        }
-        if (allowDeadBody && !comps.empty() && x0::log_enabled(x0::LogLevel::Debug) &&
-            (!order.empty() || ok < (int)plan.size()))
+            noteInterTouch(a);
+        if (allowDeadBody && !comps.empty() && x0::log_enabled(x0::LogLevel::Debug) && !plan.empty())
         {
             const uint64_t key = static_cast<uint64_t>(a.address());
             const double t = x0::now();
             auto it = deadInterLogAt_.find(key);
-            if (forceOrder || it == deadInterLogAt_.end() || t - it->second >= 2.0)
+            if (it == deadInterLogAt_.end() || t - it->second >= 2.0)
             {
                 if (deadInterLogAt_.size() > 64)
                     deadInterLogAt_.clear();
                 deadInterLogAt_[key] = t;
-                std::string desc;
+                // Components in the game's walk order, before the change and after it.
+                std::string before, after;
                 for (size_t i = 0; i < comps.size(); ++i)
                 {
-                    if (!desc.empty())
-                        desc += ",";
-                    desc += classes[i];
-                    desc += ":";
-                    desc += pure::interRoleName(roles[i]);
-                    desc += active[i] ? ":1" : ":0";
+                    bool act = false;
+                    x0::prop<bool>(comps[i], "bIsInteractionActive", act);
+                    for (std::string *s : {&before, &after})
+                    {
+                        if (!s->empty())
+                            *s += ",";
+                        *s += classes[i];
+                        *s += ":";
+                        *s += pure::interRoleName(roles[i]);
+                    }
+                    before += active[i] ? ":1" : ":0";
+                    after += act ? ":1" : ":0";
                 }
-                x0::logf(x0::LogLevel::Debug, "loot.inter_dead actor=%s force=%d ok=%d want=%d n=%d order=%s comps=%s",
-                         lf_q(x0::obj_name(a)).c_str(), forceOrder ? 1 : 0, ok, (int)plan.size(), (int)comps.size(),
-                         lf_q(order.empty() ? std::string("-") : order).c_str(), lf_q(desc).c_str());
+                x0::logf(x0::LogLevel::Debug, "loot.inter_dead actor=%s ok=%d want=%d n=%d order=%s before=%s after=%s",
+                         lf_q(x0::obj_name(a)).c_str(), ok, (int)plan.size(), (int)comps.size(),
+                         lf_q(order.empty() ? std::string("-") : order).c_str(), lf_q(before).c_str(),
+                         lf_q(after).c_str());
             }
         }
         return ok;
@@ -1483,9 +1430,9 @@ class XEnv : public Env
     {
         return setInteractionImpl(o, on, false);
     }
-    int setInteractionDeadBody(Obj o, bool on, bool forceOrder = false) override
+    int setInteractionDeadBody(Obj o, bool on) override
     {
-        return setInteractionImpl(o, on, true, forceOrder);
+        return setInteractionImpl(o, on, true);
     }
     bool destroyActor(Obj o) override
     {

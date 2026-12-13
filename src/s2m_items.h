@@ -182,9 +182,8 @@ class Env
     virtual bool meshVisible(Obj o, bool &out) = 0;
     virtual bool setMeshVisible(Obj o, bool on) = 0;
     virtual int setInteraction(Obj o, bool on) = 0;
-    virtual int setInteractionDeadBody(Obj o, bool on, bool forceOrder = false)
+    virtual int setInteractionDeadBody(Obj o, bool on)
     {
-        (void)forceOrder;
         return setInteraction(o, on);
     }
     virtual bool destroyActor(Obj o)

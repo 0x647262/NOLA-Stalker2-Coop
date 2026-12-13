@@ -9,17 +9,7 @@ STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=A012A*30 want=A012A*30
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_stat10 role=client entries=1 bodies=1 spawn=0 live=1 drop=0 fail=0 take=0 tin=0 trej=0 rc=0 deny=0 copy=0 inert=0 dur_ms=0.0 nat=1 rm=2 hrm=0 gone=0 kept=1 clx=0 gc="gc=2 keep=1"
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
 MARK t=live
 GC mode=2 BP_AI_Human_C_8
 STUB hide BP_AI_Human_C_8 1

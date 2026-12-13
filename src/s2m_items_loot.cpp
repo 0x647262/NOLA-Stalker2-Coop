@@ -2929,12 +2929,12 @@ void clNatStep(Cl &C, const std::string &hid, ClB &B, double now)
     // The proxy path arms the corpse's own dead-body interaction when it becomes lootable; the
     // native path only hid interaction while it staged the list and never turned it back on, so
     // the client could only loot by picking the body up and dropping it again. Arm it here for a
-    // corpse that still holds loot; an emptied corpse keeps its stale prompt off.
+    // corpse that still holds loot; an emptied corpse keeps its stale prompt off. Armed once per
+    // bind: the state is the game's own, nothing re-asserts it afterwards.
     if (!B.gv.empty())
     {
-        const bool fo = !B.interOrdered;
-        E().setInteractionDeadBody(o, true, fo);
-        B.interOrdered = true;
+        E().setInteractionDeadBody(o, true);
+        B.interArmed = true;
     }
     if (FON("cllog"))
         LOG(sf("loot.cl_ready mode=native hid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(), B.nm.c_str(),
@@ -3582,26 +3582,6 @@ bool clByOther(const std::string &hid)
     auto f = m.find(hid);
     return f != m.end() && f->second != E().myPid();
 }
-// A native corpse can lose its search prompt between two heavy ticks (the game switches it off by itself on some
-// bodies). The corpse the player is looking at gets the prompt order back on the next light tick, so the first
-// tap already finds the search first.
-void clFocusHeal(Cl &C, Obj lp)
-{
-    if (HOST() || !clNatOn())
-        return;
-    Obj a = interacted(lp);
-    if (!a)
-        return;
-    const uint64_t ad = E().addr(a);
-    for (auto &kv : C.B)
-    {
-        const ClB &B = kv.second;
-        if (!B.nat || B.ad != ad || B.st != "live" || B.gv.empty() || !B.interOrdered)
-            continue;
-        E().setInteractionDeadBody(a, true, false);
-        return;
-    }
-}
 void clLight(Cl &C, Obj lp, double now)
 {
     bool host = HOST();
@@ -4156,12 +4136,18 @@ void clBodies(Cl &C, Obj lp, double now)
                 bool on = W && !W->block && W->str != "-" && (W->str == B.wstr || W->str == B.hstr);
                 if (B.nat && on && B.st == "live")
                 {
-                    const bool fo = !B.interOrdered;
-                    E().setInteractionDeadBody(o, true, fo);
-                    B.interOrdered = true;
+                    if (!B.interArmed)
+                    {
+                        E().setInteractionDeadBody(o, true);
+                        B.interArmed = true;
+                    }
                 }
                 else
+                {
+                    if (!on)
+                        B.interArmed = false;
                     E().setInteraction(o, on);
+                }
                 if (!HOST() && on && B.nat && !B.hstr.empty() && (!C.open || *C.open != hid) &&
                     (!C.cnt || C.cnt->hid != hid) && pollNear(*W, o) && now - B.rcAt >= F("clpolls", 1.0) &&
                     E().invReadable(o))
@@ -4648,7 +4634,6 @@ void clTick()
     try
     {
         clLight(C, lp, now);
-        clFocusHeal(C, lp);
     }
     catch (const std::exception &e)
     {

@@ -68,10 +68,9 @@ std::string ssText(const Counts &led);
 std::vector<std::string> nodeBits(const std::string &prefix, const std::string &sid, long long n);
 std::vector<std::string> ylChunks(std::string txt);
 
-// A corpse carries several interaction components at once. The single-click search prompt
-// (UDeadBody) competes with the hold prompt that picks the body up (UDeadBodyHoldComponent) for
-// the first interaction slot: whichever component became active first owns the tap, so the search
-// has to be activated before the hold prompt is (re-)activated.
+// A corpse carries several interaction components at once: the search prompt (UDeadBody), the hold that picks the
+// body up (UDeadBodyHoldComponent) and the item-container prompt that opens the loot window. Which of them are on
+// decides what a tap does (see interPlan).
 enum class InterRole : int
 {
     Other = 0,
@@ -130,16 +129,15 @@ struct InterOp
     bool on = true;
 };
 
-// Activation plan for a corpse that holds loot. The state the game itself uses for such a body is the search
-// prompt alone: the pickup hold and the item-container prompt are off, and a corpse with both a search and a pickup
-// hold active does not loot on a tap (the tap walks the components in order and lands on the hold). So the plan only
-// enables the search; a hold or item-container prompt that is active next to it is switched off, never switched on.
-// Any other component (a quest or examine prompt the game enabled) is left as it is.
-// That is done when the search had to be enabled, and with `forceOrder` (first arming of a bound corpse) also when
-// the search is already active. A body without any search component (a mutant) is looted through its other
-// component, which is enabled when the game left it off. Live NPC talk/trade components are never touched.
-inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const std::vector<bool> &active, bool on,
-                                      bool forceOrder = false)
+// Interaction state for a corpse that holds loot. A human corpse the game itself owns has the search prompt
+// (UDeadBody) off, the pickup hold on and the item-container prompt on: the container prompt opens the loot window on a
+// tap and the hold carries the body. A copy starts in a different state (search on, the others off) and a tap in that
+// state carries the body instead of opening the window, so the plan moves it to the game's own state: search off, hold
+// and container on. A body without a container prompt is looted through its search prompt, which is enabled; a body
+// with neither (a mutant) through its one other component, enabled when the game left it off. Live NPC talk/trade
+// components and any prompt the game enabled for another purpose are never touched. The plan is a target state, so it
+// changes nothing when the corpse is already there.
+inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const std::vector<bool> &active, bool on)
 {
     std::vector<InterOp> ops;
     const size_t n = roles.size();
@@ -151,27 +149,26 @@ inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const
                 ops.push_back({(int)i, false});
         return ops;
     }
-    bool hasSearch = false, needSearch = false;
+    bool hasSearch = false, hasContainer = false;
     for (size_t i = 0; i < n; ++i)
-        if (roles[i] == InterRole::Search)
-        {
-            hasSearch = true;
-            needSearch = needSearch || !isActive(i);
-        }
-    if (!hasSearch)
+    {
+        hasSearch = hasSearch || roles[i] == InterRole::Search;
+        hasContainer = hasContainer || roles[i] == InterRole::Container;
+    }
+    if (hasContainer)
     {
         for (size_t i = 0; i < n; ++i)
-            if (roles[i] == InterRole::Other && !isActive(i))
-                ops.push_back({(int)i, true});
+            if (roles[i] == InterRole::Search && isActive(i))
+                ops.push_back({(int)i, false});
+        for (InterRole r : {InterRole::Drag, InterRole::Container})
+            for (size_t i = 0; i < n; ++i)
+                if (roles[i] == r && !isActive(i))
+                    ops.push_back({(int)i, true});
         return ops;
     }
-    // Off first, so the search registers ahead of anything left on.
-    if (needSearch || forceOrder)
-        for (size_t i = 0; i < n; ++i)
-            if ((roles[i] == InterRole::Drag || roles[i] == InterRole::Container) && isActive(i))
-                ops.push_back({(int)i, false});
+    const InterRole looter = hasSearch ? InterRole::Search : InterRole::Other;
     for (size_t i = 0; i < n; ++i)
-        if (roles[i] == InterRole::Search && !isActive(i))
+        if (roles[i] == looter && !isActive(i))
             ops.push_back({(int)i, true});
     return ops;
 }
@@ -213,17 +210,6 @@ inline std::string wornExtraUnique(const std::string &extra, const std::vector<u
     return kept;
 }
 
-// Number of search components that are switched off. On a corpse whose interactions were already
-// armed this is the loss the game causes by itself (a zombie body kept the pickup hold and lost the
-// search prompt while nothing of ours had switched it off).
-inline int interSearchOff(const std::vector<InterRole> &roles, const std::vector<bool> &active)
-{
-    int off = 0;
-    for (size_t i = 0; i < roles.size(); ++i)
-        if (roles[i] == InterRole::Search && !(i < active.size() && active[i]))
-            ++off;
-    return off;
-}
 } // namespace pure
 
 namespace detail
@@ -770,7 +756,7 @@ struct ClB
     bool hasGv = false;
     Counts gv, held;
     bool nat = false;
-    bool interOrdered = false; // corpse search/hold order already forced for this bind
+    bool interArmed = false; // the corpse interaction state was set for this bind
     double at = 0, rcAt = 0, natAt = -1e9;
 };
 struct ClM

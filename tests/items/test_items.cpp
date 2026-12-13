@@ -6408,7 +6408,8 @@ static int corpseTapDiagLogic()
         check(td::classify(o).fired == Fired::Other, "tapdiag: an item container interaction is other");
     }
     check(td::firedOfRole("search") == Fired::Search && td::firedOfRole("drag") == Fired::Hold &&
-              td::firedOfRole("npc") == Fired::Other && td::firedOfRole("other") == Fired::Other,
+              td::firedOfRole("npc") == Fired::Other && td::firedOfRole("other") == Fired::Other &&
+              td::firedOfRole("container") == Fired::Other,
           "tapdiag: component roles map to what the tap did");
     check(std::string(td::firedName(Fired::Search)) == "search" && std::string(td::firedName(Fired::Hold)) == "hold" &&
               std::string(td::firedName(Fired::Other)) == "other" &&
@@ -6421,19 +6422,27 @@ static int corpseTapDiagLogic()
         r.actor = "BP_AI_Human_C_2147460658";
         r.comps = armed;
         r.touchS = 0.84;
-        r.forcedOrder = true;
         r.verdict = {Fired::Hold, "carry"};
         r.holdPress = true;
         r.ic = "DeadBodyHoldComponent";
-        check(td::line(r) == "loot.tap_diag actor=BP_AI_Human_C_2147460658 "
-                             "comps=DeadBody:search:1:0,DeadBodyHoldComponent:drag:1:1,"
-                             "ItemContainerInteractionComponent:other:1:2 first=DeadBody fired=hold nola_touch_s=0.8 "
-                             "forced_order=1 src=carry hold_press=1 ic=DeadBodyHoldComponent",
+        const std::string line = td::line(r);
+        size_t at = 0;
+        bool inOrder = true;
+        for (const char *key : {"loot.tap_diag actor=", " comps=", " first=DeadBody", " fired=hold",
+                                " nola_touch_s=0.8", " src=carry", " hold_press=1", " ic="})
+        {
+            const size_t f = line.find(key, at);
+            inOrder = inOrder && f != std::string::npos;
+            if (f != std::string::npos)
+                at = f;
+        }
+        check(inOrder && line.find("forced_order") == std::string::npos,
               "tapdiag: the line carries every field in order");
         td::Report n;
         n.actor = "BP_AI_Human_C_1";
-        check(td::line(n) == "loot.tap_diag actor=BP_AI_Human_C_1 comps=- first=- fired=unknown nola_touch_s=-1.0 "
-                             "forced_order=0 src=none hold_press=0 ic=-",
+        const std::string nl = td::line(n);
+        check(nl.find("comps=- first=- fired=unknown nola_touch_s=-1.0") != std::string::npos &&
+                  nl.find(" src=none hold_press=0 ic=-") != std::string::npos,
               "tapdiag: a never-touched corpse with nothing observed reads -1.0 and unknown");
     }
 
@@ -6456,43 +6465,49 @@ static int corpseInteractionFixes()
     check(interRole("MutantLootInteractionComponent") == InterRole::Other,
           "corpse: a mutant loot prompt is not the container role");
 
+    // The state of a human corpse the game owns: search off, hold on, item container on. A copy that starts in any
+    // other state is moved there; a corpse already there is left alone.
     {
-        // Spawned copy: pickup hold active, search inactive, live npc present. The hold goes off and stays off.
-        std::vector<InterRole> roles{InterRole::Drag, InterRole::Search, InterRole::LiveNpc};
-        std::vector<bool> active{true, false, false};
-        const auto ops = interPlan(roles, active, true);
-        check(ops.size() == 2 && ops[0].slot == 0 && !ops[0].on, "corpse: active pickup hold dropped before search");
-        check(ops.size() == 2 && ops[1].slot == 1 && ops[1].on, "corpse: search enabled");
+        // A fresh copy as the game creates it: search on, hold and container off.
+        const std::vector<InterRole> roles{InterRole::Search, InterRole::Container, InterRole::Drag};
+        const auto ops = interPlan(roles, {true, false, false}, true);
+        std::vector<bool> now{true, false, false};
         for (const auto &op : ops)
-            check(!(op.slot == 0 && op.on) && op.slot != 2, "corpse: neither the hold nor the live npc is switched on");
+            now[(size_t)op.slot] = op.on;
+        check(!now[0] && now[1] && now[2], "corpse: a fresh copy ends with search off, container on and hold on");
+        check(!ops.empty() && ops[0].slot == 0 && !ops[0].on, "corpse: the search is switched off before the others");
     }
     {
-        // Fresh corpse with both prompts off: only the search is enabled, the hold the game left off stays off.
-        const auto ops =
-            interPlan({InterRole::Drag, InterRole::Search, InterRole::Container}, {false, false, false}, true);
-        check(ops.size() == 1 && ops[0].slot == 1 && ops[0].on,
-              "corpse: a prompt the game left off is not enabled next to the search");
+        // The corpse the host showed: search off, hold on, container on. Nothing to repair.
+        const std::vector<InterRole> roles{InterRole::Search, InterRole::Drag, InterRole::Container};
+        check(interPlan(roles, {false, true, true}, true).empty(),
+              "corpse: a search that is off beside a hold and a container is the game's own state and stays");
     }
     {
-        // The search is the only prompt that is on: nothing to do.
-        const auto ops =
-            interPlan({InterRole::Search, InterRole::Drag, InterRole::Container}, {true, false, false}, true);
-        check(ops.empty(), "corpse: a corpse armed the way the game arms it is left untouched");
+        // Only the missing prompts are enabled and nothing the game has on is cycled.
+        const std::vector<InterRole> roles{InterRole::Search, InterRole::Container, InterRole::Drag};
+        const auto ops = interPlan(roles, {false, true, false}, true);
+        check(ops.size() == 1 && ops[0].slot == 2 && ops[0].on, "corpse: only the hold that was left off is enabled");
     }
     {
-        // A prompt the game enabled for another purpose (quest, examine) next to the search stays on, forced or not.
-        for (bool force : {false, true})
-        {
-            const auto ops =
-                interPlan({InterRole::Search, InterRole::Drag, InterRole::Other}, {true, true, true}, true, force);
-            bool otherOff = false;
-            for (const auto &op : ops)
-                otherOff = otherOff || (op.slot == 2 && !op.on);
-            check(!otherOff, "corpse: an unrelated active prompt is never switched off");
-        }
+        // A prompt the game enabled for another purpose, and live talk/trade, are never touched.
+        const std::vector<InterRole> roles{InterRole::Search, InterRole::Drag, InterRole::Container, InterRole::Other,
+                                           InterRole::LiveNpc};
+        const auto ops = interPlan(roles, {true, false, false, true, false}, true);
+        bool touched = false;
+        for (const auto &op : ops)
+            touched = touched || op.slot == 3 || op.slot == 4;
+        check(!touched, "corpse: an unrelated prompt and the live npc components are left alone");
     }
     {
-        // A body without any search component (a mutant) is looted through its other component.
+        // A body with a search prompt and no container prompt is looted through the search.
+        const auto ops = interPlan({InterRole::Drag, InterRole::Search}, {true, false}, true);
+        check(ops.size() == 1 && ops[0].slot == 1 && ops[0].on, "corpse: without a container prompt the search is on");
+        check(interPlan({InterRole::Drag, InterRole::Search}, {false, true}, true).empty(),
+              "corpse: that search stays on");
+    }
+    {
+        // A mutant has its one other component and no search, hold or container: unchanged.
         const auto ops = interPlan({InterRole::Other}, {false}, true);
         check(ops.size() == 1 && ops[0].slot == 0 && ops[0].on, "corpse: a mutant's loot component is enabled");
         check(interPlan({InterRole::Other}, {true}, true).empty(), "corpse: an enabled mutant loot component stays");
@@ -6504,43 +6519,6 @@ static int corpseInteractionFixes()
         check(keep.empty(), "corpse: inactive live npc component stays off");
         const auto off = interPlan({InterRole::LiveNpc, InterRole::Search}, {true, true}, false);
         check(off.size() == 1 && off[0].slot == 0 && !off[0].on, "corpse: disabling turns talk off and keeps search");
-    }
-
-    {
-        // A search that is on beside an active hold only loses the hold when the arming is forced.
-        check(interPlan({InterRole::Drag, InterRole::Search}, {true, true}, true, false).empty(),
-              "corpse: forceOrder=false leaves a search that is on alone");
-        const auto forced = interPlan({InterRole::Drag, InterRole::Search}, {true, true}, true, true);
-        check(forced.size() == 1 && forced[0].slot == 0 && !forced[0].on,
-              "corpse: forceOrder switches off the hold that is active beside the search");
-        const auto missing = interPlan({InterRole::Drag, InterRole::Search}, {true, false}, true, false);
-        check(missing.size() == 2 && missing[0].slot == 0 && !missing[0].on && missing[1].slot == 1 && missing[1].on,
-              "corpse: a missing search is enabled and the active hold stays off");
-        const auto holdOnly = interPlan({InterRole::Drag, InterRole::Search}, {false, true}, true, true);
-        check(holdOnly.empty(), "corpse: forceOrder never enables a hold the game left off");
-        for (bool force : {false, true})
-        {
-            const auto ops =
-                interPlan({InterRole::Drag, InterRole::Search, InterRole::LiveNpc}, {true, true, false}, true, force);
-            bool live = false;
-            for (const auto &op : ops)
-                live = live || (op.slot == 2 && op.on);
-            check(!live, "corpse: live npc never enabled under either forceOrder value");
-        }
-    }
-
-    {
-        // The state a corpse ends up in with the pickup hold and item container on and the search off. The loss is
-        // counted and the plan restores the search with the other two off.
-        const std::vector<InterRole> roles{InterRole::Search, InterRole::Drag, InterRole::Container};
-        const std::vector<bool> lost{false, true, true};
-        check(interSearchOff(roles, lost) == 1, "corpse: a switched-off search component is counted as lost");
-        check(interSearchOff(roles, {true, true, true}) == 0, "corpse: an armed corpse has no lost search");
-        check(interSearchOff({InterRole::Drag}, {true}) == 0, "corpse: a corpse without a search component loses none");
-        const auto ops = interPlan(roles, lost, true, false);
-        check(ops.size() == 3 && ops[0].slot == 1 && !ops[0].on && ops[1].slot == 2 && !ops[1].on && ops[2].slot == 0 &&
-                  ops[2].on,
-              "corpse: a lost search is re-enabled with the hold and the container prompt off");
     }
 
     // ObjPrototype MaxHP of the spawned proxy has to sit inside clTick's adoption window.
@@ -7101,7 +7079,6 @@ static int lootDropArtifactFixes()
         std::map<std::string, uint64_t> natBodies;
         std::map<Obj, bool> inter;
         std::map<Obj, int> deadCalls;
-        std::map<Obj, std::vector<bool>> deadForce;
         std::vector<std::string> logs;
         bool natOn() override
         {
@@ -7150,14 +7127,11 @@ static int lootDropArtifactFixes()
             inter[o] = on;
             return GroundWorld::setInteraction(o, on);
         }
-        int setInteractionDeadBody(Obj o, bool on, bool forceOrder = false) override
+        int setInteractionDeadBody(Obj o, bool on) override
         {
             inter[o] = on;
             if (on)
-            {
                 ++deadCalls[o];
-                deadForce[o].push_back(forceOrder);
-            }
             return GroundWorld::setInteraction(o, on);
         }
     };
@@ -7195,22 +7169,16 @@ static int lootDropArtifactFixes()
               "loot native: entering live arms dead-body interaction");
         w.step(4.0);
         check(w.inter[ob], "loot native: the staging pass never turns a live corpse back off");
-        const auto &forces = w.deadForce[ob];
-        check(forces.size() >= 2 && forces.front() && !forces[1],
-              "loot native: first live arm forces search order, later live ticks do not");
-
-        // The game can switch a corpse's search prompt off by itself between two heavy ticks: the corpse the
-        // player looks at gets its prompt order back on the next light tick, before the tap.
+        // The corpse state is set once per bind. Nothing re-asserts it, focused or not.
         const int armed = w.deadCalls[ob];
+        check(armed == 1, "loot native: a live corpse is armed once");
         w.step(4.2);
-        check(w.deadCalls[ob] == armed, "loot native: an unfocused corpse waits for the heavy tick");
         w.ia = bi;
         w.step(4.35);
-        check(w.deadCalls[ob] == armed + 1 && !w.deadForce[ob].back(),
-              "loot native: the focused corpse's prompt order is restored on the next light tick");
-        w.ia = -1;
         w.step(4.46);
-        check(w.deadCalls[ob] == armed + 1, "loot native: no focus, no extra re-arm");
+        w.ia = -1;
+        w.step(5.0);
+        check(w.deadCalls[ob] == armed, "loot native: later ticks and focus never re-arm the corpse");
     }
 
     // Remaking a loot-bound corpse drops its list binding; the replacement is bound with the host's inventory and

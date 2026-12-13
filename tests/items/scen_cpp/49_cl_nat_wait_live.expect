@@ -9,8 +9,6 @@ STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=A012A*30 want=A012A*30
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
 MARK t=adopted
 INV BP_AI_Human_C_8 A012A*30
 STATUS items role=client taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid=- cl: K=0 R=1 B=1 T=0 pend=-

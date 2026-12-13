@@ -8,9 +8,6 @@ STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=EcoMedkit*1 want=EcoMedkit*1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
 MARK t=live
 INTER BP_AI_Human_C_8 DeadBody=0 NPCComponent=1 DeadBodyHoldComponent=1
 PRESS BP_AI_Human_C_8 search
@@ -21,18 +18,14 @@ STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 0
 STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_ready mode=native hid=BP_AI_Human_C_7 actor=BP_AI_Human_C_8 partial=0 list=EcoMedkit*1.NegodaPDA*1 want=EcoMedkit*1.NegodaPDA*1
-STUB inter BP_AI_Human_C_8 1
-STUB inter BP_AI_Human_C_8 1
 LOG loot.cl_stat10 role=client entries=1 bodies=1 spawn=0 live=2 drop=0 fail=0 take=0 tin=0 trej=0 rc=0 deny=0 copy=0 inert=0 dur_ms=0.0 nat=1 rm=0 hrm=0 gone=0 kept=1 clx=0 gc="gc=2 keep=1"
 MARK t=quest-item-listed
 INV BP_AI_Human_C_8 EcoMedkit*1 NegodaPDA*1
 INTER BP_AI_Human_C_8 DeadBody=0 NPCComponent=1 DeadBodyHoldComponent=1
 PRESS BP_AI_Human_C_8 search
-STUB inter BP_AI_Human_C_8 1
 MARK t=dragging
 INTER BP_AI_Human_C_8 DeadBody=1 NPCComponent=1 DeadBodyHoldComponent=1
 PRESS BP_AI_Human_C_8 drag
-STUB inter BP_AI_Human_C_8 1
 MARK t=dropped
 INTER BP_AI_Human_C_8 DeadBody=0 NPCComponent=1 DeadBodyHoldComponent=1
 PRESS BP_AI_Human_C_8 search

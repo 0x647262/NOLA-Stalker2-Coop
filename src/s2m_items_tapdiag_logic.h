@@ -148,7 +148,6 @@ struct Report
     std::string actor;
     std::vector<Comp> comps;
     double touchS = -1.0; // seconds since the mod last changed this body's interactions, <0 when it never did
-    bool forcedOrder = false;
     Verdict verdict;
     bool holdPress = false; // the game's hold input unit took a press around the tap
     std::string ic;         // class of the pawn's interacted component right after the tap, empty when unreadable
@@ -162,7 +161,6 @@ inline std::string line(const Report &r)
     s += " first=" + nola::lf_q(firstName(r.comps));
     s += std::string(" fired=") + firedName(r.verdict.fired);
     s += std::string(" nola_touch_s=") + touch;
-    s += std::string(" forced_order=") + (r.forcedOrder ? "1" : "0");
     s += std::string(" src=") + r.verdict.src;
     s += std::string(" hold_press=") + (r.holdPress ? "1" : "0");
     s += " ic=" + nola::lf_q(r.ic.empty() ? std::string("-") : r.ic);
