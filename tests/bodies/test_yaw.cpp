@@ -596,6 +596,126 @@ int main()
             check(q.despawn.size() == 2 && F.cm.empty(), "TH5 late copies despawn after thrkeep");
         }
     }
+
+    // NPC grenades: the host relays them as kind 'n'; the joiner plays cosmetic copies and effects only.
+    {
+        namespace tl = s2m_throw::lg;
+        using S = tl::Src;
+        // classify(kind, ownerMatch, ownerFilter, ownOkNow, nearLocal, npcOn, inJoinerRange)
+        check(tl::classify('g', 0, true, false, false, true, true) == S::npc,
+              "TH6 a grenade owned by someone else, near a joiner and far from the host pawn, is an NPC throw");
+        check(tl::classify('g', 0, true, false, true, true, true) == S::npc,
+              "TH6 a foreign grenade near both the host pawn and a joiner is still an NPC throw");
+        check(tl::classify('g', 1, true, true, true, true, true) == S::player,
+              "TH6 the local player's own grenade stays on the player relay");
+        check(tl::classify('g', 1, true, true, false, true, true) == S::skip,
+              "TH6 the local player's own grenade far from the local pawn is never relabelled NPC");
+        check(tl::classify('g', -1, true, false, false, true, true) == S::npc &&
+                  tl::classify('g', -1, true, true, true, true, true) == S::player,
+              "TH6 an ownerless grenade is an NPC throw unless the local player just threw");
+        check(tl::classify('b', 0, true, false, true, true, true) == S::skip &&
+                  tl::classify('b', 0, true, false, false, true, true) == S::skip &&
+                  tl::classify('b', 1, true, true, true, true, true) == S::player,
+              "TH6 a bolt is never an NPC entry");
+        check(tl::classify('g', 0, true, false, false, false, true) == S::skip,
+              "TH6 NPC relay switched off relays nothing");
+        check(tl::classify('g', 0, true, false, false, true, false) == S::skip,
+              "TH6 an NPC grenade out of every joiner's range is not relayed");
+        check(tl::classify('g', 0, false, false, true, true, true) == S::player,
+              "TH6 the owner filter off keeps the old relay-everything-near behaviour");
+
+        std::vector<tl::Pos> js{{1000, 0, 0}, {0, 5000, 0}};
+        double d = -1;
+        check(tl::npc_gate(js, 1300, 0, 0, 400, &d) && std::fabs(d - 300) < 1e-9,
+              "TH6 range gate reports the nearest joiner");
+        check(tl::npc_gate(js, 1400, 0, 0, 400) && !tl::npc_gate(js, 1401, 0, 0, 400),
+              "TH6 range gate is inclusive at the radius");
+        check(tl::npc_gate(js, 0, 4800, 100, 400), "TH6 any joiner counts, not only the first");
+        check(!tl::npc_gate({}, 0, 0, 0, 400) && !tl::npc_gate(js, 1000, 0, 0, 0) && !tl::npc_gate(js, 1000, 0, 0, -5),
+              "TH6 no joiner or a non-positive range never opens the gate");
+        check(!tl::npc_gate(js, 0, 0, 3000, 400), "TH6 the vertical distance counts");
+
+        auto mk = [](int s, char k, char st) {
+            tl::Ent a;
+            a.seq = s, a.k = k, a.st = st, a.x = 10 * s, a.vx = st == 'f' ? 300 : 0;
+            a.path = "/Game/A/SM_g.SM_g";
+            return a;
+        };
+        // What a previous-build receiver does with an entry: it needs ten fields and kind b or g.
+        auto old_count = [](const std::string &wire) {
+            int n = 0;
+            for (const std::string &part : tl::cut(wire, ';'))
+            {
+                auto f = tl::cut(part, ',');
+                if (f.size() != 10 || f[1].size() != 1 || f[2].size() != 1)
+                    continue;
+                if (f[1][0] != 'b' && f[1][0] != 'g')
+                    continue;
+                ++n;
+            }
+            return n;
+        };
+        const std::string wire = tl::tag_str({mk(1, 'g', 'f'), mk(2, 'n', 'f'), mk(3, 'n', 'x')});
+        auto back = tl::parse(wire);
+        check(back.size() == 3 && back[1].k == 'n' && back[1].seq == 2 && back[1].path == "/Game/A/SM_g.SM_g" &&
+                  back[2].k == 'n' && back[2].st == 'x',
+              "TH6 an NPC entry round trips with its kind");
+        check(old_count(wire) == 1 && tl::cut(tl::cut(wire, ';')[1], ',').size() == 10,
+              "TH6 a previous-build receiver drops the NPC entries and keeps the player's");
+        check(tl::is_npc('n') && !tl::is_npc('g') && !tl::is_npc('b') && tl::is_grenade('n') && tl::is_grenade('g') &&
+                  !tl::is_grenade('b'),
+              "TH6 kind helpers");
+
+        std::vector<tl::Ent> mix;
+        for (int i = 1; i <= 6; ++i)
+            mix.push_back(mk(i, 'n', 'f'));
+        mix.push_back(mk(7, 'g', 'f'));
+        mix.push_back(mk(8, 'b', 'f'));
+        auto pick = tl::wire_pick(mix);
+        int npcs = 0;
+        for (const auto &e : pick)
+            npcs += tl::is_npc(e.k);
+        check(pick.size() == 5 && npcs == 3 && pick[0].seq == 7 && pick[1].seq == 8 && pick[2].seq == 1,
+              "TH6 NPC entries are capped and never displace the player's throws");
+        std::vector<tl::Ent> many;
+        for (int i = 1; i <= 10; ++i)
+            many.push_back(mk(i, 'g', 'f'));
+        many.push_back(mk(11, 'n', 'f'));
+        check(tl::wire_pick(many).size() == 8 && tl::parse(tl::tag_str(tl::wire_pick(many))).size() == 8,
+              "TH6 a full part of player entries leaves no room for NPC ones");
+
+        for (char k : {'b', 'g', 'n'})
+            check(std::string(tl::rx_actor_class(k)) == "/Script/Engine.StaticMeshActor",
+                  "TH6 every received entry becomes an inert static-mesh copy, never a grenade actor");
+
+        tl::RxView V;
+        auto o = tl::rx_step(V, {mk(5, 'n', 'f')}, 0, 6, 3, 1.0);
+        check(o.spawn.size() == 1 && o.boom.empty(), "TH6 an NPC flight spawns one cosmetic copy");
+        auto e5 = mk(5, 'n', 'x');
+        e5.x = 99;
+        o = tl::rx_step(V, {e5}, 0.5, 6, 3, 1.0);
+        check(o.boom.size() == 1 && V.cm.at(5).e.k == 'n' && V.cm.at(5).e.x == 99,
+              "TH6 an NPC detonation plays the effects once at the host's detonation point");
+        // Host cost: with the NPC sweep running, the cold rotation drops its two grenade passes, so a minute of idle
+        // sweeps costs 60 bolt passes + 120 NPC sweeps rather than the 120 + 240 + 240 a second full sweep would add.
+        {
+            auto idlePass = [](bool npcCovers) {
+                int calls = 0;
+                for (int i = 0; i < 120; ++i) // one cold pass per 0.5 s
+                    calls += tl::cold_pass_needed(static_cast<size_t>(i % 4), npcCovers) ? 1 : 0;
+                return calls;
+            };
+            const int cold = idlePass(false), covered = idlePass(true);
+            const int npcSweeps = static_cast<int>(60.0 / tl::kNpcScanInt);
+            check(cold == 120 && covered == 60, "TH6 the cold rotation skips only its grenade passes while covered");
+            check(covered + npcSweeps <= cold * 3 / 2, "TH6 the NPC sweep adds at most half to the idle sweep cost");
+        }
+        auto late = mk(6, 'n', 'x');
+        late.age = 0.2;
+        o = tl::rx_step(V, {late}, 0.6, 6, 3, 1.0);
+        check(o.boom.size() == 1 && o.spawn.empty(),
+              "TH6 a detonation whose flight was missed still plays its effects");
+    }
     {
         lg::AcTx T;
         check(lg::ac_token(C, T, 0).empty(), "AN3 no token before any action");

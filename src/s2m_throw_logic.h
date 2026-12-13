@@ -11,6 +11,22 @@
 
 namespace s2m_throw::lg
 {
+// Entry kinds on the wire: 'b' bolt, 'g' grenade thrown by the sending player, 'n' grenade thrown by an NPC on the
+// sending (host) side. A previous-build receiver accepts only 'b' and 'g', so it drops an 'n' entry whole; the entry
+// keeps the same ten fields otherwise. A bolt is always the player's.
+inline bool is_grenade(char k)
+{
+    return k == 'g' || k == 'n';
+}
+inline bool is_npc(char k)
+{
+    return k == 'n';
+}
+inline const char *kind_name(char k)
+{
+    return k == 'b' ? "bolt" : k == 'n' ? "npc_grenade" : "grenade";
+}
+
 struct Ent
 {
     int seq = 0;
@@ -131,7 +147,7 @@ inline std::vector<Ent> parse(const std::string &s)
         e.seq = (int)sq;
         e.k = f[1][0];
         e.st = f[2][0];
-        if (e.k != 'b' && e.k != 'g')
+        if (e.k != 'b' && e.k != 'g' && e.k != 'n')
             continue;
         if (e.st != 'f' && e.st != 'r' && e.st != 'x')
             continue;
@@ -355,6 +371,92 @@ inline RxOut rx_step(RxView &V, const std::vector<Ent> &in, double now, double k
     if (V.done.size() > 200)
         V.done.clear();
     return o;
+}
+
+// Who a candidate projectile belongs to, from the sender's point of view. `player` = the local player's own throw
+// (existing relay), `npc` = a grenade nobody on this peer owns (an NPC's, or one with no owner and no recent local
+// throw), `skip` = not relayed. `ownerFilter` is the thrown flag; `ownOkNow` is own_ok() for this actor; `nearLocal`
+// is the local-pawn range test; `npcOn` is the NPC relay switch; `inJoinerRange` is npc_gate() for this actor.
+enum class Src : char
+{
+    skip,
+    player,
+    npc
+};
+inline Src classify(char kind, int ownerMatch, bool ownerFilter, bool ownOkNow, bool nearLocal, bool npcOn,
+                    bool inJoinerRange)
+{
+    const bool playerOk = !ownerFilter || (kind == 'b' && ownerMatch != 0) || ownOkNow;
+    if (nearLocal && playerOk)
+        return Src::player;
+    if (kind == 'g' && npcOn && inJoinerRange && !playerOk)
+        return Src::npc;
+    return Src::skip;
+}
+
+struct Pos
+{
+    double x = 0, y = 0, z = 0;
+};
+// True when the point is within `range` cm of any listed player position; `dist` gets the nearest distance.
+inline bool npc_gate(const std::vector<Pos> &players, double x, double y, double z, double range,
+                     double *dist = nullptr)
+{
+    if (!(range > 0))
+        return false;
+    bool in = false;
+    double best = -1;
+    for (const Pos &p : players)
+    {
+        const double dx = x - p.x, dy = y - p.y, dz = z - p.z;
+        const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (best < 0 || d < best)
+            best = d;
+        if (d <= range)
+            in = true;
+    }
+    if (dist)
+        *dist = best;
+    return in;
+}
+
+// Seconds between NPC grenade sweeps on a host. Each sweep is one class lookup, so the two grenade class names are
+// alternated and each is looked up every 2 * kNpcScanInt. A grenade that explodes sooner than that after it was
+// thrown can go unseen.
+constexpr double kNpcScanInt = 0.5;
+// The cold rotation visits bolt, bolt, grenade, grenade classes (idx 0..3). Its grenade passes are redundant while
+// the NPC sweep covers those classes.
+inline bool cold_pass_needed(size_t idx, bool npcCovers)
+{
+    return !(idx >= 2 && npcCovers);
+}
+
+// Entries one TH part carries: the receiver reads at most this many.
+constexpr size_t kWireMax = 8;
+// Of those, at most this many are NPC throws, so a grenade barrage never crowds out the player's own throws.
+constexpr size_t kWireNpcMax = 3;
+// Player entries first (in order), then NPC entries up to kWireNpcMax, all within kWireMax.
+inline std::vector<Ent> wire_pick(const std::vector<Ent> &all)
+{
+    std::vector<Ent> out;
+    for (const Ent &e : all)
+        if (!is_npc(e.k) && out.size() < kWireMax)
+            out.push_back(e);
+    size_t npc = 0;
+    for (const Ent &e : all)
+        if (is_npc(e.k) && npc < kWireNpcMax && out.size() < kWireMax)
+        {
+            out.push_back(e);
+            ++npc;
+        }
+    return out;
+}
+
+// The receiver's copy of any entry is an inert static-mesh actor (no explosion component, no collision), never the
+// grenade class: a copy cannot deal damage, so the host's own damage path stays the only one.
+inline const char *rx_actor_class(char)
+{
+    return "/Script/Engine.StaticMeshActor";
 }
 
 inline std::string asset_path(const std::string &fullName)

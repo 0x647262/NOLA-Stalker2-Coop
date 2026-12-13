@@ -42,6 +42,7 @@ using x0::Vec3;
 constexpr x0::Mod MOD = x0::Mod::bodies;
 x0::Flag F_thr("thr", int64_t(1));
 x0::Flag F_thrnear("thrnear", 400.0);
+x0::Flag F_thrnpc("thrnpc", 5000.0);
 x0::Flag F_thrown("thrown", int64_t(1));
 x0::Flag F_thrhot("thrhot", 3.0);
 x0::Flag F_thrvel("thrvel", int64_t(1));
@@ -186,6 +187,10 @@ struct St
     std::map<int, std::map<int, lg::MeshWait>> pend;
     int sent = 0, spawned = 0, flown = 0, fx = 0, noMesh = 0, err = 0, scans = 0, foreign = 0;
     int waited = 0, missed = 0;
+    int npcTx = 0, npcSpawn = 0, npcFx = 0, npcSkip = 0;
+    int npcLogged = 0, npcRxLogged = 0, npcSkipLogged = 0;
+    double npcScanAt = 0;
+    int npcCls = 0;
     double scanMs = 0, scanMax = 0, logAt = 0;
     double diagAt = -1e9;
     unsigned long long rxHits = 0, rxParses = 0, rxSess = 0;
@@ -298,6 +303,129 @@ bool get_vel(const Ref &a, char k, Vec3 &vel)
     return false;
 }
 
+bool npc_on()
+{
+    return x0::is_host() && F_thrnpc.d() > 0;
+}
+
+// Positions of every connected joiner, for the NPC range gate. Empty outside a hosted session.
+std::vector<lg::Pos> joiner_pos()
+{
+    std::vector<lg::Pos> out;
+    x0::each_view([&](int, const x0::Snap &sn, const x0::Peer &p) {
+        if (sn.ok && sn.has_pos && p.state == x0::Peer::up)
+            out.push_back({sn.x, sn.y, sn.z});
+    });
+    return out;
+}
+
+// A grenade still in an NPC's hand is the item, not a projectile: it is attached to its carrier until the throw.
+bool held(const Ref &r)
+{
+    return valid(x0::call_o(r, L"GetAttachParentActor"));
+}
+
+// Turns newly seen projectiles into tracked entries: the local player's own throws (near the local pawn) and, on a
+// host, grenades nobody local owns (NPC throws) within range of a joiner.
+bool absorb(const std::vector<std::pair<Ref, char>> &found, const Ref &pawn, double now)
+{
+    Vec3 pp;
+    const bool hasP = loc(pawn, pp);
+    const bool npcOn = npc_on();
+    std::vector<lg::Pos> js;
+    bool jsLoaded = false;
+    bool spawned = false;
+    for (auto &[r, k] : found)
+    {
+        if (!g.seen.insert(r.address()).second)
+            continue;
+        if (!g.primed || !hasP)
+            continue;
+        Vec3 v;
+        if (!loc(r, v))
+            continue;
+        double nearR = F_thrnear.d();
+        if (k == 'b' && nearR < 800)
+            nearR = 800;
+        const bool nearLocal = lg::mine(pp.x, pp.y, pp.z, v.x, v.y, v.z, nearR);
+        const bool npcCand = npcOn && k == 'g';
+        double dist = -1;
+        bool inJoiner = false;
+        if (npcCand)
+        {
+            if (!jsLoaded)
+            {
+                js = joiner_pos();
+                jsLoaded = true;
+            }
+            inJoiner = lg::npc_gate(js, v.x, v.y, v.z, F_thrnpc.d(), &dist);
+        }
+        if (!nearLocal && !inJoiner)
+        {
+            if (npcCand)
+                g.seen.erase(r.address()); // may fly into a joiner's range later
+            continue;
+        }
+        const int om = owner_match(r, pawn);
+        const lg::Src src = lg::classify(k, om, F_thrown.i() == 1, lg::own_ok(om, now, m01::last_th_at(), F_thrhot.d()),
+                                         nearLocal, npcOn, inJoiner);
+        if (src == lg::Src::npc && held(r))
+        {
+            g.seen.erase(r.address()); // not thrown yet: look again next scan
+            continue;
+        }
+        if (src == lg::Src::skip)
+        {
+            if (npcCand && !inJoiner)
+            {
+                g.seen.erase(r.address());
+                continue;
+            }
+            if (nearLocal && ++g.foreign <= 20)
+                x0::log(lg::fmt_line("throw.skip why=foreign kind=%s owner=%d x=%.0f y=%.0f z=%.0f",
+                                     k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z));
+            continue;
+        }
+        const bool npc = src == lg::Src::npc;
+        Own o;
+        o.a = r;
+        g.seq = g.seq % 9999 + 1;
+        o.e.seq = g.seq;
+        o.e.k = npc ? 'n' : k;
+        o.e.st = 'f';
+        o.e.x = v.x, o.e.y = v.y, o.e.z = v.z;
+        Vec3 vel;
+        if (get_vel(r, k, vel))
+            o.e.vx = vel.x, o.e.vy = vel.y, o.e.vz = vel.z;
+        o.e.path = mesh_of(r, k);
+        if (k == 'b' && !o.e.path.empty())
+            pin(asset(o.e.path)); // warm: keep SM_bolt resident so a later remote copy never reloads it
+        o.ready = lg::tx_ready(o.e, F_thrvel.i() == 1);
+        o.prev = v;
+        o.prevAt = now;
+        o.t0 = now;
+        o.stillAt = now;
+        g.own.push_back(o);
+        spawned = true;
+        if (npc)
+        {
+            g.npcTx++;
+            if (++g.npcLogged <= 40)
+                x0::log(lg::fmt_line("throw.npc_tx seq=%d kind=%s owner=%s dist_cm=%.0f", o.e.seq, lg::kind_name('n'),
+                                     om == 0 ? "npc" : "none", dist));
+            continue;
+        }
+        g.sent++;
+        m01::note_throw();
+        if (g.sent <= 40)
+            x0::log(lg::fmt_line(
+                "throw.local_start seq=%d kind=%s owner=%d x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s",
+                o.e.seq, k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z, o.e.vx, o.e.vy, o.e.vz,
+                lf_quote(o.e.path).c_str()));
+    }
+    return spawned;
+}
+
 bool scan(const Ref &pawn, double now, bool hot)
 {
     const double t0 = x0::now();
@@ -317,8 +445,11 @@ bool scan(const Ref &pawn, double now, bool hot)
         const size_t idx = g.coldIdx % 4;
         g.coldIdx = (g.coldIdx + 1) % 4;
         const char k = idx < 2 ? 'b' : 'g';
-        for (auto &r : x0::all_of(kCls[idx], 0.10))
-            found.push_back({r, k});
+        // A hosted session's NPC sweep already covers the grenade classes; do not sweep them twice.
+        const bool npcCovers = idx >= 2 && g.primed && npc_on() && !joiner_pos().empty();
+        if (lg::cold_pass_needed(idx, npcCovers))
+            for (auto &r : x0::all_of(kCls[idx], 0.10))
+                found.push_back({r, k});
         if (g.coldPasses < 4)
             ++g.coldPasses;
     }
@@ -327,59 +458,7 @@ bool scan(const Ref &pawn, double now, bool hot)
     g.scanMs += ms;
     if (ms > g.scanMax)
         g.scanMax = ms;
-    Vec3 pp;
-    bool hasP = loc(pawn, pp);
-    bool spawned = false;
-    for (auto &[r, k] : found)
-    {
-        if (!g.seen.insert(r.address()).second)
-            continue;
-        if (!g.primed || !hasP)
-            continue;
-        Vec3 v;
-        if (!loc(r, v))
-            continue;
-        double nearR = F_thrnear.d();
-        if (k == 'b' && nearR < 800)
-            nearR = 800;
-        if (!lg::mine(pp.x, pp.y, pp.z, v.x, v.y, v.z, nearR))
-            continue;
-        int om = owner_match(r, pawn);
-        if (F_thrown.i() == 1 && !(k == 'b' && om != 0) && !lg::own_ok(om, now, m01::last_th_at(), F_thrhot.d()))
-        {
-            if (++g.foreign <= 20)
-                x0::log(lg::fmt_line("throw.skip why=foreign kind=%s owner=%d x=%.0f y=%.0f z=%.0f",
-                                     k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z));
-            continue;
-        }
-        Own o;
-        o.a = r;
-        g.seq = g.seq % 9999 + 1;
-        o.e.seq = g.seq;
-        o.e.k = k;
-        o.e.st = 'f';
-        o.e.x = v.x, o.e.y = v.y, o.e.z = v.z;
-        Vec3 vel;
-        if (get_vel(r, k, vel))
-            o.e.vx = vel.x, o.e.vy = vel.y, o.e.vz = vel.z;
-        o.e.path = mesh_of(r, k);
-        if (k == 'b' && !o.e.path.empty())
-            pin(asset(o.e.path)); // warm: keep SM_bolt resident so a later remote copy never reloads it
-        o.ready = lg::tx_ready(o.e, F_thrvel.i() == 1);
-        o.prev = v;
-        o.prevAt = now;
-        o.t0 = now;
-        o.stillAt = now;
-        g.own.push_back(o);
-        g.sent++;
-        spawned = true;
-        m01::note_throw();
-        if (g.sent <= 40)
-            x0::log(lg::fmt_line(
-                "throw.local_start seq=%d kind=%s owner=%d x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s",
-                o.e.seq, k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z, o.e.vx, o.e.vy, o.e.vz,
-                lf_quote(o.e.path).c_str()));
-    }
+    const bool spawned = absorb(found, pawn, now);
     if (catchUp || g.coldPasses >= 4)
     {
         g.coldPasses = 4;
@@ -399,7 +478,7 @@ void track(double now)
         Vec3 v;
         if (!loc(o.a, v))
         {
-            o.e.st = o.e.k == 'g' ? 'x' : 'r';
+            o.e.st = lg::is_grenade(o.e.k) ? 'x' : 'r';
             o.e.vx = o.e.vy = o.e.vz = 0;
             o.endAt = now;
             x0::log(lg::fmt_line("throw.local_end seq=%d state=%s age_s=%.1f x=%.0f y=%.0f z=%.0f", o.e.seq,
@@ -452,7 +531,7 @@ void track(double now)
             x0::log(lg::fmt_line("throw.local_ready seq=%d age_s=%.2f x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f",
                                  o.e.seq, now - o.t0, v.x, v.y, v.z, vel.x, vel.y, vel.z));
         }
-        if (o.e.k == 'g' && o.ns.empty())
+        if (lg::is_grenade(o.e.k) && o.ns.empty())
             o.ns = ns_of(o.a);
         if (mv > 3)
             o.stillAt = now;
@@ -473,6 +552,37 @@ void track(double now)
     g.own.swap(keep);
 }
 
+// A hosted session also looks for grenades nobody local owns, independent of the local player's own throw cadence
+// (an NPC throws whenever it likes). One class sweep per tick, alternating between the two grenade class names, so the
+// extra cost is one FindAllOf per kNpcScanInt; the cold rotation's own grenade passes are skipped while this runs.
+bool scan_npc(const Ref &pawn, double now)
+{
+    if (!g.primed || !npc_on() || joiner_pos().empty())
+        return false;
+    static constexpr const wchar_t *kGren[2] = {L"Grenade", L"BP_Grenade_C"};
+    const double t0 = x0::now();
+    std::vector<std::pair<Ref, char>> found;
+    g.npcCls ^= 1;
+    for (auto &r : x0::all_of(kGren[g.npcCls], lg::kNpcScanInt * 0.8))
+        found.push_back({r, 'g'});
+    const double ms = (x0::now() - t0) * 1000.0;
+    g.scans++;
+    g.scanMs += ms;
+    if (ms > g.scanMax)
+        g.scanMax = ms;
+    return absorb(found, pawn, now);
+}
+
+// Only the player's own entries keep the fast local scan running; an NPC entry is tracked per frame but needs no
+// bolt/grenade sweep.
+bool own_player_active()
+{
+    for (const Own &o : g.own)
+        if (!lg::is_npc(o.e.k))
+            return true;
+    return false;
+}
+
 void tick_tx()
 {
     if (F_thr.i() != 1)
@@ -480,7 +590,7 @@ void tick_tx()
     double now = x0::now();
     const double thrHot = F_thrhot.d();
     g.hotUntil = std::max(g.hotUntil, m01::last_th_at() + thrHot);
-    const bool idle = g.primed && now >= g.hotUntil && g.own.empty();
+    const bool idle = g.primed && now >= g.hotUntil && !own_player_active();
     static Ref s_lp;
     if (!valid(s_lp) || !idle || now - g.eqAt >= 0.25)
     {
@@ -528,7 +638,8 @@ void tick_tx()
     const bool throwInput = (g.holdThr && (x0::key_down(VK_LBUTTON) || x0::key_down(VK_RBUTTON))) || x0::key_down('G');
     if (throwInput)
         g.hotUntil = std::max(g.hotUntil, now + thrHot);
-    const bool hot = now < g.hotUntil || !g.own.empty() || throwInput;
+    const bool hot = now < g.hotUntil || own_player_active() || throwInput;
+    bool ranScan = false;
     if (hot && g.scanAt > now + 0.03)
         g.scanAt = now;
     if (!g.primed || now >= g.scanAt)
@@ -540,6 +651,7 @@ void tick_tx()
         if (!g.primed && !hot && idleInt > 0.1)
             idleInt = 0.1;
         g.scanAt = now + (hot ? 0.03 : idleInt);
+        ranScan = hot; // the hot sweep already covers the grenade classes
         try
         {
             if (scan(s_lp, now, hot))
@@ -548,6 +660,21 @@ void tick_tx()
         catch (const std::exception &ex)
         {
             err("scan", ex.what());
+        }
+    }
+    if (ranScan)
+        g.npcScanAt = now + lg::kNpcScanInt;
+    else if (now >= g.npcScanAt)
+    {
+        g.npcScanAt = now + lg::kNpcScanInt;
+        try
+        {
+            if (scan_npc(s_lp, now))
+                x0::io_urgent("th");
+        }
+        catch (const std::exception &ex)
+        {
+            err("scan_npc", ex.what());
         }
     }
     try
@@ -573,13 +700,13 @@ std::string out_th()
         lg::Ent e = o.e;
         if (e.st != 'f' && o.endAt >= 0)
             e.age = std::max(0.0, now - o.endAt);
-        if (e.k == 'g' && e.st == 'x')
+        if (lg::is_grenade(e.k) && e.st == 'x')
         {
             e.path = o.ns;
         }
         v.push_back(e);
     }
-    return lg::tag_str(v);
+    return lg::tag_str(lg::wire_pick(v));
 }
 
 void kill(Ref &a)
@@ -643,7 +770,7 @@ Ref spawn_copy(const lg::Ent &e, const Ref &mesh)
     if (!valid(mesh))
         return Ref{};
     pin(mesh);
-    uint64_t p = s2x_spawn_actor(L"/Script/Engine.StaticMeshActor", e.x, e.y, e.z, 0, 0, 0);
+    uint64_t p = s2x_spawn_actor(wide(lg::rx_actor_class(e.k)).c_str(), e.x, e.y, e.z, 0, 0, 0);
     Ref a = p ? Ref::addr(p) : Ref{};
     if (!valid(a))
         return Ref{};
@@ -686,18 +813,40 @@ void place(const Ref &a, const lg::RxCopy &c, double now)
     }
 }
 
+enum class NpcRx
+{
+    spawn,
+    fx,
+    skip
+};
+// Receiver-side trace of a host-relayed NPC grenade: the cosmetic copy, the explosion FX, or why neither happened.
+void npc_rx(NpcRx a, int view, const lg::Ent &e, const char *why = "")
+{
+    if (!lg::is_npc(e.k))
+        return;
+    int &logged = a == NpcRx::skip ? g.npcSkipLogged : g.npcRxLogged;
+    (a == NpcRx::spawn ? g.npcSpawn : a == NpcRx::fx ? g.npcFx : g.npcSkip)++;
+    if (++logged > 40)
+        return;
+    if (a == NpcRx::skip)
+        x0::log(lg::fmt_line("throw.npc_rx act=skip why=%s seq=%d view=%d x=%.0f y=%.0f z=%.0f", why, e.seq, view, e.x,
+                             e.y, e.z));
+    else
+        x0::log(lg::fmt_line("throw.npc_rx act=%s seq=%d view=%d x=%.0f y=%.0f z=%.0f",
+                             a == NpcRx::spawn ? "spawn" : "fx", e.seq, view, e.x, e.y, e.z));
+}
+
 void fly_log(int view, const lg::Ent &e, double retryMs)
 {
     if (retryMs > 0)
-        x0::log(
-            lg::fmt_line("throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f "
-                         "mesh=%s retry_ms=%.0f",
-                         e.seq, view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz,
-                         lf_quote(e.path).c_str(), retryMs));
+        x0::log(lg::fmt_line(
+            "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f "
+            "mesh=%s retry_ms=%.0f",
+            e.seq, view, lg::kind_name(e.k), e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_quote(e.path).c_str(), retryMs));
     else
         x0::log(lg::fmt_line(
             "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s", e.seq,
-            view, e.k == 'b' ? "bolt" : "grenade", e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_quote(e.path).c_str()));
+            view, lg::kind_name(e.k), e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_quote(e.path).c_str()));
 }
 
 // The mesh asset can be absent on the first resolve after an idle gap (unloaded/GC'd) and only
@@ -728,7 +877,8 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
             if (++g.missed <= 20)
                 x0::log(x0::LogLevel::Warn,
                         lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=ended_before_mesh age_ms=%.0f",
-                                     e.seq, view, e.k == 'b' ? "bolt" : "grenade", it->second.age_ms(now)));
+                                     e.seq, view, lg::kind_name(e.k), it->second.age_ms(now)));
+            npc_rx(NpcRx::skip, view, e, "ended_before_mesh");
             it = P.erase(it);
             continue;
         }
@@ -746,6 +896,7 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
             if (e.k == 'b' && e.st == 'f')
                 bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
             fly_log(view, e, it->second.age_ms(now));
+            npc_rx(NpcRx::spawn, view, e);
             it = P.erase(it);
             continue;
         }
@@ -754,7 +905,8 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
             // The mesh is resident, so retrying cannot help: the actor spawn itself failed.
             if (++g.missed <= 20)
                 x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=spawn_failed",
-                                                         e.seq, view, e.k == 'b' ? "bolt" : "grenade"));
+                                                         e.seq, view, lg::kind_name(e.k)));
+            npc_rx(NpcRx::skip, view, e, "spawn_failed");
             it = P.erase(it);
             continue;
         }
@@ -764,8 +916,8 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
             if (++g.missed <= 20)
                 x0::log(x0::LogLevel::Warn,
                         lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=mesh_timeout tries=%d mesh=%s",
-                                     e.seq, view, e.k == 'b' ? "bolt" : "grenade", it->second.tries,
-                                     lf_quote(e.path).c_str()));
+                                     e.seq, view, lg::kind_name(e.k), it->second.tries, lf_quote(e.path).c_str()));
+            npc_rx(NpcRx::skip, view, e, "mesh_timeout");
             it = P.erase(it);
             continue;
         }
@@ -780,7 +932,16 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
 {
     auto &V = g.rx[view];
     auto &act = g.actors[view];
+    // An NPC ending nobody saw the flight of (and too old for the fresh window) plays nothing; say so.
+    std::vector<lg::Ent> unseenEnd;
+    for (const lg::Ent &e : parsed)
+        if (lg::is_npc(e.k) && e.st != 'f' && !V.cm.count(e.seq) && !V.done.count(e.seq))
+            unseenEnd.push_back(e);
     lg::RxOut o = lg::rx_step(V, parsed, now, F_thrkeep.d(), F_threset.d(), F_thrfresh.d());
+    for (const lg::Ent &e : unseenEnd)
+        if (std::find(o.boom.begin(), o.boom.end(), e.seq) == o.boom.end() &&
+            std::find(o.land.begin(), o.land.end(), e.seq) == o.land.end())
+            npc_rx(NpcRx::skip, view, e, "late_end");
     for (int s : o.spawn)
     {
         const lg::Ent &e = V.cm[s].e;
@@ -793,6 +954,7 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
             if (e.k == 'b' && e.st == 'f')
                 bolt_sfx(kBoltThrow, Vec3{e.x, e.y, e.z}, a);
             fly_log(view, e, 0);
+            npc_rx(NpcRx::spawn, view, e);
             continue;
         }
         if (valid(mesh))
@@ -800,25 +962,28 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
             if (++g.missed <= 20)
                 x0::log(x0::LogLevel::Warn,
                         lg::fmt_line("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=spawn_failed", e.seq, view,
-                                     e.k == 'b' ? "bolt" : "grenade"));
+                                     lg::kind_name(e.k)));
+            npc_rx(NpcRx::skip, view, e, "spawn_failed");
             continue;
         }
         if (!lg::path_ok(e.path) || e.path.empty())
         {
             g.noMesh++;
             x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=path_unset",
-                                                     e.seq, view, e.k == 'b' ? "bolt" : "grenade"));
+                                                     e.seq, view, lg::kind_name(e.k)));
+            npc_rx(NpcRx::skip, view, e, "path_unset");
             continue;
         }
         if (g.pend[view][s].arm(now) && ++g.waited <= 20)
             x0::log(lg::fmt_line("throw.remote_wait seq=%d view=%d kind=%s why=mesh_not_ready mesh=%s", e.seq, view,
-                                 e.k == 'b' ? "bolt" : "grenade", lf_quote(e.path).c_str()));
+                                 lg::kind_name(e.k), lf_quote(e.path).c_str()));
     }
     for (int s : o.boom)
     {
         Ref &a = act[s];
         place(a, V.cm[s], now);
         boom(a, V.cm[s].e);
+        npc_rx(NpcRx::fx, view, V.cm[s].e);
         kill(a);
     }
     for (int s : o.land)
@@ -828,7 +993,7 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
         if (c.e.k == 'b')
             bolt_sfx(kBoltHit, Vec3{c.e.x, c.e.y, c.e.z}, act[s]);
         x0::log(lg::fmt_line("throw.remote_land seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f", s, view,
-                             c.e.k == 'b' ? "bolt" : "grenade", c.e.x, c.e.y, c.e.z));
+                             lg::kind_name(c.e.k), c.e.x, c.e.y, c.e.z));
     }
     for (int s : o.despawn)
     {
@@ -989,13 +1154,16 @@ void tick_rx()
     }
     if (now - g.logAt >= 10)
     {
-        if (g.sent + g.flown + g.err > 0)
+        if (g.sent + g.flown + g.err + g.npcTx + g.npcSpawn + g.npcFx + g.npcSkip > 0)
             x0::log(lg::fmt_line("throw.stat10 sent=%d flown=%d spawned=%d fx=%d no_mesh=%d err=%d scans=%d "
-                                 "waited=%d missed=%d scan_avg_ms=%.2f scan_max_ms=%.2f",
+                                 "waited=%d missed=%d npc_tx=%d npc_spawn=%d npc_fx=%d npc_skip=%d scan_avg_ms=%.2f "
+                                 "scan_max_ms=%.2f",
                                  g.sent, g.flown, g.spawned, g.fx, g.noMesh, g.err, g.scans, g.waited, g.missed,
-                                 g.scans ? g.scanMs / g.scans : 0.0, g.scanMax));
+                                 g.npcTx, g.npcSpawn, g.npcFx, g.npcSkip, g.scans ? g.scanMs / g.scans : 0.0,
+                                 g.scanMax));
         g.sent = g.flown = g.spawned = g.fx = g.noMesh = g.err = g.scans = 0;
         g.waited = g.missed = 0;
+        g.npcTx = g.npcSpawn = g.npcFx = g.npcSkip = 0;
         g.scanMs = g.scanMax = 0;
         g.logAt = now;
     }
