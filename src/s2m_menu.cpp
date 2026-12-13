@@ -2326,8 +2326,10 @@ void steam_note(const s2r::SteamNote &n)
         steam_connect(n);
         return;
     }
+    // EOS players have to share the lobby code by hand, so only its hosting toast always shows.
+    const bool eosHosting = n.kind == K::hosting && n.transport == s2r::SteamNote::Transport::eos;
     if ((n.kind == K::hosting || (n.kind == K::closed && !g_forcedOff)) && host_default_on() &&
-        x0::fi("steamdev", 0) != 1)
+        x0::fi("steamdev", 0) != 1 && !eosHosting)
         return;
     if (!m.empty())
     {

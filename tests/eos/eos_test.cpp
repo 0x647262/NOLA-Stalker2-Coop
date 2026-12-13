@@ -7,20 +7,32 @@
 
 #include "s2r_eos.h"
 #include "s2r_eos_abi.h"
+#include "s2m_steam_logic.h"
 #include "s2r_steam.h"
 
+#include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <string>
+#include <thread>
 #include <vector>
+
+// The real EOS glue, compiled into this binary and driven against the fake SDK with stand-in x0 services.
+#include "s2r_eos_x0.cpp"
+#include "x0_fakes.inc"
 
 namespace fs = std::filesystem;
 
 using FakeEosResetFn = void (*)(int initAlready, int devIdExists, int loginInvalidUser);
 using FakeEosTriggerAuthFn = void (*)(s2r::eos::abi::EOS_HPlatform);
+using FakeEosSetFlushFn = void (*)(int on);
+using FakeEosSetFlagFn = void (*)(int on);
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -240,6 +252,106 @@ int main()
         closesocket(sCli);
     }
 
+    // 6b. stop() while a scan query is in flight and the SDK delivers outstanding callbacks during Platform_Release
+    auto setFlushFn = reinterpret_cast<FakeEosSetFlushFn>(GetProcAddress(fakeDll, "FakeEos_SetReleaseFlushesPending"));
+    check("FakeEos_SetReleaseFlushesPending exported", setFlushFn != nullptr);
+    resetFn(1, 1, 1);
+    if (setFlushFn)
+    {
+        s2r::eos::Config base;
+        base.module = fakeDll;
+        base.creds.product_id = "prod";
+        base.creds.sandbox_id = "sand";
+        base.creds.deployment_id = "dep";
+        base.creds.client_id = "cid";
+        base.creds.client_secret = "csec";
+        s2r::eos::Config ch = base;
+        ch.role = "host";
+        ch.display_name = "HostStalker";
+        ch.net_port = 50011;
+        s2r::eos::Config cc = base;
+        cc.role = "client";
+        cc.display_name = "ClientStalker";
+        cc.net_port = 50012;
+
+        s2r::eos::Link LH, LC;
+        std::vector<std::string> logsC;
+        auto logC = [&](uint8_t, const std::string &m) { logsC.push_back(m); };
+        auto countHits = [&] {
+            size_t n = 0;
+            for (auto &s : logsC)
+                if (s.find("eos.scan_hit") != std::string::npos)
+                    ++n;
+            return n;
+        };
+        LH.start(ch, [](uint8_t, const std::string &) {}, {});
+        LC.start(cc, logC, {});
+        pump_both(&LH, &LC, 15);
+        s2r::eos::HostOpts ho;
+        ho.members = 4;
+        ho.multi = true;
+        ho.relay_port = 50011;
+        LH.host_open(ho);
+        pump_both(&LH, &LC, 15);
+
+        LC.scan_puids({{LH.self_puid(), "A"}}); // issues the lobby search; its completion stays queued on the platform
+        const size_t hitsBefore = countHits();
+        setFlushFn(1);
+        LC.stop();
+        setFlushFn(0);
+        check("stop() with a scan in flight: the late completion callback leaves the freed query alone",
+              countHits() == hitsBefore && LC.peer_snaps().empty());
+
+        // The same Link restarts and scans normally afterwards.
+        LC.start(cc, logC, {});
+        pump_both(&LH, &LC, 15);
+        LC.scan_puids({{LH.self_puid(), "A"}});
+        pump_both(&LH, &LC, 15);
+        auto snaps = LC.peer_snaps();
+        check("Link scans normally after a stop() that raced a scan completion",
+              LC.ready() && !snaps.empty() && snaps[0].in_lobby && countHits() == hitsBefore + 1);
+
+        // A query still queued when stop() runs, whose completion the SDK never delivers, must not hang or leak.
+        LC.scan_puids({{"0002a8f41234567890abcdef1122b91c", "B"}});
+        LC.stop();
+        LH.stop();
+        check("stop() with a scan in flight and no late callback is clean", !LC.running() && !LH.running());
+    }
+
+    // 6c. An event handler that re-enters the Link (as the x0 glue does on `ready`) sees each event exactly once.
+    resetFn(1, 1, 1);
+    {
+        s2r::eos::Config c;
+        c.module = fakeDll;
+        c.role = "client";
+        c.display_name = "ReentrantStalker";
+        c.net_port = 50013;
+        c.creds.product_id = "prod";
+        c.creds.sandbox_id = "sand";
+        c.creds.deployment_id = "dep";
+        c.creds.client_id = "cid";
+        c.creds.client_secret = "csec";
+        s2r::eos::Link L;
+        int ready = 0, failed = 0, depth = 0, maxDepth = 0;
+        auto onEv = [&](const s2r::steam::Event &e) {
+            ++depth;
+            maxDepth = depth > maxDepth ? depth : maxDepth;
+            if (e.kind == s2r::steam::Event::Kind::ready)
+            {
+                ++ready;
+                L.join_code("not a code"); // fails synchronously and emits join_fail from inside this handler
+            }
+            else if (e.kind == s2r::steam::Event::Kind::join_fail)
+                ++failed;
+            --depth;
+        };
+        L.start(c, [](uint8_t, const std::string &) {}, onEv);
+        pump_both(&L, nullptr, 15);
+        check("ready handler re-entering the Link: one ready, one nested join_fail, link stays ready",
+              ready == 1 && failed == 1 && maxDepth == 2 && L.ready());
+        L.stop();
+    }
+
     // 7. detect_sdk(): dormant ThirdParty\Steamworks ignored when no SteamAppId / steam_api64 / steam_appid.txt
     {
         fs::path root = fs::temp_directory_path() / L"nola_eos_detect_test";
@@ -251,6 +363,102 @@ int main()
         check("detect_sdk returns Sdk::none when SteamAppId unset and EOSSDK absent in test process",
               GetModuleHandleW(L"steam_api64.dll") == nullptr);
         fs::remove_all(root, ec);
+    }
+
+    // 8. Notes raised by the EOS link resolve to the eos_* wording, never the Steam-worded toasts.
+    {
+        using K = s2r::SteamNote::Kind;
+        using Tr = s2r::SteamNote::Transport;
+        using nola_text::Lang;
+        auto note = [](K k, Tr tr, const char *name, int code) {
+            s2r::SteamNote n;
+            n.kind = k;
+            n.transport = tr;
+            n.name = name;
+            n.code = code;
+            n.n = 1;
+            n.max = 4;
+            n.join_code = "K7M9P2";
+            n.why = "EOS:detail";
+            return n;
+        };
+        auto en = [&](K k, Tr tr, const char *name = "", int code = 0) {
+            return nola_steam::text(note(k, tr, name, code), Lang::en, false);
+        };
+        bool ok = en(K::hosting, Tr::eos) == "Co-op code: K7M9P2 \xe2\x80\x94 press Home to copy! (1/4 stalkers)";
+        ok = ok && en(K::closed, Tr::eos) == "Your radio is off on Epic Online Services!";
+        ok = ok && en(K::host_left, Tr::eos, "Ana") == "Stalker Ana stopped calling on EOS!";
+        ok = ok && en(K::unavailable, Tr::eos) == "Epic Online Services is silent right now. LAN co-op still works!";
+        ok = ok && en(K::join_fail, Tr::eos, "", s2r::steam::ENTER_FULL) ==
+                       "Couldn't reach that call on EOS: the host is full";
+        ok = ok && en(K::join_fail, Tr::eos, "", s2r::steam::ENTER_DOESNT_EXIST) ==
+                       "Couldn't reach that call on EOS: lobby code not found";
+        ok = ok &&
+             en(K::join_fail, Tr::eos, "", s2r::steam::ENTER_ERROR) == "Couldn't reach that call on EOS: EOS error";
+        ok = ok && en(K::join_fail, Tr::eos, "", 77) == "Couldn't reach that call on EOS: EOS error";
+        check("EOS notes: hosting/closed/host_left/unavailable/join_fail read the eos_* texts", ok);
+
+        // The same kinds on the Steam transport keep the Steam wording, and no language leaks "Steam" into an EOS note.
+        bool steamKept = en(K::closed, Tr::steam) == "Your radio is off on Steam!" &&
+                         en(K::host_left, Tr::steam, "Ana") == "Stalker Ana stopped calling!";
+        bool noSteam = true;
+        for (size_t li = 0; li < nola_text::kLangCount; ++li)
+        {
+            const Lang l = static_cast<Lang>(li);
+            for (K k : {K::hosting, K::closed, K::host_left, K::unavailable, K::join_fail})
+                for (int code : {0, s2r::steam::ENTER_FULL, s2r::steam::ENTER_DOESNT_EXIST})
+                    if (nola_steam::text(note(k, Tr::eos, "Ana", code), l, true).find("Steam") != std::string::npos)
+                        noSteam = false;
+        }
+        check("EOS note text never names Steam; Steam notes keep their wording", steamKept && noSteam);
+    }
+
+    // 9. The x0 glue replays a queued join from its `ready` handler. A join that fails synchronously emits join_fail
+    // from inside that handler; the note must come out once, and the handler must not hold the glue lock while the
+    // link calls back into it (a held lock deadlocks the game thread, so a watchdog turns a hang into a failure).
+    resetFn(1, 1, 1);
+    {
+        static std::atomic<bool> done{false};
+        std::thread([] {
+            for (int i = 0; i < 100 && !done.load(); ++i)
+                Sleep(100);
+            if (!done.load())
+            {
+                std::printf("FAIL x0 glue deadlocked replaying a queued join from its ready handler\n");
+                std::fflush(stdout);
+                ExitProcess(1);
+            }
+        }).detach();
+
+        auto failSearch = reinterpret_cast<FakeEosSetFlagFn>(GetProcAddress(fakeDll, "FakeEos_SetFailCreateSearch"));
+        check("FakeEos_SetFailCreateSearch exported", failSearch != nullptr);
+        _putenv_s("NOLA_EOS_PRODUCT_ID", "prod");
+        _putenv_s("NOLA_EOS_SANDBOX_ID", "sand");
+        _putenv_s("NOLA_EOS_DEPLOYMENT_ID", "dep");
+        _putenv_s("NOLA_EOS_CLIENT_ID", "cid");
+        _putenv_s("NOLA_EOS_CLIENT_SECRET", "csec");
+        stub::flags["cpp_net"] = "1";
+        std::vector<s2r::SteamNote> notes;
+        s2r::eos_menu([&](const s2r::SteamNote &n) { notes.push_back(n); });
+        if (failSearch)
+            failSearch(1);
+
+        const bool queued = s2r::eos_join_code_or_puid("0002a8f41234567890abcdef1122b91c");
+        for (int i = 0; i < 40 && notes.empty(); ++i)
+        {
+            s2r::eos_pump_frame();
+            Sleep(2);
+        }
+        check("x0 glue: queued join replayed at ready fails once, as an EOS-transport join_fail note",
+              queued && notes.size() == 1 && notes[0].kind == s2r::SteamNote::Kind::join_fail &&
+                  notes[0].transport == s2r::SteamNote::Transport::eos && notes[0].code == s2r::steam::ENTER_ERROR &&
+                  nola_steam::text(notes[0], nola_text::Lang::en, false) ==
+                      "Couldn't reach that call on EOS: EOS error");
+        if (failSearch)
+            failSearch(0);
+        s2r::eos_stop();
+        s2r::eos_menu({});
+        done.store(true);
     }
 
     std::printf("EOS TEST %s: %d passed, %d failed\n", g_fail ? "FAIL" : "OK", g_pass, g_fail);

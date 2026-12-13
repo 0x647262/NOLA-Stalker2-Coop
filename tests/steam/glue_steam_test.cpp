@@ -258,6 +258,13 @@ void log_add_secret(std::string_view)
 void log_add_peer_secret(std::string_view)
 {
 }
+void assert_game_thread(const char *)
+{
+}
+std::string log_session_id()
+{
+    return "test";
+}
 } // namespace x0
 
 static void pump()

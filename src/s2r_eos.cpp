@@ -683,6 +683,8 @@ struct Link::Impl
         double last_probe = -1e9;
     };
 
+    struct ScanCtx;
+
     struct PeerQuery
     {
         std::string puid;
@@ -692,6 +694,17 @@ struct Link::Impl
         bool is_code_probe = false;
         std::string code;
         double started_at = 0;
+        // Set by stop() while the SDK may still deliver the completion callback: the callback then only retires the
+        // query and touches nothing else. `ctx` is the callback's ClientData, freed by whichever of the callback or
+        // stop() runs last.
+        bool dead = false;
+        ScanCtx *ctx = nullptr;
+    };
+
+    struct ScanCtx
+    {
+        Impl *self;
+        PeerQuery *pq;
     };
 
     Config cfg;
@@ -753,7 +766,7 @@ struct Link::Impl
 
     // Paced scan queue (`nola peer scan eos` -> max 8 PUIDs, <= 2 concurrent, 3s TTL)
     std::deque<PeerQuery> scan_queue;
-    std::vector<PeerQuery *> scan_active;
+    std::vector<std::unique_ptr<PeerQuery>> scan_active;
     std::map<std::string, EosPeerSnap> snap_cache;
 
     uint64_t tx_pkts = 0, tx_bytes = 0, rx_pkts = 0, rx_bytes = 0, send_err = 0, q_full_warns = 0, foreign_drop = 0;
@@ -1508,29 +1521,40 @@ struct Link::Impl
     {
         if (!d || !d->ClientData)
             return;
-        auto *pair = static_cast<std::pair<Impl *, PeerQuery *> *>(d->ClientData);
-        Impl *self = pair->first;
-        PeerQuery *pq = pair->second;
-        delete pair;
-        self->finish_scan_query(pq, d->ResultCode);
+        auto *ctx = static_cast<ScanCtx *>(d->ClientData);
+        Impl *self = ctx->self;
+        const PeerQuery *key = ctx->pq;
+        delete ctx;
+        // `key` is only compared, never dereferenced, until it is found among the live queries: stop() may have
+        // freed it already.
+        auto it = std::find_if(self->scan_active.begin(), self->scan_active.end(),
+                               [key](const std::unique_ptr<PeerQuery> &p) { return p.get() == key; });
+        if (it == self->scan_active.end())
+            return;
+        std::unique_ptr<PeerQuery> pq = std::move(*it);
+        self->scan_active.erase(it);
+        pq->ctx = nullptr;
+        if (pq->dead)
+            return;
+        self->finish_scan_query(*pq, d->ResultCode);
     }
 
-    void finish_scan_query(PeerQuery *pq, EOS_EResult rc)
+    void finish_scan_query(PeerQuery &pq, EOS_EResult rc)
     {
         EosPeerSnap snap;
-        snap.puid = pq->puid;
-        snap.alias = pq->alias;
+        snap.puid = pq.puid;
+        snap.alias = pq.alias;
         snap.updated_s = now_s();
-        if (rc == EOS_EResult::EOS_Success && pq->search)
+        if (rc == EOS_EResult::EOS_Success && pq.search)
         {
             EOS_LobbySearch_GetSearchResultCountOptions co{EOS_LOBBYSEARCH_GETSEARCHRESULTCOUNT_API_LATEST};
-            uint32_t cnt = api.LobbySearch_GetSearchResultCount(pq->search, &co);
+            uint32_t cnt = api.LobbySearch_GetSearchResultCount(pq.search, &co);
             for (uint32_t i = 0; i < cnt; ++i)
             {
                 EOS_LobbySearch_CopySearchResultByIndexOptions ro{EOS_LOBBYSEARCH_COPYSEARCHRESULTBYINDEX_API_LATEST,
                                                                   i};
                 EOS_HLobbyDetails det = nullptr;
-                if (api.LobbySearch_CopySearchResultByIndex(pq->search, &ro, &det) != EOS_EResult::EOS_Success || !det)
+                if (api.LobbySearch_CopySearchResultByIndex(pq.search, &ro, &det) != EOS_EResult::EOS_Success || !det)
                     continue;
                 if (read_lobby_attr(det, KEY_NOLA) == VAL_NOLA)
                 {
@@ -1561,19 +1585,17 @@ struct Link::Impl
                 api.LobbyDetails_Release(det);
             }
         }
-        if (pq->search)
+        if (pq.search)
         {
-            api.LobbySearch_Release(pq->search);
-            pq->search = nullptr;
+            api.LobbySearch_Release(pq.search);
+            pq.search = nullptr;
         }
-        std::string key = !snap.puid.empty() ? snap.puid : ("code:" + pq->code);
+        std::string key = !snap.puid.empty() ? snap.puid : ("code:" + pq.code);
         {
             std::lock_guard<std::mutex> g(state_mu);
             snap_cache[key] = snap;
         }
         say(fmt("eos.scan_hit key=%s in_lobby=%d code=%s", key.c_str(), snap.in_lobby ? 1 : 0, snap.join_code.c_str()));
-        scan_active.erase(std::remove(scan_active.begin(), scan_active.end(), pq), scan_active.end());
-        delete pq;
     }
 
     void pump_scans(double t)
@@ -1620,12 +1642,14 @@ struct Link::Impl
                 EOS_LobbySearch_SetTargetUserIdOptions to{EOS_LOBBYSEARCH_SETTARGETUSERID_API_LATEST, target};
                 api.LobbySearch_SetTargetUserId(sr, &to);
             }
-            auto *pqHeap = new PeerQuery(std::move(pq));
+            auto owned = std::make_unique<PeerQuery>(std::move(pq));
+            PeerQuery *pqHeap = owned.get();
             pqHeap->search = sr;
             pqHeap->in_flight = true;
             pqHeap->started_at = t;
-            scan_active.push_back(pqHeap);
-            auto *ctx = new std::pair<Impl *, PeerQuery *>(this, pqHeap);
+            auto *ctx = new ScanCtx{this, pqHeap};
+            pqHeap->ctx = ctx;
+            scan_active.push_back(std::move(owned));
             EOS_LobbySearch_FindOptions fo{EOS_LOBBYSEARCH_FIND_API_LATEST, self_uid};
             api.LobbySearch_Find(sr, &fo, ctx, &cb_scan_one);
         }
@@ -2013,13 +2037,15 @@ void Link::stop()
         I.api.LobbySearch_Release(I.active_join_search);
         I.active_join_search = nullptr;
     }
-    for (auto *pq : I.scan_active)
+    // Platform_Release may still deliver the completion callback of an in-flight query. Mark each one dead and keep
+    // it alive across the release: the callback retires it, and whatever it did not reach is freed afterwards.
+    for (auto &pq : I.scan_active)
     {
+        pq->dead = true;
         if (pq->search)
             I.api.LobbySearch_Release(pq->search);
-        delete pq;
+        pq->search = nullptr;
     }
-    I.scan_active.clear();
     I.scan_queue.clear();
 
     if (I.platform)
@@ -2027,6 +2053,9 @@ void Link::stop()
         I.api.Platform_Release(I.platform);
         I.platform = nullptr;
     }
+    for (auto &pq : I.scan_active)
+        delete pq->ctx;
+    I.scan_active.clear();
     I.connect = nullptr;
     I.lobby = nullptr;
     I.p2p = nullptr;

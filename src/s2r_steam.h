@@ -25,12 +25,20 @@ struct SteamNote
         join_deferred,
         wire_mismatch
     };
+    // Which link raised the note; picks the wording of the player-facing text.
+    enum class Transport : uint8_t
+    {
+        steam = 0,
+        eos
+    };
     Kind kind = Kind::none;
+    Transport transport = Transport::steam;
     uint64_t lobby = 0, id = 0;
     std::string name;
     int n = 0, max = 0, code = 0, port = 0;
     bool host_ready = true;
     std::string why;
+    std::string join_code; // EOS lobby join code, set on `hosting`
 };
 using SteamNoteFn = std::function<void(const SteamNote &)>;
 

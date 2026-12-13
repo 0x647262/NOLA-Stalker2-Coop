@@ -73,6 +73,7 @@ sinkfiles = [
     "s2m_loadscreen.cpp",
     "s2m_qobj.cpp",
     "s2r_steam_x0.cpp",
+    "s2r_eos_x0.cpp",
 ]
 for fn in sinkfiles:
     p = os.path.join(SRC, fn)
@@ -109,6 +110,47 @@ check(
     not legacy,
     "no duplicate text table or language probe left"
     + (": " + ", ".join(legacy) if legacy else ""),
+)
+
+# Every row in the text table must be reachable from code as `T::<id>`; a row nothing reads is dead translation
+# work (the eos_* rows sat unused behind Steam-worded toasts). KEPT_UNREFERENCED lists rows that are deliberately
+# not read from src/; each entry must still exist and still be unreferenced, so the list cannot go stale.
+KEPT_UNREFERENCED = {
+    "menu_title",  # brand string; only tests/menu pins it
+}
+
+
+def unreferenced_ids(ids, sources):
+    return [i for i in ids if not re.search(r"\bT::" + re.escape(i) + r"\b", sources)]
+
+
+def table_ids(path):
+    with open(path, encoding="utf-8") as f:
+        return [ln.split("\t", 1)[0] for ln in f.read().splitlines()[1:] if ln.strip()]
+
+
+fixture = unreferenced_ids(
+    ["used_a", "orphan_b", "orphan_bb"], "x(nola_text::T::used_a); T::orphan_bb"
+)
+check(
+    fixture == ["orphan_b"],
+    "unreferenced-id scan flags an id nothing reads (and matches whole ids only)",
+)
+
+parts = []
+for fn in sorted(os.listdir(SRC)):
+    if fn.endswith((".cpp", ".h", ".inc")) and fn != "s2m_text_tab.inc":
+        with open(os.path.join(SRC, fn), encoding="utf-8", errors="replace") as f:
+            parts.append(f.read())
+ids = table_ids(os.path.join(REPO, "data", "nola_texts.tsv"))
+orphans = unreferenced_ids(ids, "\n".join(parts))
+new_orphans = sorted(set(orphans) - KEPT_UNREFERENCED)
+stale_kept = sorted(KEPT_UNREFERENCED - set(orphans))
+check(
+    not new_orphans and not stale_kept,
+    "every text row is read from src/ as T::<id>"
+    + (": unreferenced " + ", ".join(new_orphans) if new_orphans else "")
+    + (": stale KEPT_UNREFERENCED " + ", ".join(stale_kept) if stale_kept else ""),
 )
 
 print(f"{fails} failed")

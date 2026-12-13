@@ -130,6 +130,16 @@ void eos_log_cb(uint8_t lv, const std::string &m)
     x0::log(static_cast<x0::LogLevel>(lv), m);
 }
 
+// The link is created once and never freed: a process-lifetime object has no static destructor to race a late SDK
+// callback, and a pointer read under g_emu stays valid after the lock drops. Link calls can emit an event
+// synchronously (a bad join code fails inside join_code()), and on_eos_event takes g_emu itself, so every call that
+// can emit runs with g_emu released.
+eos::Link *link_get()
+{
+    std::lock_guard<std::mutex> g(g_emu);
+    return g_eosLink;
+}
+
 void eos_note(const SteamNote &n)
 {
     SteamNoteFn fn;
@@ -146,7 +156,9 @@ void eos_note(const SteamNote &n)
 void on_eos_event(const steam::Event &e)
 {
     using K = steam::Event::Kind;
+    X0_ASSERT_GAME_THREAD();
     SteamNote n;
+    n.transport = SteamNote::Transport::eos;
     n.lobby = e.lobby;
     n.id = e.id;
     n.name = e.name;
@@ -165,9 +177,11 @@ void on_eos_event(const steam::Event &e)
         // x0_session_mode() and x0_config() take g_mu, and net_start() reaches g_emu while holding it: read them first.
         const bool hostMode = x0_session_mode() == 1;
         const Config hostCfg = hostMode ? x0_config() : Config{};
+        eos::Link *l = nullptr;
         {
             std::lock_guard<std::mutex> g(g_emu);
-            if (g_eosLink)
+            l = g_eosLink;
+            if (l)
             {
                 pendJoinCode = std::move(g_pendJoinCode);
                 pendJoinPuid = std::move(g_pendJoinPuid);
@@ -177,29 +191,35 @@ void on_eos_event(const steam::Event &e)
                 g_pendJoinPuid.clear();
                 g_pendProbeCode.clear();
                 g_pendScan.clear();
-                if (!pendJoinCode.empty())
-                    g_eosLink->join_code(pendJoinCode);
-                else if (!pendJoinPuid.empty())
-                    g_eosLink->join_puid(pendJoinPuid);
-                else if (hostMode && !g_eosLink->hosting())
-                {
-                    const Config &c = hostCfg;
-                    eos::HostOpts ho;
-                    ho.members = c.maxclients + 1;
-                    ho.multi = c.maxclients > 1;
-                    ho.relay_port = c.listen;
-                    g_eosLink->host_open(ho);
-                }
-                if (!pendProbeCode.empty())
-                    g_eosLink->probe_code(pendProbeCode);
-                if (!pendScan.empty())
-                    g_eosLink->scan_puids(pendScan);
             }
+        }
+        // The queued requests are taken out of the globals first, so a nested ready finds nothing left to replay.
+        if (l)
+        {
+            if (!pendJoinCode.empty())
+                l->join_code(pendJoinCode);
+            else if (!pendJoinPuid.empty())
+                l->join_puid(pendJoinPuid);
+            else if (hostMode && !l->hosting())
+            {
+                const Config &c = hostCfg;
+                eos::HostOpts ho;
+                ho.members = c.maxclients + 1;
+                ho.multi = c.maxclients > 1;
+                ho.relay_port = c.listen;
+                l->host_open(ho);
+            }
+            if (!pendProbeCode.empty())
+                l->probe_code(pendProbeCode);
+            if (!pendScan.empty())
+                l->scan_puids(pendScan);
         }
         return;
     }
     case K::hosting:
         n.kind = SteamNote::Kind::hosting;
+        if (eos::Link *l = link_get())
+            n.join_code = l->join_code();
         eos_note(n);
         return;
     case K::closed:
@@ -218,13 +238,10 @@ void on_eos_event(const steam::Event &e)
         return;
     case K::joined: {
         int lp = x0_config_role(false).listen;
+        if (eos::Link *l = link_get())
         {
-            std::lock_guard<std::mutex> g(g_emu);
-            if (g_eosLink)
-            {
-                g_eosLink->set_relay_port(lp);
-                n.port = g_eosLink->port();
-            }
+            l->set_relay_port(lp);
+            n.port = l->port();
         }
         n.kind = SteamNote::Kind::joined;
         x0::logf("eos.join_ready ok=1 port=%d relay_port=%d", n.port, lp);
@@ -281,12 +298,17 @@ StartInputs start_inputs(const Config &c)
     return in;
 }
 
-bool start_eos_locked(bool as_default, const StartInputs &in)
+bool start_eos(bool as_default, const StartInputs &in)
 {
-    if (g_eosLink && g_eosLink->running())
-        return true;
+    X0_ASSERT_GAME_THREAD();
+    {
+        std::lock_guard<std::mutex> g(g_emu);
+        if (g_eosLink && g_eosLink->running())
+            return true;
+    }
     if (!x0::fon("cpp_net"))
     {
+        std::lock_guard<std::mutex> g(g_emu);
         g_lastReason = "cpp_net_off";
         return false;
     }
@@ -294,7 +316,7 @@ bool start_eos_locked(bool as_default, const StartInputs &in)
     std::wstring iniSecondary;
     HMODULE selfMod = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&start_eos_locked), &selfMod);
+                       reinterpret_cast<LPCWSTR>(&start_eos), &selfMod);
     if (selfMod)
     {
         wchar_t buf[MAX_PATH] = {};
@@ -311,8 +333,11 @@ bool start_eos_locked(bool as_default, const StartInputs &in)
     eos::Creds creds = eos::resolve_creds(iniPrimary, iniSecondary);
     if (!creds.valid())
     {
-        g_eosFailed = true;
-        g_lastReason = "missing_credentials";
+        {
+            std::lock_guard<std::mutex> g(g_emu);
+            g_eosFailed = true;
+            g_lastReason = "missing_credentials";
+        }
         x0::log("eos.config ok=0 why=missing_credentials fallback=ip");
         return false;
     }
@@ -326,21 +351,39 @@ bool start_eos_locked(bool as_default, const StartInputs &in)
     ec.creds = std::move(creds);
     ec.display_name = in.display_name;
 
-    if (!g_eosLink)
-        g_eosLink = new eos::Link();
-    if (!g_eosLink->start(ec, eos_log_cb, on_eos_event))
+    eos::Link *l = nullptr;
     {
+        std::lock_guard<std::mutex> g(g_emu);
+        if (!g_eosLink)
+            g_eosLink = new eos::Link();
+        l = g_eosLink;
+    }
+    if (!l->start(ec, eos_log_cb, on_eos_event))
+    {
+        std::lock_guard<std::mutex> g(g_emu);
         g_eosFailed = true;
         g_lastReason = "start_failed";
         return false;
     }
-    g_eosFailed = false;
-    g_eosStarted = true;
-    g_lastReason.clear();
-    if (!g_eosWire.empty() || g_eosWireChk != 1)
-        g_eosLink->set_wire(g_eosWire, g_eosWireChk);
+    std::string wire;
+    int wireChk = 1;
+    {
+        std::lock_guard<std::mutex> g(g_emu);
+        g_eosFailed = false;
+        g_eosStarted = true;
+        g_lastReason.clear();
+        wire = g_eosWire;
+        wireChk = g_eosWireChk;
+    }
+    if (!wire.empty() || wireChk != 1)
+        l->set_wire(wire, wireChk);
     x0::logf("eos.service ok=1 default=%d relay_mode=%d", as_default ? 1 : 0, ec.relay_mode);
     return true;
+}
+
+void scan_toast()
+{
+    x0::ui_msg("nola_eos_scan", nola_text::tx(nola_text::T::eos_searching), 4);
 }
 
 void reg_init()
@@ -353,10 +396,18 @@ void reg_init()
         eos_set_relay_mode(static_cast<int>(x0::fi("eosrelay", 1)));
     });
     x0::on_flag(x0::Mod::x0, "wirechk", [](const std::string &, const x0::Val &, const x0::Val &) {
-        std::lock_guard<std::mutex> g(g_emu);
-        g_eosWireChk = static_cast<int>(x0::fi("wirechk", 1));
-        if (g_eosLink && g_eosLink->running())
-            g_eosLink->set_wire(g_eosWire, g_eosWireChk);
+        eos::Link *l = nullptr;
+        std::string wire;
+        int chk = 1;
+        {
+            std::lock_guard<std::mutex> g(g_emu);
+            g_eosWireChk = static_cast<int>(x0::fi("wirechk", 1));
+            l = g_eosLink;
+            wire = g_eosWire;
+            chk = g_eosWireChk;
+        }
+        if (l && l->running())
+            l->set_wire(wire, chk);
     });
     x0::status(x0::Mod::x0, []() -> std::string {
         if (eos_running() || steam::detect_sdk() == steam::Sdk::eos)
@@ -378,15 +429,13 @@ void eos_menu(SteamNoteFn fn)
 bool eos_start_if_ready(bool as_default)
 {
     const StartInputs in = start_inputs(x0_config());
-    std::lock_guard<std::mutex> g(g_emu);
-    return start_eos_locked(as_default, in);
+    return start_eos(as_default, in);
 }
 
 bool eos_ensure_started()
 {
     const StartInputs in = start_inputs(x0_config());
-    std::lock_guard<std::mutex> g(g_emu);
-    return start_eos_locked(false, in);
+    return start_eos(false, in);
 }
 
 bool eos_running()
@@ -421,32 +470,38 @@ std::string eos_join_code()
 
 void eos_set_wire(const std::string &wire, int wire_chk)
 {
-    std::lock_guard<std::mutex> g(g_emu);
-    g_eosWire = wire;
-    g_eosWireChk = wire_chk;
-    if (g_eosLink && g_eosLink->running())
-        g_eosLink->set_wire(wire, wire_chk);
+    X0_ASSERT_GAME_THREAD();
+    eos::Link *l = nullptr;
+    {
+        std::lock_guard<std::mutex> g(g_emu);
+        g_eosWire = wire;
+        g_eosWireChk = wire_chk;
+        l = g_eosLink;
+    }
+    if (l && l->running())
+        l->set_wire(wire, wire_chk);
 }
 
 void eos_host_open(int members, bool multi, int relay_port)
 {
+    X0_ASSERT_GAME_THREAD();
     const Config c = x0_config();
     const StartInputs in = start_inputs(c);
-    std::lock_guard<std::mutex> g(g_emu);
-    if (!start_eos_locked(false, in))
+    if (!start_eos(false, in))
         return;
     eos::HostOpts o;
     o.members = members > 1 ? members : (c.maxclients + 1);
     o.multi = multi;
     o.relay_port = relay_port > 0 ? relay_port : c.listen;
-    g_eosLink->host_open(o);
+    link_get()->host_open(o);
 }
 
 void eos_host_close()
 {
-    std::lock_guard<std::mutex> g(g_emu);
-    if (g_eosLink && g_eosLink->running())
-        g_eosLink->host_close();
+    X0_ASSERT_GAME_THREAD();
+    eos::Link *l = link_get();
+    if (l && l->running())
+        l->host_close();
 }
 
 bool eos_join_code_or_puid(std::string_view target)
@@ -456,52 +511,68 @@ bool eos_join_code_or_puid(std::string_view target)
     bool isPuid = !isCode && eos::normalize_puid(target, puid);
     if (!isCode && !isPuid)
         return false;
+    X0_ASSERT_GAME_THREAD();
     const StartInputs in = start_inputs(x0_config());
-    std::lock_guard<std::mutex> g(g_emu);
-    if (!start_eos_locked(false, in))
+    if (!start_eos(false, in))
         return false;
-    if (!g_eosLink->ready())
+    eos::Link *l = nullptr;
     {
-        if (isCode)
+        std::lock_guard<std::mutex> g(g_emu);
+        l = g_eosLink;
+        if (!l->ready())
         {
-            g_pendJoinCode = code;
-            g_pendJoinPuid.clear();
+            if (isCode)
+            {
+                g_pendJoinCode = code;
+                g_pendJoinPuid.clear();
+            }
+            else
+            {
+                g_pendJoinPuid = puid;
+                g_pendJoinCode.clear();
+            }
+            return true;
         }
-        else
-        {
-            g_pendJoinPuid = puid;
-            g_pendJoinCode.clear();
-        }
-        return true;
     }
     if (isCode)
-        g_eosLink->join_code(code);
+        l->join_code(code);
     else
-        g_eosLink->join_puid(puid);
+        l->join_puid(puid);
     return true;
 }
 
 void eos_leave()
 {
-    std::lock_guard<std::mutex> g(g_emu);
-    g_pendJoinCode.clear();
-    g_pendJoinPuid.clear();
-    if (g_eosLink && g_eosLink->running())
-        g_eosLink->leave();
+    X0_ASSERT_GAME_THREAD();
+    eos::Link *l = nullptr;
+    {
+        std::lock_guard<std::mutex> g(g_emu);
+        g_pendJoinCode.clear();
+        g_pendJoinPuid.clear();
+        l = g_eosLink;
+    }
+    if (l && l->running())
+        l->leave();
 }
 
 void eos_scan(const std::vector<std::pair<std::string, std::string>> &saved_peers)
 {
+    X0_ASSERT_GAME_THREAD();
     const StartInputs in = start_inputs(x0_config());
-    std::lock_guard<std::mutex> g(g_emu);
-    if (!start_eos_locked(false, in))
+    if (!start_eos(false, in))
         return;
-    if (!g_eosLink->ready())
+    scan_toast();
+    eos::Link *l = nullptr;
     {
-        g_pendScan = saved_peers;
-        return;
+        std::lock_guard<std::mutex> g(g_emu);
+        l = g_eosLink;
+        if (!l->ready())
+        {
+            g_pendScan = saved_peers;
+            return;
+        }
     }
-    g_eosLink->scan_puids(saved_peers);
+    l->scan_puids(saved_peers);
 }
 
 bool eos_probe_code(std::string_view code)
@@ -509,16 +580,22 @@ bool eos_probe_code(std::string_view code)
     std::string norm;
     if (!eos::normalize_join_code(code, norm))
         return false;
+    X0_ASSERT_GAME_THREAD();
     const StartInputs in = start_inputs(x0_config());
-    std::lock_guard<std::mutex> g(g_emu);
-    if (!start_eos_locked(false, in))
+    if (!start_eos(false, in))
         return false;
-    if (!g_eosLink->ready())
+    scan_toast();
+    eos::Link *l = nullptr;
     {
-        g_pendProbeCode = norm;
-        return true;
+        std::lock_guard<std::mutex> g(g_emu);
+        l = g_eosLink;
+        if (!l->ready())
+        {
+            g_pendProbeCode = norm;
+            return true;
+        }
     }
-    g_eosLink->probe_code(norm);
+    l->probe_code(norm);
     return true;
 }
 
@@ -536,16 +613,18 @@ bool eos_scan_pending()
 
 void eos_set_relay_port(int port)
 {
-    std::lock_guard<std::mutex> g(g_emu);
-    if (g_eosLink && g_eosLink->running())
-        g_eosLink->set_relay_port(port);
+    X0_ASSERT_GAME_THREAD();
+    eos::Link *l = link_get();
+    if (l && l->running())
+        l->set_relay_port(port);
 }
 
 void eos_set_relay_mode(int mode)
 {
-    std::lock_guard<std::mutex> g(g_emu);
-    if (g_eosLink && g_eosLink->running())
-        g_eosLink->set_relay_mode(mode);
+    X0_ASSERT_GAME_THREAD();
+    eos::Link *l = link_get();
+    if (l && l->running())
+        l->set_relay_mode(mode);
 }
 
 bool eos_host_peer(std::string &host, int &port)
@@ -571,24 +650,26 @@ std::string eos_status()
 
 void eos_pump_frame()
 {
-    eos::Link *l = nullptr;
-    {
-        std::lock_guard<std::mutex> g(g_emu);
-        l = g_eosLink;
-    }
+    X0_ASSERT_GAME_THREAD();
+    eos::Link *l = link_get();
     if (l && l->running())
         l->pump();
 }
 
 void eos_stop()
 {
-    std::lock_guard<std::mutex> g(g_emu);
-    g_pendJoinCode.clear();
-    g_pendJoinPuid.clear();
-    g_pendProbeCode.clear();
-    g_pendScan.clear();
-    if (g_eosLink)
-        g_eosLink->stop();
+    X0_ASSERT_GAME_THREAD();
+    eos::Link *l = nullptr;
+    {
+        std::lock_guard<std::mutex> g(g_emu);
+        g_pendJoinCode.clear();
+        g_pendJoinPuid.clear();
+        g_pendProbeCode.clear();
+        g_pendScan.clear();
+        l = g_eosLink;
+    }
+    if (l)
+        l->stop();
 }
 
 void eos_stop_exit()

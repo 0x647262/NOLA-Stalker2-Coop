@@ -91,6 +91,8 @@ bool g_initialized = false;
 bool g_nextInitAlready = false;
 bool g_devIdExists = false;
 bool g_nextLoginInvalidUser = false;
+bool g_releaseFlushesPending = false;
+bool g_failCreateSearch = false;
 uint64_t g_lobbySeq = 1;
 uint64_t g_nidSeq = 100;
 std::map<std::string, PuidObj *> g_puids;
@@ -141,9 +143,26 @@ EOS_EXP void FakeEos_Reset(int initAlready, int devIdExists, int loginInvalidUse
     g_nextInitAlready = initAlready != 0;
     g_devIdExists = devIdExists != 0;
     g_nextLoginInvalidUser = loginInvalidUser != 0;
+    g_releaseFlushesPending = false;
+    g_failCreateSearch = false;
     g_lobbies.clear();
     g_packets.clear();
     g_platforms.clear();
+}
+
+// When set, EOS_Platform_Release delivers the callbacks still queued on the platform before it is freed, the way an
+// SDK that completes outstanding requests on shutdown would.
+EOS_EXP void FakeEos_SetReleaseFlushesPending(int on)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    g_releaseFlushesPending = on != 0;
+}
+
+// When set, EOS_Lobby_CreateLobbySearch fails, which makes Link::join_code / join_puid fail synchronously.
+EOS_EXP void FakeEos_SetFailCreateSearch(int on)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    g_failCreateSearch = on != 0;
 }
 
 EOS_EXP void FakeEos_TriggerAuthExpire(EOS_HPlatform hp)
@@ -245,9 +264,16 @@ EOS_EXP EOS_HPlatform NOLA_EOS_CALL EOS_Platform_Create(const EOS_Platform_Optio
 
 EOS_EXP void NOLA_EOS_CALL EOS_Platform_Release(EOS_HPlatform hp)
 {
-    std::lock_guard<std::mutex> g(g_mu);
     auto *p = reinterpret_cast<PlatformObj *>(hp);
-    g_platforms.erase(std::remove(g_platforms.begin(), g_platforms.end(), p), g_platforms.end());
+    std::deque<std::function<void()>> flush;
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_platforms.erase(std::remove(g_platforms.begin(), g_platforms.end(), p), g_platforms.end());
+        if (g_releaseFlushesPending)
+            flush.swap(p->ticks);
+    }
+    for (auto &fn : flush)
+        fn();
     delete p;
 }
 
@@ -444,6 +470,11 @@ EOS_EXP void NOLA_EOS_CALL EOS_Lobby_UpdateLobby(EOS_HLobby hl, const EOS_Lobby_
 EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_Lobby_CreateLobbySearch(EOS_HLobby, const EOS_Lobby_CreateLobbySearchOptions *,
                                                               EOS_HLobbySearch *out)
 {
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        if (g_failCreateSearch)
+            return EOS_EResult::EOS_InvalidParameters;
+    }
     *out = reinterpret_cast<EOS_HLobbySearch>(new SearchObj());
     return EOS_EResult::EOS_Success;
 }
