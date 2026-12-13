@@ -5,6 +5,7 @@
 // recorded and is never unrooted by this layer.
 
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -30,6 +31,17 @@ template <class Ref> class Ledger
             lower(r);
         owned_.clear();
     }
+    // Roots taken under an earlier world epoch are released as soon as a later epoch is seen. A zero
+    // epoch means no world is up and changes nothing. The epoch is recorded even while nothing is
+    // owned, so an object acquired afterwards is never judged against a stale epoch.
+    template <class Lower> void sync_epoch(uint64_t epoch, Lower &&lower)
+    {
+        if (!epoch)
+            return;
+        if (epoch_ && epoch != epoch_)
+            release(std::forward<Lower>(lower));
+        epoch_ = epoch;
+    }
     size_t size() const
     {
         return owned_.size();
@@ -37,5 +49,6 @@ template <class Ref> class Ledger
 
   private:
     std::vector<Ref> owned_;
+    uint64_t epoch_ = 0;
 };
 } // namespace s2n_root

@@ -9986,6 +9986,7 @@ auto tick_cb() -> void
 {
     X0_ASSERT_GAME_THREAD();
     g_gtid = GetCurrentThreadId();
+    root_epoch_poll();
     auto f0 = Clock::now();
     double topMs = 0;
     int topIdx = -1;

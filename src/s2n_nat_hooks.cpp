@@ -1454,26 +1454,30 @@ std::atomic<bool> g_natShuttingDown{false};
 // root-set (engine-owned, or pinned by the shot-FX, throw or menu layers) is never recorded, so unrooting
 // here only ever lowers a flag this layer raised.
 s2n_root::Ledger<x0::Ref> g_rooted;
-uint64_t g_rootEpoch = 0;
+auto unroot_one(const x0::Ref &r) -> void
+{
+    UObject *o = r.get();
+    if (!o)
+        return; // destroyed since rooting: nothing left to unroot
+    FUObjectItem *it = FUObjectArray::IndexToObject(o->GetInternalIndex());
+    if (it && it->GetUObject() == o && it->IsRootSet())
+        it->UnsetRootSet();
+}
 auto unroot_loaded() -> void
 {
-    g_rooted.release([](const x0::Ref &r) {
-        UObject *o = r.get();
-        if (!o)
-            return; // destroyed since rooting: nothing left to unroot
-        FUObjectItem *it = FUObjectArray::IndexToObject(o->GetInternalIndex());
-        if (it && it->GetUObject() == o && it->IsRootSet())
-            it->UnsetRootSet();
-    });
+    g_rooted.release(unroot_one);
 }
 // Roots taken in an earlier world are released when the local world epoch moves on.
 auto root_epoch_sync() -> void
 {
-    const uint64_t ep = x0::local_world_epoch();
-    if (ep && g_rootEpoch && ep != g_rootEpoch)
-        unroot_loaded();
-    if (ep)
-        g_rootEpoch = ep;
+    g_rooted.sync_epoch(x0::local_world_epoch(), unroot_one);
+}
+// Per-tick form: with nothing rooted there is nothing to release, and keep_loaded() records the
+// epoch itself before it acquires, so the world lookup is skipped until something is held.
+auto root_epoch_poll() -> void
+{
+    if (g_rooted.size())
+        root_epoch_sync();
 }
 auto keep_loaded(UObject *o) -> void
 {

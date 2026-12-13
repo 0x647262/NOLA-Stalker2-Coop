@@ -64,5 +64,28 @@ int main()
         led.release([&](int) { ++lowered; });
         CHECK(lowered == 0, "a second release has nothing to lower");
     }
+    // Roots follow the world epoch: they are released as soon as a later epoch is seen, without a new acquire.
+    {
+        s2n_root::Ledger<int> led;
+        int lowered = 0;
+        auto lower = [&](int) { ++lowered; };
+        led.sync_epoch(0, lower);
+        led.sync_epoch(5, lower);
+        led.acquire(false, [] { return 1; });
+        led.acquire(false, [] { return 2; });
+        led.sync_epoch(5, lower);
+        CHECK(lowered == 0 && led.size() == 2, "the same epoch keeps what was rooted");
+        led.sync_epoch(0, lower);
+        CHECK(lowered == 0 && led.size() == 2, "no world up changes nothing");
+        led.sync_epoch(6, lower);
+        CHECK(lowered == 2 && led.size() == 0, "a later epoch releases every root of the earlier one");
+        led.sync_epoch(6, lower);
+        CHECK(lowered == 2, "a second sync at the same epoch lowers nothing more");
+        // Epoch moves while nothing is held: the next acquire is judged against the new epoch.
+        led.sync_epoch(7, lower);
+        led.acquire(false, [] { return 3; });
+        led.sync_epoch(7, lower);
+        CHECK(lowered == 2 && led.size() == 1, "an object acquired after an idle epoch change is kept");
+    }
     return fails ? 1 : 0;
 }

@@ -1388,6 +1388,7 @@ auto is_zombie_seh(UObject *a) -> bool;
 auto keep_loaded(UObject *o) -> void;
 auto root_epoch_sync() -> void;
 auto unroot_loaded() -> void;
+auto root_epoch_poll() -> void;
 auto legs_seen(UObject *a) -> bool;
 auto legs_step(LegSt &L, UObject *a, double now, double &ratio, int &off) -> bool;
 auto local_garbage(UObject *r) -> bool;
