@@ -3,12 +3,16 @@
 #include "s2x_hot_reg.h"
 #include "s2x_modbus.h"
 #include "s2x_modsub.h"
+#include "s2x_modsub_profile.h"
 
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -384,6 +388,598 @@ int main()
             }
         }
         check(seqHits.size() == 8, "TX rotation delivers all 8 live entries within 4 ticks");
+    }
+
+    // 7. Host hashes: the host publishes its own blob hashes as `H` records, clients keep them, older peers ignore them
+    {
+        using x0::modsub::class_key;
+        using x0::modsub::HostCmp;
+        s2x_modbus::reset_session_for_test();
+        x0_stub::state().role = "host";
+        x0_stub::state().now_s = 500.0;
+        g_myPid = 0;
+        auto xmProd = g_ownTags["XM"];
+        const std::string kMcm = class_key("/Game/MCM/MWS_MCM_C");
+        const std::string kPack = class_key("/Game/BP_BackpacksPackInit_C");
+        check(kMcm.size() == 16 && kMcm != kPack && kMcm == class_key("/GAME/mcm/mws_mcm_c"),
+              "class_key is 16 hex digits, per class, case-insensitive");
+
+        check(s2x_modbus::publish_host_hash(kMcm, 0x1111), "host publishes a new class hash");
+        check(!s2x_modbus::publish_host_hash(kMcm, 0x1111), "an unchanged hash is not re-queued");
+        check(!s2x_modbus::publish_host_hash("short", 0x1111), "a key that is not a class key is refused");
+        check(!s2x_modbus::publish_host_hash(kPack, 0), "a zero hash is refused");
+        check(s2x_modbus::host_copy(kMcm, 0x1111) == HostCmp::same &&
+                  s2x_modbus::host_copy(kMcm, 0x2222) == HostCmp::other &&
+                  s2x_modbus::host_copy(kPack, 0x1111) == HostCmp::unknown,
+              "host_copy on the host reads its own table");
+        const std::string tx = xmProd();
+        check(tx.rfind("H|", 0) == 0 && tx.find("|nola.hh|" + kMcm + "|") != std::string::npos &&
+                  tx.find('#') == std::string::npos,
+              "XM carries an H record for the class");
+
+        // The host's newest hash changes: history keeps the earlier ones, newest first.
+        check(s2x_modbus::publish_host_hash(kMcm, 0x2222), "a changed hash is queued");
+        check(s2x_modbus::host_copy(kMcm, 0x1111) == HostCmp::same &&
+                  s2x_modbus::host_copy(kMcm, 0x2222) == HostCmp::same,
+              "the host's earlier hash still counts as a host copy");
+
+        // A peer joins: everything is queued again after the earlier records expired.
+        x0_stub::state().now_s = 510.0;
+        check(xmProd().empty(), "expired H records leave the ring");
+        x0_stub::fire_view_session(0, x0::Peer{});
+        const std::string tx2 = xmProd();
+        check(tx2.find("|nola.hh|" + kMcm + "|") != std::string::npos, "a joining peer gets the table again");
+        x0_stub::state().now_s = 520.0;
+        s2x_modbus::republish_host_hashes();
+        check(xmProd().find("|nola.hh|" + kMcm + "|") != std::string::npos, "republish queues every held class");
+
+        // Client side: take the host's record from the wire.
+        std::string hostWire = tx2;
+        s2x_modbus::reset_session_for_test();
+        x0_stub::state().role = "client";
+        g_myPid = 1;
+        x0_stub::state().now_s = 600.0;
+        auto xmConsV = g_tagViewCbs["XM"];
+        x0::Snap snap{};
+        g_dispatched.clear();
+        check(s2x_modbus::host_copy(kMcm, 0x2222) == HostCmp::unknown,
+              "a client knows nothing before the host reports");
+        xmConsV(hostWire, snap, 0);
+        check(s2x_modbus::host_copy(kMcm, 0x2222) == HostCmp::same &&
+                  s2x_modbus::host_copy(kMcm, 0x1111) == HostCmp::same &&
+                  s2x_modbus::host_copy(kMcm, 0x3333) == HostCmp::other &&
+                  s2x_modbus::host_copy(kPack, 0x2222) == HostCmp::unknown,
+              "client holds the host's hashes per class");
+        check(g_dispatched.empty() && s2x_modbus::poll_events().empty(), "H records never reach mods");
+
+        // What a client must refuse.
+        auto rec = [](const std::string &mod, const std::string &key, uint64_t seq, const std::string &val) {
+            return "H|" + std::to_string(seq) + "|" + mod + "|" + key + "|" +
+                   x0::modsub::b64url_encode(reinterpret_cast<const uint8_t *>(val.data()), val.size());
+        };
+        const std::string one = x0::modsub::encode_host_hashes({0x4444});
+        xmConsV(rec("nola.hh", kPack, 900, one), snap, 0);
+        check(s2x_modbus::host_copy(kPack, 0x4444) == HostCmp::same, "a fresh class record is stored");
+        xmConsV(rec("nola.hh", kPack, 800, x0::modsub::encode_host_hashes({0x5555})), snap, 0);
+        check(s2x_modbus::host_copy(kPack, 0x5555) == HostCmp::other,
+              "an older sequence does not replace a newer record");
+        const std::string kOther = class_key("/Game/Other_C");
+        xmConsV(rec("nola.hh", kOther, 901, std::string(7, 'x')), snap, 0);
+        xmConsV(rec("nola.hh", kOther, 902, std::string(8, '\0')), snap, 0);
+        xmConsV(rec("nola.hh", kOther, 903, std::string(40, 'x')), snap, 0);
+        xmConsV(rec("other.mod", kOther, 904, one), snap, 0);
+        xmConsV(rec("nola.hh", "toolong-key", 905, one), snap, 0);
+        check(s2x_modbus::host_copy(kOther, 0x4444) == HostCmp::unknown,
+              "malformed, zero, oversized and foreign-id records are dropped");
+        g_viewPids[1] = 2;
+        xmConsV(rec("nola.hh", kOther, 906, one), snap, 1);
+        check(s2x_modbus::host_copy(kOther, 0x4444) == HostCmp::unknown, "an H record from another client is ignored");
+
+        // A new host session forgets the old host's hashes.
+        x0_stub::fire_view_session(0, x0::Peer{});
+        check(s2x_modbus::host_copy(kPack, 0x4444) == HostCmp::unknown,
+              "a view-0 session reset clears the host hashes");
+        xmConsV(rec("nola.hh", kPack, 900, one), snap, 0);
+        check(s2x_modbus::host_copy(kPack, 0x4444) == HostCmp::same, "the reset also clears the H sequence dedupe");
+
+        // A host never takes H records from the wire.
+        s2x_modbus::reset_session_for_test();
+        x0_stub::state().role = "host";
+        g_myPid = 0;
+        xmConsV(rec("nola.hh", kPack, 1000, one), snap, 0);
+        check(s2x_modbus::host_copy(kPack, 0x4444) == HostCmp::unknown, "the host ignores H records");
+
+        // An older host's frame carries no H record: the table stays unknown, the other records still apply.
+        x0_stub::state().role = "client";
+        g_myPid = 1;
+        xmConsV("W|2000|TestMod|lvl|MQ;E|2001|TestMod|ev|aGk", snap, 0);
+        std::string got;
+        check(s2x_modbus::host_copy(kPack, 0x4444) == HostCmp::unknown &&
+                  s2x_modbus::get_world_state("TestMod", "lvl", got) && got == "1",
+              "a frame without H records leaves the hashes unknown and the rest intact");
+        x0_stub::state().role = "host";
+        g_myPid = 0;
+        g_viewPids.clear();
+    }
+
+    // 8. Host hash history, wire value codec
+    {
+        x0::modsub::HostHashes hh;
+        for (uint64_t h = 1; h <= 6; ++h)
+            check(hh.note("k", h), "each new hash is a change");
+        check(!hh.note("k", 6), "the newest hash again is not a change");
+        check(hh.compare("k", 6) == x0::modsub::HostCmp::same && hh.compare("k", 3) == x0::modsub::HostCmp::same &&
+                  hh.compare("k", 2) == x0::modsub::HostCmp::other,
+              "history keeps the newest kHostHashKeep hashes");
+        check(hh.note("k", 4) && hh.all().at("k").front() == 4 && hh.all().at("k").size() == x0::modsub::kHostHashKeep,
+              "an older hash coming back moves to the front without duplicating");
+        std::vector<uint64_t> back;
+        check(x0::modsub::decode_host_hashes(x0::modsub::encode_host_hashes(hh.all().at("k")), back) &&
+                  back == hh.all().at("k"),
+              "wire value round trips");
+        check(!x0::modsub::decode_host_hashes("", back) && !x0::modsub::decode_host_hashes(std::string(9, 'a'), back) &&
+                  !x0::modsub::decode_host_hashes(std::string(40, 'a'), back),
+              "wire value rejects empty, ragged and oversized input");
+    }
+
+    // 9. Trace rate limit
+    {
+        x0::modsub::TraceGate g;
+        check(!g.allow(10.0, "loaded|X").emit, "a closed gate emits nothing");
+        g.open(100.0);
+        int emitted = 0;
+        for (int i = 0; i < 50; ++i)
+            emitted += g.allow(100.0 + i * 0.01, "loaded|X").emit ? 1 : 0;
+        check(emitted == x0::modsub::TraceGate::kBurst, "a burst of one key is capped at kBurst lines");
+        check(g.allow(100.0 + 0.5, "requested|X").emit, "another key has its own burst");
+        check(!g.allow(105.0, "loaded|X").emit, "no line within kGapS after the burst");
+        const auto v = g.allow(100.0 + 0.5 + x0::modsub::TraceGate::kGapS + 1.0, "loaded|X");
+        check(v.emit && v.skipped == 50 - x0::modsub::TraceGate::kBurst + 1,
+              "the next line after kGapS reports how many were held back");
+        check(!g.allow(100.0 + x0::modsub::TraceGate::kWindowS + 1.0, "loaded|X").emit,
+              "nothing after the window closes");
+
+        x0::modsub::TraceGate g2;
+        g2.open(0.0);
+        const x0::modsub::BlobId a{10, 0xAA}, b{11, 0xBB};
+        check(g2.blob_changed("C", a) && !g2.blob_changed("C", a) && g2.blob_changed("C", b) && g2.blob_changed("D", a),
+              "blob_changed reports only changes, per class");
+        g2.open(0.0);
+        check(g2.blob_changed("C", a), "opening a new window forgets the last blobs");
+    }
+
+    // 10. Leak watch: late host copy versus the player's own edit
+    {
+        using namespace x0::modsub;
+        auto mk = [](const std::string &cls, const std::string &bytes) {
+            return Entry{cls, "bin", b64url_encode(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size())};
+        };
+        auto hashOf = [&](const Entry &e) { return entry_blob_id(e).hash; };
+        const std::string kCls = "/Game/MCM/MWS_MCM_C";
+        const Entry own = mk(kCls, "own-settings");
+        const Entry hostCopy = mk(kCls, std::string(500, 'H'));
+        const Entry edited = mk(kCls, "own-settings-edited");
+        uint64_t hostHash = hashOf(hostCopy);
+        bool hostKnown = true;
+        LeakWatch::HostFn host = [&](std::string_view, uint64_t h) {
+            return !hostKnown ? HostCmp::unknown : h == hostHash ? HostCmp::same : HostCmp::other;
+        };
+        bool gameLoad = true; // whether the game's load event produced the live blob
+        LeakWatch::GameFn game = [&](std::string_view, uint64_t) { return gameLoad; };
+        auto lb = [&](const Entry &e) {
+            LiveBlob b;
+            b.class_path = e.class_path;
+            b.id = entry_blob_id(e);
+            (void)b64url_decode(e.b64_data, b.raw);
+            return b;
+        };
+
+        {
+            LeakWatch w;
+            w.begin({own}, 0.0);
+            check(w.step(4.0, {lb(own)}, host, game).empty(), "unchanged live data is quiet");
+            // The host's copy shows up: reload the player's own.
+            auto d = w.step(8.0, {lb(hostCopy)}, host, game);
+            check(d.size() == 1 && d[0].act == LeakWatch::Act::rerestore && d[0].attempt == 1 &&
+                      d[0].good_entry.b64_data == own.b64_data && d[0].live.hash == hostHash,
+                  "a change into the host's copy reloads the player's own blob");
+            check(w.step(9.0, {lb(hostCopy)}, host, game).empty(), "no verdict while the reload settles");
+            check(w.step(13.0, {lb(own)}, host, game).empty(), "the reload coming back to own data is quiet");
+            // The player edits: accepted silently, and a later leak restores the edit, not the first blob.
+            check(w.step(20.0, {lb(edited)}, host, game).empty(), "a change into anything else is the player's edit");
+            d = w.step(25.0, {lb(hostCopy)}, host, game);
+            check(d.size() == 1 && d[0].good_entry.b64_data == edited.b64_data && d[0].attempt == 2,
+                  "a later leak restores the edited blob");
+            check(w.step(30.0, {lb(edited)}, host, game).empty(), "back to the edit: quiet");
+        }
+        {
+            // A reload that does not hold: every judged sample is the host's copy again.
+            LeakWatch w;
+            w.begin({own}, 0.0);
+            auto d = w.step(8.0, {lb(hostCopy)}, host, game);
+            check(d.size() == 1 && d[0].attempt == 1, "first reload");
+            d = w.step(13.0, {lb(hostCopy)}, host, game);
+            check(d.size() == 1 && d[0].act == LeakWatch::Act::rerestore && d[0].attempt == 2, "second reload");
+            d = w.step(18.0, {lb(hostCopy)}, host, game);
+            check(d.size() == 1 && d[0].act == LeakWatch::Act::rerestore && d[0].attempt == 3, "third reload");
+            d = w.step(23.0, {lb(hostCopy)}, host, game);
+            check(d.size() == 1 && d[0].act == LeakWatch::Act::gave_up && d[0].attempt == LeakWatch::kMaxRerestore,
+                  "reloads are bounded: the next leak gives up");
+            check(w.step(28.0, {lb(edited)}, host, game).empty() && w.step(33.0, {lb(hostCopy)}, host, game).empty() &&
+                      w.classes().empty(),
+                  "a class that gave up is no longer watched");
+        }
+        {
+            // The restored blob already was the host's copy: nothing to protect, edits are accepted.
+            LeakWatch w;
+            w.begin({hostCopy}, 0.0);
+            check(w.step(5.0, {lb(edited)}, host, game).empty() && w.step(10.0, {lb(hostCopy)}, host, game).size() == 1,
+                  "a blob that goes back to the host's copy after the player's edit is a leak");
+            LeakWatch w2;
+            w2.begin({hostCopy}, 0.0);
+            check(w2.step(5.0, {lb(hostCopy)}, host, game).empty(), "restored host copy unchanged: quiet");
+        }
+        {
+            // The host has not reported the class yet: judgement waits, then the change counts as an edit.
+            LeakWatch w;
+            w.begin({own}, 0.0);
+            hostKnown = false;
+            check(w.step(5.0, {lb(hostCopy)}, host, game).empty(), "unknown host copy defers the verdict");
+            hostKnown = true;
+            auto d = w.step(10.0, {lb(hostCopy)}, host, game);
+            check(d.size() == 1 && d[0].act == LeakWatch::Act::rerestore, "the verdict applies once the host reports");
+
+            LeakWatch w2;
+            w2.begin({own}, 0.0);
+            hostKnown = false;
+            check(w2.step(5.0, {lb(hostCopy)}, host, game).empty() &&
+                      w2.step(5.0 + LeakWatch::kUnknownGraceS - 1.0, {lb(hostCopy)}, host, game).empty(),
+                  "still deferred inside the grace");
+            check(w2.step(5.0 + LeakWatch::kUnknownGraceS + 1.0, {lb(hostCopy)}, host, game).empty(),
+                  "after the grace the change is accepted as the player's own");
+            hostKnown = true;
+        }
+        {
+            // Uploads never carry the host's copy of a class whose own data differs.
+            LeakWatch w;
+            w.begin({own}, 0.0);
+            std::vector<Entry> up{hostCopy, mk("/Game/Other_C", "x")};
+            w.overlay(up, host, game);
+            check(up[0].b64_data == own.b64_data && up[1].class_path == "/Game/Other_C",
+                  "overlay swaps the host's copy for the own blob");
+            std::vector<Entry> up2{edited};
+            w.overlay(up2, host, game);
+            check(up2[0].b64_data == edited.b64_data, "overlay leaves a player edit alone");
+        }
+        {
+            LeakWatch w;
+            w.begin({own}, 100.0);
+            check(w.active(100.0 + LeakWatch::kWindowS - 1.0) && !w.active(100.0 + LeakWatch::kWindowS + 1.0),
+                  "the watch ends after kWindowS");
+            check(!w.sample_due(100.0 + 1.0) && w.sample_due(100.0 + LeakWatch::kFastGapS),
+                  "first sample after the fast gap");
+            (void)w.step(110.0, {lb(own)}, host, game);
+            check(!w.sample_due(110.0 + LeakWatch::kFastGapS - 0.1) && w.sample_due(110.0 + LeakWatch::kFastGapS),
+                  "fast cadence inside the first minute");
+            (void)w.step(200.0, {lb(own)}, host, game);
+            check(!w.sample_due(200.0 + LeakWatch::kFastGapS) && w.sample_due(200.0 + LeakWatch::kSlowGapS),
+                  "slow cadence after it");
+        }
+    }
+
+    // 10b. A change the player made is never undone, even when it equals a host hash
+    {
+        using namespace x0::modsub;
+        auto mk = [](const std::string &bytes) {
+            return Entry{"/Game/MCM/MWS_MCM_C", "bin",
+                         b64url_encode(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size())};
+        };
+        auto lb = [](const Entry &e) {
+            LiveBlob b;
+            b.class_path = e.class_path;
+            b.id = entry_blob_id(e);
+            (void)b64url_decode(e.b64_data, b.raw);
+            return b;
+        };
+        const Entry own = mk("own"), hostCopy = mk(std::string(200, 'H'));
+        const uint64_t hostHash = entry_blob_id(hostCopy).hash;
+        LeakWatch::HostFn host = [&](std::string_view, uint64_t h) {
+            return h == hostHash ? HostCmp::same : HostCmp::other;
+        };
+        GameLoadTrack track;
+        const std::string cls = own.class_path;
+        LeakWatch::GameFn game = [&](std::string_view c, uint64_t h) { return track.by_game(c, h); };
+
+        {
+            // Before any step: an upload that equals the host's copy but did not come from a game load is left alone.
+            LeakWatch w0;
+            w0.begin({own}, 0.0);
+            std::vector<Entry> upPlayer{hostCopy};
+            w0.overlay(upPlayer, host, game);
+            check(upPlayer[0].b64_data == hostCopy.b64_data,
+                  "an upload equal to the host copy without a game load stays");
+            track.on_game_load(cls, hostHash, 0.5);
+            track.on_live(cls, hostHash, 0.6);
+            std::vector<Entry> upGame{hostCopy};
+            w0.overlay(upGame, host, game);
+            check(upGame[0].b64_data == own.b64_data,
+                  "after a game load the same blob is replaced by the player's own");
+            track.on_nola_load(cls);
+            track.on_live(cls, entry_blob_id(own).hash, 0.7);
+        }
+
+        // The player sets an option so that the blob equals the host's: no load event, so no revert.
+        LeakWatch w;
+        w.begin({own}, 0.0);
+        track.on_live(cls, entry_blob_id(own).hash, 1.0);
+        track.on_live(cls, hostHash, 5.0);
+        check(w.step(5.0, {lb(hostCopy)}, host, game).empty(), "a host-equal blob the player produced is accepted");
+        std::vector<Entry> up{hostCopy};
+        w.overlay(up, host, game);
+        check(up[0].b64_data == hostCopy.b64_data, "and it is uploaded as the player's own");
+        const Entry back = mk("own-again");
+        check(w.step(9.0, {lb(back)}, host, game).empty(), "later edits are still accepted");
+
+        // The game's load event hands the host's blob: that one is a leak.
+        LeakWatch w2;
+        w2.begin({own}, 0.0);
+        track.on_live(cls, entry_blob_id(own).hash, 20.0);
+        track.on_game_load(cls, hostHash, 30.0);
+        track.on_live(cls, hostHash, 31.0);
+        auto d = w2.step(31.0, {lb(hostCopy)}, host, game);
+        check(d.size() == 1 && d[0].act == LeakWatch::Act::rerestore,
+              "a host copy that came through a game load is reloaded");
+        std::vector<Entry> up2{hostCopy};
+        w2.overlay(up2, host, game);
+        check(up2[0].b64_data == own.b64_data, "and it is not uploaded");
+    }
+
+    // 10c. Game-load tracking
+    {
+        using x0::modsub::GameLoadTrack;
+        GameLoadTrack t;
+        check(!t.by_game("C", 1), "nothing is game-set before any event");
+        t.on_live("C", 10, 1.0);
+        check(!t.by_game("C", 10), "a first read with no load event is not the game's");
+        t.on_game_load("C", 77, 5.0);
+        check(t.by_game("C", 77), "the hash the load handed over counts");
+        t.on_live("C", 20, 6.0);
+        check(t.by_game("C", 20), "the first change within the settle time after a load is the game's");
+        t.on_live("C", 30, 6.0 + GameLoadTrack::kSettleS + 1.0);
+        check(!t.by_game("C", 30) && !t.by_game("C", 20) && !t.by_game("C", 77),
+              "a later change without a load event clears the mark");
+        t.on_live("C", 20, 40.0);
+        check(!t.by_game("C", 20), "the player returning to the same bytes is not the game");
+        // The first sample after a load can land after the settle window: the exact loaded bytes still count.
+        t.on_game_load("D", 500, 100.0);
+        t.on_live("D", 400, 100.0 - 1.0); // the class held something else before the event
+        t.on_live("D", 500, 100.0 + GameLoadTrack::kSettleS + 30.0);
+        check(t.by_game("D", 500), "the bytes the game loaded count even when sampled after the settle window");
+        t.on_live("D", 600, 100.0 + GameLoadTrack::kSettleS + 40.0);
+        check(!t.by_game("D", 500) && !t.by_game("D", 600), "a later non-load change still clears the load mark");
+        t.on_live("D", 500, 100.0 + GameLoadTrack::kSettleS + 50.0);
+        check(!t.by_game("D", 500), "and the player returning to those bytes afterwards is not the game");
+        t.on_game_load("E", 700, 200.0);
+        t.on_nola_load("E");
+        t.on_live("E", 700, 200.0 + GameLoadTrack::kSettleS + 5.0);
+        check(!t.by_game("E", 700), "NOLA's restore clears the loaded bytes too");
+
+        t.on_game_load("C", 0, 50.0);
+        t.on_nola_load("C");
+        t.on_live("C", 55, 51.0);
+        check(!t.by_game("C", 55), "NOLA's own restore is not the game's");
+        check(!t.by_game("C", 0), "a zero hash never matches");
+    }
+
+    // 11. mod_meta.tsv profile mode
+    {
+        const std::string meta = "# kind\ttarget\tmode\textra\n"
+                                 "subsystem\tPIR_ModWorldSubSystem_Main_C\tworld\tbuiltin\n"
+                                 "subsystem\tBP_BackpacksPackInit_C\tplayer\tbuiltin\n"
+                                 "subsystem\tMWS_MCM_C\t Profile \tbuiltin\r\n"
+                                 "SUBSYSTEM\tOther_Profile_C\tprofile\n"
+                                 "quest\tq_something\tprofile\n";
+        const auto prof = x0::modsub::resolve_profile_tokens(meta);
+        check(prof.size() == 2 && x0::modsub::is_denied("/Game/MCM/MWS_MCM_C", prof) &&
+                  x0::modsub::is_denied("/Mod/Other_Profile_C", prof) &&
+                  !x0::modsub::is_denied("/Game/BP_BackpacksPackInit_C", prof),
+              "profile rows are parsed (case and padding ignored, other kinds and modes skipped)");
+        const auto deny = x0::modsub::resolve_world_deny_tokens("", meta);
+        check(deny.size() == 1 && x0::modsub::is_denied("/Game/PIR_ModWorldSubSystem_Main_C", deny) &&
+                  !x0::modsub::is_denied("/Game/MCM/MWS_MCM_C", deny),
+              "a profile class is not a world class: it is captured and restored like a player class");
+    }
+
+    // 12. Profile file: round trip, size bound, damage, forward compatibility
+    {
+        namespace fsx = std::filesystem;
+        using namespace std::string_literals;
+        using namespace x0::modsub;
+        const fsx::path dir =
+            fsx::temp_directory_path() / ("nola_profile_test_" + std::to_string(GetCurrentProcessId()));
+        std::error_code ec;
+        fsx::remove_all(dir, ec);
+        {
+            ProfileStore st(dir);
+            std::string out;
+            check(!st.get("p1", "/Game/MCM/MWS_MCM_C", out), "no file: nothing to read");
+            check(st.put("p1", "/Game/MCM/MWS_MCM_C", "mcm-bytes\0with-nul"s) == ProfilePut::stored,
+                  "first blob is stored");
+            check(st.put("p1", "/Game/Other_C", "other") == ProfilePut::stored, "second class goes into the same file");
+            check(st.path_for("p1").extension() == ".sav" && fsx::exists(st.path_for("p1")), "the file is <ckey>.sav");
+            check(st.put("p1", "/Game/MCM/MWS_MCM_C", "mcm-bytes\0with-nul"s) == ProfilePut::unchanged,
+                  "an identical blob is not rewritten");
+            const auto t0 = fsx::last_write_time(st.path_for("p1"));
+            check(st.put("p1", "/Game/Other_C", "other") == ProfilePut::unchanged &&
+                      fsx::last_write_time(st.path_for("p1")) == t0,
+                  "unchanged leaves the file alone");
+            check(st.put("p1", "/Game/Other_C", "other-2") == ProfilePut::stored, "a changed blob replaces its entry");
+
+            ProfileStore st2(dir); // a fresh process reads it back
+            check(st2.get("p1", "/Game/MCM/MWS_MCM_C", out) && out == "mcm-bytes\0with-nul"s,
+                  "round trip keeps bytes, NUL included");
+            check(st2.get("p1", "/Game/Other_C", out) && out == "other-2" && !st2.get("p1", "/Game/None_C", out),
+                  "one entry per class");
+            check(!st2.get("p2", "/Game/Other_C", out), "another player has its own file");
+
+            // Arguments.
+            check(st.put("../evil", "/Game/X_C", "x") == ProfilePut::bad_args &&
+                      st.put("", "/Game/X_C", "x") == ProfilePut::bad_args &&
+                      st.put("p1", "/Game/X_C", "") == ProfilePut::bad_args &&
+                      st.put("p1", "bad;class", "x") == ProfilePut::bad_args &&
+                      st.put("a.b", "/Game/X_C", "x") == ProfilePut::bad_args,
+                  "a ckey that could leave the folder, an empty blob or an invalid class is refused");
+
+            check(st.put(std::string(33, 'a'), "/Game/X_C", "x") == ProfilePut::bad_args &&
+                      st.put(std::string(32, 'a'), "/Game/X_C", "x") == ProfilePut::stored &&
+                      fsx::exists(st.path_for(std::string(32, 'a'))),
+                  "a ckey longer than 32 characters is refused, 32 is the limit");
+
+            // Another PC's copy arrives (cloud sync) while this one is cached.
+            ProfileStore other(dir);
+            check(other.put("p1", "/Game/Other_C", "synced-in-from-another-pc") == ProfilePut::stored,
+                  "another writer");
+            check(st.get("p1", "/Game/Other_C", out) && out == "synced-in-from-another-pc",
+                  "a replaced file is re-read when its size or time changed");
+
+            // No stray temp files.
+            int tmp = 0;
+            for (const auto &de : fsx::directory_iterator(dir))
+                tmp += de.path().extension() == ".tmp" ? 1 : 0;
+            check(tmp == 0, "atomic write leaves no temp files");
+        }
+        {
+            // Size bound: the game keeps 10 MB per mod; neither a blob nor the file passes it.
+            ProfileStore st(dir);
+            const std::string big(kProfileMaxBytes + 1, 'b');
+            check(st.put("big", "/Game/Big_C", big) == ProfilePut::too_big && !fsx::exists(st.path_for("big")),
+                  "a blob over the cap is refused and nothing is written");
+            const std::string six(6 * 1024 * 1024, 'x'), five(5 * 1024 * 1024, 'y');
+            check(st.put("big", "/Game/A_C", six) == ProfilePut::stored, "a 6 MiB blob fits");
+            check(st.put("big", "/Game/B_C", five) == ProfilePut::too_big,
+                  "a second blob that passes the file cap is refused");
+            std::string out;
+            check(st.get("big", "/Game/A_C", out) && out == six && !st.get("big", "/Game/B_C", out),
+                  "the refused blob left the file as it was");
+            check(fsx::file_size(st.path_for("big")) <= kProfileMaxBytes, "the file never passes the cap");
+            std::vector<ProfileEntry> many;
+            for (size_t i = 0; i <= kMaxEntries; ++i)
+                many.push_back({"/Game/C" + std::to_string(i), "x"});
+            check(encode_profile(many).empty(), "more than kMaxEntries entries do not encode");
+            many.pop_back();
+            std::vector<ProfileEntry> back;
+            check(!encode_profile(many).empty() && decode_profile(encode_profile(many), back) &&
+                      back.size() == kMaxEntries,
+                  "kMaxEntries entries do");
+        }
+        {
+            // A damaged file reads as empty, is kept as .bad and replaced on the next write.
+            ProfileStore st(dir);
+            const fsx::path p = st.path_for("p1");
+            std::string bytes;
+            {
+                std::ifstream in(p, std::ios::binary);
+                bytes.assign(std::istreambuf_iterator<char>(in), {});
+            }
+            bytes[bytes.size() / 2] = static_cast<char>(bytes[bytes.size() / 2] ^ 0x5A);
+            {
+                std::ofstream o(p, std::ios::binary | std::ios::trunc);
+                o.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            }
+            ProfileStore fresh(dir);
+            std::string out;
+            bool corrupt = false;
+            check(!fresh.get("p1", "/Game/Other_C", out, &corrupt) && corrupt,
+                  "a damaged file reads as empty and is flagged");
+            auto badCopies = [&]() {
+                std::vector<std::string> v;
+                for (const auto &de : fsx::directory_iterator(dir))
+                    if (de.path().extension() == ".bad")
+                        v.push_back(de.path().filename().string());
+                return v;
+            };
+            check(fresh.put("p1", "/Game/Other_C", "after-damage", &corrupt) == ProfilePut::stored && corrupt &&
+                      badCopies().size() == 1 && badCopies()[0].rfind("p1.sav.", 0) == 0,
+                  "the next write keeps the damaged file as a stamped .bad copy");
+            check(fresh.get("p1", "/Game/Other_C", out, &corrupt) && out == "after-damage" && !corrupt,
+                  "and the profile is readable again");
+            // Damage again, several times: older copies are kept distinct, but only the newest few.
+            for (int round = 0; round < 5; ++round)
+            {
+                {
+                    std::ofstream o(p, std::ios::binary | std::ios::trunc);
+                    o << "not a profile " << round;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                ProfileStore again(dir);
+                check(again.put("p1", "/Game/Other_C", "round-" + std::to_string(round)) == ProfilePut::stored,
+                      "a repeated damage is replaced again");
+            }
+            check(badCopies().size() == 3, "older .bad copies are bounded to the newest three");
+            std::string newestBad;
+            for (const auto &n : badCopies())
+                newestBad = std::max(newestBad, n);
+            std::string txt;
+            {
+                std::ifstream in(dir / newestBad, std::ios::binary);
+                txt.assign(std::istreambuf_iterator<char>(in), {});
+            }
+            check(txt == "not a profile 4", "the newest .bad copy is the latest damage");
+        }
+        {
+            // A file another process holds for a moment is not damage: nothing is renamed or rewritten.
+            ProfileStore st(dir);
+            const fsx::path p = st.path_for("p1");
+            const auto before = fsx::file_size(p);
+            std::string out;
+            check(st.get("p1", "/Game/Other_C", out) && out == "round-4", "readable before the lock");
+            ProfileStore other(dir);
+            // Readers are refused but the file could still be replaced: the case a careless writer would overwrite.
+            HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            check(h != INVALID_HANDLE_VALUE, "test holds the file exclusively");
+            bool corrupt = true;
+            const size_t badBefore = [&]() {
+                size_t n = 0;
+                for (const auto &de : fsx::directory_iterator(dir))
+                    n += de.path().extension() == ".bad" ? 1 : 0;
+                return n;
+            }();
+            check(!other.get("p1", "/Game/Other_C", out, &corrupt) && !corrupt,
+                  "a held file reads as nothing, not as damaged");
+            check(other.put("p1", "/Game/New_C", "new-class", &corrupt) == ProfilePut::io_error && !corrupt,
+                  "a held file is not rewritten with one class");
+            size_t badNow = 0;
+            for (const auto &de : fsx::directory_iterator(dir))
+                badNow += de.path().extension() == ".bad" ? 1 : 0;
+            check(badNow == badBefore && fsx::exists(p) && fsx::file_size(p) == before,
+                  "the held file was neither renamed nor changed");
+            CloseHandle(h);
+            check(other.put("p1", "/Game/New_C", "new-class") == ProfilePut::stored &&
+                      other.get("p1", "/Game/Other_C", out) && out == "round-4" && other.get("p1", "/Game/New_C", out),
+                  "once released the earlier classes are still there");
+        }
+        {
+            // A newer build's file: unknown record tags and unknown entry fields are skipped.
+            nola::tlv::Writer body;
+            body.write_u16(profile_tag::kVersion, 7);
+            body.write_str(99, "future-field");
+            nola::tlv::Writer inner;
+            inner.write_str(profile_tag::kClass, "/Game/Future_C");
+            inner.write_str(77, "future-entry-field");
+            inner.write_str(profile_tag::kBlob, "future-bytes");
+            body.write_span(profile_tag::kEntry, inner.bytes());
+            const auto frame = nola::tlv::pack_frame(body.bytes());
+            std::vector<ProfileEntry> got;
+            check(decode_profile(std::string_view(reinterpret_cast<const char *>(frame.data()), frame.size()), got) &&
+                      got.size() == 1 && got[0].class_path == "/Game/Future_C" && got[0].blob == "future-bytes",
+                  "unknown tags and versions are skipped when decoding");
+            std::vector<uint8_t> trunc(frame.begin(), frame.end() - 3);
+            check(!decode_profile(std::string_view(reinterpret_cast<const char *>(trunc.data()), trunc.size()), got) &&
+                      got.empty(),
+                  "a truncated frame is rejected");
+        }
+        fsx::remove_all(dir, ec);
     }
 
     std::printf("modbus selftest: %d pass, %d fail\n", g_pass, g_fail);

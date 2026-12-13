@@ -37,6 +37,8 @@ constexpr size_t kTxWireCap = 750;
 constexpr size_t kTxRingMax = 128;
 constexpr size_t kRxEventCap = 256;
 constexpr size_t kRxSeenCap = 512;
+// Reserved mod id of the host-hash records (`H` kind). Never delivered to mods.
+constexpr std::string_view kHostHashMod = "nola.hh";
 
 using ModKvMap = std::map<std::string, std::map<std::string, std::string>>;
 
@@ -609,7 +611,7 @@ class Bus
                 if (extra || np != 5 || parts[0].size() != 1)
                     continue;
                 const char kind = parts[0][0];
-                if (kind != 'E' && kind != 'W' && kind != 'P')
+                if (kind != 'E' && kind != 'W' && kind != 'P' && kind != 'H')
                     continue;
 
                 uint64_t seq = 0;
@@ -647,6 +649,28 @@ class Bus
                     rx_events_.push_back(ev);
                     bpEvents.push_back(ev);
                     hubEvents.push_back(std::move(ev));
+                }
+                else if (kind == 'H')
+                {
+                    if (sender_pid != 0 || x0::is_host() || mod_id != kHostHashMod || key.size() != 16)
+                        continue;
+                    const std::string skey = state_seq_key('H', 0, mod_id, key);
+                    auto sit = rx_state_seq_.find(skey);
+                    if (sit != rx_state_seq_.end() && seq <= sit->second)
+                        continue;
+                    std::vector<uint64_t> hashes;
+                    if (!x0::modsub::decode_host_hashes(val, hashes))
+                        continue;
+                    rx_state_seq_[skey] = seq;
+                    const std::string kstr(key);
+                    const uint64_t newest = hashes.front();
+                    const auto &held = host_hashes_.all();
+                    auto hit = held.find(kstr);
+                    const bool changed = hit == held.end() || hit->second.empty() || hit->second.front() != newest;
+                    host_hashes_.set(kstr, std::move(hashes));
+                    if (changed)
+                        x0::logf("modsub.hosthash act=recv key=%s h=%016llx", kstr.c_str(),
+                                 static_cast<unsigned long long>(newest));
                 }
                 else if (kind == 'W')
                 {
@@ -706,6 +730,7 @@ class Bus
         tx_buckets_.clear();
         rx_buckets_.clear();
         rx_events_.clear();
+        host_hashes_.clear();
         const int myPid = x0::my_pid();
         for (auto it = player_kv_.begin(); it != player_kv_.end();)
         {
@@ -727,6 +752,39 @@ class Bus
         // The host's world KV is refreshed on its session reset, so its W:0 sequence entries go too.
         if (view == 0)
             clear_state_seq_prefix_locked("W:0:");
+        if (x0::is_host())
+            republish_host_hashes_locked(x0::now()); // a peer (re)joined: it has not heard the hashes yet
+        else if (view == 0)
+        {
+            host_hashes_.clear(); // a new host session: the old host's copies say nothing about the next one
+            clear_state_seq_prefix_locked("H:0:");
+        }
+    }
+
+    bool publish_host_hash(std::string_view key, uint64_t hash)
+    {
+        if (!x0::is_host() || key.size() != 16)
+            return false;
+        const double nowS = x0::now();
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!host_hashes_.note(std::string(key), hash))
+            return false;
+        enqueue_host_hash_locked(std::string(key), nowS);
+        return true;
+    }
+
+    void republish_host_hashes()
+    {
+        if (!x0::is_host())
+            return;
+        std::lock_guard<std::mutex> lk(mu_);
+        republish_host_hashes_locked(x0::now());
+    }
+
+    x0::modsub::HostCmp host_copy(std::string_view key, uint64_t hash)
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        return host_hashes_.compare(std::string(key), hash);
     }
 
     void clear_for_shutdown()
@@ -741,6 +799,7 @@ class Bus
         std::lock_guard<std::mutex> lk(mu_);
         world_kv_.clear();
         player_kv_.clear();
+        host_hashes_.clear();
         tx_ring_.clear();
         tx_cursor_seq_ = 0;
         rx_peers_.clear();
@@ -765,6 +824,24 @@ class Bus
         out.push_back(':');
         out.append(key);
         return out;
+    }
+
+    void enqueue_host_hash_locked(const std::string &key, double nowS)
+    {
+        const auto &held = host_hashes_.all();
+        auto it = held.find(key);
+        if (it == held.end() || it->second.empty())
+            return;
+        const std::string val = x0::modsub::encode_host_hashes(it->second);
+        // A refused record is not lost: the periodic republish carries the table again.
+        if (consume_bucket_locked(tx_buckets_, 0, kHostHashMod, nowS, val.size()))
+            enqueue_tx_locked('H', kHostHashMod, key, val, nowS);
+    }
+
+    void republish_host_hashes_locked(double nowS)
+    {
+        for (const auto &kv : host_hashes_.all())
+            enqueue_host_hash_locked(kv.first, nowS);
     }
 
     void clear_state_seq_prefix_locked(std::string_view prefix)
@@ -824,6 +901,7 @@ class Bus
     std::mutex mu_;
     ModKvMap world_kv_;
     std::unordered_map<int, ModKvMap> player_kv_;
+    x0::modsub::HostHashes host_hashes_;
     std::deque<TxItem> tx_ring_;
     std::unordered_map<int, RxPeerState> rx_peers_;
     std::unordered_map<std::string, uint64_t> rx_state_seq_;
@@ -985,6 +1063,21 @@ bool get_world_state(std::string_view mod_id, std::string_view key, std::string 
 std::vector<ModEvent> poll_events(size_t max_count)
 {
     return bus().poll_events(max_count);
+}
+
+bool publish_host_hash(std::string_view class_key, uint64_t hash)
+{
+    return bus().publish_host_hash(class_key, hash);
+}
+
+void republish_host_hashes()
+{
+    bus().republish_host_hashes();
+}
+
+x0::modsub::HostCmp host_copy(std::string_view class_key, uint64_t hash)
+{
+    return bus().host_copy(class_key, hash);
 }
 
 void init()

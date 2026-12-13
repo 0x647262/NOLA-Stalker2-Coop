@@ -679,7 +679,7 @@ def check_mod_meta_tsv(path):
             continue
         kind, target, mode = cols[0], cols[1], cols[2]
         if kind == "subsystem":
-            if mode not in ("player", "world"):
+            if mode not in ("player", "world", "profile"):
                 errs.append(f"{path}:{lineno} invalid subsystem mode {mode!r}")
         elif kind == "quest":
             if mode not in ("host_only", "mirror", "local"):

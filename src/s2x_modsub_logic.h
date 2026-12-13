@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -548,6 +550,495 @@ class RestoreVerify
     double lastSampleAt_ = -1e9;
     std::vector<Want> wants_;
     std::vector<Line> verdict_;
+};
+
+// ---- Host copies of per-player state -------------------------------------------------------------------------
+
+// The host's save carries its own blob for every per-player subsystem. A joining client that loads that save holds
+// the host's copy until its own is restored; these types let the client tell the two apart.
+
+// Wire key of a subsystem class: 16 lowercase hex digits of FNV-1a over the lowercased class path.
+inline std::string class_key(std::string_view class_path)
+{
+    static constexpr char kHex[] = "0123456789abcdef";
+    const uint64_t h = nola::fnv::hash(ascii_lower(class_path));
+    std::string out(16, '0');
+    for (int i = 0; i < 16; ++i)
+        out[static_cast<size_t>(i)] = kHex[(h >> (60 - 4 * i)) & 0xF];
+    return out;
+}
+
+// Distinct blob hashes remembered per class, newest first. The host may change its own data after the save a
+// client loaded was written, so the copy a client can end up with is not always the host's current one.
+inline constexpr size_t kHostHashKeep = 4;
+
+// Wire value of one class: 1..kHostHashKeep little-endian u64 hashes, newest first. Older builds never see it.
+inline std::string encode_host_hashes(const std::vector<uint64_t> &hashes)
+{
+    std::string out;
+    const size_t n = std::min(hashes.size(), kHostHashKeep);
+    out.reserve(n * 8);
+    for (size_t i = 0; i < n; ++i)
+        for (int b = 0; b < 8; ++b)
+            out.push_back(static_cast<char>((hashes[i] >> (8 * b)) & 0xFF));
+    return out;
+}
+
+inline bool decode_host_hashes(std::string_view v, std::vector<uint64_t> &out)
+{
+    out.clear();
+    if (v.empty() || v.size() % 8 != 0 || v.size() / 8 > kHostHashKeep)
+        return false;
+    for (size_t i = 0; i < v.size(); i += 8)
+    {
+        uint64_t h = 0;
+        for (int b = 0; b < 8; ++b)
+            h |= static_cast<uint64_t>(static_cast<uint8_t>(v[i + static_cast<size_t>(b)])) << (8 * b);
+        if (h == 0)
+        {
+            out.clear();
+            return false;
+        }
+        out.push_back(h);
+    }
+    return true;
+}
+
+// Answer to "is this blob the host's copy?". `unknown` = the host has not reported that class (yet).
+enum class HostCmp : int8_t
+{
+    unknown = -1,
+    other = 0,
+    same = 1,
+};
+
+class HostHashes
+{
+  public:
+    // Host side: records the newest hash of a class. True when it differs from the previous newest one.
+    bool note(const std::string &key, uint64_t hash)
+    {
+        if (hash == 0)
+            return false;
+        auto &v = map_[key];
+        if (!v.empty() && v.front() == hash)
+            return false;
+        v.erase(std::remove(v.begin(), v.end(), hash), v.end());
+        v.insert(v.begin(), hash);
+        if (v.size() > kHostHashKeep)
+            v.resize(kHostHashKeep);
+        return true;
+    }
+
+    // Client side: the host's list for a class replaces what was held.
+    void set(const std::string &key, std::vector<uint64_t> hashes)
+    {
+        map_[key] = std::move(hashes);
+    }
+
+    HostCmp compare(const std::string &key, uint64_t hash) const
+    {
+        auto it = map_.find(key);
+        if (it == map_.end() || it->second.empty())
+            return HostCmp::unknown;
+        return std::find(it->second.begin(), it->second.end(), hash) != it->second.end() ? HostCmp::same
+                                                                                         : HostCmp::other;
+    }
+
+    const std::map<std::string, std::vector<uint64_t>> &all() const
+    {
+        return map_;
+    }
+
+    void clear()
+    {
+        map_.clear();
+    }
+
+  private:
+    std::map<std::string, std::vector<uint64_t>> map_;
+};
+
+// ---- Diagnostics ---------------------------------------------------------------------------------------------
+
+// Opens for a few minutes after the load guard disarms and rations the trace lines: each key gets a short burst,
+// then at most one line per kGapS, carrying the number of lines held back since the previous one.
+class TraceGate
+{
+  public:
+    static constexpr double kWindowS = 240.0;
+    static constexpr int kBurst = 8;
+    static constexpr double kGapS = 10.0;
+    static constexpr size_t kMaxKeys = 256;
+
+    struct Verdict
+    {
+        bool emit = false;
+        unsigned skipped = 0;
+    };
+
+    void open(double now)
+    {
+        *this = TraceGate();
+        until_ = now + kWindowS;
+        openedAt_ = now;
+    }
+
+    void close()
+    {
+        *this = TraceGate();
+    }
+
+    bool active(double now) const
+    {
+        return until_ > 0 && now < until_;
+    }
+
+    double age(double now) const
+    {
+        return now - openedAt_;
+    }
+
+    Verdict allow(double now, const std::string &key)
+    {
+        Verdict v;
+        if (!active(now))
+            return v;
+        auto it = keys_.find(key);
+        if (it == keys_.end())
+        {
+            if (keys_.size() >= kMaxKeys)
+                return v;
+            it = keys_.emplace(key, Key{}).first;
+        }
+        Key &k = it->second;
+        if (k.count < kBurst)
+        {
+            ++k.count;
+            k.lastAt = now;
+            v.emit = true;
+            return v;
+        }
+        if (now - k.lastAt >= kGapS)
+        {
+            k.lastAt = now;
+            v.emit = true;
+            v.skipped = k.skipped;
+            k.skipped = 0;
+            return v;
+        }
+        ++k.skipped;
+        return v;
+    }
+
+    // True when the class's blob differs from the one seen at the previous call (or this is the first).
+    bool blob_changed(const std::string &class_path, const BlobId &id)
+    {
+        auto it = last_.find(class_path);
+        if (it != last_.end() && it->second == id)
+            return false;
+        if (it == last_.end() && last_.size() >= kMaxKeys)
+            return false;
+        last_[class_path] = id;
+        return true;
+    }
+
+  private:
+    struct Key
+    {
+        int count = 0;
+        double lastAt = 0;
+        unsigned skipped = 0;
+    };
+    double until_ = 0;
+    double openedAt_ = 0;
+    std::map<std::string, Key> keys_;
+    std::map<std::string, BlobId> last_;
+};
+
+// One live subsystem blob as read: its identity and its raw bytes (never base64-encoded just to be compared).
+struct LiveBlob
+{
+    std::string class_path;
+    BlobId id;
+    std::vector<uint8_t> raw;
+};
+
+// Which live blobs the game's own OnSaveDataLoaded produced, as opposed to NOLA's restore or the player's own
+// changes. A load event marks the class; the first live blob that differs from the previous one within kSettleS of
+// it (a Blueprint may take a moment to apply what it was handed) is the one the load set. A later change without a
+// load event clears the mark, so the player editing a value back to the same bytes is not mistaken for the game.
+class GameLoadTrack
+{
+  public:
+    static constexpr double kSettleS = 10.0;
+    static constexpr size_t kMaxClasses = 64;
+
+    // The game's load event reached the class; `loaded` = hash of the bytes it was handed (0 = unknown).
+    void on_game_load(const std::string &cls, uint64_t loaded, double now)
+    {
+        State *s = state(cls);
+        if (!s)
+            return;
+        s->loadAt = now;
+        s->loaded = loaded;
+    }
+
+    // NOLA's own restore of the class: whatever follows is not the game's.
+    void on_nola_load(const std::string &cls)
+    {
+        State *s = state(cls);
+        if (!s)
+            return;
+        s->loadAt = -1e9;
+        s->loaded = 0;
+        s->byGame = 0;
+    }
+
+    // A fresh read of the class's live blob.
+    void on_live(const std::string &cls, uint64_t hash, double now)
+    {
+        State *s = state(cls);
+        if (!s || hash == s->live)
+            return;
+        s->live = hash;
+        if (now - s->loadAt <= kSettleS || (s->loaded != 0 && hash == s->loaded))
+            s->byGame = hash; // late or not, these are exactly the bytes the game handed over
+        else
+        {
+            s->byGame = 0;
+            s->loaded = 0;
+        }
+    }
+
+    bool by_game(std::string_view cls, uint64_t hash) const
+    {
+        auto it = map_.find(std::string(cls));
+        return hash != 0 && it != map_.end() && (it->second.byGame == hash || it->second.loaded == hash);
+    }
+
+    void clear()
+    {
+        map_.clear();
+    }
+
+  private:
+    struct State
+    {
+        double loadAt = -1e9;
+        uint64_t loaded = 0;
+        uint64_t live = 0;
+        uint64_t byGame = 0;
+    };
+
+    State *state(const std::string &cls)
+    {
+        auto it = map_.find(cls);
+        if (it == map_.end())
+        {
+            if (map_.size() >= kMaxClasses)
+                return nullptr;
+            it = map_.emplace(cls, State{}).first;
+        }
+        return &it->second;
+    }
+
+    std::map<std::string, State> map_;
+};
+
+// Keeps comparing the live blob of every restored class with what was restored for a few minutes. A blob that
+// changes into the host's copy while the player's own differs is a late overwrite: the player's own is loaded
+// again, a bounded number of times. Any other change is the player editing their data and becomes the blob a
+// later reload would restore.
+class LeakWatch
+{
+  public:
+    static constexpr double kWindowS = 300.0;
+    static constexpr double kFastUntilS = 60.0;
+    static constexpr double kFastGapS = 3.0;
+    static constexpr double kSlowGapS = 10.0;
+    static constexpr double kSettleS = 4.0;        // after a reload: the Blueprint may still be settling
+    static constexpr double kUnknownGraceS = 45.0; // waiting for the host to report a class
+    static constexpr int kMaxRerestore = 3;
+
+    enum class Act : uint8_t
+    {
+        rerestore, // load `good_entry` again
+        gave_up,   // kMaxRerestore reloads did not hold: stop watching this class
+    };
+
+    struct Decision
+    {
+        Act act = Act::rerestore;
+        std::string class_path;
+        BlobId live;
+        BlobId good;
+        int attempt = 0;
+        Entry good_entry;
+    };
+
+    using HostFn = std::function<HostCmp(std::string_view class_path, uint64_t hash)>;
+    using GameFn = std::function<bool(std::string_view class_path, uint64_t hash)>;
+
+    void reset()
+    {
+        *this = LeakWatch();
+    }
+
+    // `restored` = the entries a load was just attempted for. Replaces any earlier watch.
+    void begin(const std::vector<Entry> &restored, double now)
+    {
+        reset();
+        for (const auto &e : restored)
+        {
+            const BlobId id = entry_blob_id(e);
+            if (id.bytes == 0)
+                continue;
+            Item it;
+            it.cls = e.class_path;
+            it.good = e;
+            it.goodId = id;
+            it.seen = id;
+            items_.push_back(std::move(it));
+        }
+        if (!items_.empty())
+            beganAt_ = lastSampleAt_ = now;
+    }
+
+    bool armed() const
+    {
+        return !items_.empty();
+    }
+
+    bool active(double now) const
+    {
+        return armed() && now - beganAt_ < kWindowS;
+    }
+
+    bool sample_due(double now) const
+    {
+        const double gap = now - beganAt_ < kFastUntilS ? kFastGapS : kSlowGapS;
+        return active(now) && now - lastSampleAt_ >= gap;
+    }
+
+    // Classes still being compared.
+    std::vector<std::string> classes() const
+    {
+        std::vector<std::string> out;
+        for (const auto &it : items_)
+            if (!it.done)
+                out.push_back(it.cls);
+        return out;
+    }
+
+    // `live` = a fresh read of at least the classes() subsystems. `game(cls, hash)` says whether the live blob with
+    // that hash was set by the game's own load event; a change that did not come that way is the player's.
+    std::vector<Decision> step(double now, const std::vector<LiveBlob> &live, const HostFn &host, const GameFn &game)
+    {
+        std::vector<Decision> out;
+        lastSampleAt_ = now;
+        for (auto &it : items_)
+        {
+            if (it.done || now < it.settleUntil)
+                continue;
+            auto lv = std::find_if(live.begin(), live.end(), [&](const LiveBlob &e) { return e.class_path == it.cls; });
+            if (lv == live.end())
+                continue;
+            const BlobId id = lv->id;
+            if (id.bytes == 0 || id == it.seen)
+                continue;
+            if (!game || !game(it.cls, id.hash))
+            {
+                accept(it, *lv);
+                continue;
+            }
+            HostCmp h = host ? host(it.cls, id.hash) : HostCmp::unknown;
+            if (h == HostCmp::unknown)
+            {
+                if (it.unknownSince < 0)
+                    it.unknownSince = now;
+                if (now - it.unknownSince < kUnknownGraceS)
+                    continue; // judge once the host has reported the class
+                h = HostCmp::other;
+            }
+            if (h == HostCmp::same && !(it.goodId == id))
+            {
+                it.unknownSince = -1;
+                it.seen = id;
+                Decision d;
+                d.class_path = it.cls;
+                d.live = id;
+                d.good = it.goodId;
+                if (it.retries >= kMaxRerestore)
+                {
+                    it.done = true;
+                    d.act = Act::gave_up;
+                    d.attempt = it.retries;
+                }
+                else
+                {
+                    ++it.retries;
+                    it.settleUntil = now + kSettleS;
+                    it.seen = it.goodId;
+                    d.act = Act::rerestore;
+                    d.attempt = it.retries;
+                    d.good_entry = it.good;
+                }
+                out.push_back(std::move(d));
+                continue;
+            }
+            accept(it, *lv);
+        }
+        return out;
+    }
+
+    // Uploads must carry the player's own data: an entry that is currently the host's copy of a class whose own
+    // data differs is replaced by the player's own.
+    void overlay(std::vector<Entry> &out, const HostFn &host, const GameFn &game) const
+    {
+        if (!host || !game)
+            return;
+        for (auto &e : out)
+        {
+            for (const auto &it : items_)
+            {
+                if (it.cls != e.class_path)
+                    continue;
+                const BlobId id = entry_blob_id(e);
+                if (!(id == it.goodId) && game(it.cls, id.hash) && host(it.cls, id.hash) == HostCmp::same)
+                    e = it.good;
+                break;
+            }
+        }
+    }
+
+  private:
+    struct Item;
+
+    // The live blob is the player's own now: it is what a reload would restore.
+    static void accept(Item &it, const LiveBlob &lv)
+    {
+        it.unknownSince = -1;
+        it.seen = lv.id;
+        it.good = Entry{lv.class_path, "bin", b64url_encode(lv.raw.data(), lv.raw.size())};
+        it.goodId = lv.id;
+    }
+
+    struct Item
+    {
+        std::string cls;
+        Entry good; // the player's own blob as last seen
+        BlobId goodId;
+        BlobId seen; // the blob at the previous judged sample
+        int retries = 0;
+        bool done = false;
+        double settleUntil = 0;
+        double unknownSince = -1;
+    };
+
+    std::vector<Item> items_;
+    double beganAt_ = 0;
+    double lastSampleAt_ = 0;
 };
 } // namespace x0::modsub
 

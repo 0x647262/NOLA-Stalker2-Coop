@@ -13,6 +13,7 @@ wsplice	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	build wsplice/build_test
 wsplice_unit	par	40		build wsplice/build_override_pos ;; build wsplice/build_cap	src/s2m_wsplice*;src/s2m_strip*;src/s2m_savefile*;tests/wsplice/*
 net	par	60		build net/build_test:core ;; build net/build_sxreq	src/s2r_net*;src/s2r_bin*;src/nola_x1.h;tests/net/*
 x0	par	45		build x0/build_test ;; exe x0/out/test_x0.exe	src/s2x_*;src/nola_x1.h;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/test_build.py;tests/baseline.tsv;cppbuild/*
+modbus	par	10		build modbus/build_test	src/s2x_modbus*;src/s2x_modsub*;include/nola_mod_api.h;tests/modbus/*
 lock	par	40		build lock/build_test ;; exe lock/out/test_lock.exe --self ;; py lock/run_mc.py ;; build lock/build_prod_check	src/s2m_lock*;src/s2m_pop*;tests/lock/*
 damage	par	30		build damage/build_test	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv
 items	par	40		build items/build_test ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py;data/s2u_lootsp.tsv;data/s2u_qpick.tsv;src/s2m_quest_pickup.h;src/s2m_quest_kit_logic.h

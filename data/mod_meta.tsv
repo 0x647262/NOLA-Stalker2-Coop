@@ -2,4 +2,4 @@
 subsystem	PIR_ModWorldSubSystem_Main_C	world	builtin
 subsystem	PIR_ModWorldSubSystem_StashRework_C	world	builtin
 subsystem	BP_BackpacksPackInit_C	player	builtin
-subsystem	MWS_MCM_C	player	builtin
+subsystem	MWS_MCM_C	profile	builtin

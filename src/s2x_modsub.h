@@ -11,10 +11,11 @@ namespace x0::modsub
 inline constexpr const char kDefaultVaultModSubDeny[] =
     "PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C";
 
-inline std::vector<std::string> resolve_world_deny_tokens(std::string_view flag_csv, std::string_view mod_meta_tsv)
+// Class tokens (lowercased, one per row) of the `subsystem` rows of a mod_meta.tsv whose mode column is `mode`.
+// `mode` is already lowercase; the file's own mode and kind columns are matched case-insensitively.
+inline std::vector<std::string> subsystem_tokens_for_mode(std::string_view mod_meta_tsv, std::string_view mode)
 {
-    std::vector<std::string> out = parse_deny_list(flag_csv);
-    auto has_tok = [&](const std::string &tok) { return std::find(out.begin(), out.end(), tok) != out.end(); };
+    std::vector<std::string> out;
     size_t pos = 0;
     while (pos <= mod_meta_tsv.size())
     {
@@ -43,11 +44,10 @@ inline std::vector<std::string> resolve_world_deny_tokens(std::string_view flag_
                     sv.remove_suffix(1);
                 return sv;
             };
-            if (ncol >= 3 && ascii_lower(trim_ws(cols[0])) == "subsystem")
+            if (ncol >= 3 && ascii_lower(trim_ws(cols[0])) == "subsystem" && ascii_lower(trim_ws(cols[2])) == mode)
             {
                 std::vector<std::string> toks = parse_deny_list(cols[1]);
-                std::string mode = ascii_lower(trim_ws(cols[2]));
-                if (mode == "world" && toks.size() == 1 && !has_tok(toks[0]))
+                if (toks.size() == 1 && std::find(out.begin(), out.end(), toks[0]) == out.end())
                     out.push_back(std::move(toks[0]));
             }
         }
@@ -56,6 +56,22 @@ inline std::vector<std::string> resolve_world_deny_tokens(std::string_view flag_
         pos = e + 1;
     }
     return out;
+}
+
+inline std::vector<std::string> resolve_world_deny_tokens(std::string_view flag_csv, std::string_view mod_meta_tsv)
+{
+    std::vector<std::string> out = parse_deny_list(flag_csv);
+    for (auto &tok : subsystem_tokens_for_mode(mod_meta_tsv, "world"))
+        if (std::find(out.begin(), out.end(), tok) == out.end())
+            out.push_back(std::move(tok));
+    return out;
+}
+
+// Classes whose data belongs to the player across campaigns (mode `profile`): saved per player, not per campaign.
+// They are per-player subsystems in every other respect.
+inline std::vector<std::string> resolve_profile_tokens(std::string_view mod_meta_tsv)
+{
+    return subsystem_tokens_for_mode(mod_meta_tsv, "profile");
 }
 
 void init();
@@ -71,4 +87,23 @@ bool verify_active();
 // load once when `ready` (pawn and world up) and reports a warning when the state still differs.
 RestoreVerify::Act verify_tick(bool ready);
 void dispatch_mod_event(int sender_pid, std::string_view mod_id, std::string_view key, std::string_view payload);
+
+// True when the class is listed with mode `profile` in mod_meta.tsv.
+bool is_profile_scope(std::string_view cls);
+// Profile data of one player, one blob per class, kept in SaveGamesNOLA\Client\Profile\<owner>.sav. The caller
+// passes the owner key in the `ckey` argument: the platform account (SteamID64, else EOS product user id) or, with
+// no account, the install key. Blobs are the raw bytes of the subsystem's DataForSave. profile_store ignores empty
+// or oversized blobs and unchanged ones (nothing is rewritten); it never throws.
+bool profile_blob(std::string_view ckey, std::string_view cls, std::string &out);
+void profile_store(std::string_view ckey, std::string_view cls, std::string_view bytes);
+// True when `hash` (entry_blob_id(...).hash) equals a hash the host reported for that class: its current blob or
+// one of the last few it had. False for a class the host has not reported.
+bool is_host_copy(std::string_view cls, uint64_t hash);
+// True once the host has reported at least one hash for that class this session (false for an older host, before
+// its report arrives, and for a class it does not report).
+bool host_hashes_known(std::string_view cls);
+// True when the live blob with this hash was last set by the game's own load event for the class, not by NOLA's
+// restore and not by a change the player made. Tracked on clients for a few minutes after the load guard disarms;
+// false outside that window.
+bool changed_by_game_load(std::string_view cls, uint64_t hash);
 } // namespace x0::modsub

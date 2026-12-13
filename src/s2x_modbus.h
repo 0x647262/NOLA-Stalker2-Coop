@@ -6,6 +6,8 @@
 #include <string_view>
 #include <vector>
 
+#include "s2x_modsub_logic.h"
+
 namespace s2x_modbus
 {
 inline constexpr size_t kKvSentinelLen = 4; // "NKV\x01"
@@ -45,6 +47,16 @@ bool set_world_state(std::string_view mod_id, std::string_view key, std::string_
 bool get_player_state(int owner_pid, std::string_view mod_id, std::string_view key, std::string &out_val);
 bool get_world_state(std::string_view mod_id, std::string_view key, std::string &out_val);
 std::vector<ModEvent> poll_events(size_t max_count = 64);
+
+// Host copies of per-player subsystem blobs, keyed by x0::modsub::class_key(). The host publishes the hash of its
+// own live blob for each class; clients keep what it last sent. Rides #XM as record kind `H` from the host only:
+// older builds drop unknown kinds.
+// Host only: records the newest hash of a class and queues it for clients. True when it differs from the previous.
+bool publish_host_hash(std::string_view class_key, uint64_t hash);
+// Host only: queues every held class again (a peer joined, or the periodic refresh).
+void republish_host_hashes();
+// Host: its own table. Client: what the host last reported. `unknown` for a class nothing was reported for.
+x0::modsub::HostCmp host_copy(std::string_view class_key, uint64_t hash);
 
 // Lifecycle.
 void init();

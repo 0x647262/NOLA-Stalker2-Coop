@@ -767,7 +767,7 @@ def validate_patch_dir(patch_dir: str) -> list[str]:
                     )
                     continue
                 kind, target, mode = cols[0], cols[1], cols[2]
-                if kind == "subsystem" and mode not in ("player", "world"):
+                if kind == "subsystem" and mode not in ("player", "world", "profile"):
                     errs.append(f"mod_meta.tsv:{idx}: invalid subsystem mode {mode!r}")
                 elif kind == "quest" and mode not in ("host_only", "mirror", "local"):
                     errs.append(f"mod_meta.tsv:{idx}: invalid quest mode {mode!r}")
