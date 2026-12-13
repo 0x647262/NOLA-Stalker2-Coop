@@ -38,6 +38,34 @@ IState full()
     s.ext = {{'c', "3f800000"}, {'z', "2"}};
     return s;
 }
+// A fully upgraded exoskeleton armor: 23 upgrades of the longest real name length (the shipped data's longest
+// upgrade set is 23 names, 1334 characters), some of them installed and the rest only owned.
+IState maxArmor()
+{
+    IState s = mk("HeavyExoskeleton_Monolith_Armor", 0.5f);
+    for (int i = 0; i < 23; ++i)
+    {
+        s.upg.push_back("HeavyExoskeleton_Monolith_Armor_Upgrade_Branch_Left_Tier_" + std::to_string(10 + i));
+    }
+    s.ext = {{'f', "1"}};
+    return s;
+}
+// A weapon with every aspect the game reports: installed and owned upgrades, attachments, ammo type and count,
+// a fire mode, the block record and the flag.
+IState fullWeapon()
+{
+    IState s = mk("GunAK74_ST", 0.35f);
+    s.upg = {"GunAK74_Upgrade_Barrel_1", "GunAK74_Upgrade_Body_1", "GunAK74_Upgrade_Handguard_2"};
+    s.att = {"AK74_DefaultMuz", "GunAK74_MagDefault", "RU_X4Scope_1"};
+    s.hasAmmo = true;
+    s.rounds = 17;
+    s.ammo = "t1c4";
+    s.ext = {{'f', "1"},
+             {'k', "GunAK74_Blk.0102030405060708.0a0b"},
+             {'m', "3"},
+             {'o', "GunAK74_Upgrade_Barrel_2.GunAK74_Upgrade_Stock_1"}};
+    return s;
+}
 Inst in(uint32_t uid, long long n, const IState &s)
 {
     Inst i;
@@ -87,6 +115,85 @@ int main()
     check(be.size() <= kMaxText, "list is bounded");
     std::vector<IState> bd;
     check(decList(be, bd) && !bd.empty() && bd.size() < 40, "bounded list still decodes");
+    std::string longText(kMaxText + 1, 'a');
+    IState lt;
+    check(!dec(longText, lt) && !textOk(longText), "text past the cap is rejected");
+
+    // Every aspect of an item survives the text form: condition, installed and owned upgrades, attachments, ammo
+    // type and count, fire mode, block record and flag, and nothing in the text collides with the record framing.
+    {
+        IState w = fullWeapon();
+        std::string t = encSid(w);
+        IState r;
+        check(decSid(t, r) && same(w, r), "weapon state round trip");
+        check(r.hasDur && r.dur == w.dur && r.rounds == 17 && r.ammo == "t1c4", "condition and ammo survive");
+        check(r.upg == w.upg && r.att == w.att && r.ext == w.ext, "upgrades, attachments and ext survive in order");
+        check(t.find_first_of("|;#: \t") == std::string::npos, "item text never holds a record separator");
+
+        IState a = maxArmor();
+        std::string at = encSid(a);
+        IState ar;
+        check(at.size() > kLegacyMaxText && at.size() <= kMaxText,
+              "a fully upgraded armor is past the old cap, inside the new");
+        check(decSid(at, ar) && same(a, ar), "fully upgraded armor round trip");
+    }
+
+    // A build with the old cap refuses the long item whole and nothing else.
+    {
+        IState keep;
+        keep.sid = "Keep";
+        IState a = maxArmor();
+        IState w = fullWeapon();
+        check(!decSid(encSid(a), keep, kLegacyMaxText) && keep.sid == "Keep",
+              "old cap refuses a long item, output untouched");
+        IState r;
+        check(decSid(encSid(w), r, kLegacyMaxText) && same(w, r), "old cap still reads an ordinary weapon");
+
+        std::vector<IState> small = {w, mk("GunPM_HG", 0.5f)};
+        std::string sl = encList(small);
+        std::vector<IState> o1, o2;
+        check(decList(sl, o1, kLegacyMaxText) && decList(sl, o2) && o1.size() == 2 && o2.size() == 2,
+              "a short list reads the same under both caps");
+        // encList never emits this (a list past the old cap would be refused whole by an older build); the text is
+        // built by hand to show what such a list does to a reader with the old cap.
+        std::string ml = encSid(w) + "," + encSid(a);
+        std::vector<IState> n1, o3;
+        check(decList(ml, n1) && n1.size() == 2 && same(n1[1], a), "new cap reads a list with a long item");
+        check(!decList(ml, o3, kLegacyMaxText) && o3.empty(), "old cap refuses the whole long list and yields nothing");
+        std::vector<IState> viaEnc = {w, a};
+        check(encList(viaEnc).size() <= kLegacyMaxText, "encList keeps a wire list inside the old cap");
+        // The caller pattern of every list reader is: failed decode means no states, never partial states.
+        std::vector<IState> after = {w};
+        check(decList(encList(after), o3, kLegacyMaxText) && o3.size() == 1, "the next list is unaffected");
+    }
+
+    // Entries that do not fit are counted, never dropped silently.
+    {
+        std::vector<IState> five(5, fullWeapon());
+        size_t dropped = 99;
+        std::string e = encList(five, &dropped);
+        std::vector<IState> back;
+        check(e.size() <= kLegacyMaxText && dropped > 0 && dropped < 5 && decList(e, back) &&
+                  back.size() == 5 - dropped,
+              "overflow is counted");
+        // What goes on the wire is read by a build with the old cap and keeps the leading states.
+        std::vector<IState> oldBack;
+        check(decList(e, oldBack, kLegacyMaxText) && oldBack.size() == 5 - dropped && same(oldBack[0], fullWeapon()) &&
+                  same(oldBack.back(), fullWeapon()),
+              "a wire list is read whole under the old cap, leading states kept");
+        std::vector<IState> armors = {fullWeapon(), maxArmor(), fullWeapon()};
+        std::string ae = encList(armors, &dropped);
+        std::vector<IState> aback;
+        check(dropped == 2 && decList(ae, aback, kLegacyMaxText) && aback.size() == 1,
+              "an item past the list cap ends the list; the states before it are kept");
+        std::vector<IState> two = {fullWeapon(), mk("GunPM_HG", 0.5f)};
+        check(!encList(two, &dropped).empty() && dropped == 0, "a list that fits reports no drops");
+        std::vector<IState> none;
+        check(encList(none, &dropped).empty() && dropped == 0, "an empty list reports no drops");
+        std::vector<IState> huge = {maxArmor()};
+        huge[0].upg.resize(48, std::string(96, 'x'));
+        check(encList(huge, &dropped).empty() && dropped == 1, "an item past the cap by itself is counted, not cut");
+    }
 
     IState bad;
     check(!dec("d123", bad), "short durability rejected");

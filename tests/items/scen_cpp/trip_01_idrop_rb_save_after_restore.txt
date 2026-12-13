@@ -1,0 +1,35 @@
+# idroprb: a drop the host took at game time 500 comes back after a load of time 300; a save written at 520 while it lay on the ground is later loaded: the drop stays, it is not removed again
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all flag istate 1
+@all nodeapply 1
+@all me 5000 100 0
+@c1 myst GunAK74_ST d3eb33333
+@c1 vis 1
+@h gs 100
+run 1
+@c1 dropitem dropv GunAK74_ST 1 5100 100 0
+run 3.5
+mark dropped
+@h gs 500
+@h pickupi BP_StaticItemContainer_C_s1
+run 3
+mark picked
+@h gs 300
+@h newworld
+run 8
+mark restored
+@h gs 520
+@h presave
+run 2
+@h gs 700
+run 2
+@h gs 521
+@h newworld
+run 8
+mark loaded
+@h dstat

@@ -2761,9 +2761,20 @@ std::vector<s2x_is::IState> isTake(const std::vector<s2x_is::IState> &pool, cons
     }
     return r;
 }
-std::string isSeg(const std::vector<s2x_is::IState> &v)
+// Encodes a state list for the wire. States that do not fit the list cap are left out and counted, so the receiver
+// builds those items without their state; the log line is the only trace of that.
+std::string isEnc(const std::vector<s2x_is::IState> &v, const char *what)
 {
-    std::string e = s2x_is::encList(v);
+    size_t dropped = 0;
+    std::string e = s2x_is::encList(v, &dropped);
+    if (dropped > 0)
+        LOGW(fmt("istate.trunc what=%s kept=%d dropped=%d bytes=%d", what, (int)(v.size() - dropped), (int)dropped,
+                 (int)e.size()));
+    return e;
+}
+std::string isSeg(const std::vector<s2x_is::IState> &v, const char *what)
+{
+    std::string e = isEnc(v, what);
     return e.empty() ? std::string() : ";is=" + e;
 }
 std::string isShow(const std::vector<s2x_is::IState> &v)
@@ -3876,7 +3887,7 @@ void lockTick()
                     std::vector<s2x_is::IState> ts = isTake(igain, items, {});
                     std::string key =
                         fmt("ctake@%s;%c%d;%s", K.psid->c_str(), ROLE()[0], E().random(1, 999999), items.c_str()) +
-                        isSeg(ts);
+                        isSeg(ts, "take");
                     if (!ts.empty())
                         LOG("items.istate_take sid=" + *K.psid + " state=" + lf_q(isShow(ts)));
                     st.pt.applied.insert(key);
@@ -3914,7 +3925,7 @@ void lockTick()
                     std::vector<s2x_is::IState> ps = isTake(ilost, put, s2x_is::expand(K.winst, true));
                     std::string key =
                         fmt("cput@%s;%c%d;%s", K.psid->c_str(), ROLE()[0], E().random(1, 999999), put.c_str()) +
-                        isSeg(ps);
+                        isSeg(ps, "put");
                     if (!ps.empty())
                         LOG("items.istate_put sid=" + *K.psid + " state=" + lf_q(isShow(ps)));
                     st.pt.applied.insert(key);
@@ -4026,7 +4037,6 @@ template <class Fn> void guarded(const char *name, int &errs, Fn fn)
     if (now - g_t100At >= 60)
         t100_flush(now);
 }
-std::string cuKey;
 
 bool qlHead(const std::string &t, long long &num, size_t &at)
 {
@@ -4098,7 +4108,7 @@ void catchupInI()
     }
     std::string pid = E().peerId();
     std::string key = (pid.empty() ? std::string("?") : pid) + "/" + n;
-    if (Q.cuDone && cuKey == key)
+    if (Q.cuDone && Q.cuKey == key)
         return;
     if (Q.rbWait && !E().cuRbReady())
         return;
@@ -4236,7 +4246,7 @@ void catchupInI()
         Q.apFresh = false;
     }
     Q.cuDone = true;
-    cuKey = key;
+    Q.cuKey = key;
     Q.rx += okN + skip + had;
     LOG(fmt("items.catchup_apply applied=%d skip=%d had=%d host_ev=%s", okN, skip, had, n.c_str()));
     if (Q.rbWait)
@@ -5489,6 +5499,7 @@ void census(std::vector<cen::Row> &out)
 void beforeSave()
 {
     apBeforeSave();
+    dropBeforeSave();
 }
 void hotFlush()
 {

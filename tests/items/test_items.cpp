@@ -7,6 +7,7 @@
 #include "../../src/s2x_extern.h"
 #include "../../src/s2m_items_tapdiag_logic.h"
 #include "../../src/s2n_nat_api.h"
+#include "../../src/s2m_vault_meta.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1506,6 +1507,8 @@ void cmd(Fake &F, const std::string &l, const std::vector<std::string> &w, const
     }
     else if (c == "dstat")
         emit("DSTAT " + status());
+    else if (c == "presave")
+        s2m_items_before_save();
     else if (c == "mv" || c == "glide" || c == "where")
     {
         // mv/glide/where take an actor name, or a prefix ending in '*'.
@@ -2162,6 +2165,41 @@ int roleSwitch()
               "rollback: the next host #X carries the bumped g= epoch");
         reset();
         bind(nullptr);
+    }
+
+    // A host load that rewrites taken.txt before the loaded world is scanned (the vault's load-start swap): the list
+    // becomes the file's, the epoch of the next host #X moves so joiners follow, and the later key is gone from it.
+    {
+        std::filesystem::path sp = std::filesystem::temp_directory_path() / "nola_items_taken_swap";
+        std::error_code ec;
+        std::filesystem::remove_all(sp, ec);
+        std::filesystem::create_directories(sp, ec);
+        g_root = sp.string() + "\\";
+        const std::string key = "item@10,20,30;BP_ItemContainer_C;Bread";
+        std::ofstream(g_root + "taken.txt", std::ios::binary) << key << "\n";
+        Fake F;
+        F.isHost = true;
+        F.cid = "campS";
+        F.fl["taken"] = FlagV{true, 1, ""};
+        F.fl["loot"] = FlagV{true, 1, ""};
+        bind(&F);
+        reset();
+        F.t = 1.0;
+        tick100();
+        check(S().tk.set.count(key) == 1, "swap: the host starts with the campaign list");
+        const uint64_t e0 = S().tk.epoch;
+        std::ofstream(g_root + "taken.txt", std::ios::binary | std::ios::trunc) << "";
+        roleChanged();
+        F.t = 2.0;
+        tick100();
+        check(S().tk.list.empty() && S().tk.epoch > e0,
+              "swap: the list becomes the rewritten file's and the epoch moves");
+        check(outLoot().find("#X:=campS|g=" + std::to_string(S().tk.epoch)) != std::string::npos &&
+                  outLoot().find(key) == std::string::npos,
+              "swap: the next host #X carries the new epoch and not the later key");
+        reset();
+        bind(nullptr);
+        std::filesystem::remove_all(sp, ec);
     }
 
     std::printf("role: %s\n", fails > before ? "FAIL" : "ok");
@@ -9468,6 +9506,169 @@ static int corpseMarkRefresh()
     return fails - before;
 }
 
+// The catch-up replay state: the key of the host log position it is done for belongs to the same state as the done
+// flag, so a state that is reset or replaced never inherits another one's key.
+struct CuWorld : public GroundWorld
+{
+    s2m_save::QState *q = nullptr;
+    std::map<std::string, int> applied;
+    std::map<std::string, std::string> look;
+    int applies = 0;
+    bool lookOn() override
+    {
+        return true;
+    }
+    bool lookGet(const std::string &h, std::string &t) override
+    {
+        auto i = look.find(h);
+        if (i == look.end())
+            return false;
+        t = i->second;
+        return true;
+    }
+    bool cuOn() override
+    {
+        return true;
+    }
+    s2m_save::QState *cuQ() override
+    {
+        return q;
+    }
+    std::map<std::string, int> *cuApplied() override
+    {
+        return &applied;
+    }
+    int cuApply(const std::string &) override
+    {
+        ++applies;
+        return 1;
+    }
+};
+
+static s2x_is::IState tripWeapon()
+{
+    s2x_is::IState s;
+    s.sid = "GunAK74_ST";
+    s.hasDur = true;
+    s.dur = s2x_is::durOf(0.35f);
+    s.upg = {"GunAK74_Upgrade_Barrel_1", "GunAK74_Upgrade_Body_1"};
+    s.att = {"AK74_DefaultMuz", "GunAK74_MagDefault", "RU_X4Scope_1"};
+    s.hasAmmo = true;
+    s.rounds = 17;
+    s.ammo = "t1c4";
+    s.ext = {{'f', "1"}, {'m', "3"}, {'o', "GunAK74_Upgrade_Barrel_2"}};
+    return s;
+}
+static s2x_is::IState tripArmor()
+{
+    s2x_is::IState s;
+    s.sid = "HeavyExoskeleton_Monolith_Armor";
+    s.hasDur = true;
+    s.dur = s2x_is::durOf(0.5f);
+    for (int i = 0; i < 23; ++i)
+        s.upg.push_back("HeavyExoskeleton_Monolith_Armor_Upgrade_Branch_Left_Tier_" + std::to_string(10 + i));
+    return s;
+}
+
+static int tripRegressions()
+{
+    int before = fails;
+
+    {
+        CuWorld w;
+        w.isHost = false;
+        w.fl["qsync"] = FlagV{true, 1, ""};
+        w.parts["S"] = "5,h1";
+        w.look["h1"] = "QL1~evA;evB";
+        s2m_save::QState a;
+        w.q = &a;
+        s2m_items::catchupIn();
+        check(w.applies == 2 && a.cuDone && a.cuKey == "P1/5",
+              "cukey-a: the replay marks its state done for this log position");
+        s2m_items::catchupIn();
+        check(w.applies == 2, "cukey-b: the same position is not replayed twice");
+
+        s2m_save::QState b;
+        b.cuDone = true;
+        w.q = &b;
+        s2m_items::catchupIn();
+        check(w.applies == 4 && b.cuKey == "P1/5",
+              "cukey-c: a state marked done without this position's key replays, the key is its own");
+
+        a = s2m_save::QState{};
+        check(!a.cuDone && a.cuKey.empty(), "cukey-d: a state reset clears the done flag and its key together");
+        w.q = &a;
+        s2m_items::catchupIn();
+        check(w.applies == 6 && a.cuKey == "P1/5", "cukey-e: a reset state replays the same position");
+    }
+
+    // Item state through the player record: weapon upgrades, attachments, ammo type and count, condition and the
+    // block record survive encode -> record bytes -> decode, for the worn list and the pack list.
+    {
+        namespace meta = s2m_vault::meta;
+        const s2x_is::IState wpn = tripWeapon(), arm = tripArmor();
+        meta::EnvPlayer p;
+        p.ckey = "ck1";
+        p.worn.push_back({3, 1, s2x_is::encSid(arm)});
+        p.worn.push_back({1, 2, s2x_is::encSid(wpn)});
+        p.pack.push_back({4, s2x_is::encSid(wpn)});
+        p.pack.push_back({1, s2x_is::encSid(arm)});
+        std::vector<uint8_t> blob = meta::encode_player_blob(p);
+        meta::EnvPlayer q;
+        check(meta::decode_player_blob(blob, q), "record-a: the player record decodes");
+        check(q.worn.size() == 2 && q.pack.size() == 2, "record-b: worn and pack lists keep their length");
+        bool ok = q.worn.size() == 2 && q.pack.size() == 2;
+        if (ok)
+        {
+            s2x_is::IState sw, sa, pw, pa;
+            ok = s2x_is::decSid(q.worn[0].enc_sid, sa) && s2x_is::decSid(q.worn[1].enc_sid, sw) &&
+                 s2x_is::decSid(q.pack[0].enc_sid, pw) && s2x_is::decSid(q.pack[1].enc_sid, pa);
+            check(ok, "record-c: every stored state text decodes");
+            check(ok && s2x_is::same(sa, arm) && s2x_is::same(sw, wpn) && s2x_is::same(pw, wpn) &&
+                      s2x_is::same(pa, arm),
+                  "record-d: upgrades, attachments, ammo, condition and flags survive in both lists");
+            check(ok && sw.upg == wpn.upg && sw.att == wpn.att && sw.rounds == 17 && sw.ammo == "t1c4" &&
+                      sw.dur == wpn.dur && sa.upg.size() == 23,
+                  "record-e: the fields the restore reads are intact");
+            check(q.worn[0].slot == 3 && q.worn[1].slot == 1 && q.worn[1].stack_count == 2 && q.pack[0].count == 4,
+                  "record-f: slot and stack counts survive");
+        }
+
+        // A plain unmodified restore must not need a state: the item the restore would create equals the stored one.
+        s2x_is::IState plain;
+        plain.sid = "Medkit";
+        check(s2x_is::decSid(s2x_is::encSid(plain), plain) && plain.plain(), "record-g: a plain item stays plain");
+    }
+
+    // A state list that cannot hold every state says so.
+    {
+        GroundWorld w;
+        g_out.clear();
+        std::vector<s2x_is::IState> five(5, tripWeapon());
+        size_t dropped = 0;
+        const std::string whole = s2x_is::encList(five, &dropped);
+        std::string e = s2m_items::detail::isEnc(five, "put");
+        const std::string want = "istate.trunc what=put kept=" + std::to_string(5 - dropped) +
+                                 " dropped=" + std::to_string(dropped) + " bytes=" + std::to_string(whole.size());
+        bool logged = false;
+        for (const auto &l : g_out)
+            if (l.find(want) != std::string::npos)
+                logged = true;
+        std::vector<s2x_is::IState> back;
+        check(dropped > 0 && dropped < 5 && logged && e == whole && e.size() <= s2x_is::kLegacyMaxText,
+              "trunc-a: dropped states are logged with their count");
+        check(s2x_is::decList(e, back, s2x_is::kLegacyMaxText) && back.size() == 5 - dropped &&
+                  s2x_is::same(back[0], tripWeapon()),
+              "trunc-c: a list sent to a peer reads whole under the legacy cap and keeps the leading states");
+        g_out.clear();
+        std::vector<s2x_is::IState> one = {tripWeapon()};
+        s2m_items::detail::isEnc(one, "put");
+        check(g_out.empty(), "trunc-b: a list that fits logs nothing");
+    }
+
+    return fails - before;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 5)
@@ -9491,8 +9692,9 @@ int main(int argc, char **argv)
     int tdg = corpseTapDiagLogic();
     int ws = worldStashThrowAndInvWidgets();
     int dd = dropDeltasFixes();
+    int tr = tripRegressions();
     return u || r || g || gx || gsp || cm || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || tdg ||
-                   ws || dd
+                   ws || dd || tr
                ? 1
                : 0;
 }

@@ -27,7 +27,15 @@ struct Inst
     IState st;
 };
 
-constexpr size_t kMaxText = 600;
+// Longest text one item may carry and one decoder accepts. Sized from the shipped item data: the longest upgrade set
+// is an exoskeleton armor with 23 upgrades (1334 characters), a weapon adds up to eight attachments (44 characters at
+// most each); with the other aspects the longest real item is about 1.5 KB. Only records and per-item fields use it
+// (the player record's stored item text, the stash line of one item): a peer with the older cap refuses just that
+// item.
+constexpr size_t kMaxText = 2048;
+// Longest list text encList emits. Every older build refuses a whole list past this size, so lists that go to a peer
+// (container take/put keys, drop states, #IDS) never exceed it; the states that do not fit are counted by encList.
+constexpr size_t kLegacyMaxText = 600;
 
 // Altered-item dynamic state: AArtifactWeird{Bolt,Flower,Ball} keep per-instance state that the plain item
 // record does not expose. It travels as optional single-letter `ext` tokens, so text written before a producer could
@@ -128,13 +136,15 @@ inline void alteredSet(IState &s, const Altered &a)
 auto durOf(float f) -> uint32_t;
 auto durF(uint32_t bits) -> float;
 auto sidOk(const std::string &s) -> bool;
-auto textOk(const std::string &s) -> bool;
+auto textOk(const std::string &s, size_t cap = kMaxText) -> bool;
 auto enc(const IState &s) -> std::string;
-auto dec(const std::string &text, IState &out) -> bool;
+auto dec(const std::string &text, IState &out, size_t cap = kMaxText) -> bool;
 auto encSid(const IState &s) -> std::string;
-auto decSid(const std::string &text, IState &out) -> bool;
-auto encList(const std::vector<IState> &v) -> std::string;
-auto decList(const std::string &text, std::vector<IState> &out) -> bool;
+auto decSid(const std::string &text, IState &out, size_t cap = kMaxText) -> bool;
+// Entries that do not fit in kLegacyMaxText are left out, from the first one that does not fit on; *dropped (when
+// given) receives how many.
+auto encList(const std::vector<IState> &v, size_t *dropped = nullptr) -> std::string;
+auto decList(const std::string &text, std::vector<IState> &out, size_t cap = kMaxText) -> bool;
 auto same(const IState &a, const IState &b) -> bool;
 auto score(const IState &want, const IState &have) -> int;
 auto pick(const IState &want, const std::vector<Inst> &cands, const std::vector<bool> &used) -> int;

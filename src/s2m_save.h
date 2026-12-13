@@ -96,7 +96,9 @@ struct QState
     std::optional<int> csRefused;
     bool csBlind = false;
     int csLoads = 0;
+    // The catch-up replay is done for this host log position ("<peer>/<events>"); cuDone and cuKey reset together.
     bool cuDone = false;
+    std::string cuKey;
     std::optional<std::string> cuStale;
     double cuStaleAt = 0;
     std::optional<BootRec> bootRec;

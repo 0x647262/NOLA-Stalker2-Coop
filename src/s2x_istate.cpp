@@ -113,9 +113,9 @@ auto sidOk(const std::string &s) -> bool
     return true;
 }
 
-auto textOk(const std::string &s) -> bool
+auto textOk(const std::string &s, size_t cap) -> bool
 {
-    if (s.size() > kMaxText)
+    if (s.size() > cap)
         return false;
     for (char c : s)
         if (!(isW(c) || c == '~' || c == '.' || c == '-' || c == '=' || c == ','))
@@ -150,7 +150,7 @@ auto enc(const IState &s) -> std::string
     return r;
 }
 
-auto dec(const std::string &text, IState &out) -> bool
+auto dec(const std::string &text, IState &out, size_t cap) -> bool
 {
     IState s;
     s.sid = out.sid;
@@ -159,7 +159,7 @@ auto dec(const std::string &text, IState &out) -> bool
         out = s;
         return true;
     }
-    if (!textOk(text))
+    if (!textOk(text, cap))
         return false;
     for (auto &f : split(text, '~'))
     {
@@ -215,45 +215,49 @@ auto encSid(const IState &s) -> std::string
     return s.sid + "=" + enc(s);
 }
 
-auto decSid(const std::string &text, IState &out) -> bool
+auto decSid(const std::string &text, IState &out, size_t cap) -> bool
 {
     size_t p = text.find('=');
     if (p == std::string::npos)
         return false;
     IState s;
     s.sid = text.substr(0, p);
-    if (!sidOk(s.sid) || !dec(text.substr(p + 1), s))
+    if (!sidOk(s.sid) || !dec(text.substr(p + 1), s, cap))
         return false;
     out = s;
     return true;
 }
 
-auto encList(const std::vector<IState> &v) -> std::string
+auto encList(const std::vector<IState> &v, size_t *dropped) -> std::string
 {
     std::string r;
+    size_t kept = 0;
     for (auto &s : v)
     {
         std::string e = encSid(s);
-        if (r.size() + e.size() + 1 > kMaxText)
+        if (r.size() + e.size() + 1 > kLegacyMaxText)
             break;
         if (!r.empty())
             r += ',';
         r += e;
+        ++kept;
     }
+    if (dropped)
+        *dropped = v.size() - kept;
     return r;
 }
 
-auto decList(const std::string &text, std::vector<IState> &out) -> bool
+auto decList(const std::string &text, std::vector<IState> &out, size_t cap) -> bool
 {
     out.clear();
     if (text.empty())
         return true;
-    if (!textOk(text))
+    if (!textOk(text, cap))
         return false;
     for (auto &e : split(text, ','))
     {
         IState s;
-        if (!decSid(e, s))
+        if (!decSid(e, s, cap))
             return false;
         out.push_back(s);
     }

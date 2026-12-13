@@ -894,6 +894,13 @@ struct DKept
     double gs = 0;
     bool restored = false;
 };
+// One game save as the drop registry saw it: the game time it was written at and which taken drops still lay on the
+// ground then. A later load of that time tells a save written after a drop came back from one written before it.
+struct DSaveMark
+{
+    double gs = 0;
+    std::set<std::string> onGround;
+};
 struct DPre
 {
     Obj o = 0;
@@ -978,6 +985,8 @@ struct Drop
     std::vector<DEnt> ents;
     std::vector<DTake> takes;
     std::vector<DKept> kept;
+    std::vector<DSaveMark> saves;
+    double saveMarkAt = -1e9;
     // Client: ids the registry held when the world changed. The next snapshots carry them again and
     // their items are most likely still in the reloaded level, so they wait to be adopted before a
     // spawn (the same wait a first snapshot gets).
@@ -1104,6 +1113,7 @@ int invWidgetState();
 // Address of the actor the player's open inventory/loot window is bound to; nullopt while no window is open.
 std::optional<uint64_t> clOpenAddr(Obj lp);
 std::string isShow(const std::vector<s2x_is::IState> &v);
+std::string isEnc(const std::vector<s2x_is::IState> &v, const char *what);
 long long isPutN(Obj o, InvWhere where, const std::string &sid, long long n, std::vector<s2x_is::IState> &sts,
                  std::vector<std::string> &lg);
 long long isRmN(Obj o, InvWhere where, const std::string &sid, long long n, const std::vector<s2x_is::IState> &takes,
@@ -1130,6 +1140,7 @@ void dropScan(Obj pw, double now, bool force);
 void dropPosTx(double now, bool fromFrame);
 void dropPosRxDrain(double now);
 void dropTick();
+void dropBeforeSave();
 std::string dropOutR();
 std::string dropOutM();
 std::string dropOutU();

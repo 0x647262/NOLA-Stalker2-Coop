@@ -239,7 +239,7 @@ std::string dropState(Obj pw, Obj ground, const std::string &sid, long long n)
     }
     if ((long long)r.size() > n)
         r.resize((size_t)n);
-    std::string e = s2x_is::encList(r);
+    std::string e = isEnc(r, "drop");
     if (!e.empty())
         LOG(fmt("drop.state where=%s sid=%s state=%s", inv_where_name(src), sid.c_str(), lf_q(isShow(r)).c_str()));
     return e;
@@ -448,6 +448,7 @@ void dropClear(const char *why)
     D.cl.clear();
     D.takes.clear();
     D.kept.clear();
+    D.saves.clear();
     D.rbAt = 0;
     D.rbGsOk = false;
     D.known.clear();
@@ -1144,6 +1145,43 @@ bool dRbOn()
 {
     return E().fnum("idroprb", 1) != 0;
 }
+// A load lands within this many game seconds of the time its save was written.
+constexpr double kSaveMarkTolS = 3.0;
+constexpr size_t kSaveMarkMax = 32;
+// Called when a save is about to be written. While a taken drop is remembered for rollback, the save is noted with
+// the remembered drops that lie on the ground, so a later load of it is not mistaken for a load of an older one.
+void dropBeforeSave()
+{
+    Drop &D = S().drop;
+    if (D.kept.empty() || !HOST() || !dRbOn() || !E().onGameThread())
+        return;
+    const double now = NOW();
+    if (now - D.saveMarkAt < 1.0)
+        return;
+    auto gs = E().gameSecs();
+    if (!gs)
+        return;
+    D.saveMarkAt = now;
+    DSaveMark m;
+    m.gs = *gs;
+    for (const auto &k : D.kept)
+        if (dEnt(k.e.id))
+            m.onGround.insert(k.e.id);
+    if (!D.saves.empty() && std::fabs(D.saves.back().gs - m.gs) < 1.0)
+        D.saves.pop_back();
+    D.saves.push_back(std::move(m));
+    if (D.saves.size() > kSaveMarkMax)
+        D.saves.erase(D.saves.begin());
+}
+// The newest save noted at the loaded game time, or null when none was noted there.
+static const DSaveMark *dSaveAt(double gt)
+{
+    const Drop &D = S().drop;
+    for (size_t i = D.saves.size(); i-- > 0;)
+        if (std::fabs(D.saves[i].gs - gt) <= kSaveMarkTolS)
+            return &D.saves[i];
+    return nullptr;
+}
 void dropRollback(double now)
 {
     Drop &D = S().drop;
@@ -1198,6 +1236,15 @@ void dropRollback(double now)
         {
             if (*gt < k.gs)
                 continue;
+            // A save written after the drop came back, while it still lay on the ground, holds the item: it is a
+            // live drop again, not a take to replay.
+            if (const DSaveMark *m = dSaveAt(*gt); m && m->onGround.count(k.e.id))
+            {
+                k.restored = false;
+                k.gs = 0;
+                LOG(fmt("drop.rb_keep id=%s gt_s=%.0f", k.e.id.c_str(), *gt));
+                continue;
+            }
             bool removed = false;
             for (size_t i = D.ents.size(); i-- > 0;)
                 if (D.ents[i].id == k.e.id)
