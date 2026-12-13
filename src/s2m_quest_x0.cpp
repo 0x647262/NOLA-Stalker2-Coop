@@ -2,6 +2,7 @@
 #include "s2x.h"
 #include "s2x_extern.h"
 #include "s2x_fr.h"
+#include "s2x_hot.h"
 #include "s2x_int.h"
 #include "s2x_istate_nat.h"
 #include "s2m_bodies.h"
@@ -682,6 +683,11 @@ struct ProdEnv final : Env
     uint64_t client_loaded_gen() override
     {
         return s2m_vault::client_loaded_gen();
+    }
+    bool hot_client_resume() override
+    {
+        const x0::hot::HotSessionHandoff &h = x0::hot::handoff::take();
+        return h.active && h.role == "client";
     }
     int qb_force(const std::string &node, const std::string &q, const std::string &pin, bool fin,
                  std::string &err) override

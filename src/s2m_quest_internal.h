@@ -448,6 +448,8 @@ struct Rw
     std::vector<RwLed> ledger;
     bool seenLoaded = false;
     double noCidSince = -1; // a reward offer waits for the host's #B campaign id, from this time (-1 = not waiting)
+    // Applied marks this session keyed "c0" only because the campaign id had not arrived; re-keyed when it does.
+    std::set<std::string> c0Fallback;
     // Rewards this client applied, keyed campaign:seq:quest, each with the host quest-log size when it was
     // applied (-1 when unknown). Persisted in rw_seen.txt so a rejoin does not apply a replayed reward twice.
     std::map<std::string, long long> seenDisk;

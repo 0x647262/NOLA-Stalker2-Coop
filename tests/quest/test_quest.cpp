@@ -98,6 +98,7 @@ struct World
     bool unitMode = false;
     int loadedKh = -1;
     uint64_t loadedGen = 0;
+    bool hotResume = false; // this process is a DLL reload resuming an active client session
     Id apPawn = 0;
     s2m_save::Counts saveAp;
     std::vector<std::pair<nola::LogLevel, std::string>> unitLogs;
@@ -610,6 +611,10 @@ struct FakeEnv final : Env
     uint64_t client_loaded_gen() override
     {
         return Wd.loadedGen;
+    }
+    bool hot_client_resume() override
+    {
+        return Wd.hotResume;
     }
     int qb_force(const std::string &node, const std::string &, const std::string &pin, bool fin,
                  std::string &err) override
@@ -1180,6 +1185,7 @@ static int runUnitTests()
         // The new DLL starts empty (no loaded kh yet) and the host keeps sending the same stream.
         hot.gen_is(2);
         initUnit("hot_evc_after", "client");
+        Wd.hotResume = true;
         Wd.parts["EV"] = evBody;
         tick100();
         tick100();
@@ -1202,6 +1208,7 @@ static int runUnitTests()
         const std::string e4 = "J,q1,s4,Start,E4";
         const std::string headBody = "7,3;1:" + e1 + "|2:" + e2 + "|3:" + e3 + "|4:" + e4;
         initUnit("hot_head", "client");
+        Wd.hotResume = true;
         Wd.parts["EV"] = headBody;
         tick100();
         tick100();
@@ -1219,6 +1226,75 @@ static int runUnitTests()
         tick100();
         chk(countLog("quest.ev_seed act=hot_head") == 0 && QS.ap[e1] == 1 && QS.ap[e4] == 1,
             "hot head: without a reload generation the join path is unchanged");
+
+        // A reload that does not resume an active client session drops what the old DLL kept and seeds cold.
+        hot.gen_is(1);
+        initUnit("hot_drop_before", "client");
+        Wd.loadedKh = 42;
+        Wd.loadedGen = 3;
+        tick100();
+        Wd.parts["EV"] = evBody;
+        tick100();
+        tick100();
+        s2m_quest_hot_flush();
+        hot.gen_is(2);
+        initUnit("hot_drop_after", "client");
+        Wd.hotResume = false;
+        Wd.parts["EV"] = evBody;
+        tick100();
+        tick100();
+        chk(countLog("quest.hot_in name=EVC") == 0 && x0::hot::logic::env_get(x0::hot::logic::env_name("EVC")).empty(),
+            "hot drop: a kept cursor is discarded when the reload does not resume a client session");
+        chk(countLog("quest.ev_seed act=fallback0") == 1 && countLog("quest.ev_seed act=hot_head") == 0 &&
+                out_ea() == "#EA:5,0",
+            "hot drop: the client seeds cold and does not jump to the host's save point");
+
+        // After a resume took its cursor, a later join in the same process never reuses a stale one.
+        hot.gen_is(1);
+        initUnit("hot_once_before", "client");
+        Wd.loadedKh = 42;
+        Wd.loadedGen = 3;
+        tick100();
+        Wd.parts["EV"] = evBody;
+        tick100();
+        tick100();
+        s2m_quest_hot_flush();
+        hot.gen_is(2);
+        initUnit("hot_once_after", "client");
+        Wd.hotResume = true;
+        Wd.parts["EV"] = evBody;
+        tick100();
+        tick100();
+        chk(countLog("quest.hot_in name=EVC") == 1, "hot once: the resume restores the kept cursor");
+        hot.gen_is(1);
+        x0::hot::logic::keep("EVC", "9,900,900,9,900,900");
+        hot.gen_is(2);
+        role_changed();
+        Wd.parts.erase("EV");
+        Wd.loadedKh = 100;
+        Wd.loadedGen = 4;
+        tick100();
+        chk(countLog("quest.hot_in name=EVC") == 1 && countLog("quest.ev_seed act=seed kh=100") == 1 &&
+                out_ea() == "#EA:0,100",
+            "hot once: a new join after the resume seeds from its own loaded kh, not from a stale cursor");
+        HotEnv::put("EVC", "");
+
+        // The jump to the host's save point serves the resume's first seed only.
+        hot.gen_is(2);
+        initUnit("hot_head_once", "client");
+        Wd.hotResume = true;
+        Wd.parts["EV"] = headBody;
+        tick100();
+        tick100();
+        chk(countLog("quest.ev_seed act=hot_head") == 1 && QS.ap.count(e1) == 0,
+            "hot head once: the resume's first seed jumps to the save point");
+        role_changed();
+        Wd.parts["EV"] = headBody;
+        tick100();
+        tick100();
+        chk(countLog("quest.ev_seed act=fallback0") == 2 && countLog("quest.ev_seed act=hot_head") == 1 &&
+                QS.ap[e1] == 1,
+            "hot head once: a later fallback seed in the same process replays from the start");
     }
 
     fs::remove_all(base, ec);
@@ -1491,6 +1567,8 @@ int main(int argc, char **argv)
             Wd.loadedKh = std::atoi(a[0].c_str());
             Wd.loadedGen = std::strtoull(a[1].c_str(), nullptr, 10);
         }
+        else if (c == "hotresume")
+            Wd.hotResume = a[0] != "0";
         else if (c == "schema")
             Wd.pakSchema = std::atoi(a[0].c_str());
         else if (c == "n7stage")

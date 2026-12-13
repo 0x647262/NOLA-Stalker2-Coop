@@ -1,0 +1,32 @@
+# A reward applied under the c0 fallback before the host's #B arrived is re-keyed to the real campaign id, so a rejoin
+# offering it under that id skips it
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3831 1
+t 10
+part W 7;SQ13_mat;6300;
+tick
+t 20
+tick
+showfile rw_seen.txt
+t 25
+part B 3,3835,campA,0,0,3831,tagA
+tick
+tick
+showfile rw_seen.txt
+# Rejoin on a later save: the same reward is offered under campA
+reset
+role client
+pawn 7
+money 6400
+loadedkh 3896 2
+t 50
+part B 3,3900,campA,0,0,3896,tagB
+part W 7;SQ13_mat;6300;
+tick
+tick
+showfile rw_seen.txt

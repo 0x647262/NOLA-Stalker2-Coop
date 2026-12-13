@@ -1,0 +1,23 @@
+# The wait for the campaign id belongs to one pending offer: once the offer is gone, a later offer waits again
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3831 1
+t 10
+part W 7;SQ13_mat;6300;
+tick
+nopart W
+t 12
+tick
+t 30
+part W 8;SQ_LATER;500;
+tick
+t 39
+tick
+showfile rw_seen.txt
+t 40
+tick
+showfile rw_seen.txt

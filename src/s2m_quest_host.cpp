@@ -5461,6 +5461,36 @@ std::string invDelta(const std::map<std::string, int> &a, const std::map<std::st
 
 void rewardTickRun();
 
+// The quest values a DLL reload kept belong to the client session that reload resumes. They are taken once per
+// process and dropped unless the reload resumes an active client session, so a later join (to this or another host)
+// never starts from a stale cursor.
+struct HotResume
+{
+    bool taken = false;
+    std::string evc;
+    std::string rwg;
+    bool head = false; // the resumed client may jump its first fallback seed to the host's save point
+};
+HotResume g_hotResume;
+
+HotResume &hotResume()
+{
+    HotResume &r = g_hotResume;
+    if (!r.taken)
+    {
+        r.taken = true;
+        r.evc = x0::hot::logic::take("EVC");
+        r.rwg = x0::hot::logic::take("RWG");
+        r.head = E && E->hot_client_resume();
+        if (!r.head)
+        {
+            r.evc.clear();
+            r.rwg.clear();
+        }
+    }
+    return r;
+}
+
 void rewardTick()
 {
     if (fl("qreward", 1) != 1)
@@ -5470,7 +5500,7 @@ void rewardTick()
     {
         // The load the applied marks were last synced against: a reload resuming the same session must not drop
         // the marks of rewards applied since that load.
-        const std::string g = x0::hot::logic::take("RWG");
+        const std::string g = std::exchange(hotResume().rwg, std::string());
         if (!g.empty() && all_digits(g))
             R.seenGen = std::strtoull(g.c_str(), nullptr, 10);
     }
@@ -5672,16 +5702,43 @@ void rewardTickRun()
         // Right after a join or a DLL reload the reward offer can arrive before #B: wait a little for the campaign
         // id so the applied marks match, then treat a host that sends no #B as one without a campaign id.
         bool noCid = false;
+        bool cidFallback = false;
         if (ledOn && !host() && cid.empty() && !part("W").empty())
         {
             if (R.noCidSince < 0)
                 R.noCidSince = t;
             noCid = t - R.noCidSince < 10.0;
             if (!noCid)
+            {
                 cid = "c0";
+                cidFallback = true;
+            }
         }
-        else if (!cid.empty())
+        else
             R.noCidSince = -1;
+        if (!cid.empty() && !cidFallback && !R.c0Fallback.empty())
+        {
+            // The host's campaign id arrived after rewards were applied under the c0 fallback: move those marks to the
+            // real id so a later rejoin offering them under it skips them. A host whose id is c0 needs no move.
+            size_t moved = 0;
+            if (cid != "c0")
+                for (const auto &k : R.c0Fallback)
+                {
+                    auto it = R.seenDisk.find(k);
+                    if (it == R.seenDisk.end())
+                        continue;
+                    const long long at = it->second;
+                    R.seenDisk.erase(it);
+                    R.seenDisk[cid + k.substr(2)] = at;
+                    ++moved;
+                }
+            R.c0Fallback.clear();
+            if (moved)
+            {
+                rwSeenWrite(R);
+                log(F("quest.reward act=rekey cid=%s marks=%zu", cid.c_str(), moved));
+            }
+        }
         for (auto &ent : gm(part("W"), '|'))
         {
             if (restoring || noCid)
@@ -5716,6 +5773,8 @@ void rewardTickRun()
             if (ledOn && !host())
             {
                 R.seenDisk[dkey] = hostLogN;
+                if (cidFallback)
+                    R.c0Fallback.insert(dkey);
                 E->append("rw_seen.txt",
                           dkey + "\t" + (hostLogN >= 0 ? std::to_string(hostLogN) : std::string("-")) + "\n");
             }
@@ -5923,6 +5982,7 @@ void reset()
     g_cuApply = false;
     g_qskipAt = -1e9;
     g_qskipErr = false;
+    g_hotResume = HotResume();
     if (E)
         E->reset_qg();
 }
@@ -6052,9 +6112,10 @@ void evCliHotIn()
     if (S.evHotIn || host())
         return;
     S.evHotIn = true;
-    const std::string v = x0::hot::logic::take("EVC");
+    const std::string v = std::exchange(hotResume().evc, std::string());
     if (v.empty())
         return;
+    hotResume().head = false; // the kept cursor is exact: no head jump
     auto p = split_keep(v, ',');
     if (p.size() != 6)
         return;
@@ -6128,7 +6189,7 @@ bool evCliSeed()
         SQ().evBase = static_cast<uint64_t>(want);
         // A reloaded DLL that kept no cursor is still standing in a live world: it already holds the host's history,
         // so it resumes at the host's save point (like a join) instead of replaying the whole log from zero.
-        S.evHotHead = loadedKh < 0 && prevSeeded < 0 && x0::hot::logic::cur_gen() > 0;
+        S.evHotHead = std::exchange(hotResume().head, false) && loadedKh < 0 && prevSeeded < 0;
         S.evDiag.needAckLog = true;
         const std::string line =
             s2m_evstream::format_cli_seed(act, static_cast<uint64_t>(want), prevSeeded, loadedKh, hasPawn, lsholdBusy,

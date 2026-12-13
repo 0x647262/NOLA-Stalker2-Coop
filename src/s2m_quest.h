@@ -225,6 +225,11 @@ class Env
     {
         return 0;
     }
+    // This process is a DLL reload resuming an active client session (values it kept belong to that session).
+    virtual bool hot_client_resume()
+    {
+        return false;
+    }
     virtual int trig_enter(const std::string &, int, std::string &info)
     {
         info = "sem motor nativo";

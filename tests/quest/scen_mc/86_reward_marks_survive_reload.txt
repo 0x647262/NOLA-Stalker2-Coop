@@ -14,6 +14,7 @@ tick
 tick
 showfile rw_seen.txt
 # First reload: same save, the host still offers the reward
+hotresume 1
 hotflush
 hotgen 1
 reset

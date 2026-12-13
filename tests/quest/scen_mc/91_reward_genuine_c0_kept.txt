@@ -1,0 +1,17 @@
+# A mark made under a host's own c0 id (its #B carries no campaign id) is not a fallback mark and is never re-keyed
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3831 1
+t 10
+part B 3,3835
+part W 7;SQ13_mat;6300;
+tick
+showfile rw_seen.txt
+t 20
+part B 3,3840,campA,0,0,3831,tagA
+tick
+showfile rw_seen.txt

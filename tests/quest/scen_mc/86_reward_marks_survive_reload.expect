@@ -19,6 +19,7 @@ LOG quest.qdrop act=bind_key key=D res=ok
 CMD tick
 CMD showfile rw_seen.txt
 FILE rw_seen.txt campA:7:SQ13_mat	3835|
+CMD hotresume 1
 CMD hotflush
 CMD hotgen 1
 CMD reset

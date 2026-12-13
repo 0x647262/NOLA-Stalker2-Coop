@@ -17,6 +17,7 @@ LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
 LOG quest.qdrop_load ok=1 items=318
 LOG quest.qdrop act=bind_key key=D res=ok
 CMD tick
+CMD hotresume 1
 CMD hotflush
 CMD hotgen 1
 CMD reset

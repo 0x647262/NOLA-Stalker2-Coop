@@ -11,6 +11,7 @@ part B 3,3835,campA,0,0,3831,tagA
 part W 7;SQ13_mat;6300;
 tick
 tick
+hotresume 1
 hotflush
 hotgen 1
 reset
