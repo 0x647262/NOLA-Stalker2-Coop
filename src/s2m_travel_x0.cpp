@@ -7,6 +7,7 @@
 #include "s2m_dlgview.h"
 #include "s2m_qbranch.h"
 #include "s2m_gather_api.h"
+#include "s2m_ixtap.h"
 #include "s2m_solo_api.h"
 #include "s2m_bodies.h"
 #include "s2m_cine_x0.h"
@@ -373,6 +374,42 @@ class XEnv : public s2t::Env
             return false;
         return s2m_gather_quest_talk();
     }
+    const char *talkPartner() override
+    {
+        // A press is timed from the tick that first sees it, so every tick looks, window open or not.
+        std::string who;
+        const uint64_t seq = s2m_ixtap::peek(who);
+        const double now = x0::now();
+        if (!tapSeen_ || seq != tapSeq_)
+        {
+            tapAt_ = tapSeen_ ? now : -1e9;
+            tapSeq_ = seq;
+            tapSeen_ = true;
+        }
+        // The window is looked up here rather than taken from the scene signal's own rescan, which is skipped under
+        // a camera lock and while another player holds the dialogue lead.
+        dlg_ = s2m_lock::dialog_on_screen();
+        s2t::TalkEv ev;
+        ev.view = dialogVisible();
+        ev.ixtap = s2m_ixtap::installed();
+        ev.tapAge = now - tapAt_;
+        if (ev.ixtap && !ev.view && ev.tapAge <= kTalkTapS)
+        {
+            Ref p = pawn();
+            Ref a = p ? x0::call_o(p, L"GetInteractedActor") : Ref{};
+            const std::string name = a ? x0::obj_name(a) : std::string();
+            x0::Vec3 pp, ap;
+            if (a && name.rfind("BP_AI_Human", 0) == 0 && x0::call_v(p, L"K2_GetActorLocation", pp) &&
+                x0::call_v(a, L"K2_GetActorLocation", ap))
+            {
+                ev.haveActor = true;
+                ev.sameActor = name == who;
+                ev.distCm = std::sqrt((pp.x - ap.x) * (pp.x - ap.x) + (pp.y - ap.y) * (pp.y - ap.y) +
+                                      (pp.z - ap.z) * (pp.z - ap.z));
+            }
+        }
+        return s2t::talk_evidence(ev, kTalkTapS, kTalkRangeCm);
+    }
     double questSignalAt() override
     {
         if (s2m_lock::in_vendor() || s2m_lock::vend_trade_open())
@@ -559,7 +596,14 @@ class XEnv : public s2t::Env
         o.hasYaw = true;
         o.recv = s.recv;
     }
+    // A conversation starts within about a second of the press (0.2 s in the live log); talking range is well
+    // inside this distance.
+    static constexpr double kTalkTapS = 2.5;
+    static constexpr double kTalkRangeCm = 1000.0;
     Ref dlg_;
+    uint64_t tapSeq_ = 0;
+    double tapAt_ = -1e9;
+    bool tapSeen_ = false;
     bool kzOut_ = false;
     int kzN_ = 0;
 };

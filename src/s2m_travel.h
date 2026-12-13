@@ -35,6 +35,34 @@ struct TraceHit
 
 using ActorRef = std::uint64_t;
 
+// What the host knows about a possible conversation partner on one tick (see `talk_evidence`).
+struct TalkEv
+{
+    bool view = false;      // the conversation window is open
+    bool ixtap = false;     // the interact-press detour is installed, so a press (or its absence) is observable
+    double tapAge = 1e9;    // seconds since the host's last interact press was first seen
+    bool haveActor = false; // the pawn's interacted actor is an NPC and its position is known
+    bool sameActor = false; // that actor is the one the press was made on
+    double distCm = 1e9;    // distance from the pawn to that actor
+};
+
+// The name of the evidence that the host is in a face-to-face conversation, or nullptr.
+//  view      the conversation window is open, whoever started the conversation
+//  ix        the host pressed interact a moment ago on the NPC that is now its interacted actor, within range. The
+//            interacted actor alone also names an NPC the host is merely looking at, hence the press and its age.
+//  no_ixtap  the press detour is missing, so neither the presence nor the absence of a press can be told; the gate
+//            opens rather than silencing every conversation
+inline const char *talk_evidence(const TalkEv &e, double tapWindowS, double rangeCm)
+{
+    if (e.view)
+        return "view";
+    if (!e.ixtap)
+        return "no_ixtap";
+    if (e.tapAge <= tapWindowS && e.haveActor && e.sameActor && e.distCm <= rangeCm)
+        return "ix";
+    return nullptr;
+}
+
 struct Env
 {
     virtual ~Env() = default;
@@ -107,6 +135,11 @@ struct Env
     virtual bool hostSceneOpen() = 0;
     // The host is talking to a quest speaker that is not a vendor (false inside a vendor screen).
     virtual bool questSpeakerTalk() = 0;
+    // Proof that the host is in a face-to-face conversation with an NPC, as opposed to a radio, PDA or ambient
+    // comment line it hears while free to move: the name of the evidence (see `talk_evidence`), or nullptr when
+    // there is none. Called once per host tick, because the interact evidence is timed from when a press is first
+    // seen.
+    virtual const char *talkPartner() = 0;
     // When the host's quest system last did something tied to a quest (a quest-graph answer shown in a dialogue,
     // a quest event or journal change); -1e9 when never, and inside a vendor screen.
     virtual double questSignalAt() = 0;
@@ -208,7 +241,11 @@ struct Cine
     bool qEp = false; // a quest conversation was announced during the current remote scene
     bool qd = false;  // host: the current conversation partner is a quest speaker
     double qdAt = -1e9;
-    double onAt = -1e9; // host: when the current scene signal rose
+    double onAt = -1e9;   // host: when the current scene signal rose (the partner may only show up later)
+    bool sceneOn = false; // host: the scene signal was up on the last tick, with or without a partner
+    bool talk = false;    // host: a conversation partner was seen during the current non-camera scene
+    bool noPartnerLogged = false;
+    bool rawOn = false; // host: dialogue, camera or scene evidence on the last tick, before the debounce hold
     bool rc = false;
     double hideUntil = 0;
     bool cjWant = false;

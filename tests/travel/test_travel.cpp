@@ -554,6 +554,232 @@ static void test_cine_unlisted_npc_quest_event_pull()
     CHECK(c2.countLog("act=dialog") == 0);
 }
 
+static void test_cine_comment_needs_partner()
+{
+    // A radio or ambient comment opens a quest scene and fires a quest event while the host walks around free.
+    // With no conversation partner it is neither a pull nor a hide, even when the host happens to look at a quest
+    // speaker (the interacted-actor read says speaker). Once the host talks to an NPC the same scene counts.
+    FakeEnv e = hostDialogEnv();
+    e.talkWhy = nullptr;
+    e.questTalk = true;
+    Travel T(&e);
+    e.sceneOpen = true;
+    e.questDlg = true;
+    e.questSigAt = e.t;
+    for (int i = 0; i < 8; ++i)
+    {
+        e.advance(0.25);
+        T.tickA();
+    }
+    CHECK(!T.cineOn());
+    CHECK(T.outV() == "#V:0,0,c,0");
+    CHECK(!T.localCineCamera());
+    CHECK(!T.remoteCineCameraView(0));
+    CHECK(e.countLog("travel.cine_host on=1") == 0);
+    CHECK(e.countLog("travel.cine_host quest=1") == 0);
+    CHECK(e.countLog("travel.cine_host on=0 kind=dialog why=no_partner") == 1);
+
+    // The host presses interact on the NPC mid-scene: the scene starts counting, and the quest event that
+    // opened it is still recent enough to mark it a quest conversation.
+    e.talkWhy = "ix";
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    CHECK(T.localCineCamera());
+    CHECK(e.countLog("travel.cine_host talk=1 kind=dialog why=ix") == 1);
+    CHECK(e.countLog("travel.cine_host quest=1 kind=dialog why=speaker") == 1);
+    CHECK(T.outV() == "#V:1,0,d,2");
+
+    // The partner is latched for the scene: the evidence may drop mid-conversation.
+    e.talkWhy = nullptr;
+    for (int i = 0; i < 4; ++i)
+    {
+        e.advance(0.25);
+        T.tickA();
+    }
+    CHECK(T.cineOn());
+
+    // The scene ends; the next comment line does not inherit the partner.
+    e.sceneOpen = false;
+    e.questDlg = false;
+    e.advance(2.0);
+    T.tickA();
+    CHECK(!T.cineOn());
+    e.sceneOpen = true;
+    e.questDlg = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(!T.cineOn());
+    CHECK(e.countLog("travel.cine_host on=0 kind=dialog why=no_partner") == 2);
+
+    // Without the gate flag the old behaviour stays reachable.
+    FakeEnv f = hostDialogEnv();
+    f.flags["talkgate"] = 0;
+    f.talkWhy = nullptr;
+    Travel F(&f);
+    f.questDlg = true;
+    f.advance(0.25);
+    F.tickA();
+    CHECK(F.cineOn());
+}
+
+static void test_cine_partner_by_window_covers_npc_started_talk()
+{
+    // An NPC that calls the player over opens the conversation window without an interact press; the window is
+    // the partner evidence there. The quest event that opened the scene came seconds before the window, and
+    // still counts for the quest mark because the scene (not the partner) dates the signal.
+    FakeEnv e = hostDialogEnv();
+    e.talkWhy = nullptr;
+    Travel T(&e);
+    e.sceneOpen = true;
+    e.questDlg = true;
+    e.questSigAt = e.t;
+    for (int i = 0; i < 12; ++i)
+    {
+        e.advance(0.25);
+        T.tickA();
+    }
+    CHECK(!T.cineOn());
+    CHECK(e.countLog("travel.cine_host quest=1") == 0);
+    e.talkWhy = "view";
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    CHECK(e.hasLog("travel.cine_host talk=1 kind=dialog why=view"));
+    CHECK(e.hasLog("travel.cine_host quest=1 kind=dialog why=signal"));
+    CHECK(T.outV() == "#V:1,0,d,2");
+}
+
+static void test_cine_partner_ends_with_raw_signal()
+{
+    // The partner belongs to one stretch of raw evidence. A comment line that starts inside the debounce hold of a
+    // conversation that just ended has to prove a partner of its own; the hold still carries the conversation itself.
+    FakeEnv e = hostDialogEnv();
+    Travel T(&e);
+    e.questDlg = true;
+    for (int i = 0; i < 4; ++i)
+    {
+        e.advance(0.25);
+        T.tickA();
+    }
+    CHECK(T.cineOn());
+    e.talkWhy = nullptr;
+    e.questDlg = false;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    e.sceneOpen = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(!T.cineOn());
+    CHECK(e.countLog("travel.cine_host on=0 kind=dialog why=no_partner") == 1);
+    CHECK(T.outV().rfind("#V:0,0,d,", 0) == 0);
+}
+
+static bool ev_is(const char *got, const char *want)
+{
+    return got && std::string(got) == want;
+}
+
+static void test_talk_evidence()
+{
+    // The evidence a host conversation needs, tick by tick, when the interact detour or the window is missing.
+    TalkEv ev;
+    const double win = 2.5, range = 1000;
+    CHECK(ev_is(talk_evidence(ev, win, range), "no_ixtap"));
+    ev.view = true;
+    CHECK(ev_is(talk_evidence(ev, win, range), "view"));
+    ev.view = false;
+    ev.ixtap = true;
+    CHECK(talk_evidence(ev, win, range) == nullptr);
+    ev.tapAge = 0.2;
+    ev.haveActor = true;
+    ev.sameActor = true;
+    ev.distCm = 300;
+    CHECK(ev_is(talk_evidence(ev, win, range), "ix"));
+    // A press that is old, made on another actor, or an NPC out of range is not a conversation.
+    TalkEv stale = ev;
+    stale.tapAge = 5;
+    CHECK(talk_evidence(stale, win, range) == nullptr);
+    TalkEv other = ev;
+    other.sameActor = false;
+    CHECK(talk_evidence(other, win, range) == nullptr);
+    TalkEv distant = ev;
+    distant.distCm = 5000;
+    CHECK(talk_evidence(distant, win, range) == nullptr);
+
+    // Without the detour the gate opens for every dialogue scene and says why.
+    FakeEnv e = hostDialogEnv();
+    e.talkWhy = "no_ixtap";
+    Travel T(&e);
+    e.questDlg = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    CHECK(e.countLog("travel.cine_host talk=1 kind=dialog why=no_ixtap") == 1);
+}
+
+static void test_cine_camera_lock_ignores_partner()
+{
+    // A cutscene with a camera lock never needs a partner, and keeps its kind when the lock drops while the
+    // scene tracker still holds it open.
+    FakeEnv e = hostDialogEnv();
+    e.talkWhy = nullptr;
+    Travel T(&e);
+    e.cinLocked = true;
+    e.sceneOpen = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.cineOn());
+    CHECK(T.outV().rfind("#V:1,0,c,", 0) == 0);
+    CHECK(T.localCineCamera());
+    CHECK(e.countLog("why=no_partner") == 0);
+    e.cinLocked = false;
+    for (int i = 0; i < 6; ++i)
+    {
+        e.advance(0.25);
+        T.tickA();
+    }
+    CHECK(T.cineOn());
+    CHECK(T.outV().rfind("#V:1,0,c,", 0) == 0);
+}
+
+static void test_cine_comment_pulls_nobody()
+{
+    // End to end: a comment scene on the host leaves a far client where it is; the same scene with the host
+    // talking to an NPC pulls it once.
+    auto run = [](const char *talk, FakeEnv &h, FakeEnv &c) {
+        h = hostDialogEnv();
+        h.talkWhy = talk;
+        h.sceneOpen = true;
+        h.questDlg = true;
+        h.questSigAt = h.t;
+        c.flags["cine"] = 1;
+        c.flags["cjoin"] = 1;
+        c.flags["mqpull"] = 1;
+        c.pos = {0, 0, 0};
+        c.hasRemote = true;
+        c.remote = {50000, 100, 20, 0, false, c.t};
+        Travel H(&h), C(&c);
+        for (int i = 0; i < 8; ++i)
+        {
+            h.advance(0.25);
+            c.advance(0.25);
+            H.tickA();
+            c.remote.recv = c.t;
+            c.x1["V"] = H.outV().substr(3);
+            C.tickA();
+        }
+    };
+    FakeEnv h, c;
+    run(nullptr, h, c);
+    CHECK(c.countLog("act=dialog") == 0);
+    CHECK(c.countLog("travel.cine_remote on=1") == 0);
+    FakeEnv h2, c2;
+    run("ix", h2, c2);
+    CHECK(c2.countLog("travel.cjoin ok=1 act=dialog why=quest dist_cm=50000") == 1);
+}
+
 static void test_cj()
 {
     FakeEnv e;
@@ -1863,6 +2089,12 @@ int main()
     test_cine_quest_dialog_pull();
     test_cine_host_quest_bit();
     test_cine_unlisted_npc_quest_event_pull();
+    test_cine_comment_needs_partner();
+    test_cine_partner_by_window_covers_npc_started_talk();
+    test_cine_partner_ends_with_raw_signal();
+    test_talk_evidence();
+    test_cine_camera_lock_ignores_partner();
+    test_cine_comment_pulls_nobody();
     test_cine_dialog_debounce();
     test_cine_scene_holds_and_caps();
     test_cine_camera_lock_unaffected();

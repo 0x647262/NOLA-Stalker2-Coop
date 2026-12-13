@@ -1105,6 +1105,7 @@ syncweather	i	0		1	internal	0	0
 taball	i	1			dev	0	0
 taken	i	1			internal	1	0
 takenown	i	1			internal	1	0
+talkgate	i	1			internal	0	0
 testgod	i	0			internal	0	0
 tgtbones	i	1			internal	0	0
 tgtchan	i	1			internal	0	0

@@ -39,6 +39,7 @@ struct FakeEnv : Env
     bool dlgFound = false;
     bool questDlg = false;
     bool questTalk = false;
+    const char *talkWhy = "ix"; // evidence of a face-to-face conversation; nullptr when the host is only free-roaming
     double questSigAt = -1e9;
     bool sceneOpen = false;
     bool lifeDownV = false, lifeFrozenV = false, emGodV = false, ndDeadV = false, leadMine = false;
@@ -304,6 +305,10 @@ struct FakeEnv : Env
     bool questSpeakerTalk() override
     {
         return questTalk;
+    }
+    const char *talkPartner() override
+    {
+        return talkWhy;
     }
     double questSignalAt() override
     {

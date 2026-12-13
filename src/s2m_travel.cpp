@@ -651,8 +651,47 @@ void Travel::cineTick0()
             sig.scene = env_->hostSceneOpen();
         }
         const SceneState st = scene_step(hold_, sig, now, fl("cinedlgoff", 1.0));
-        const bool on = st.on;
         cv_.signal = st.signal;
+        if (st.on && !cv_.sceneOn)
+            cv_.onAt = now;
+        cv_.sceneOn = st.on;
+        // A dialogue scene with no camera lock counts as a conversation (pulls and hides the other players) only
+        // once the host is face to face with an NPC. Radio, PDA and ambient comment lines open the same scene while
+        // the host walks around free, and must do neither. The partner stays latched for the rest of the scene.
+        // The partner belongs to one stretch of raw evidence: it is forgotten when that stretch ends, not when the
+        // debounce hold ends, so a comment line that starts inside the hold has to prove a partner of its own. The
+        // hold itself still carries a conversation that is already on through its tail.
+        const bool raw = cam || sig.dialog || sig.scene;
+        if (cv_.rawOn && !raw)
+        {
+            cv_.talk = false;
+            cv_.noPartnerLogged = false;
+        }
+        cv_.rawOn = raw;
+        const char *partner = env_->talkPartner();
+        bool on = st.on;
+        if (!st.on)
+        {
+            cv_.talk = false;
+            cv_.noPartnerLogged = false;
+        }
+        else if (!cam && !(cv_.on && cv_.kind == "c") && fl("talkgate", 1) == 1)
+        {
+            if (!cv_.talk && partner)
+            {
+                cv_.talk = true;
+                log(fmt("travel.cine_host talk=1 kind=dialog why=%s", partner));
+            }
+            if (!cv_.talk && (raw || !cv_.on))
+            {
+                on = false;
+                if (!cv_.noPartnerLogged)
+                {
+                    cv_.noPartnerLogged = true;
+                    log("travel.cine_host on=0 kind=dialog why=no_partner");
+                }
+            }
+        }
         // The kind is latched for the whole scene: a camera lock that drops mid-scene keeps the scene a
         // cutscene, and the kind of the scene that just ended stays on the wire so the peer never
         // mistakes the end of a conversation for the end of a cutscene.
@@ -661,8 +700,6 @@ void Travel::cineTick0()
         if (on != cv_.on)
         {
             cv_.on = on;
-            if (on)
-                cv_.onAt = now;
             log(fmt("travel.cine_host on=%d kind=%s", on ? 1 : 0, cv_.kind == "d" ? "dialog" : "cinematic"));
         }
         if (!cv_.on)
@@ -675,7 +712,8 @@ void Travel::cineTick0()
             // The conversation is a quest one when its partner is a known quest speaker, or, for any other
             // partner, when the quest system did something during the scene (a quest-graph answer shown, a quest
             // event or journal change). Either can resolve a few ticks after the scene edge, so ask until one does.
-            // The signal may land just before the scene edge, hence the small lead.
+            // The signal may land just before the scene edge, hence the small lead. The scene is only on here once
+            // the host has a partner, so a radio or comment line never reaches either test.
             cv_.qdAt = now;
             const char *why = env_->questSpeakerTalk()                  ? "speaker"
                               : env_->questSignalAt() >= cv_.onAt - 0.5 ? "signal"
