@@ -1633,10 +1633,9 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
             ++H.nRand;
         // Ambient stalkers stay talkable on the host until they are drawn into
         // a fight. The component probe allocates, so it runs at most every 2 s
-        // and only for candidates that already look idle and friendly. Bit 16 of
-        // fl is shared with the movement-behaviour value, so the threat check
-        // reads the property instead of the packed flag.
-        const bool talkThreat = al && !s.mut && ffThreat.call_bool(o, STR("IsInThreat"), false);
+        // and only for candidates that already look idle and friendly. A non-mutant
+        // alive row sets flag 16 from the same IsInThreat read above, so reuse it.
+        const bool talkThreat = al && !s.mut && (fl & 16) != 0;
         const bool talkIdle = s2nat::host_talkable(al, s.mut, s.vend, !s.qg.empty(), talkThreat, (fl & 8) != 0,
                                                    (fl & (32 | 64)) != 0, true);
         if (!C.nattalk || !talkIdle)
@@ -2525,6 +2524,8 @@ auto tk_within(UObject *a, double mx, double my, double mz, double r) -> bool
 // Host and client both log through tk_probe_step so their rows share one format.
 auto tk_probe(UObject *me, double now) -> void
 {
+    if (!x0::log_enabled(x0::LogLevel::Debug) && !nola::diag::enabled())
+        return;
     static double at = -100;
     if (now - at < 0.5)
         return;

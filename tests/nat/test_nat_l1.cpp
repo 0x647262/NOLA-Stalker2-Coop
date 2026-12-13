@@ -1,6 +1,8 @@
 #include "../../src/s2n_l1_logic.h"
+#include "../../src/s2n_root_logic.h"
 
 #include <cstdio>
+#include <map>
 
 static int fails = 0;
 #define CHECK(c, m)                                                                                                    \
@@ -37,5 +39,30 @@ int main()
         r.release(0x5000 + (uintptr_t)(i % 8), 3000 + i, 7, 200.0 + i, "BP_AI_Flesh_C_1", 1);
     r.prune(1300.0, 30.0);
     CHECK(r.size() == 0, "repeated release/re-adopt leaves no unbounded tombstone set");
+    // Root ownership: only an object whose flag this layer raised is lowered again.
+    {
+        std::map<int, bool> flag{{1, false}, {2, true}, {3, false}};
+        s2n_root::Ledger<int> led;
+        int made = 0;
+        for (int id : {1, 2, 3})
+            if (led.acquire(flag[id], [&] {
+                    ++made;
+                    return id;
+                }))
+                flag[id] = true;
+        CHECK(led.size() == 2 && made == 2, "an object that was already root-set is never recorded");
+        led.acquire(flag[1], [&] {
+            ++made;
+            return 1;
+        });
+        CHECK(led.size() == 2 && made == 2, "re-acquiring an owned object does not record it twice");
+        led.release([&](int id) { flag[id] = false; });
+        CHECK(!flag[1] && !flag[3], "owned objects are unrooted on release");
+        CHECK(flag[2], "an object rooted by someone else keeps its root after release");
+        CHECK(led.size() == 0, "release forgets every owned object");
+        int lowered = 0;
+        led.release([&](int) { ++lowered; });
+        CHECK(lowered == 0, "a second release has nothing to lower");
+    }
     return fails ? 1 : 0;
 }

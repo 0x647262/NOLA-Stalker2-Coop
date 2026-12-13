@@ -1474,16 +1474,45 @@ auto asset_state(const std::wstring &w) -> int
 }
 int g_viaP = 0, g_pollSkip = 0, g_pollRead = 0, g_pollBad = 0;
 double g_pollMs = 0;
-std::unordered_set<UObject *> g_rooted;
+// Set once x0::hot::on_shutdown runs. Detours that write game memory or queue state pass straight to their
+// trampoline from then on, so nothing of this image is touched while the hooks are being removed.
+std::atomic<bool> g_natShuttingDown{false};
+// Objects whose root flag keep_loaded() itself raised, as validated references. An object that is already
+// root-set (engine-owned, or pinned by the shot-FX, throw or menu layers) is never recorded, so unrooting
+// here only ever lowers a flag this layer raised.
+s2n_root::Ledger<x0::Ref> g_rooted;
+uint64_t g_rootEpoch = 0;
+auto unroot_loaded() -> void
+{
+    g_rooted.release([](const x0::Ref &r) {
+        UObject *o = r.get();
+        if (!o)
+            return; // destroyed since rooting: nothing left to unroot
+        FUObjectItem *it = FUObjectArray::IndexToObject(o->GetInternalIndex());
+        if (it && it->GetUObject() == o && it->IsRootSet())
+            it->UnsetRootSet();
+    });
+}
+// Roots taken in an earlier world are released when the local world epoch moves on.
+auto root_epoch_sync() -> void
+{
+    const uint64_t ep = x0::local_world_epoch();
+    if (ep && g_rootEpoch && ep != g_rootEpoch)
+        unroot_loaded();
+    if (ep)
+        g_rootEpoch = ep;
+}
 auto keep_loaded(UObject *o) -> void
 {
-    if (!o || g_rooted.count(o))
+    if (!o)
         return;
+    root_epoch_sync();
     FUObjectItem *it = FUObjectArray::IndexToObject(o->GetInternalIndex());
     if (!it || it->GetUObject() != o)
         return;
+    if (!g_rooted.acquire(it->IsRootSet(), [o] { return x0::Ref::of(o); }))
+        return; // already root-set by the engine or another layer: not ours to hold or release
     it->SetRootSet();
-    g_rooted.insert(o);
     ++g_assetRooted;
 }
 auto root_mont(const std::string &p) -> bool
@@ -3032,6 +3061,8 @@ auto tb_cv_seh(uint8_t *x, uintptr_t cmc, double vx, double vy, double vz) -> in
 }
 uint64_t tb_detour(uint8_t *x, float dt)
 {
+    if (g_natShuttingDown.load(std::memory_order_acquire))
+        return reinterpret_cast<TbFn>(g_tbTramp)(x, dt);
     InterlockedIncrement(&g_tbCall);
     CpRow row;
     if (!(C.nattraj || C.natcpvel) || !cp_find_tb(reinterpret_cast<uintptr_t>(x), row))
@@ -3122,6 +3153,11 @@ auto nw_own(uintptr_t c) -> bool
 }
 void nw_detour(uint8_t *cmc, uint8_t *q, float dt)
 {
+    if (g_natShuttingDown.load(std::memory_order_acquire))
+    {
+        reinterpret_cast<NwFn>(g_nwTramp)(cmc, q, dt);
+        return;
+    }
     if (C.natnavw && nw_own(reinterpret_cast<uintptr_t>(cmc)))
     {
         cmc[0x12c8] = 1;
@@ -3594,6 +3630,11 @@ auto swarm_sync_actor(UObject *a, double hp, double mh, bool hostSide) -> void
 }
 void sp2_detour(void *swarm)
 {
+    if (g_natShuttingDown.load(std::memory_order_acquire))
+    {
+        reinterpret_cast<Sp2Fn>(g_sp2Tramp)(swarm);
+        return;
+    }
     Sp2Read r{};
     bool rdOk = sp2_read_seh(swarm, r);
     CpRow row{};
@@ -4121,6 +4162,9 @@ struct StEnt
 };
 constexpr int kStN = 512;
 StEnt g_stTab[kStN]{};
+// Tick of the newest stance_set(): every entry's timestamp is at or below it, so once it is stale
+// st_detour has nothing to force and skips the table scan.
+std::atomic<uint64_t> g_stLast{0};
 using OwnStFn = uint64_t (*)(void **);
 uint64_t g_stTramp = 0;
 PLH::x64Detour *g_stDet = nullptr;
@@ -4170,6 +4214,7 @@ auto stance_set(UObject *ai, int st) -> void
         {
             g_stTab[i].st.store(st, std::memory_order_relaxed);
             g_stTab[i].t.store(now, std::memory_order_release);
+            g_stLast.store(now, std::memory_order_release);
             return;
         }
         if (fr < 0 && (cur == 0 || now - g_stTab[i].t.load(std::memory_order_relaxed) > 2000))
@@ -4181,6 +4226,7 @@ auto stance_set(UObject *ai, int st) -> void
     g_stTab[fr].st.store(st, std::memory_order_relaxed);
     g_stTab[fr].t.store(now, std::memory_order_relaxed);
     g_stTab[fr].ai.store(k, std::memory_order_release);
+    g_stLast.store(now, std::memory_order_release);
 }
 uint64_t st_detour(void **ctx)
 {
@@ -4188,7 +4234,7 @@ uint64_t st_detour(void **ctx)
     if (!C.natstance || !ctx)
         return r;
     uintptr_t k = reinterpret_cast<uintptr_t>(ctx[0]);
-    if (!k)
+    if (!k || GetTickCount64() - g_stLast.load(std::memory_order_acquire) > 1000)
         return r;
     for (int i = 0; i < kStN; ++i)
         if (g_stTab[i].ai.load(std::memory_order_acquire) == k)
@@ -4428,6 +4474,8 @@ struct ThEnt
     std::atomic<uint8_t> want{1};
 };
 ThEnt g_thTab[kThN]{};
+// Live entries in g_thTab, never below the true count, so th_detour skips the scan while nothing is marked.
+std::atomic<int> g_thCount{0};
 using ThrFn = void (*)(uint8_t *);
 using U8Fn = uint8_t (*)(uint8_t *);
 using HolFn = void (*)(uint8_t *);
@@ -4442,6 +4490,8 @@ int g_hoSkip = 0, g_ssW = 0, g_ssClr = 0;
 auto thr_mark(uint8_t *S, bool on, uint8_t want) -> void
 {
     auto k = reinterpret_cast<uintptr_t>(S);
+    if (!k)
+        return; // zero is the empty-slot marker; it can never name a live entry
     int fr = -1;
     for (int i = 0; i < kThN; ++i)
     {
@@ -4452,6 +4502,7 @@ auto thr_mark(uint8_t *S, bool on, uint8_t want) -> void
             {
                 g_thTab[i].k.store(0, std::memory_order_release);
                 g_thTab[i].want.store(0, std::memory_order_relaxed);
+                g_thCount.fetch_sub(1, std::memory_order_release);
             }
             else
                 g_thTab[i].want.store(want, std::memory_order_relaxed);
@@ -4462,6 +4513,7 @@ auto thr_mark(uint8_t *S, bool on, uint8_t want) -> void
     }
     if (on && fr >= 0)
     {
+        g_thCount.fetch_add(1, std::memory_order_release);
         g_thTab[fr].want.store(want, std::memory_order_relaxed);
         g_thTab[fr].k.store(k, std::memory_order_release);
     }
@@ -4473,6 +4525,7 @@ auto thr_clear_all() -> void
         g_thTab[i].k.store(0, std::memory_order_release);
         g_thTab[i].want.store(0, std::memory_order_relaxed);
     }
+    g_thCount.store(0, std::memory_order_release);
 }
 auto thr_want(uint8_t *S, uint8_t &want) -> bool
 {
@@ -4488,7 +4541,7 @@ auto thr_want(uint8_t *S, uint8_t &want) -> bool
 void th_detour(uint8_t *S)
 {
     uint8_t want = 1;
-    if (C.natthrsrc && S && g_thSecond && thr_want(S, want))
+    if (C.natthrsrc && S && g_thSecond && g_thCount.load(std::memory_order_acquire) > 0 && thr_want(S, want))
     {
         bool kept = false;
         __try
@@ -4932,5 +4985,9 @@ void s2n_nat_install()
             [](Unreal::Hook::TCallbackIterationData<void> &, Unreal::UEngine *, float, bool) { tick_cb(); },
             {false, false, STR("NolaNative"), STR("b176tick")}));
         x0::hot::on_shutdown([] { hot_out(); });
+        x0::hot::on_shutdown([] {
+            g_natShuttingDown.store(true, std::memory_order_release);
+            unroot_loaded();
+        });
     }
 }

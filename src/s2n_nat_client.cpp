@@ -7046,6 +7046,8 @@ auto tk_is_burer_or_polter(const std::string &s) -> bool
 // Client side of the TK probe: same rows as the host, sourced from mutant-flagged K.E entries near the pawn.
 auto tk_client_probe(UObject *me, double now) -> void
 {
+    if (!x0::log_enabled(x0::LogLevel::Debug) && !nola::diag::enabled())
+        return;
     static double at = -100;
     if (now - at < 0.5)
         return;
@@ -7133,6 +7135,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                 int busy, int via) -> bool
 {
     double now = now_s();
+    root_epoch_sync();
     if (mode != 1)
     {
         g_dirtyOnPawn = false; // NPC layer off: nothing is left to recover
@@ -9883,12 +9886,10 @@ auto listed_addr_api(uint64_t a) -> bool
                 }
             }
             if (!r)
-                for (auto &[k, s] : H.sel)
-                    if (reinterpret_cast<uintptr_t>(k) == p && s.r.get())
-                    {
-                        r = true;
-                        break;
-                    }
+            {
+                auto hs = H.sel.find(reinterpret_cast<UObject *>(p));
+                r = hs != H.sel.end() && hs->second.r.get() != nullptr;
+            }
         }
     }
     return r;

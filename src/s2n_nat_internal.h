@@ -8,6 +8,7 @@
 #include "s2n_dsdrop.h"
 #include "s2n_ag.h"
 #include "s2n_peframe.h"
+#include "s2n_root_logic.h"
 #include "s2n_equip_raw.h"
 #include "s2n_nat_api.h"
 #include "s2n_gait.h"
@@ -1383,6 +1384,8 @@ auto is_rat_swarm_cls(UObject *a) -> bool;
 auto is_real_fast(const void *p) -> bool;
 auto is_zombie_seh(UObject *a) -> bool;
 auto keep_loaded(UObject *o) -> void;
+auto root_epoch_sync() -> void;
+auto unroot_loaded() -> void;
 auto legs_seen(UObject *a) -> bool;
 auto legs_step(LegSt &L, UObject *a, double now, double &ratio, int &off) -> bool;
 auto local_garbage(UObject *r) -> bool;
