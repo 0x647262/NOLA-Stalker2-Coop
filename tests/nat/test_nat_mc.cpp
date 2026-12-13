@@ -2451,8 +2451,45 @@ static void t_corpse_remake_gates()
     CHECK(s2nat::kBodyRestoring < 0, "restoring: distinct from every entry state (0..5)");
 }
 
+static void t_ent_gate()
+{
+    using namespace s2n_nd;
+    constexpr size_t span = s2n::off::kObjEntId + sizeof(uint32_t);
+    CHECK(ent_gate(true, 0x00000250'12345670ull, span) == EntSkip::ok, "ent gate: well-formed heap pointer passes");
+    CHECK(ent_gate(true, kUserPtrMax - 0x17, span) == EntSkip::ok, "ent gate: last aligned pointer whose span fits");
+    CHECK(ent_gate(true, kUserPtrMax - 0xF, span) == EntSkip::noncanonical, "ent gate: span one slot past the top");
+    // The observed fault: a live actor whose object-data slot holds a value outside the user address space.
+    CHECK(ent_gate(true, 0xFFFFFFFFFFFFFFF8ull, span) == EntSkip::noncanonical, "ent gate: kernel-range junk");
+    CHECK(ent_gate(true, 0x0000800000000000ull, span) == EntSkip::noncanonical, "ent gate: first non-canonical");
+    CHECK(ent_gate(true, 0xDDDDDDDDDDDDDDD8ull, span) == EntSkip::noncanonical, "ent gate: freed-heap fill");
+    CHECK(ent_gate(true, kUserPtrMax - 7, span) == EntSkip::noncanonical, "ent gate: span runs past the top");
+    CHECK(ent_gate(true, 0, span) == EntSkip::low, "ent gate: null slot");
+    CHECK(ent_gate(true, 0x8000, span) == EntSkip::low, "ent gate: low page");
+    CHECK(ent_gate(true, 0x00000250'12345674ull, span) == EntSkip::unaligned, "ent gate: unaligned");
+    // A stale actor (index no longer registered, destroyed, or from a torn-down world) is refused before the
+    // slot value matters.
+    CHECK(ent_gate(false, 0x00000250'12345670ull, span) == EntSkip::not_live, "ent gate: stale actor");
+    CHECK(ent_gate(false, 0, span) == EntSkip::not_live, "ent gate: stale actor with empty slot");
+}
+
+static void t_ent_skip_log()
+{
+    using namespace s2n_nd;
+    EntSkipLog l;
+    CHECK(l.first(7, EntSkip::noncanonical), "ent log: first skip of an epoch is logged");
+    CHECK(!l.first(7, EntSkip::noncanonical), "ent log: same reason, same epoch is silent");
+    CHECK(l.first(7, EntSkip::not_live), "ent log: another reason still logs once");
+    CHECK(!l.first(7, EntSkip::not_live), "ent log: and then stays silent");
+    CHECK(l.first(8, EntSkip::noncanonical), "ent log: a new world epoch logs again");
+    CHECK(l.first(8, EntSkip::not_live), "ent log: reasons are forgotten with the epoch");
+    CHECK(!l.first(8, EntSkip::noncanonical), "ent log: silent again inside the new epoch");
+    CHECK(l.first(7, EntSkip::noncanonical), "ent log: returning to an older epoch is a change too");
+}
+
 int main()
 {
+    t_ent_gate();
+    t_ent_skip_log();
     t_nd_host_id();
     t_nd_per_view();
     t_client_hardening();

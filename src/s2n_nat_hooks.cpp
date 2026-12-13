@@ -2289,17 +2289,53 @@ auto dd_read_seh(const uint8_t *d, DRaw *r) -> bool
         return false;
     }
 }
+s2n_nd::EntSkipLog g_entSkipLog;
+// Reads an actor's object-data slot; false on a fault. Kept apart from the gate so neither needs object unwinding.
+auto dd_slot_seh(UObject *a, uintptr_t *e) -> bool
+{
+    __try
+    {
+        *e = *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(a) + s2n::off::kObjData);
+        return true;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+// True when the slot value is safe to dereference; otherwise logs once per world epoch and reason.
+auto dd_ent_ok(UObject *a, bool live, uintptr_t e) -> bool
+{
+    const s2n_nd::EntSkip why = s2n_nd::ent_gate(live, e, s2n::off::kObjEntId + sizeof(uint32_t));
+    if (why == s2n_nd::EntSkip::ok)
+        return true;
+    // A null slot is the normal state of an actor without entity data; only malformed values are worth a line.
+    if ((why != s2n_nd::EntSkip::low || e != 0) && g_entSkipLog.first(x0::local_world_epoch(), why))
+    {
+        char b[128];
+        snprintf(b, sizeof b, "nd.ent_skip why=%s addr=0x%llx", s2n_nd::ent_skip_name(why),
+                 static_cast<unsigned long long>(live ? e : reinterpret_cast<uintptr_t>(a)));
+        logl(x0::LogLevel::Warn, b);
+    }
+    return false;
+}
 auto dd_ent_seh(UObject *a, uint32_t *id) -> uintptr_t
 {
     // A body from a world being torn down (a host load) is still a registered object but its entity slot holds
-    // stale bytes; only a live, not-destroyed actor is worth the dereference chain below.
-    if (!a || !idx_actor_live(a))
+    // stale bytes; only a live, not-destroyed actor is worth the dereference chain below. A live actor can still
+    // hold junk in its object-data slot (spawn not finished, teardown half done): a value above the user address
+    // space makes the read below raise a general-protection fault, so it is rejected before the SEH guard, which
+    // stays as the last line of defence for pointers that are well formed but unmapped.
+    if (!a)
+        return 0;
+    const bool live = idx_actor_live(a);
+    uintptr_t e = 0;
+    if (live && !dd_slot_seh(a, &e))
+        return 0;
+    if (!dd_ent_ok(a, live, e))
         return 0;
     __try
     {
-        uintptr_t e = *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(a) + s2n::off::kObjData);
-        if (e < s2n::off::kMinValidPtr || (e & 7) != 0)
-            return 0;
         if (id)
             *id = *reinterpret_cast<uint32_t *>(e + s2n::off::kObjEntId);
         return e;

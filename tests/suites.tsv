@@ -35,7 +35,7 @@ title	par	10		build title/build_test	assets/*
 pcompass	par	10		build pcompass/build_test	src/s2m_pcompass*
 text	par	10		build text/build_test ;; py text/check.py	data/nola_texts.tsv;tools/gen_texts.py
 wpkg	par	15	{tests}\wpkg\fixtures\host_save.sav	build wpkg/build_test	
-nat	par	10		build nat/build ;; py nat/test_gen_nat_abilities.py	data/nat_classes.tsv;data/nat_abilities.tsv;tools/gen_nat_classes.py;src/s2n_dsdrop.h;src/s2n_ability_logic.h;src/s2n_nat_api.h;tests/nat/*.cpp;tests/nat/*.py;src/s2n_dead_logic.h;src/s2n_wpn_logic.h;src/s2n_destroy_logic.h;src/s2n_probe_logic.h;src/s2n_look_logic.h;src/s2r_bin*;src/nola_x1.h
+nat	par	10		build nat/build ;; py nat/test_gen_nat_abilities.py	data/nat_classes.tsv;data/nat_abilities.tsv;tools/gen_nat_classes.py;src/s2n_dsdrop.h;src/s2n_ability_logic.h;src/s2n_nat_api.h;tests/nat/*.cpp;tests/nat/*.py;src/s2n_dead_logic.h;src/s2n_wpn_logic.h;src/s2n_destroy_logic.h;src/s2n_probe_logic.h;src/s2n_look_logic.h;src/s2r_bin*;src/nola_x1.h;src/s2n_nd_logic.h
 net_udp_core	excl	70		build net/build_test:core --if-missing ;; py net/hub_world.py out/hub_core ;; py net/udp_test.py out/udp_core --no-glue	src/s2r_net*;src/s2r_bin*;src/nola_x1.h;tests/net/*
 net_glue	excl	50	{repo}\cppbuild\Output\_deps\polyhook2-src	build net/build_test:glue ;; py net/udp_test.py out_glue/udp --only-glue --glue-exe out_glue/glue_test.exe --port 28000	src/s2r_net*;src/s2r_x0*;src/nola_x1.h;tests/net/*
 strip_full	full	600	%NOLA_OFFLINE_DIR%\s1\port\oracle	build strip/build_test	

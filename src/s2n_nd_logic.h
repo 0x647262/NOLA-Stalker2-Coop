@@ -9,6 +9,7 @@
 #include "s2n_offsets.h"
 #include <Windows.h>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -76,6 +77,73 @@ inline uint32_t ent_id_of_core(const uint8_t *core) noexcept
     std::memcpy(&id, core + s2n::off::kObjEntId, sizeof id);
     return id;
 }
+
+// Why an actor's object-data pointer is not worth dereferencing.
+enum class EntSkip : uint8_t
+{
+    ok = 0,
+    not_live = 1,     // no longer a registered, un-destroyed object of the current world
+    low = 2,          // null or inside the unmapped low page range
+    unaligned = 3,    // object data is pointer aligned
+    noncanonical = 4, // above the user address space: a dereference raises a general-protection fault
+};
+
+inline const char *ent_skip_name(EntSkip w) noexcept
+{
+    switch (w)
+    {
+    case EntSkip::ok:
+        return "ok";
+    case EntSkip::not_live:
+        return "not_live";
+    case EntSkip::low:
+        return "low";
+    case EntSkip::unaligned:
+        return "unaligned";
+    case EntSkip::noncanonical:
+        return "noncanonical";
+    default:
+        return "?";
+    }
+}
+
+// Highest address of the x64 Windows user address space. A pointer above it is not mapped, and reading it
+// faults with address 0xffffffffffffffff regardless of the value.
+constexpr uintptr_t kUserPtrMax = 0x00007FFFFFFFFFFFull;
+
+// Gate for the entity pointer read from an actor's object data. `live` is the registry/liveness verdict for the
+// actor itself. The whole read span [e, e + span) must lie inside the user address space.
+inline EntSkip ent_gate(bool live, uintptr_t e, size_t span) noexcept
+{
+    if (!live)
+        return EntSkip::not_live;
+    if (e < s2n::off::kMinValidPtr)
+        return EntSkip::low;
+    if ((e & 7u) != 0)
+        return EntSkip::unaligned;
+    if (e > kUserPtrMax || span > kUserPtrMax - e + 1u)
+        return EntSkip::noncanonical;
+    return EntSkip::ok;
+}
+
+// One log line per world epoch and reason for a skipped entity read. The first call of a new epoch forgets the
+// previous epoch's reasons. Races between threads can only emit an extra line.
+struct EntSkipLog
+{
+    std::atomic<uint64_t> epoch{~0ull};
+    std::atomic<uint32_t> seen{0};
+
+    bool first(uint64_t ep, EntSkip why) noexcept
+    {
+        if (epoch.load(std::memory_order_relaxed) != ep)
+        {
+            seen.store(0, std::memory_order_relaxed);
+            epoch.store(ep, std::memory_order_relaxed);
+        }
+        const uint32_t bit = 1u << static_cast<uint32_t>(why);
+        return (seen.fetch_or(bit, std::memory_order_relaxed) & bit) == 0;
+    }
+};
 
 // The host id can only classify a hit when it lies in the entity range.
 inline bool host_id_usable(uint32_t id) noexcept
