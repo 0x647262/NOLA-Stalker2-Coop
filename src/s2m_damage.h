@@ -141,6 +141,7 @@ extern "C" double s2m_life_kdout_left(uint64_t pawn);
 extern "C" double s2m_life_lowhp();
 extern "C" void s2m_downview_unload();
 extern "C" bool s2m_life_load_block(bool on);
+extern "C" void s2m_life_load_bypass(bool on);
 extern "C" int s2m_life_load_tries();
 extern "C" int s2m_life_load_hidden(int *builds);
 extern "C" int s2m_load_begins(char *guid33);

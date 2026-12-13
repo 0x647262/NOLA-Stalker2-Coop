@@ -33,7 +33,6 @@
 
 bool s2m_travel_cine_on();
 bool s2m_travel_cine_signal();
-extern "C" void s2m_items_before_save();
 
 namespace
 {

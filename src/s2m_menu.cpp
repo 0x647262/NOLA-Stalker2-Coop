@@ -23,6 +23,7 @@
 
 #include <polyhook2/Detour/x64Detour.hpp>
 #include "s2x_hot.h"
+#include "s2x_extern.h"
 
 #include <Unreal/FMemory.hpp>
 #include <Unreal/NameTypes.hpp>

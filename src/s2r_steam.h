@@ -406,3 +406,6 @@ class Link
     std::unique_ptr<Impl> p_;
 };
 } // namespace s2r::steam
+
+// Defined in s2r_steam_x0.cpp: forwards a `SteamNote` (passed as `const SteamNote *`) to the shared note sink.
+extern "C" void nola_steam_c_emit_note(const void *p);

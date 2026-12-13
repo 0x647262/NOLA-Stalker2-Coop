@@ -2414,6 +2414,32 @@ class TestCheckCiDataPragmasAndTags(unittest.TestCase):
         errs = cci.check_alternatename_pragmas(src)
         self.assertTrue(any("s2x_thing.h" in e for e in errs), errs)
 
+    def test_extern_c_declaration_in_cpp_rejected(self):
+        for text in (
+            'extern "C" bool s2x_foo(int a);\n',
+            'extern "C"\n{\n    void s2x_foo();\n}\n',
+            'extern "C" void s2x_foo(bool (*fn)(int, double *),\n                        int tail);\n',
+            'extern "C"\n{\n    void s2x_bar()\n    {\n    }\n    int s2x_foo(int);\n}\n',
+        ):
+            errs = cci.check_extern_c_decls(self._src_dir({"a.cpp": text}))
+            self.assertTrue(
+                len(errs) == 1 and "a.cpp" in errs[0] and "s2x_foo" in errs[0],
+                (text, errs),
+            )
+
+    def test_extern_c_definitions_and_headers_accepted(self):
+        src = self._src_dir(
+            {
+                "a.cpp": 'extern "C" bool s2x_foo(int a)\n{\n    return a;\n}\n'
+                'extern "C"\n{\n    void s2x_bar()\n    {\n        helper();\n    }\n}\n'
+                '// extern "C" void s2x_commented();\n'
+                'const char *k = R"(extern "C" void s2x_raw();)";\n'
+                'extern "C" void s2x_baz(const char *)\n{\n}\n',
+                "a.h": 'extern "C" bool s2x_foo(int a);\n',
+            }
+        )
+        self.assertEqual(cci.check_extern_c_decls(src), [])
+
     def test_duplicate_alternatename_rejected(self):
         src = self._src_dir({"a.cpp": self.PRAGMA, "b.cpp": self.PRAGMA})
         errs = cci.check_alternatename_pragmas(src)

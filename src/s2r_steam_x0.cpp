@@ -3,6 +3,7 @@
 #endif
 #include <windows.h>
 
+#include "s2r_eos.h"
 #include "s2r_steam.h"
 #include "s2r_steam_logic.h"
 
@@ -52,18 +53,6 @@ extern "C" void s2r_steam_no_eos_stat(char *b, int cap)
 #pragma comment(linker, "/alternatename:nola_eos_c_session=s2r_steam_no_eos_sess")
 #pragma comment(linker, "/alternatename:nola_eos_c_status=s2r_steam_no_eos_stat")
 #pragma comment(linker, "/alternatename:nola_eos_c_proxy_active=s2r_steam_no_eos_i0")
-
-extern "C"
-{
-    int nola_eos_c_auto_start();
-    void nola_eos_c_stop();
-    int nola_eos_c_invite_copy();
-    void nola_eos_c_set_wire(const char *w, int chk);
-    int nola_eos_c_host_peer(int *port_out);
-    void nola_eos_c_session(int mode, int listen_port);
-    void nola_eos_c_status(char *buf, int cap);
-    int nola_eos_c_proxy_active();
-}
 
 namespace s2r
 {

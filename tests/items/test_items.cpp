@@ -4,10 +4,9 @@
 #include "../../src/s2m_items_ground_logic.h"
 #include "../../src/s2m_items_internal.h"
 #include "../../src/s2m_items_saveflush_logic.h"
+#include "../../src/s2x_extern.h"
 #include "../../src/s2m_items_tapdiag_logic.h"
 #include "../../src/s2n_nat_api.h"
-
-extern "C" void s2m_items_before_save();
 
 #include <algorithm>
 #include <cmath>

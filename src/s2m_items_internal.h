@@ -39,14 +39,6 @@
 #include <utility>
 #include <vector>
 
-// Optional vault cloud hooks. When the vault module is absent the linker aliases these to the
-// no-op stubs defined by the module that owns the item state.
-extern "C"
-{
-    void s2m_vault_cloud_mirror_file(const char *rel);
-    void s2m_vault_cloud_ensure_restored();
-}
-
 namespace s2m_items
 {
 

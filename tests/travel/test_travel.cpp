@@ -2,6 +2,7 @@
 #include <iostream>
 
 #include "fake_env.h"
+#include "s2x_extern.h"
 
 // s2m_travel.cpp asks the solo scene module whether a client video scene is still held by
 // the host. The travel suite links travel alone, so the hook reports "not holding".

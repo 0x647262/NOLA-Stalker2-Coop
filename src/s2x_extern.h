@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -54,12 +55,33 @@ extern "C"
     bool s2m_ls_host_up();
     void s2m_save_host_session_end();
     void s2m_pop_unmute_audio(uint64_t p);
+    void s2m_pop_unpause_anims(uint64_t p);
+    void s2m_menu_shutdown();
+    void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_age, bool *sx_busy));
+    void s2x_bridge_set_lanes_probe(bool (*fn)(int view));
+    void s2x_bridge_set_iw_probe(bool (*fn)(int view, bool *loading));
+    void s2m_damage_set_link_rtt(double (*fn)());
     void s2m_wshot_unroot_all();
     bool s2n_nat_bullet_on();
     bool s2n_nat_bullet_covered(uint64_t actorAddr);
     void s2m_wshot_nat_bullet(uint64_t copyAddr, double sx, double sy, double sz, double dx, double dy, double dz);
     void s2m_items_hot_flush();
     void s2m_quest_hot_flush();
+    void s2x_io_set_oodle_dec(bool (*fn)(const void *src, size_t srcLen, void *dst, size_t rawLen));
+    bool s2n_nat_story_addr(uint64_t a);
+    bool s2n_nat_story_guid(uint64_t a, char *buf, int cap);
+    void s2m_cgcmc_set_block_uids(const uint32_t *uids, size_t n);
+    void s2m_items_before_save();
+    // Defined in s2m_solo.cpp: the client keeps its video scene take open while the host still reports the Bink
+    // video as alive. Travel must not release the remote cinematic before that.
+    bool s2m_solo_scene_video_hold();
+    // Defined in s2m_quest_host.cpp: when the host quest layer last logged a quest event, on the x0::now() clock.
+    double s2m_quest_host_last_event_at();
+    void s2m_loadscreen_reanchor_dose();
+    // Optional vault cloud hooks. When the vault module is absent the linker aliases these to the no-op stubs
+    // defined by the module that owns the item state.
+    void s2m_vault_cloud_mirror_file(const char *rel);
+    void s2m_vault_cloud_ensure_restored();
 }
 
 namespace nola::threads

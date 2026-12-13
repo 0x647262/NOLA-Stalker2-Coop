@@ -1,5 +1,6 @@
 #include "s2x_int.h"
 #include "s2x_io.h"
+#include "s2x_extern.h"
 #include "s2x_overlay_logic.h"
 #include <algorithm>
 #include "s2x_fr.h"

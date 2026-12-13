@@ -723,6 +723,103 @@ def check_alternatename_pragmas(src_dir=None):
     return errs
 
 
+EXTERN_C_RE = re.compile(r'\bextern\s+"C"\s*')
+CALL_NAME_RE = re.compile(r"([A-Za-z_]\w*)\s*\(")
+
+
+def _blank_comments(src):
+    """``src`` with ``//`` and ``/* */`` comments and ``#`` lines replaced by spaces, newlines kept."""
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        raw = re.compile(r'R"([^()\\\s]{0,16})\(').match(src, i) if c == "R" else None
+        if raw:
+            end = src.find(")" + raw.group(1) + '"', raw.end())
+            j = n if end < 0 else end + len(raw.group(1)) + 2
+            out.append(re.sub(r"[^\n]", " ", src[i:j]))
+            i = j
+        elif c == '"' or c == "'":
+            j = i + 1
+            while j < n and src[j] != c:
+                j += 2 if src[j] == "\\" else 1
+            out.append(src[i : j + 1])
+            i = j + 1
+        elif src.startswith("//", i):
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(re.sub(r"[^\n]", " ", src[i:j]))
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    text = "".join(out)
+    return re.sub(r"(?m)^[ \t]*#.*$", lambda m: " " * len(m.group(0)), text)
+
+
+def _extern_c_decls(text):
+    """``(offset, name)`` of every ``extern "C"`` function declaration in comment-blanked ``text``."""
+    found = []
+    pos = 0
+    while True:
+        m = EXTERN_C_RE.search(text, pos)
+        if not m:
+            return found
+        i = m.end()
+        pos = i
+        if i < len(text) and text[i] == "{":
+            depth, start = 1, i + 1
+            j = i + 1
+            while j < len(text) and depth:
+                c = text[j]
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    start = j + 1
+                elif c == ";" and depth == 1:
+                    stmt = text[start:j]
+                    nm = CALL_NAME_RE.search(stmt)
+                    if nm:
+                        found.append((start + stmt.index(nm.group(0)), nm.group(1)))
+                    start = j + 1
+                j += 1
+            pos = j
+        else:
+            j = i
+            while j < len(text) and text[j] not in ";{":
+                j += 1
+            if j < len(text) and text[j] == ";":
+                nm = CALL_NAME_RE.search(text[i:j])
+                if nm:
+                    found.append((i + text.index(nm.group(0), i), nm.group(1)))
+                pos = j
+
+
+def check_extern_c_decls(src_dir=None):
+    """A cross-module ``extern "C"`` function is declared once, in a header, never in a ``.cpp``."""
+    src_dir = src_dir or os.path.join(ROOT, "src")
+    errs = []
+    for fn in sorted(os.listdir(src_dir)):
+        if not fn.endswith(".cpp"):
+            continue
+        with open(os.path.join(src_dir, fn), encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+        text = _blank_comments(raw)
+        for off, name in _extern_c_decls(text):
+            line = raw.count("\n", 0, off) + 1
+            errs.append(
+                f'{fn}:{line}: extern "C" declaration of {name} in a .cpp; '
+                "declare it in the owning module header (s2x_extern.h for cross-module glue)"
+            )
+    return errs
+
+
 BUILDCHK_INC_ROW = re.compile(
     r'^\s*\{R"\(([^)]*)\)", 0x([0-9a-f]+), "([^"]*)", (true|false)\},$'
 )
@@ -827,6 +924,7 @@ def main():
     )
     errs.extend(check_mc_tags_tsv(os.path.join(DATA, "mc_tags.tsv")))
     errs.extend(check_alternatename_pragmas())
+    errs.extend(check_extern_c_decls())
     errs.extend(check_mod_meta_tsv(os.path.join(DATA, "mod_meta.tsv")))
     errs.extend(check_artspawn_tsv(os.path.join(DATA, "s2u_artspawn.tsv")))
     errs.extend(check_detector_tsv(os.path.join(DATA, "s2u_detector.tsv")))

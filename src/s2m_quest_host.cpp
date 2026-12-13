@@ -3,6 +3,7 @@
 #include "s2m_quest_kit_logic.h"
 #include "s2m_quest_share_logic.h"
 #include "s2m_gather_api.h"
+#include "s2x_extern.h"
 
 namespace s2m_quest
 {

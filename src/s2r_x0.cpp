@@ -34,11 +34,6 @@ extern "C"
     {
         return false;
     }
-    void s2m_menu_shutdown();
-    void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_age, bool *sx_busy));
-    void s2x_bridge_set_lanes_probe(bool (*fn)(int view));
-    void s2x_bridge_set_iw_probe(bool (*fn)(int view, bool *loading));
-    void s2m_damage_set_link_rtt(double (*fn)());
 }
 #pragma comment(linker, "/alternatename:s2n_join_shutdown=s2r_x0_no_void")
 #pragma comment(linker, "/alternatename:s2m_menu_shutdown=s2r_x0_no_void")

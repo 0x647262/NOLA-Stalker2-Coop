@@ -1,4 +1,5 @@
 #include "s2x_int.h"
+#include "s2x_extern.h"
 #include "s2x_overlay_logic.h"
 #include "s2x_modsub.h"
 #include "s2x_hot.h"
@@ -3215,9 +3216,6 @@ static void t_slow_x1_tags()
     }
 }
 
-extern "C" void s2x_bridge_set_net_probe(bool (*fn)(int view, double *last_rx_age, bool *sx_busy));
-extern "C" void s2x_bridge_set_lanes_probe(bool (*fn)(int view));
-
 static double g_testRxAge = -1.0;
 static bool g_testSxBusy = false;
 static bool test_net_probe(int, double *age, bool *sx)
@@ -3619,8 +3617,6 @@ static void t_round10b()
         fset("netrel", Val::I(1), "test");
     }
 }
-
-extern "C" void s2x_io_set_oodle_dec(bool (*fn)(const void *src, size_t srcLen, void *dst, size_t rawLen));
 
 namespace
 {

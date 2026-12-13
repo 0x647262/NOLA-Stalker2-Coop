@@ -2,6 +2,7 @@
 #include "s2m_bodies.h"
 #include "s2n_nat_api.h"
 #include "s2m_quest.h"
+#include "s2x_extern.h"
 
 #include <algorithm>
 #include <cmath>

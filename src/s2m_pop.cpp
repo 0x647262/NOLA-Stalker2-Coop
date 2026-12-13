@@ -22,7 +22,6 @@ extern "C"
     void s2m_pop_unpause_noop(uint64_t)
     {
     }
-    void s2m_pop_unpause_anims(uint64_t p);
 }
 #pragma comment(linker, "/alternatename:s2m_pop_unmute_audio=s2m_pop_unmute_noop")
 #pragma comment(linker, "/alternatename:s2m_pop_unpause_anims=s2m_pop_unpause_noop")

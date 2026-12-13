@@ -2,6 +2,7 @@
 #include "nola_fastcdc.h"
 #include "nola_fs.h"
 #include "s2m_csave_logic.h"
+#include "s2m_damage.h"
 #include "s2m_lock.h"
 #include "s2m_oodle.h"
 #include "s2m_quest.h"
@@ -48,8 +49,6 @@
 #include <utility>
 #include <vector>
 
-extern "C" int s2m_load_begins(char *guid33);
-extern "C" void s2m_loadscreen_reanchor_dose();
 extern "C" void s2m_vault_no_reanchor_dose()
 {
 }

@@ -65,10 +65,6 @@ extern "C"
 #pragma comment(linker, "/alternatename:s2m_trace_line=s2m_pop_false_trace")
 #pragma comment(linker, "/alternatename:s2m_cgcmc_set_block_uids=s2m_pop_false_block")
 
-extern "C" bool s2n_nat_story_addr(uint64_t a);
-extern "C" bool s2n_nat_story_guid(uint64_t a, char *buf, int cap);
-extern "C" void s2m_cgcmc_set_block_uids(const uint32_t *uids, size_t n);
-
 namespace s2m_pop
 {
 namespace

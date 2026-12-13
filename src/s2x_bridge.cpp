@@ -1,5 +1,6 @@
 #include "s2x_int.h"
 #include "s2x_fr.h"
+#include "s2x_extern.h"
 #include "nola_diag.h"
 #include "nola_hash.h"
 #include "nola_x1.h"

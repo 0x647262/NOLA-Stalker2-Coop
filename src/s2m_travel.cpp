@@ -1,6 +1,7 @@
 #include "s2m_travel.h"
 #include "s2m_hubs.h"
 #include "s2m_mq_logic.h"
+#include "s2x_extern.h"
 #include "nola_fmt.h"
 
 #include <algorithm>
@@ -11,10 +12,6 @@
 #include <cstring>
 #include <ctime>
 #include <memory>
-
-// Defined in s2m_solo.cpp: the client keeps its video scene take open while the host still
-// reports the Bink video as alive. Travel must not release the remote cinematic before that.
-extern "C" bool s2m_solo_scene_video_hold();
 
 namespace s2t
 {

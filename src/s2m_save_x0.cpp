@@ -132,7 +132,6 @@ extern "C"
     void s2m_save_no_void_bool(bool)
     {
     }
-    void s2m_life_load_bypass(bool on);
     bool s2m_save_no_wptake(const std::wstring *, const std::string *, int *kh, int *hs, std::string *, long long *,
                             std::string *err)
     {

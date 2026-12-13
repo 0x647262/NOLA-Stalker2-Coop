@@ -13,9 +13,6 @@
 #include "s2m_cine_x0.h"
 #include "s2x_hot_reg.h"
 
-// Defined in s2m_quest_host.cpp: when the host quest layer last logged a quest event, on the x0::now() clock.
-extern "C" double s2m_quest_host_last_event_at();
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

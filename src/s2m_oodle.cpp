@@ -2,6 +2,7 @@
 
 #include <Windows.h>
 #include "nola_seh.h"
+#include "s2x_extern.h"
 
 #include <cstdint>
 #include <cstring>
@@ -167,7 +168,6 @@ bool pak_oodle_dec_adapter(const void *src, size_t srcLen, void *dst, size_t raw
 }
 } // namespace
 
-extern "C" void s2x_io_set_oodle_dec(bool (*fn)(const void *src, size_t srcLen, void *dst, size_t rawLen));
 extern "C" void s2m_oodle_io_reg_nop(bool (*)(const void *, size_t, void *, size_t))
 {
 }

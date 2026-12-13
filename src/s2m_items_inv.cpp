@@ -35,8 +35,6 @@
 
 extern "C"
 {
-    void s2m_vault_cloud_mirror_file(const char *rel);
-    void s2m_vault_cloud_ensure_restored();
     void s2m_items_no_cloud_mirror(const char *)
     {
     }

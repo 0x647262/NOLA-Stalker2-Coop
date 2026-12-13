@@ -198,3 +198,16 @@ class Link
 };
 
 } // namespace s2r::eos
+
+// Defined in s2r_eos_x0.cpp: C entry points the Steam link calls when the EOS module is present.
+extern "C"
+{
+    int nola_eos_c_auto_start();
+    void nola_eos_c_stop();
+    int nola_eos_c_invite_copy();
+    void nola_eos_c_set_wire(const char *w, int chk);
+    int nola_eos_c_host_peer(int *port_out);
+    void nola_eos_c_session(int mode, int listen_port);
+    void nola_eos_c_status(char *buf, int cap);
+    int nola_eos_c_proxy_active();
+}

@@ -21,6 +21,7 @@
 #include "nola_time.h"
 #include "nola_utf.h"
 #include "s2m_wshot_fx_logic.h"
+#include "s2m_audio.h"
 #include "s2m_audio_logic.h"
 #include "s2m_wshot_logic.h"
 #include "s2m_wsub_logic.h"
@@ -73,10 +74,6 @@ extern "C" bool s2m_wshot_nat_bullet_cov_none(uint64_t)
 {
     return false;
 }
-// Spoken-line tap, defined in s2m_audio.cpp.
-extern "C" void s2m_audio_vo_tap(int on);
-extern "C" void s2m_audio_vo_mirror(int on);
-extern "C" int s2m_audio_vo_next(uint64_t *cursor, uint32_t *id, uint64_t *obj, uint64_t *at);
 extern "C" void s2m_wshot_vo_tap_none(int)
 {
 }

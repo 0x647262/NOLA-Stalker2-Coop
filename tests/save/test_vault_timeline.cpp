@@ -1,4 +1,5 @@
 #include "nola_fastcdc.h"
+#include "s2m_damage.h"
 #include "s2m_loadscreen_logic.h"
 #include "s2m_vault.h"
 #include "s2m_vault_meta.h"

@@ -17,7 +17,6 @@
 extern "C" void nola_eos_no_note(const void *)
 {
 }
-extern "C" void nola_steam_c_emit_note(const void *p);
 #pragma comment(linker, "/alternatename:nola_steam_c_emit_note=nola_eos_no_note")
 
 namespace s2r
