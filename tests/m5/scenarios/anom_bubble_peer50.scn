@@ -1,0 +1,18 @@
+role host
+flag anomsync 1
+flag anomr 6000
+flag anompeerr 2500
+pawn 0 0 0
+peer 5000 2000 0
+obj BB1 BP_SoapBubbleAnomaly_C Anomaly anom 5000 0 0
+nia BB1 ExplosionParticle 1 0
+time 1
+tick
+time 2
+tick
+nia BB1 ExplosionBurst 1 1
+time 2.5
+tick
+expect_new world.anom_bubble_tx ent=1;BP_SoapBubbleAnomaly_C;5000,0,0;B peer=0
+expect_status anom.btx=1
+expect_status anom.bfar=0

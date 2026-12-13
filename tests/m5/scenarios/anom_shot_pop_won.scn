@@ -1,0 +1,22 @@
+role client
+flag anomsync 1
+flag anomr 6000
+pawn 0 0 0
+obj BB1 BP_SoapBubbleAnomaly_C Anomaly anom 3000 0 0
+nia BB1 ExplosionParticle 1 0
+nia BB1 SplashParticle 1 0
+time 1
+tick
+peershot 6000 0 0 -1 0 0
+time 1.1
+remote AN 1;BP_SoapBubbleAnomaly_C;3000,0,0;B
+tick
+expect_new world.anom_shot_pop act=host_won ent=3000,0,0
+expect_new CALL BB1/ExplosionParticle.Activate(true)
+time 1.6
+tick
+expect_none world.anom_shot_pop act=local
+expect_none OUT #AN:
+expect_status anom.spl=0
+expect_status anom.spw=1
+expect_status anom.btx=0

@@ -1,0 +1,15 @@
+role host
+flag anomsync 1
+flag anompeerr 0
+pawn 0 0 0
+peer 20000 0 0
+obj AN1 BP_ElectroAnomaly_C Anomaly anom 20500 0 0
+time 1
+tick
+activate AN1
+expect_none world.anom_hook_tx
+expect_status anom.htx=0
+expect_status anom.hfar=1
+expect_status anom.hpeer=0
+time 2
+tick

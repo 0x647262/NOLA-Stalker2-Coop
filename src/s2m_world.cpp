@@ -14,6 +14,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <set>
 #include <sstream>
 
@@ -625,6 +626,9 @@ constexpr double kAnomWakeHold = 3.0;
 constexpr double kAnomMoveWakeGap = 2.0;
 // A popped bubble is one event; the explosion effect stays active for about a second.
 constexpr double kAnomBubbleGap = 0.5;
+// A peer shot only pops a local bubble within this reach, and only after the peer's own pop had this long to arrive.
+constexpr double kAnomShotPopRange = 10000.0;
+constexpr double kAnomShotPopWait = 0.3;
 
 std::string last_segment(const std::string &full)
 {
@@ -4165,6 +4169,7 @@ void World::anom_tick()
     int64_t pid = 0;
     if (!env_.local_pawn(pp, pid))
         return;
+    anom_shotpop_tick(env_.now());
     {
         bool changed = false;
         if (!A.lastPid || *A.lastPid != pid)
@@ -4212,6 +4217,13 @@ void World::anom_tick()
             std::vector<AnomEnt> L;
             std::vector<Ref> objs;
             env_.list_class("Anomaly", objs);
+            // Bubbles near a remote player also go on the probe list (nearest first, capped): the pop is only visible
+            // to this peer's simulation, and the player standing next to it cannot report it from here.
+            const double peerR = anom_peer_radius();
+            const double peerListR = peerR + 500.0;
+            static const std::vector<Vec3> kNoPeers;
+            const std::vector<Vec3> &peers = peerR > 0 ? anom_peers(now) : kNoPeers;
+            std::vector<std::pair<double, AnomEnt>> peerExtra;
             for (Ref o : objs)
             {
                 if (!env_.valid(o))
@@ -4239,8 +4251,17 @@ void World::anom_tick()
                     continue;
                 if (moving && !env_.location(o, q))
                     continue;
+                bool peerOnly = false;
+                double peerD2 = 0;
                 if ((q.x - pp.x) * (q.x - pp.x) + (q.y - pp.y) * (q.y - pp.y) >= R * R)
-                    continue;
+                {
+                    if (peers.empty() || !is_bubble_anom_cls(c))
+                        continue;
+                    peerD2 = anom_peer_d2(q, now);
+                    if (peerD2 > peerListR * peerListR)
+                        continue;
+                    peerOnly = true;
+                }
                 Vec3 s{1, 1, 1};
                 Vec3 s2;
                 if (env_.call_vec(o, "GetActorScale3D", s2))
@@ -4255,8 +4276,27 @@ void World::anom_tick()
                 a.r = row->second.r * std::max(s.x, s.y);
                 a.h = row->second.h * s.z;
                 a.cd = std::max((double)row->second.cd, env_.flag("anomcd", 3));
-                L.push_back(a);
+                a.peerOnly = peerOnly;
+                if (is_bubble_anom_cls(c))
+                {
+                    int sr = 0, sh = 0;
+                    if (env_.anom_shape_bounds(o, sr, sh) && sr > 0)
+                        a.br = std::min(std::max((double)sr, 100.0), 300.0);
+                }
+                if (peerOnly)
+                    peerExtra.emplace_back(peerD2, std::move(a));
+                else
+                    L.push_back(std::move(a));
             }
+            constexpr size_t kPeerBubbleCap = 32;
+            if (peerExtra.size() > kPeerBubbleCap)
+            {
+                std::partial_sort(peerExtra.begin(), peerExtra.begin() + (std::ptrdiff_t)kPeerBubbleCap,
+                                  peerExtra.end(), [](const auto &l, const auto &r) { return l.first < r.first; });
+                peerExtra.resize(kPeerBubbleCap);
+            }
+            for (auto &pe : peerExtra)
+                L.push_back(std::move(pe.second));
             A.list = std::move(L);
             A.moveRefs = std::move(newMove);
             // pwrldiag>=2: one-shot dump of the non-AAnomaly actor classes within 12 m of the pawn. Anomalous
@@ -4369,7 +4409,12 @@ void World::anom_tick()
             // Both peers watch their own bubble effect: a client pop is relayed to the host the same way a host pop
             // reaches a client, and the receiver claims it so it is never echoed back.
             if (is_bubble_anom_cls(a.cls) && env_.valid(a.ref))
-                anom_bubble_probe(a.ref, a.cls, a.key, now);
+            {
+                // Peer-only means outside this pawn's own range right now, not just when the list was built.
+                const double ownR = env_.flag("anomr", 6000);
+                const bool outsideOwn = (a.x - pp.x) * (a.x - pp.x) + (a.y - pp.y) * (a.y - pp.y) >= ownR * ownR;
+                anom_bubble_probe(a.ref, a.cls, a.key, Vec3{a.x, a.y, a.z}, now, a.peerOnly && outsideOwn);
+            }
             bool inside = (a.x - pp.x) * (a.x - pp.x) + (a.y - pp.y) * (a.y - pp.y) <= a.r * a.r &&
                           std::fabs(pp.z - a.z) <= std::max(a.h, 200.0);
             auto st = A.sent.find(a.key);
@@ -4603,10 +4648,16 @@ void World::anom_on_activate(Ref actor, const char *src, bool is_active_state)
     const bool nearBolt = !nearPlayer && d2 <= 4500.0 * 4500.0 && env_.near_local_bolt(q, 500.0);
     // Gunshot-triggered anomalies outside the player's own ring still matter to the peer for 0.75 s after a shot.
     const bool nearShot = !nearPlayer && !nearBolt && d2 <= 6000.0 * 6000.0 && env_.recent_shot(0.75);
-    if (!nearPlayer && !nearBolt && !nearShot)
+    // The other player's own ring counts as well: an activation next to them is relevant even when it is far from
+    // this pawn.
+    const double peerR = anom_peer_radius();
+    const bool nearPeer = !nearPlayer && !nearBolt && !nearShot && peerR > 0 && anom_near_peer(q, peerR, now);
+    if (!nearPlayer && !nearBolt && !nearShot && !nearPeer)
     {
         ++A.hookFarSkip;
         ++A.stats.hook_far;
+        if (anom_peers(now).empty())
+            ++A.stats.hook_far_nopeer;
         return;
     }
     AnomalyRow row{3, 200, 250, c};
@@ -4649,6 +4700,8 @@ void World::anom_on_activate(Ref actor, const char *src, bool is_active_state)
     }
     ++A.seq;
     ++A.hookTx;
+    if (nearPeer)
+        ++A.stats.hook_peer;
     if (is_active_state)
         ++A.stats.active_tx;
     else
@@ -4664,9 +4717,9 @@ void World::anom_on_activate(Ref actor, const char *src, bool is_active_state)
         A.hookTxLogAt = now;
         A.hookTxLogSup = 0;
         std::string supStr = sup > 0 ? fmt(" sup=%d", sup) : std::string();
-        env_.log(fmt("world.anom_hook_tx src=%s stage=%s ent=%s dist_cm=%.0f bolt=%d shot=%d%s%s",
+        env_.log(fmt("world.anom_hook_tx src=%s stage=%s ent=%s dist_cm=%.0f bolt=%d shot=%d peer=%d%s%s",
                      src && *src ? src : "unknown", is_active_state ? "active" : "act", e.c_str(), std::sqrt(d2),
-                     nearBolt ? 1 : 0, nearShot ? 1 : 0, supStr.c_str(),
+                     nearBolt ? 1 : 0, nearShot ? 1 : 0, nearPeer ? 1 : 0, supStr.c_str(),
                      dbg ? anom_dbg_sfx(now, nullptr).c_str() : ""));
     }
     else
@@ -4790,7 +4843,41 @@ void World::anom_move_wake(Ref actor, const std::string &cls, double now)
     }
 }
 
-void World::anom_bubble_probe(Ref actor, const std::string &cls, const std::string &key, double now)
+const std::vector<Vec3> &World::anom_peers(double now)
+{
+    Anom &A = anom_;
+    if (now - A.peerAt >= 0.25 || now < A.peerAt)
+    {
+        A.peerAt = now;
+        A.peerPos.clear();
+        env_.remote_players(A.peerPos);
+    }
+    return A.peerPos;
+}
+
+double World::anom_peer_d2(const Vec3 &q, double now)
+{
+    double best = std::numeric_limits<double>::infinity();
+    for (const Vec3 &p : anom_peers(now))
+    {
+        const double dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z;
+        best = std::min(best, dx * dx + dy * dy + dz * dz);
+    }
+    return best;
+}
+
+bool World::anom_near_peer(const Vec3 &q, double radius, double now)
+{
+    return anom_peer_d2(q, now) <= radius * radius;
+}
+
+double World::anom_peer_radius()
+{
+    return std::max(0.0, env_.flag("anompeerr", 2500));
+}
+
+void World::anom_bubble_probe(Ref actor, const std::string &cls, const std::string &key, const Vec3 &q, double now,
+                              bool peerOnly)
 {
     Anom &A = anom_;
     if (!env_.valid(actor))
@@ -4816,13 +4903,136 @@ void World::anom_bubble_probe(Ref actor, const std::string &cls, const std::stri
     B.expl = active;
     if (!rose || now - B.txAt < kAnomBubbleGap)
         return;
-    B.txAt = now;
+    // A bubble that is only on the list because a remote player was near it is sent only while that player still is.
+    if (peerOnly && !anom_near_peer(q, anom_peer_radius(), now))
+    {
+        ++A.stats.bubble_far;
+        return;
+    }
+    anom_bubble_emit(cls, key, now, peerOnly);
+}
+
+void World::anom_bubble_emit(const std::string &cls, const std::string &key, double now, bool peerOnly)
+{
+    Anom &A = anom_;
+    A.bubbles[key].txAt = now;
     ++A.seq;
     ++A.stats.bubble_tx;
+    if (peerOnly)
+        ++A.stats.bubble_peer;
     std::string e = fmt("%d;%s;%s;B", A.seq, cls.c_str(), key.c_str());
     A.out.push_back(AnomOut{e, now + 1.0});
     env_.flush_out_p0();
-    env_.log(fmt("world.anom_bubble_tx ent=%s", e.c_str()));
+    env_.log(fmt("world.anom_bubble_tx ent=%s peer=%d", e.c_str(), peerOnly ? 1 : 0));
+}
+
+void World::anom_peer_shot(const Vec3 &o, const Vec3 &d)
+{
+    if (env_.flag("anomsync", 0) != 1 || env_.flag("anomshotpop", 1) != 1)
+        return;
+    Anom &A = anom_;
+    const double len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    if (!std::isfinite(len) || len < 1e-6 || !std::isfinite(o.x + o.y + o.z))
+        return;
+    const double ux = d.x / len, uy = d.y / len, uz = d.z / len;
+    const double now = env_.now();
+    const AnomEnt *best = nullptr;
+    double bestT = std::numeric_limits<double>::infinity();
+    bool farHit = false;
+    for (const AnomEnt &a : A.list)
+    {
+        if (!is_bubble_anom_cls(a.cls) || !env_.valid(a.ref))
+            continue;
+        const double cx = a.x - o.x, cy = a.y - o.y, cz = a.z - o.z;
+        const double t = cx * ux + cy * uy + cz * uz;
+        const double perp2 = cx * cx + cy * cy + cz * cz - t * t;
+        if (t < 0 || perp2 > a.br * a.br)
+            continue;
+        const double entry = std::max(0.0, t - std::sqrt(a.br * a.br - perp2));
+        if (entry > kAnomShotPopRange)
+        {
+            farHit = true;
+            continue;
+        }
+        if (entry < bestT)
+        {
+            bestT = entry;
+            best = &a;
+        }
+    }
+    if (!best)
+    {
+        if (farHit)
+        {
+            ++A.stats.shot_far;
+            if (now - A.shotFarLogAt >= 1.0)
+            {
+                A.shotFarLogAt = now;
+                env_.log("world.anom_shot_pop act=miss_far");
+            }
+        }
+        return;
+    }
+    for (const ShotPop &p : A.shotPops)
+        if (p.key == best->key)
+            return;
+    auto bi = A.bubbles.find(best->key);
+    if (bi != A.bubbles.end() && (bi->second.expl || now - bi->second.txAt < 1.0))
+    {
+        // The pop already happened here (the peer's pop beat its shot).
+        ++A.stats.shot_won;
+        env_.log(fmt("world.anom_shot_pop act=host_won ent=%s early=1", best->key.c_str()));
+        return;
+    }
+    A.shotPops.push_back(
+        ShotPop{best->ref, best->cls, best->key, Vec3{best->x, best->y, best->z}, now + kAnomShotPopWait});
+}
+
+bool World::anom_shotpop_won(const Vec3 &q, double now)
+{
+    Anom &A = anom_;
+    (void)now;
+    for (auto it = A.shotPops.begin(); it != A.shotPops.end(); ++it)
+    {
+        const double dx = it->q.x - q.x, dy = it->q.y - q.y, dz = it->q.z - q.z;
+        if (dx * dx + dy * dy + dz * dz > 300.0 * 300.0)
+            continue;
+        ++A.stats.shot_won;
+        env_.log(fmt("world.anom_shot_pop act=host_won ent=%s", it->key.c_str()));
+        A.shotPops.erase(it);
+        return true;
+    }
+    return false;
+}
+
+void World::anom_shotpop_tick(double now)
+{
+    Anom &A = anom_;
+    if (A.shotPops.empty())
+        return;
+    std::vector<ShotPop> due;
+    for (auto it = A.shotPops.begin(); it != A.shotPops.end();)
+    {
+        if (it->due <= now)
+        {
+            due.push_back(std::move(*it));
+            it = A.shotPops.erase(it);
+        }
+        else
+            ++it;
+    }
+    for (ShotPop &p : due)
+    {
+        if (!env_.valid(p.ref))
+            continue;
+        const bool ok = anom_bubble_pop(p.ref, p.cls, p.key, p.q);
+        if (ok)
+        {
+            ++A.stats.shot_local;
+            anom_bubble_emit(p.cls, p.key, now, false);
+        }
+        env_.log(fmt("world.anom_shot_pop act=local ent=%s ok=%d", p.key.c_str(), ok ? 1 : 0));
+    }
 }
 
 bool World::anom_bubble_pop(Ref actor, const std::string &cls, const std::string &key, const Vec3 &q)
@@ -5181,6 +5391,7 @@ void World::anom_recv(const std::string &rem, const std::string &pre, double now
                 if (isBubble)
                 {
                     // A bubble has no activation cycle: the pop is the explosion effect itself.
+                    anom_shotpop_won(Vec3{x, y, z}, now);
                     const bool ok = anom_bubble_pop(best, c, f[2], Vec3{x, y, z});
                     if (ok)
                         ++A.rxOk;
@@ -5948,7 +6159,8 @@ std::string World::status()
         "world door.seen=%d door.pend=%d dobj.seen=%d dobj.miss=%d dobj.broken=%d dobj.mine=%d ien.seen=%d "
         "anom.list=%d door.lock=%d door.lpend=%d ien.bpend=%d anom.htx=%d anom.hecho=%d anom.hfar=%d anom.rxok=%d "
         "anom.rxmiss=%d anom.ctx=%d anom.crx=%d anom.atx=%d anom.arx=%d anom.actv=%d anom.amb=%d anom.noas=%d "
-        "anom.wake=%d anom.wmiss=%d anom.mwake=%d anom.btx=%d anom.brx=%d aa.tx=%d aa.rx=%d aa.miss=%d door.fast=%llu",
+        "anom.wake=%d anom.wmiss=%d anom.mwake=%d anom.btx=%d anom.brx=%d aa.tx=%d aa.rx=%d aa.miss=%d door.fast=%llu "
+        "anom.hpeer=%d anom.hfarnp=%d anom.bpeer=%d anom.bfar=%d anom.spl=%d anom.spw=%d anom.spf=%d",
         (int)door_.seen.size(), (int)door_.pend.size(), (int)dobj_.seen.size(), (int)dobj_.miss.size(),
         (int)dobj_.broken.size(), (int)dobj_.mine.size(), (int)ien_.seen.size(), (int)anom_.list.size(),
         (int)door_.lseen.size(), (int)door_.lpend.size(), (int)ien_.bpend.size(), anom_.hookTx,
@@ -5956,7 +6168,9 @@ std::string World::status()
         anom_.stats.clicker_rx, anom_.stats.act_tx, anom_.stats.act_rx, anom_.stats.active_tx, anom_.stats.ambient_skip,
         anom_.stats.no_asset_drop, anom_.stats.wake_ok, anom_.stats.wake_miss, anom_.stats.move_wake,
         anom_.stats.bubble_tx, anom_.stats.bubble_rx, anom_.stats.arch_tx, anom_.stats.arch_rx, anom_.archMiss,
-        (unsigned long long)door_.fast_reads);
+        (unsigned long long)door_.fast_reads, anom_.stats.hook_peer, anom_.stats.hook_far_nopeer,
+        anom_.stats.bubble_peer, anom_.stats.bubble_far, anom_.stats.shot_local, anom_.stats.shot_won,
+        anom_.stats.shot_far);
 }
 
 } // namespace s2m

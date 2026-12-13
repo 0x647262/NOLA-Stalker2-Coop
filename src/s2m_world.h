@@ -156,6 +156,10 @@ class Env
     {
         return false;
     }
+    // Last known positions of the connected remote players (fresh pose only). Appends to `out`; no peers by default.
+    virtual void remote_players(std::vector<Vec3> & /*out*/)
+    {
+    }
     virtual bool call(Ref r, const char *fn, const std::vector<Arg> &args) = 0;
     virtual MeshRead mesh_name(Ref actor, std::string &out) = 0;
     virtual Ref asset(const char *path) = 0;
@@ -323,6 +327,9 @@ class World
     void anom_tick();
     void anom_on_activate(Ref actor, const char *src, bool is_active_state = false);
     void anom_clicker_hit(const Vec3 &q);
+    // A shot fired by a remote player: origin and direction (any length) in world space. Tests the ray
+    // against the bubbles this peer has loaded and pops the first one when the shooter's own pop does not arrive.
+    void anom_peer_shot(const Vec3 &origin, const Vec3 &dir);
     struct AnomStats
     {
         int clicker_tx = 0;
@@ -334,13 +341,20 @@ class World
         int no_asset_drop = 0;
         int hook_echo = 0;
         int hook_far = 0;
+        int hook_far_nopeer = 0; // subset of hook_far: no remote player position was known to rescue the event
+        int hook_peer = 0;       // hook events kept because a remote player stood inside the near radius
         int rx_miss = 0;
         int skip_active = 0;    // #AN force skipped: local anomaly already in its active phase
         int stage2_confirm = 0; // ;2 arrived while our own force was still in flight (no second force)
         int wake_ok = 0;        // activation tick interval opened to 0 before a peer-triggered force
         int wake_miss = 0;      // engine exposed no tick interval path on that actor
         int move_wake = 0;      // IdleParticle re-activated on a wandering orb
-        int bubble_tx = 0;      // bubble pops broadcast from the host
+        int bubble_tx = 0;      // bubble pops broadcast to the peer
+        int bubble_peer = 0;    // subset of bubble_tx: popped bubble was outside our own range and inside a peer's
+        int bubble_far = 0;     // pops of peer-only bubbles dropped: the remote player was no longer near
+        int shot_local = 0;     // peer shot popped a local bubble (no host pop within the window)
+        int shot_won = 0;       // peer shot hit a bubble but the peer's own pop arrived first
+        int shot_far = 0;       // peer shot ray reaches a bubble only beyond the shot-pop range
         int bubble_rx = 0;      // bubble pops replayed from the peer
         int arch_tx = 0;        // #AA entries published
         int arch_rx = 0;        // #AA entries applied
@@ -596,6 +610,16 @@ class World
         std::string cls;
         Ref ref;
         double x = 0, y = 0, z = 0, r = 0, h = 0, cd = 0;
+        double br = 150;       // bubble body radius for the shot hit test
+        bool peerOnly = false; // inside a remote player's range only (bubble probe, no enter events)
+    };
+    // A bubble a peer shot hit, waiting for the peer's own pop before it is popped locally.
+    struct ShotPop
+    {
+        Ref ref;
+        std::string cls, key;
+        Vec3 q{};
+        double due = 0;
     };
     struct AnomOut
     {
@@ -699,6 +723,10 @@ class World
         Vec3 nearScanPos{};                      // pawn position of that dump (re-runs after 30 m of travel)
         bool hasScanPos = false;
         Vec3 scanPos{};
+        std::vector<ShotPop> shotPops;
+        double shotFarLogAt = -1e9;
+        std::vector<Vec3> peerPos; // remote player positions, refreshed on a short cadence by anom_peers()
+        double peerAt = -1e9;
         int hookTx = 0;
         int hookSuppressedEcho = 0;
         int hookFarSkip = 0;
@@ -780,6 +808,16 @@ class World
     int sessions_all();
     bool key_beyond(const std::string &k, const Vec3 &pos, double r2) const;
     void anom_ensure_tab();
+    // Remote player positions, cached for a quarter second so per-event hooks stay cheap.
+    const std::vector<Vec3> &anom_peers(double now);
+    double anom_peer_d2(const Vec3 &q, double now); // squared distance to the nearest remote player (inf if none)
+    bool anom_near_peer(const Vec3 &q, double radius, double now);
+    // anompeerr (cm): radius around a remote player inside which anomaly events are relevant; 0 turns it off.
+    double anom_peer_radius();
+    void anom_shotpop_tick(double now);
+    // True (and the pending local pop is cancelled) when the peer's own pop for a shot-hit bubble arrived.
+    bool anom_shotpop_won(const Vec3 &q, double now);
+    void anom_bubble_emit(const std::string &cls, const std::string &key, double now, bool peerOnly);
     void anom_recv(const std::string &rem, const std::string &pre, double now, const char *src = "frame");
     // Opens the activation tick of one anomaly actor so a peer-triggered ForceActivateOnce is consumed on the
     // next frame instead of the next coarse tick; the original interval is restored by anom_wake_expire().
@@ -787,8 +825,11 @@ class World
     void anom_wake_expire(double now);
     // Re-activates an idle VFX component (IdleParticle) that is visible but stopped, as seen on the circus orbs.
     void anom_move_wake(Ref actor, const std::string &cls, double now);
-    // Host: detects a bubble pop from its explosion Niagara and queues the #AN ;B entry.
-    void anom_bubble_probe(Ref actor, const std::string &cls, const std::string &key, double now);
+    // Detects a bubble pop from its explosion Niagara and queues the #AN ;B entry. `peerOnly` marks a bubble that is
+    // outside the local player's range and only watched because a remote player is near it; its pop is sent only
+    // while that player is within anompeerr of `q`.
+    void anom_bubble_probe(Ref actor, const std::string &cls, const std::string &key, const Vec3 &q, double now,
+                           bool peerOnly);
     // Receiver: replays a popped bubble on the matching local actor and claims the pop so the local probe does not
     // send it straight back.
     bool anom_bubble_pop(Ref actor, const std::string &cls, const std::string &key, const Vec3 &q);
@@ -815,6 +856,8 @@ class World
 };
 
 std::vector<std::string> world_export_dobj_broken();
+// A remote player's shot as received (pitch/yaw in degrees, world space). Origin is taken from that player's pose.
+void world_peer_shot(int view, double pitchDeg, double yawDeg);
 void world_restore_dobj_broken(const std::vector<std::string> &keys);
 uint64_t world_digest();
 

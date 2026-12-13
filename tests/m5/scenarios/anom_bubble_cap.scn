@@ -1,0 +1,49 @@
+role host
+flag anomsync 1
+flag anomr 6000
+flag anompeerr 2500
+pawn 0 0 0
+peer 20000 0 0
+obj BB0 BP_SoapBubbleAnomaly_C Anomaly anom 20000 0 0
+obj BB1 BP_SoapBubbleAnomaly_C Anomaly anom 20020 0 0
+obj BB2 BP_SoapBubbleAnomaly_C Anomaly anom 20040 0 0
+obj BB3 BP_SoapBubbleAnomaly_C Anomaly anom 20060 0 0
+obj BB4 BP_SoapBubbleAnomaly_C Anomaly anom 20080 0 0
+obj BB5 BP_SoapBubbleAnomaly_C Anomaly anom 20100 0 0
+obj BB6 BP_SoapBubbleAnomaly_C Anomaly anom 20120 0 0
+obj BB7 BP_SoapBubbleAnomaly_C Anomaly anom 20140 0 0
+obj BB8 BP_SoapBubbleAnomaly_C Anomaly anom 20160 0 0
+obj BB9 BP_SoapBubbleAnomaly_C Anomaly anom 20180 0 0
+obj BB10 BP_SoapBubbleAnomaly_C Anomaly anom 20200 0 0
+obj BB11 BP_SoapBubbleAnomaly_C Anomaly anom 20220 0 0
+obj BB12 BP_SoapBubbleAnomaly_C Anomaly anom 20240 0 0
+obj BB13 BP_SoapBubbleAnomaly_C Anomaly anom 20260 0 0
+obj BB14 BP_SoapBubbleAnomaly_C Anomaly anom 20280 0 0
+obj BB15 BP_SoapBubbleAnomaly_C Anomaly anom 20300 0 0
+obj BB16 BP_SoapBubbleAnomaly_C Anomaly anom 20320 0 0
+obj BB17 BP_SoapBubbleAnomaly_C Anomaly anom 20340 0 0
+obj BB18 BP_SoapBubbleAnomaly_C Anomaly anom 20360 0 0
+obj BB19 BP_SoapBubbleAnomaly_C Anomaly anom 20380 0 0
+obj BB20 BP_SoapBubbleAnomaly_C Anomaly anom 20400 0 0
+obj BB21 BP_SoapBubbleAnomaly_C Anomaly anom 20420 0 0
+obj BB22 BP_SoapBubbleAnomaly_C Anomaly anom 20440 0 0
+obj BB23 BP_SoapBubbleAnomaly_C Anomaly anom 20460 0 0
+obj BB24 BP_SoapBubbleAnomaly_C Anomaly anom 20480 0 0
+obj BB25 BP_SoapBubbleAnomaly_C Anomaly anom 20500 0 0
+obj BB26 BP_SoapBubbleAnomaly_C Anomaly anom 20520 0 0
+obj BB27 BP_SoapBubbleAnomaly_C Anomaly anom 20540 0 0
+obj BB28 BP_SoapBubbleAnomaly_C Anomaly anom 20560 0 0
+obj BB29 BP_SoapBubbleAnomaly_C Anomaly anom 20580 0 0
+obj BB30 BP_SoapBubbleAnomaly_C Anomaly anom 20600 0 0
+obj BB31 BP_SoapBubbleAnomaly_C Anomaly anom 20620 0 0
+obj BB32 BP_SoapBubbleAnomaly_C Anomaly anom 20640 0 0
+obj BB33 BP_SoapBubbleAnomaly_C Anomaly anom 20660 0 0
+obj BB34 BP_SoapBubbleAnomaly_C Anomaly anom 20680 0 0
+obj BB35 BP_SoapBubbleAnomaly_C Anomaly anom 20700 0 0
+obj BB36 BP_SoapBubbleAnomaly_C Anomaly anom 20720 0 0
+obj BB37 BP_SoapBubbleAnomaly_C Anomaly anom 20740 0 0
+obj BB38 BP_SoapBubbleAnomaly_C Anomaly anom 20760 0 0
+obj BB39 BP_SoapBubbleAnomaly_C Anomaly anom 20780 0 0
+time 1
+tick
+expect_status anom.list=32

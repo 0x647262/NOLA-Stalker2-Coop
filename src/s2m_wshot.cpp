@@ -32,6 +32,12 @@
 #include <Unreal/UObjectArray.hpp>
 #endif
 
+namespace s2m
+{
+// Defined in s2m_world_x0.cpp; declared here so the console-only build links against its test stub.
+void world_peer_shot(int view, double pitchDeg, double yawDeg);
+} // namespace s2m
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -2452,6 +2458,9 @@ void ws_play(Ws &W, const WsEnt &e, double now, int v)
     std::optional<std::pair<double, double>> aim;
     if (e.dir && WS_FI("wstrdir", 1) == 1)
         aim = std::make_pair(e.ap, e.ay);
+    // A player's shot can pop a bubble that only this PC has loaded; the anomaly layer ray-tests it.
+    if (ply && e.dir)
+        s2m::world_peer_shot(ply_view(e.nm), e.ap, e.ay);
     const uint64_t peer = is_ply(e.nm) ? (uint64_t)(ply_view(e.nm) + 1) : 1;
     uint64_t sessMix = (v >= 0 && v < x0::kMaxClients) ? (W.seqGen[v] * 0xBF58476D1CE4E5B9ULL) : 0ULL;
     if (is_ply(e.nm))

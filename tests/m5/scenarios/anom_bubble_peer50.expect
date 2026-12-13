@@ -1,0 +1,8 @@
+TICK 1
+LOG world.anom_tab ok=1 file=s2u_anomaly.tsv rows=19
+LOG world.aa_scan ok=1 actors=0 probes=8
+TICK 2
+TICK 3
+LOG world.anom_bubble_tx ent=1;BP_SoapBubbleAnomaly_C;5000,0,0;B peer=0
+OUT #AN:1;BP_SoapBubbleAnomaly_C;5000,0,0;B
+END fails=0 flushes=1

@@ -538,6 +538,18 @@ class XEnv : public Env
         const double t = s2m::damage::last_local_shot();
         return t > 0 && x0::now() - t <= window;
     }
+    void remote_players(std::vector<Vec3> &out) override
+    {
+        // Pose snapshots only: a handful of views, no actor calls. A pose older than 5 s no longer says where the
+        // player is.
+        constexpr double kPoseAge = 5.0;
+        const double now = x0::now();
+        x0::each_view([&](int, const x0::Snap &s, const x0::Peer &p) {
+            if (!s.ok || !s.has_pos || p.state != x0::Peer::up || p.left || s.recv < 0 || now - s.recv > kPoseAge)
+                return;
+            out.push_back(Vec3{s.x, s.y, s.z});
+        });
+    }
     MeshRead mesh_name(Ref actor, std::string &out) override
     {
         x0::Ref a = to_x(actor);
@@ -1201,13 +1213,18 @@ void anom_diag_summary(const World *w)
     const int dEcho = cur.hook_echo - g_anomStatPrev.hook_echo;
     const int dFar = cur.hook_far - g_anomStatPrev.hook_far;
     const int dMiss = cur.rx_miss - g_anomStatPrev.rx_miss;
+    const int dPeer = cur.hook_peer - g_anomStatPrev.hook_peer;
+    const int dFarNp = cur.hook_far_nopeer - g_anomStatPrev.hook_far_nopeer;
+    const int dBubPeer = cur.bubble_peer - g_anomStatPrev.bubble_peer;
     g_anomStatPrev = cur;
     g_anomDropPrev = curDrop;
-    if ((dClickTx | dClickRx | dActTx | dActRx | dActiveTx | dAmbSkip | dNoAsset | dDrop | dEcho | dFar | dMiss) == 0)
+    if ((dClickTx | dClickRx | dActTx | dActRx | dActiveTx | dAmbSkip | dNoAsset | dDrop | dEcho | dFar | dMiss |
+         dPeer | dFarNp | dBubPeer) == 0)
         return;
     x0::logf("world.anom_stat10 clicker_tx=%d clicker_rx=%d act_tx=%d act_rx=%d active_tx=%d ambient_skip=%d "
-             "no_asset_drop=%d hook_drop=%d echo=%d far=%d miss=%d",
-             dClickTx, dClickRx, dActTx, dActRx, dActiveTx, dAmbSkip, dNoAsset, dDrop, dEcho, dFar, dMiss);
+             "no_asset_drop=%d hook_drop=%d echo=%d far=%d far_nopeer=%d peer=%d bubble_peer=%d miss=%d",
+             dClickTx, dClickRx, dActTx, dActRx, dActiveTx, dAmbSkip, dNoAsset, dDrop, dEcho, dFar, dFarNp, dPeer,
+             dBubPeer, dMiss);
 }
 } // namespace
 
@@ -1227,6 +1244,20 @@ namespace s2m
 std::vector<std::string> world_export_dobj_broken()
 {
     return g_world ? g_world->export_dobj_broken() : std::vector<std::string>{};
+}
+
+void world_peer_shot(int view, double pitchDeg, double yawDeg)
+{
+    if (!g_world || view < 0 || view >= x0::views())
+        return;
+    const x0::Snap &s = x0::remote(view);
+    if (!s.ok || !s.has_pos || !std::isfinite(pitchDeg) || !std::isfinite(yawDeg))
+        return;
+    constexpr double kDeg = 3.14159265358979323846 / 180.0;
+    const double p = pitchDeg * kDeg, y = yawDeg * kDeg;
+    // The wire carries the shooter's aim only; the pose snapshot places the eye (same offset the tracer uses).
+    g_world->anom_peer_shot(Vec3{s.x, s.y, s.z + x0::fd("wstreye", 64)},
+                            Vec3{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)});
 }
 
 void world_restore_dobj_broken(const std::vector<std::string> &keys)

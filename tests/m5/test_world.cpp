@@ -120,6 +120,7 @@ class FakeEnv : public Env
     bool pawn_set = true;
     long pawn_id = 0;
     double shot_at = -1e9;
+    std::vector<Vec3> peers;
     std::set<std::string> deny;
     std::map<std::string, int> assets;
     int flushes = 0;
@@ -518,6 +519,10 @@ class FakeEnv : public Env
     bool recent_shot(double window) override
     {
         return shot_at > 0 && t - shot_at <= window;
+    }
+    void remote_players(std::vector<Vec3> &out) override
+    {
+        out.insert(out.end(), peers.begin(), peers.end());
     }
 
     bool allowed(const Obj &o, const std::string &f) const
@@ -992,6 +997,15 @@ struct Runner
             e.objs[(size_t)idx(1)].has_tick_iv = false;
         else if (c == "shot")
             e.shot_at = num(1);
+        else if (c == "peershot")
+            w->anom_peer_shot(Vec3{num(1), num(2), num(3)}, Vec3{num(4), num(5), num(6)});
+        else if (c == "peer")
+        {
+            if (t[1] == "-")
+                e.peers.clear();
+            else
+                e.peers.push_back(Vec3{num(1), num(2), num(3)});
+        }
         else if (c == "alpha")
         {
             Obj &o = e.objs[(size_t)idx(1)];

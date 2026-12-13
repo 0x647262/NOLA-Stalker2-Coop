@@ -1196,3 +1196,10 @@ void console(std::string_view full)
     fo::tr("quest console " + std::string(full));
 }
 } // namespace s2m_quest
+
+namespace s2m
+{
+void world_peer_shot(int, double, double)
+{
+}
+} // namespace s2m

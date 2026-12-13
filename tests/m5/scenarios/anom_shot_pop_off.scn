@@ -1,0 +1,16 @@
+role host
+flag anomshotpop 0
+flag anomsync 1
+flag anomr 6000
+pawn 0 0 0
+obj BB1 BP_SoapBubbleAnomaly_C Anomaly anom 3000 0 0
+nia BB1 ExplosionParticle 1 0
+nia BB1 SplashParticle 1 0
+time 1
+tick
+peershot 6000 0 0 -1 0 0
+time 1.5
+tick
+expect_none world.anom_shot_pop
+expect_none world.anom_bubble_tx
+expect_status anom.spl=0
