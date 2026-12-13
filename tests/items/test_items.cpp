@@ -723,10 +723,12 @@ class Fake : public Env
         std::string l;
         while (std::getline(f, l))
         {
-            if (!l.empty() && l.back() == '') l.pop_back();
-            size_t a = l.find('	');
-            if (a == std::string::npos) continue;
-            size_t b = l.find('	', a + 1);
+            if (!l.empty() && l.back() == '\r')
+                l.pop_back();
+            size_t a = l.find('\t');
+            if (a == std::string::npos)
+                continue;
+            size_t b = l.find('\t', a + 1);
             sid2mesh[l.substr(0, a)] = l.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
         }
     }
@@ -3419,6 +3421,19 @@ static int lootAndArtifactRegressions()
         w.gameThread = true;
         s2m_items_before_save();
         check(std::fabs(w.acts[art].pos.z - 120.0) < 1e-3, "saveflush-h: the flush runs on the game thread");
+
+        // Per-session state travels with the session state: another session starts with a due gate and no
+        // mirror baselines or cross-mesh timers, and the original session gets its own back.
+        check(S().ap.saveFlush.valid, "saveflush-i: the flush just done holds the gate");
+        S().ap.mirrorInv0["hk"] = 3;
+        S().ground.xmeshFirst["gk"] = 1.0;
+        void *other = swapState(nullptr);
+        check(!S().ap.saveFlush.valid, "saveflush-j: a different session does not inherit the armed gate");
+        check(S().ap.mirrorInv0.empty() && S().ground.xmeshFirst.empty(),
+              "saveflush-k: a different session does not inherit mirror baselines or cross-mesh timers");
+        delete static_cast<detail::State *>(swapState(other));
+        check(S().ap.saveFlush.valid && S().ap.mirrorInv0.count("hk") && S().ground.xmeshFirst.count("gk"),
+              "saveflush-l: swapping back restores the original session's gate, baselines and timers");
     }
 
     // H1.1a: host lootTickRun with cloot=1 clears L.corpses and skips E().all("Pawn"),

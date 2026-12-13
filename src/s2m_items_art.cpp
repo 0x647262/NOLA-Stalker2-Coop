@@ -42,10 +42,6 @@ bool apIsWeirdSid(const std::string &s)
 {
     return s.rfind("AArtifactWeird", 0) == 0;
 }
-// Artifact inventory count when a mirror was bound. A later increase means the local pickup
-// completed while the mirror actor itself was still alive, so the destroyed/parked actor check
-// alone would miss the claim and a later #AR could spawn a second, takeable mirror.
-static std::map<std::string, long long> mirrorInv0;
 struct Quat4
 {
     double x = 0, y = 0, z = 0, w = 1;
@@ -268,8 +264,6 @@ bool apDropPendingArtifact(Obj o, const V3 &q)
     }
     return false;
 }
-// Set when the pre-save restore has run; any later parking (below) invalidates it.
-saveflush::Gate g_saveFlush;
 V3 apParkPos(const V3 &orig, double parkOffset)
 {
     return V3{orig.x + parkOffset, orig.y + parkOffset, orig.z + parkOffset};
@@ -282,7 +276,7 @@ bool apRetireActor(Ap &P, const std::string &nm, Obj o, double parkOffset, V3 *o
 {
     if (!VAL(o))
         return false;
-    g_saveFlush.invalidate();
+    P.saveFlush.invalidate();
     gHide(o);
     E().setArtifactPhysics(o, false);
     apSilence(P, nm, o, true);
@@ -685,7 +679,7 @@ void apTick()
     if (now < P.at)
         return;
     P.at = now + 1;
-    g_saveFlush.invalidate();
+    P.saveFlush.invalidate();
     Obj pw = E().pawn();
     if (!VAL(pw))
         return;
@@ -1028,7 +1022,7 @@ void apAuthClear(Ap &P, const char *why, bool restoreParked)
     P.authMirrors.clear();
     P.authMirrorObjs.clear();
     P.authClaimedKeys.clear();
-    mirrorInv0.clear();
+    P.mirrorInv0.clear();
     P.authRevSeen.clear();
     P.authLive.clear();
     P.authByActor.clear();
@@ -1175,7 +1169,7 @@ double apMinPlayerDist(const V3 &ppv, bool hasPp, const V3 &q, double now)
 void apHostAuthTick()
 {
     Ap &P = apInit();
-    g_saveFlush.invalidate();
+    P.saveFlush.invalidate();
     dropTbl();
     const uint64_t ep = E().localEpoch();
     const std::string wk = E().worldKey();
@@ -1648,7 +1642,7 @@ void apHostAuthTick()
                     P.authRevSeen[rkey] = now;
                     // The Host explicitly denied this claim: only now may the key be rebound.
                     P.authClaimedKeys.erase(f[3]);
-                    mirrorInv0.erase(f[3]);
+                    P.mirrorInv0.erase(f[3]);
                 }
                 LOG(fmt("items.art_auth_revoke hostKey=%s sid=%s ok=%d rm=%lld", f[3].c_str(), f[4].c_str(), ok ? 1 : 0,
                         rm));
@@ -1668,7 +1662,7 @@ void apHostAuthTick()
     auto claimMirror = [&](AuthMirror &M, const char *sid) {
         itemSendI("AA", M.hostKey, sid, "1", true);
         P.authClaimedKeys[M.hostKey] = now;
-        mirrorInv0.erase(M.hostKey);
+        P.mirrorInv0.erase(M.hostKey);
         E().ioUrgent("item_claim");
         if (std::string(sid) == "AArtifactWeirdKettle")
             E().disableMistTeleport();
@@ -1714,9 +1708,9 @@ void apHostAuthTick()
         }
         if (!gone && M.takeableOn)
         {
-            auto b0 = mirrorInv0.find(M.hostKey);
+            auto b0 = P.mirrorInv0.find(M.hostKey);
             long long cnt = 0;
-            if (b0 != mirrorInv0.end() && E().invReadable(pw) && E().count(pw, M.sid, cnt) && cnt > b0->second)
+            if (b0 != P.mirrorInv0.end() && E().invReadable(pw) && E().count(pw, M.sid, cnt) && cnt > b0->second)
                 gone = true;
         }
         if (!gone)
@@ -1799,9 +1793,9 @@ void apHostAuthTick()
         {
             long long inv0 = 0;
             if (E().invReadable(pw) && E().count(pw, M.sid, inv0))
-                mirrorInv0[M.hostKey] = inv0;
+                P.mirrorInv0[M.hostKey] = inv0;
             else
-                mirrorInv0.erase(M.hostKey);
+                P.mirrorInv0.erase(M.hostKey);
         }
         apApplyMirrorStealth(P, M, pw, ppv, hasPp, true, now);
         LOG(fmt("items.art_auth_bind hostKey=%s sid=%s actor=%s rev=%d dist_cm=%.0f", M.hostKey.c_str(), M.sid.c_str(),
@@ -2101,9 +2095,9 @@ void apBeforeSave()
     if (P.origPos.empty() && P.authParked.empty())
         return;
     const double now = NOW();
-    if (!g_saveFlush.due(now))
+    if (!P.saveFlush.due(now))
         return;
-    g_saveFlush.done(now);
+    P.saveFlush.done(now);
     int restored = 0;
     for (const auto &kv : P.origPos)
     {

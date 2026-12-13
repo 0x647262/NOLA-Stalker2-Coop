@@ -16,6 +16,7 @@
 #include "s2m_items_cl_logic.h"
 #include "s2m_items_drop_logic.h"
 #include "s2m_items_ground_logic.h"
+#include "s2m_items_saveflush_logic.h"
 #include "s2m_quest_pickup.h"
 #include "s2m_quest_share_logic.h"
 #include <algorithm>
@@ -382,6 +383,9 @@ struct Ground
     double sweepAt = 0;
     uint64_t sweepTkGen = UINT64_MAX;
     std::vector<SweepKey> sweepKeys;
+    // First time a taken key found no same-mesh actor, so the grace window of the cross-mesh match runs
+    // from the key and not from every sweep pass.
+    std::unordered_map<std::string, double> xmeshFirst;
     double dupAt = -1e9;
     long long dupN = 0;
     double unblockAt = -1e9;
@@ -668,6 +672,12 @@ struct Ap
     std::map<std::string, double> authRevSeen;
     std::set<std::string> retiredMirrors;
     std::set<std::string> authSkippedActors;
+    // Artifact inventory count when a mirror was bound. A later increase means the local pickup
+    // completed while the mirror actor itself was still alive, so the destroyed/parked actor check
+    // alone would miss the claim and a later #AR could spawn a second, takeable mirror.
+    std::map<std::string, long long> mirrorInv0;
+    // Set when the pre-save restore has run; any later parking invalidates it.
+    s2m_items::saveflush::Gate saveFlush;
     double at = 0, quiet = 0;
     std::optional<V3> pp;
     std::optional<uint64_t> paddr;

@@ -8,6 +8,7 @@
 #include "s2x_extern.h"
 #include "s2x_hot_logic.h"
 #include "nola_diag.h"
+#include "nola_fnv.h"
 #include "nola_parse.h"
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
@@ -1065,13 +1066,6 @@ bool questHostGround(double x, double y, double z, const std::string &cls, const
 {
     return F("qhostpick", 1) == 1 && s2m_quest_pickup::host_ground(qpickTable(), x, y, z, cls, mesh);
 }
-// First time a taken key found no same-mesh actor, so the grace window of the
-// cross-mesh match runs from the key and not from every sweep pass.
-std::unordered_map<std::string, double> &gXmeshFirst()
-{
-    static std::unordered_map<std::string, double> first;
-    return first;
-}
 struct GSweepIndex
 {
     std::unordered_map<std::string, std::unordered_map<std::string, std::vector<GSweepActor>>> byClsMesh;
@@ -1428,7 +1422,7 @@ GMatch gFindSweep(double x, double y, double z, const std::string &cls, const st
         if (oi == idx.otherByCls.end())
             return s50;
         const double now = NOW();
-        auto &first = gXmeshFirst();
+        auto &first = S().ground.xmeshFirst;
         const double since = first.emplace(key, now).first->second;
         if (!s2m_items::ground::xmesh_due(now - since))
             return s50;
@@ -1594,8 +1588,8 @@ GMatch gFind(double x, double y, double z, const std::string &cls, const std::st
 }
 void gClear()
 {
-    gXmeshFirst().clear();
     Ground &G = S().ground;
+    G.xmeshFirst.clear();
     G.cand.clear();
     G.out.clear();
     G.takes.clear();

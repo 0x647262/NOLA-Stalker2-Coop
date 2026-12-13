@@ -4,6 +4,7 @@
 #include "s2x_extern.h"
 #include "s2x_hot_logic.h"
 #include "nola_diag.h"
+#include "nola_fnv.h"
 #include "nola_parse.h"
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
