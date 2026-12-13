@@ -1,0 +1,34 @@
+# A client that already applied a reward under its campaign id does not apply it again when the host's offer arrives
+# before the #B part (a DLL reload or a rejoin)
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3831 1
+t 10
+part B 3,3835,campA,0,0,3831,tagA
+part W 7;SQ13_mat;6300;
+tick
+tick
+showfile rw_seen.txt
+# Rejoin on a later save: the offer is back first, #B only later
+reset
+role client
+pawn 7
+money 6400
+loadedkh 3896 2
+t 50
+nopart B
+tick
+tick
+t 53
+tick
+t 54
+part B 3,3900,campA,0,0,3896,tagB
+tick
+tick
+t 60
+tick
+showfile rw_seen.txt

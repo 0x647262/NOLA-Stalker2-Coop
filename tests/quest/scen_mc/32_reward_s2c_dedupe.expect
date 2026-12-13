@@ -1,6 +1,7 @@
 CMD role client
 CMD pawn 7
 CMD money 100
+CMD part B 3,0,campA,0,0,0,tagA
 CMD t 10
 CMD tick
 LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt

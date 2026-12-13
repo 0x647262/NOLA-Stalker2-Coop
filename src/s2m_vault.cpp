@@ -16,6 +16,7 @@
 #include "s2x_extern.h"
 #include "s2x_hot.h"
 #include "s2x_hot_reg.h"
+#include "s2x_hot_logic.h"
 #include "s2x_istate.h"
 #include "s2x_istate_nat.h"
 #include "s2x_modbus.h"
@@ -3462,6 +3463,14 @@ struct ClientState
     int restoresOk = 0, uploadsOk = 0;
 } C;
 
+// The host save a reloaded DLL's client session had loaded, kept until that session's role is set.
+struct HotLoaded
+{
+    int kh = -1;
+    uint64_t gen = 0;
+    bool pending = false;
+} g_hotLoaded;
+
 std::string client_cur_cid();
 
 const std::string &client_key()
@@ -4838,6 +4847,7 @@ void client_verify_mods()
 
 void client_tick()
 {
+    g_hotLoaded.pending = false; // the reload's session is running: later role switches are real
     double now = x0::now();
     client_stash_tick(now);
     if (!enabled())
@@ -5249,7 +5259,30 @@ void init()
         if (x0::hot::handoff::save_shadow_blob(h, blob.data(), blob.size()))
             x0::logf("vault.hot_capture ok=1 players=%zu bytes=%zu", env.players.size(), blob.size());
     });
-    x0::hot::on_shutdown([] { cloud_shutdown_worker(); });
+    {
+        // A client keeps the identity of the host save it loaded across a DLL reload: without it the quest event
+        // cursor reseeds from zero and the host's whole quest history replays onto a live world.
+        const x0::hot::HotSessionHandoff &h = x0::hot::handoff::take();
+        const std::string v = x0::hot::logic::take("VLK");
+        const size_t cm = v.find(',');
+        if (h.active && h.role == "client" && cm != std::string::npos)
+        {
+            const int kh = std::atoi(v.c_str());
+            const uint64_t gen = std::strtoull(v.c_str() + cm + 1, nullptr, 10);
+            if (kh >= 0)
+            {
+                C.rKh = kh;
+                C.rKhGen = gen;
+                g_hotLoaded = {kh, gen, true};
+                x0::logf("vault.hot_restore act=loaded_kh kh=%d gen=%llu", kh, (unsigned long long)gen);
+            }
+        }
+    }
+    x0::hot::on_shutdown([] {
+        if (x0::is_client() && C.rKh >= 0)
+            (void)x0::hot::logic::keep("VLK", std::to_string(C.rKh) + "," + std::to_string(C.rKhGen));
+        cloud_shutdown_worker();
+    });
     cloud_restore_on_boot();
     s2x_modsub::init();
     s2x_modbus::on_host_rx_player_kv([](int view, int sender_pid, std::string_view kvBlob) {
@@ -5317,6 +5350,15 @@ void init()
         C = ClientState{};
         C.nextSeq = cSeq;
         C.ckey = std::move(ckey);
+        // The role switch a DLL reload performs to resume its client session must keep the save the client loaded;
+        // only that first switch does, a later one is a real leave or join.
+        if (g_hotLoaded.pending && x0::is_client())
+        {
+            C.rKh = g_hotLoaded.kh;
+            C.rKhGen = g_hotLoaded.gen;
+            x0::logf("vault.hot_restore act=loaded_kh_kept kh=%d", g_hotLoaded.kh);
+        }
+        g_hotLoaded.pending = false;
         s2m_loadscreen_reanchor_dose();
         x0::screen_text_clear("vault");
         x0::screen_text_clear("stash");

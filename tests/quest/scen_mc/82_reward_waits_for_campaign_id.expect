@@ -1,0 +1,32 @@
+CMD role client
+CMD pawn 7
+CMD money 100
+CMD loadedkh 3831 1
+CMD t 10
+CMD part W 7;SQ13_mat;6300;
+CMD tick
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.ev_seed act=seed kh=3831 prev=-1 loaded_kh=3831 pawn=1 lshold_busy=0 rb_ready=1 vault_busy=0 base=3831 epoch=0
+LOG quest.reward act=seen_sync kh=3831 gen=1 kept=0 dropped=0
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qh_reset why=new_world
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+CMD tick
+CMD t 14
+CMD tick
+CMD t 18
+CMD tick
+CMD showfile rw_seen.txt
+FILE rw_seen.txt <none>
+CMD t 19
+CMD part B 3,3835,campA,0,0,3831,tagA
+CMD tick
+STUB modifyMoney 6300
+LOG quest.reward act=rx quest=SQ13_mat money_from=100 money_to=6400 items=-
+CMD tick
+CMD t 25
+CMD tick
+CMD showfile rw_seen.txt
+FILE rw_seen.txt campA:7:SQ13_mat	3835|

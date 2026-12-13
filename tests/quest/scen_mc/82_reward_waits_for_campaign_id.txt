@@ -1,0 +1,25 @@
+# A reward offer that arrives before the host's #B waits for the campaign id, then applies once under it
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3831 1
+t 10
+part W 7;SQ13_mat;6300;
+tick
+tick
+t 14
+tick
+t 18
+tick
+showfile rw_seen.txt
+# The campaign id arrives: the reward applies once, keyed by it
+t 19
+part B 3,3835,campA,0,0,3831,tagA
+tick
+tick
+t 25
+tick
+showfile rw_seen.txt

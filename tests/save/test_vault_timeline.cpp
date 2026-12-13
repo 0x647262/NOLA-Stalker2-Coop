@@ -11,6 +11,7 @@
 #include "s2x.h"
 #include "s2x_extern.h"
 #include "s2x_hot.h"
+#include "s2x_hot_logic.h"
 #include "s2x_hot_reg.h"
 #include "s2x_istate.h"
 #include "s2x_istate_nat.h"
@@ -885,6 +886,79 @@ int main()
     fs::remove_all(root, ec);
 
     check(G.modInit != nullptr, "init: vault ModReg registered");
+
+    // A client DLL reload: the old DLL kept the loaded host save's kh and stamp (VLK), the new DLL's init gets them
+    // back so the quest event cursor does not reseed from zero. Only a client session adopts them.
+    {
+        const std::string genKey = x0::hot::logic::env_name("GEN");
+        const std::string vlkKey = x0::hot::logic::env_name("VLK");
+        const std::string savedGen = x0::hot::logic::env_get(genKey);
+        const std::string savedVlk = x0::hot::logic::env_get(vlkKey);
+        auto setGen = [&](const char *g) { ::SetEnvironmentVariableA(genKey.c_str(), g); };
+        // The old DLL (generation 1) keeps "kh,gen"; the new DLL runs at generation 2.
+        auto keepFromOldDll = [&] {
+            setGen("1");
+            x0::hot::logic::keep("VLK", "42,7");
+            setGen("2");
+        };
+        G.isHost = false;
+        G.isClient = true;
+        keepFromOldDll();
+        G.hotHandoff = x0::hot::HotSessionHandoff{};
+        G.hotHandoff.active = true;
+        G.hotHandoff.role = "host";
+        G.modInit();
+        check(s2m_vault::client_loaded_kh() == -1 && s2m_vault::client_loaded_gen() == 0 &&
+                  !vault_log_has("vault.hot_restore"),
+              "hot vlk: a handoff from a host session does not adopt a kept loaded kh");
+        check(x0::hot::logic::env_get(vlkKey).empty(), "hot vlk: the kept value is consumed even when not adopted");
+        keepFromOldDll();
+        G.hotHandoff.role = "client";
+        G.hotHandoff.active = false;
+        G.modInit();
+        check(s2m_vault::client_loaded_kh() == -1 && !vault_log_has("vault.hot_restore"),
+              "hot vlk: no active handoff (a fresh launch) does not adopt a kept loaded kh");
+        keepFromOldDll();
+        G.hotHandoff.active = true;
+        G.modInit();
+        check(s2m_vault::client_loaded_kh() == 42 && s2m_vault::client_loaded_gen() == 7 &&
+                  vault_log_has("vault.hot_restore act=loaded_kh kh=42 gen=7"),
+              "hot vlk: an active client handoff restores the loaded host save kh and stamp");
+        // The reload then resumes its client session with one role switch: that switch keeps the restored save.
+        vault_clear_logs();
+        G.roleCb("host", "client");
+        check(s2m_vault::client_loaded_kh() == 42 && s2m_vault::client_loaded_gen() == 7 &&
+                  vault_log_has("vault.hot_restore act=loaded_kh_kept kh=42"),
+              "hot vlk: the reload's own role switch keeps the restored loaded kh and stamp");
+        // A later switch is a real leave or join: the loaded save is forgotten.
+        G.roleCb("host", "client");
+        check(s2m_vault::client_loaded_kh() == -1 && s2m_vault::client_loaded_gen() == 0,
+              "hot vlk: a second role switch resets the loaded kh");
+        // Once the session's client tick has run, the next switch is real too.
+        keepFromOldDll();
+        G.modInit();
+        check(s2m_vault::client_loaded_kh() == 42, "hot vlk: a re-armed restore sets the loaded kh again");
+        G.vaultTick();
+        vault_clear_logs();
+        G.roleCb("host", "client");
+        check(s2m_vault::client_loaded_kh() == -1 && !vault_log_has("loaded_kh_kept"),
+              "hot vlk: a role switch after a client tick resets the loaded kh");
+        // A malformed or negative stash leaves the loaded kh unknown.
+        s2m_vault::client_note_loaded_kh(-1);
+        setGen("1");
+        x0::hot::logic::keep("VLK", "-1,3");
+        setGen("2");
+        vault_clear_logs();
+        G.modInit();
+        check(s2m_vault::client_loaded_kh() == -1 && !vault_log_has("vault.hot_restore"),
+              "hot vlk: a negative kept kh is ignored");
+        G.isHost = true;
+        G.isClient = false;
+        G.hotHandoff = x0::hot::HotSessionHandoff{};
+        ::SetEnvironmentVariableA(genKey.c_str(), savedGen.empty() ? nullptr : savedGen.c_str());
+        ::SetEnvironmentVariableA(vlkKey.c_str(), savedVlk.empty() ? nullptr : savedVlk.c_str());
+        vault_clear_logs();
+    }
     G.modInit();
     check(G.vaProducer && G.vbConsumer && G.vaultTick, "init: VA/VB/vaultTick wired");
     // -------------------------------------------------------------------------

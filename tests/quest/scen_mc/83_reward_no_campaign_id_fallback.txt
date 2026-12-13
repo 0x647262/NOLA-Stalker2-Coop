@@ -1,0 +1,22 @@
+# A host that never sends #B: the reward waits 10 s for the campaign id, then applies once keyed c0
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3831 1
+t 10
+part W 7;SQ13_mat;6300;
+tick
+t 15
+tick
+t 19.5
+tick
+showfile rw_seen.txt
+t 20
+tick
+tick
+t 30
+tick
+showfile rw_seen.txt

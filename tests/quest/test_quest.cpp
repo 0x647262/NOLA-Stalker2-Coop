@@ -2,6 +2,7 @@
 #include "s2m_quest.h"
 #include "s2m_quest_share_logic.h"
 #include "s2m_text.h"
+#include "s2x_hot_logic.h"
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -18,6 +19,8 @@ namespace s2m_quest
 {
 void on_view_join(int v);
 }
+
+extern "C" void s2m_quest_hot_flush();
 
 namespace fs = std::filesystem;
 using namespace s2m_quest;
@@ -1117,6 +1120,107 @@ static int runUnitTests()
         chk(s2m_quest_share::claim_count(3, 0, 0) == 3, "share claim: unpinned items claim in full");
     }
 
+    // 8. DLL hot reload on a client: the #EV cursor survives the reload, and a reload that kept none resumes at the
+    // host's save point instead of replaying the whole quest log.
+    {
+        // Sets the reload generation for the test and puts the process environment back afterwards.
+        struct HotEnv
+        {
+            std::string saved[5];
+            static const char *name(size_t i)
+            {
+                static constexpr const char *kNames[] = {"GEN", "EVC", "QI", "QIX", "RW"};
+                return kNames[i];
+            }
+            HotEnv()
+            {
+                for (size_t i = 0; i < 5; ++i)
+                {
+                    saved[i] = x0::hot::logic::env_get(x0::hot::logic::env_name(name(i)));
+                    put(name(i), "");
+                }
+            }
+            ~HotEnv()
+            {
+                for (size_t i = 0; i < 5; ++i)
+                    put(name(i), saved[i]);
+            }
+            static void put(const char *key, const std::string &v)
+            {
+                ::SetEnvironmentVariableA(x0::hot::logic::env_name(key).c_str(), v.empty() ? nullptr : v.c_str());
+            }
+            void gen_is(long long g) const
+            {
+                put("GEN", g > 0 ? std::to_string(g) : std::string());
+            }
+        } hot;
+        auto countLog = [&](const std::string &sub) {
+            int n = 0;
+            for (const auto &e : Wd.unitLogs)
+                if (e.second.find(sub) != std::string::npos)
+                    ++n;
+            return n;
+        };
+        const std::string e43 = "J,q1,s43,Start,E43";
+        const std::string e44 = "J,q1,s44,Start,E44";
+        const std::string evBody = "5,42;43:" + e43 + "|44:" + e44;
+
+        // The old DLL seeds at the host save kh 42, takes epoch 5, delivers 43 and 44, then flushes at reload.
+        hot.gen_is(1);
+        initUnit("hot_evc_before", "client");
+        Wd.loadedKh = 42;
+        Wd.loadedGen = 3;
+        tick100();
+        Wd.parts["EV"] = evBody;
+        tick100();
+        tick100();
+        chk(out_ea() == "#EA:5,44" && QS.evBase == 42, "hot evc: the old DLL stands at epoch 5, delivered through 44");
+        s2m_quest_hot_flush();
+
+        // The new DLL starts empty (no loaded kh yet) and the host keeps sending the same stream.
+        hot.gen_is(2);
+        initUnit("hot_evc_after", "client");
+        Wd.parts["EV"] = evBody;
+        tick100();
+        tick100();
+        chk(countLog("quest.hot_in name=EVC epoch=5 next=45 seeded_kh=42 gen=3 base=42") == 1,
+            "hot evc: the cursor kept across the reload is restored");
+        chk(countLog("quest.ev_seed") == 0, "hot evc: a restored cursor never reseeds, not even from 0");
+        chk(out_ea() == "#EA:5,44" && QS.evBase == 42, "hot evc: epoch, next seq and evBase come back unchanged");
+        chk(QS.ap.count(e43) == 0 && QS.ap.count(e44) == 0, "hot evc: the host's delivered events are not replayed");
+        Wd.parts["EV"] = "5,42;43:" + e43 + "|44:" + e44 + "|45:J,q1,s45,Start,E45";
+        tick100();
+        tick100();
+        chk(QS.ap.count("J,q1,s45,Start,E45") == 1 && out_ea() == "#EA:5,45",
+            "hot evc: the stream carries on at the next new event");
+
+        // A reload that kept no cursor and had no loaded kh: the first #EV moves the cursor to the host's save point.
+        hot.gen_is(2);
+        const std::string e1 = "J,q1,s1,Start,E1";
+        const std::string e2 = "J,q1,s2,Start,E2";
+        const std::string e3 = "J,q1,s3,Start,E3";
+        const std::string e4 = "J,q1,s4,Start,E4";
+        const std::string headBody = "7,3;1:" + e1 + "|2:" + e2 + "|3:" + e3 + "|4:" + e4;
+        initUnit("hot_head", "client");
+        Wd.parts["EV"] = headBody;
+        tick100();
+        tick100();
+        chk(countLog("quest.ev_seed act=fallback0") == 1, "hot head: the reloaded client seeds from 0 first");
+        chk(countLog("quest.ev_seed act=hot_head kh=3 epoch=7") == 1,
+            "hot head: the first #EV moves the cursor to the host's save kh");
+        chk(QS.ap.count(e1) == 0 && QS.ap.count(e2) == 0 && QS.ap.count(e3) == 0 && QS.ap[e4] == 1,
+            "hot head: only the events after the save kh apply, the history is not replayed");
+        chk(out_ea() == "#EA:7,4" && QS.evBase == 3, "hot head: acks past the save point and rebases evBase to it");
+        // Same stream, but a first launch (no reload generation): the cursor stays at 0 and the log replays.
+        hot.gen_is(0);
+        initUnit("hot_head_cold", "client");
+        Wd.parts["EV"] = headBody;
+        tick100();
+        tick100();
+        chk(countLog("quest.ev_seed act=hot_head") == 0 && QS.ap[e1] == 1 && QS.ap[e4] == 1,
+            "hot head: without a reload generation the join path is unchanged");
+    }
+
     fs::remove_all(base, ec);
     std::printf("QUEST UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);
     return fails ? 1 : 0;
@@ -1414,6 +1518,23 @@ int main(int argc, char **argv)
             std::ofstream f(BR / a[0], std::ios::binary | std::ios::trunc);
             f << unesc(rest1());
         }
+        else if (c == "showfile")
+        {
+            bool ok;
+            std::string body = rd(BR / a[0], ok);
+            for (char &ch : body)
+                if (ch == '\n' || ch == '\r')
+                    ch = '|';
+            emit("FILE " + a[0] + " " + (ok ? body : std::string("<none>")));
+        }
+        // A DLL hot reload keeps state in process environment variables (x0::hot::logic): set the reload generation,
+        // stash a value the way the old DLL would have, or run the old DLL's flush.
+        else if (c == "hotgen")
+            ::SetEnvironmentVariableA(x0::hot::logic::env_name("GEN").c_str(), a[0] == "0" ? nullptr : a[0].c_str());
+        else if (c == "hotkeep")
+            x0::hot::logic::keep(a[0].c_str(), unesc(rest1()));
+        else if (c == "hotflush")
+            s2m_quest_hot_flush();
         else if (c == "s2q")
             console(line);
         else if (c == "apply")

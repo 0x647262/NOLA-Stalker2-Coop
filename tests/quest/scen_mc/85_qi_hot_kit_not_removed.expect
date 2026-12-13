@@ -1,0 +1,37 @@
+CMD role client
+CMD pawn 1
+CMD natinv 1
+CMD t 5
+CMD hotkeep QIX v1\s0\nB\t1\nS\tGun_SkifGun_HG\t1\t1\nS\tDeluxe_GunAK74_ST\t1\t1\nS\tANCQ01_VadaHvorostPDA\t1\t1
+CMD hotgen 1
+CMD inv Gun_SkifGun_HG 1
+CMD inv Deluxe_GunAK74_ST 1
+CMD inv ANCQ01_VadaHvorostPDA 1
+CMD vpeer 0 up 1
+CMD run 3
+LOG quest.skip_load ok=1 count=8 file=s2c_skip.txt
+LOG quest.ev_seed act=fallback0 kh=0 prev=-1 loaded_kh=-1 pawn=1 lshold_busy=0 rb_ready=1 vault_busy=0 base=0 epoch=0
+LOG quest.trig_load ok=1 count=3774 file=s2u_triggers.tsv
+LOG quest.qh_reset why=new_world
+LOG quest.hot_in name=QIX based=1 sent=3 queued=0
+LOG quest.qitem_load ok=1 items=566 skip=535 pos=194
+LOG quest.qdrop_load ok=1 items=318
+LOG quest.qdrop act=bind_key key=D res=ok
+OUT #QD:c,-,0;
+OUT #QD:c,-,0;
+OUT #QD:c,-,0;
+CMD vpart 0 QI v,1;
+CMD run 3
+STUB aa XStartQuestNodeBySID S2QI_ANCQ01_VadaHvorostPDA
+LOG quest.qimirror act=s2qi_rm ok=1 sid=ANCQ01_VadaHvorostPDA target=0 have=1 seq=v1
+LOG quest.qimirror act=skip why=base_kit sid=Deluxe_GunAK74_ST target=0 seq=v1
+LOG quest.qimirror act=skip why=base_kit sid=Gun_SkifGun_HG target=0 seq=v1
+OUT #QD:c,-,0;
+OUT #QD:c,-,0;
+OUT #QD:c,-,0;
+CMD invq Gun_SkifGun_HG
+INV Gun_SkifGun_HG 1
+CMD invq Deluxe_GunAK74_ST
+INV Deluxe_GunAK74_ST 1
+CMD invq ANCQ01_VadaHvorostPDA
+INV ANCQ01_VadaHvorostPDA 0

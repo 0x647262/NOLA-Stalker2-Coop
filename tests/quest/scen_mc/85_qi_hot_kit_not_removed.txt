@@ -1,0 +1,20 @@
+# A quest-item sent list the old DLL kept across a reload may still name the starting pistol or a weapon: the mirror
+# never removes them when the host's list omits them, and a real quest item still follows the host
+role client
+flag qimirror 1
+flag qihostauth 1
+pawn 1
+natinv 1
+t 5
+hotkeep QIX v1\s0\nB\t1\nS\tGun_SkifGun_HG\t1\t1\nS\tDeluxe_GunAK74_ST\t1\t1\nS\tANCQ01_VadaHvorostPDA\t1\t1
+hotgen 1
+inv Gun_SkifGun_HG 1
+inv Deluxe_GunAK74_ST 1
+inv ANCQ01_VadaHvorostPDA 1
+vpeer 0 up 1
+run 3
+vpart 0 QI v,1;
+run 3
+invq Gun_SkifGun_HG
+invq Deluxe_GunAK74_ST
+invq ANCQ01_VadaHvorostPDA

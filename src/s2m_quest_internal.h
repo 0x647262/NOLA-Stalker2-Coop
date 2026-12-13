@@ -447,6 +447,7 @@ struct Rw
     bool ledLoaded = false;
     std::vector<RwLed> ledger;
     bool seenLoaded = false;
+    double noCidSince = -1; // a reward offer waits for the host's #B campaign id, from this time (-1 = not waiting)
     // Rewards this client applied, keyed campaign:seq:quest, each with the host quest-log size when it was
     // applied (-1 when unknown). Persisted in rw_seen.txt so a rejoin does not apply a replayed reward twice.
     std::map<std::string, long long> seenDisk;
@@ -637,6 +638,8 @@ struct State
     s2m_evstream::Host evHost;
     s2m_evstream::Client evCli;
     bool evSynced = false;
+    bool evHotIn = false;   // the #EV cursor kept across a DLL reload has been taken
+    bool evHotHead = false; // a reloaded DLL with no kept cursor resumes at the host's save point on the first #EV
     EvDiag evDiag;
     std::vector<ActiveSafeZone> activeSafeZones;
     bool szCineOn = false;

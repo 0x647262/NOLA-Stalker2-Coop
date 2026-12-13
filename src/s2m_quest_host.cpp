@@ -4484,6 +4484,14 @@ void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string 
         log(F("quest.qimirror act=skip why=host_quest_pickup sid=%s seq=%s", sid.c_str(), seq.c_str()));
         return;
     }
+    if (qiNotQuest(sid))
+    {
+        // Base kit, weapons and equipment are never copied or removed, whatever target a peer sends.
+        Q.pend.erase(sid);
+        Q.re.erase(sid);
+        log(F("quest.qimirror act=skip why=base_kit sid=%s target=%d seq=%s", sid.c_str(), tc, seq.c_str()));
+        return;
+    }
     int have = qiCount(pw, sid);
     // A copy the shared-pickup ledger granted this peer counts toward the target whoever computed it.
     const int held = E->share_held(sid, have);
@@ -5457,7 +5465,16 @@ void rewardTick()
 {
     if (fl("qreward", 1) != 1)
         return;
-    hotIn(rwInit(), "RW", now());
+    Rw &R = rwInit();
+    if (!R.hotIn)
+    {
+        // The load the applied marks were last synced against: a reload resuming the same session must not drop
+        // the marks of rewards applied since that load.
+        const std::string g = x0::hot::logic::take("RWG");
+        if (!g.empty() && all_digits(g))
+            R.seenGen = std::strtoull(g.c_str(), nullptr, 10);
+    }
+    hotIn(R, "RW", now());
     rewardTickRun();
 }
 
@@ -5553,9 +5570,15 @@ void rwSeenSync(Rw &R)
 }
 
 // Campaign id and host quest-log size from the host's #B part ("gen,logN,cid,..."); the log size is -1 when absent.
+// Empty until the #B part has arrived (a reward checked against a guessed id would miss its applied mark); "c0" for a
+// host whose #B carries no campaign id.
 std::string rwPeerCid(long long &hostLogN)
 {
-    auto p = split_keep(part("B"), ',');
+    const std::string b = part("B");
+    hostLogN = -1;
+    if (b.empty())
+        return {};
+    auto p = split_keep(b, ',');
     hostLogN = p.size() >= 2 && all_digits(p[1]) ? std::atoll(p[1].c_str()) : -1;
     return p.size() >= 3 && !p[2].empty() ? p[2] : std::string("c0");
 }
@@ -5646,9 +5669,22 @@ void rewardTickRun()
         // A restore in flight overwrites money and items with the record, so a reward applied before it ends
         // would be lost; the host keeps offering it and the rows stay unseen until the restore is done.
         const bool restoring = ledOn && !host() && (E->lshold_busy() || E->vault_restore_busy());
+        // Right after a join or a DLL reload the reward offer can arrive before #B: wait a little for the campaign
+        // id so the applied marks match, then treat a host that sends no #B as one without a campaign id.
+        bool noCid = false;
+        if (ledOn && !host() && cid.empty() && !part("W").empty())
+        {
+            if (R.noCidSince < 0)
+                R.noCidSince = t;
+            noCid = t - R.noCidSince < 10.0;
+            if (!noCid)
+                cid = "c0";
+        }
+        else if (!cid.empty())
+            R.noCidSince = -1;
         for (auto &ent : gm(part("W"), '|'))
         {
-            if (restoring)
+            if (restoring || noCid)
                 break;
             if (R.seen.count(ent))
                 continue;
@@ -6010,11 +6046,41 @@ void evDiagFlushApply()
     D.applyT0 = -1e9;
 }
 
+// Resumes the #EV cursor a DLL reload kept, so a live client neither re-seeds nor replays history it already applied.
+void evCliHotIn()
+{
+    if (S.evHotIn || host())
+        return;
+    S.evHotIn = true;
+    const std::string v = x0::hot::logic::take("EVC");
+    if (v.empty())
+        return;
+    auto p = split_keep(v, ',');
+    if (p.size() != 6)
+        return;
+    for (const auto &x : p)
+        if (!all_digits(x))
+            return;
+    auto u = [&](size_t i) { return static_cast<uint64_t>(std::strtoull(p[i].c_str(), nullptr, 10)); };
+    S.evCli.epoch = u(0);
+    S.evCli.nextSeq = std::max<uint64_t>(1, u(1));
+    S.evCli.seededKh = static_cast<int64_t>(u(2));
+    S.evCli.seededGen = u(3);
+    SQ().evBase = u(4);
+    S.evCli.saveKh = u(5);
+    S.evCli.buf.clear();
+    log(F("quest.hot_in name=EVC epoch=%llu next=%llu seeded_kh=%lld gen=%llu base=%llu",
+          static_cast<unsigned long long>(S.evCli.epoch), static_cast<unsigned long long>(S.evCli.nextSeq),
+          static_cast<long long>(S.evCli.seededKh), static_cast<unsigned long long>(S.evCli.seededGen),
+          static_cast<unsigned long long>(SQ().evBase)));
+}
+
 // Seeds the client #EV cursor from the loaded save's kh. role_changed() runs before the vault records that kh, so this
 // is polled every tick until the cursor is seeded. Until then nothing is acked, so the host keeps this joiner's seed
 // pending instead of replaying its log from the top.
 bool evCliSeed()
 {
+    evCliHotIn();
     const int loadedKh = E->client_loaded_kh();
     const uint64_t loadedGen = E->client_loaded_gen();
     const bool hasPawn = E->pawn() != 0;
@@ -6060,6 +6126,9 @@ bool evCliSeed()
         const char *act = loadedKh < 0 ? "fallback0" : (prevSeeded < 0 ? "seed" : "reseed");
         S.evCli.seed(static_cast<uint64_t>(want), loadedKh >= 0 ? loadedGen : S.evCli.seededGen);
         SQ().evBase = static_cast<uint64_t>(want);
+        // A reloaded DLL that kept no cursor is still standing in a live world: it already holds the host's history,
+        // so it resumes at the host's save point (like a join) instead of replaying the whole log from zero.
+        S.evHotHead = loadedKh < 0 && prevSeeded < 0 && x0::hot::logic::cur_gen() > 0;
         S.evDiag.needAckLog = true;
         const std::string line =
             s2m_evstream::format_cli_seed(act, static_cast<uint64_t>(want), prevSeeded, loadedKh, hasPawn, lsholdBusy,
@@ -6150,6 +6219,19 @@ void evStreamTick()
     uint64_t skh = 0;
     const s2m_evstream::Client::Snap cliBefore = S.evCli.snapshot();
     S.evCli.ingest(evp, skh);
+    if (S.evHotHead && S.evCli.epoch != 0)
+    {
+        S.evHotHead = false;
+        if (S.evCli.nextSeq <= skh)
+        {
+            S.evCli.nextSeq = skh + 1;
+            S.evCli.buf.erase(S.evCli.buf.begin(), S.evCli.buf.upper_bound(skh));
+            S.evCli.seededKh = static_cast<int64_t>(skh);
+            Q.evBase = skh;
+            log(F("quest.ev_seed act=hot_head kh=%llu epoch=%llu", static_cast<unsigned long long>(skh),
+                  static_cast<unsigned long long>(S.evCli.epoch)));
+        }
+    }
     if (cliBefore.epoch != 0 && S.evCli.epoch != cliBefore.epoch)
         Q.evBase = std::min(Q.evBase, skh);
     if (S.evCli.epoch != cliBefore.epoch)
@@ -6667,7 +6749,17 @@ void hotFlush()
         qixOut(S.qi);
     }
     if (S.rw && S.rw->hotIn)
+    {
         hotOut(*S.rw, "RW");
+        if (!host() && S.rw->seenGen)
+            (void)x0::hot::logic::keep("RWG", std::to_string(S.rw->seenGen));
+    }
+    if (!host() && S.evCli.seededKh >= 0)
+        (void)x0::hot::logic::keep(
+            "EVC", F("%llu,%llu,%lld,%llu,%llu,%llu", static_cast<unsigned long long>(S.evCli.epoch),
+                     static_cast<unsigned long long>(S.evCli.nextSeq), static_cast<long long>(S.evCli.seededKh),
+                     static_cast<unsigned long long>(S.evCli.seededGen), static_cast<unsigned long long>(SQ().evBase),
+                     static_cast<unsigned long long>(S.evCli.saveKh)));
 }
 uint64_t digest_applied()
 {
