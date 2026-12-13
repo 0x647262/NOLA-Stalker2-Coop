@@ -405,6 +405,13 @@ inline const char *mod_pak_stale_why(const ModPakMeta &m, std::string_view activ
     return "stale_pak_sig";
 }
 
+// True when third-party paks are mounted (pak_sig is not "vanilla") but no modpack overlay folder matches them:
+// the ~mods set changed after the last sync_modpack run, or it never ran. A folder for another sig is stale too.
+inline bool overlay_stale(std::string_view pak_sig, bool pack_hit)
+{
+    return !pack_hit && !pak_sig.empty() && pak_sig != "vanilla";
+}
+
 inline bool is_nola_mod_pak_meta_path(std::string_view relpath)
 {
     std::string low = normalize_relpath(strip_rel_prefix(relpath));

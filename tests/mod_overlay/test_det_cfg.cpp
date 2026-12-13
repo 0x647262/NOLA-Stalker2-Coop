@@ -207,6 +207,15 @@ void precedenceCases()
     g = find(lowFirst, "Gilka");
     check(g && g->showRad == 800.0 && g->showPass == 1, "pass order: ModGameData overrides an earlier GameData value");
 }
+
+void staleCases()
+{
+    check(overlay_stale("0123456789abcdef", false), "stale: mods present and no pack_data hit warns");
+    check(!overlay_stale("0123456789abcdef", true), "stale: pack_data hit does not warn");
+    check(!overlay_stale("vanilla", false), "stale: no mod paks (vanilla) does not warn");
+    check(!overlay_stale("vanilla", true), "stale: vanilla with a hit does not warn");
+    check(!overlay_stale("", false), "stale: empty sig does not warn");
+}
 } // namespace
 
 int main()
@@ -214,6 +223,7 @@ int main()
     parseCases();
     pathCases();
     precedenceCases();
+    staleCases();
     std::printf("det_cfg parser: %d checks, %d failed\n", g_ok + g_fail, g_fail);
     return g_fail ? 1 : 0;
 }

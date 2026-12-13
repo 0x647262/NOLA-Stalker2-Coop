@@ -2217,6 +2217,54 @@ static void t_overlay(const std::wstring &dir)
         rm_tree_test(root);
     }
 
+    // 8b. Mod paks present but pack_data holds no folder for their sig: the overlay is stale and says so once.
+    {
+        std::wstring root = dir + L"ov_stale";
+        rm_tree_test(root);
+        std::wstring modsPak = root + L"\\~mods";
+        std::wstring modDir = root + L"\\mod";
+        CreateDirectoryW(root.c_str(), nullptr);
+        CreateDirectoryW(modsPak.c_str(), nullptr);
+        CreateDirectoryW(modDir.c_str(), nullptr);
+        CreateDirectoryW((modDir + L"\\pack_data").c_str(), nullptr);
+
+        // No mod paks (the NOLA self pak does not count): vanilla, nothing to warn about.
+        write_bin(modsPak + L"\\zzzzzz_Nola_P.pak", std::string(40, 'z'), false);
+        g_log.clear();
+        set_overlay_dirs_for_test(modDir, modsPak);
+        check(!overlay_stale() && !has_log("io.overlay_stale"), "stale: vanilla ~mods does not warn");
+        reset_overlay_for_test();
+
+        write_bin(modsPak + L"\\a.pak", std::string(64, 'a'), false);
+        set_overlay_dirs_for_test(modDir, modsPak);
+        const std::string sig = overlay_pak_sig();
+        reset_overlay_for_test();
+
+        // Mods present, pack_data empty: warn.
+        g_log.clear();
+        set_overlay_dirs_for_test(modDir, modsPak);
+        check(overlay_stale() && has_log("io.overlay_stale pak_sig=" + sig + " have=0"),
+              "stale: mods without pack_data warn once");
+        reset_overlay_for_test();
+
+        // pack_data only holds a folder for an older mod set: still stale, and the other folder is counted.
+        CreateDirectoryW((modDir + L"\\pack_data\\0123456789abcdef").c_str(), nullptr);
+        g_log.clear();
+        set_overlay_dirs_for_test(modDir, modsPak);
+        check(overlay_stale() && has_log("io.overlay_stale pak_sig=" + sig + " have=1"),
+              "stale: pack_data for another sig warns");
+        reset_overlay_for_test();
+
+        // pack_data has the folder for the current mod set: no warning.
+        CreateDirectoryW((modDir + L"\\pack_data\\" + u2w(sig)).c_str(), nullptr);
+        g_log.clear();
+        set_overlay_dirs_for_test(modDir, modsPak);
+        check(!overlay_stale() && has_log("io.overlay pak_sig=" + sig + " pack_hit=1") && !has_log("io.overlay_stale"),
+              "stale: matching pack_data does not warn");
+        reset_overlay_for_test();
+        rm_tree_test(root);
+    }
+
     // 1d. Real V3 + Zlib self-pak read (needs the repak CLI; skipped when it is not installed).
     {
         const std::wstring repak = L"..\\..\\.tools\\repak\\bin\\repak.exe";

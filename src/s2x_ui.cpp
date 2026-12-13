@@ -5,6 +5,7 @@
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
 #include <Windows.h>
+#include "s2m_text.h"
 #include "s2x_int.h"
 #include "s2x_ui.h"
 #include "s2x_tut_logic.h"
@@ -420,8 +421,27 @@ std::string ui_cmd(const std::vector<std::string> &a)
     return ui_status();
 }
 
+// Once per session, as soon as a player controller exists to host the widget: the mods changed since the last
+// sync_modpack run, so co-op is on the unmodded tables.
+void overlay_stale_toast()
+{
+    static bool done = false;
+    if (done)
+        return;
+    if (!overlay_stale())
+    {
+        done = true;
+        return;
+    }
+    if (!local_pc())
+        return;
+    done = true;
+    ui_msg("overlay_stale", nola_text::tx(nola_text::T::overlay_stale), 20.0);
+}
+
 void ui_tick()
 {
+    overlay_stale_toast();
     tut::tick();
     top_tick();
     sync_life();

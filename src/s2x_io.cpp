@@ -552,6 +552,8 @@ struct OverlaySnap
     bool mod_pak_found = false;
     overlay::ModPakMeta mod_meta;
     bool pack_hit = false;
+    bool pack_stale = false;
+    size_t pack_other_sigs = 0;
     std::wstring pack_dir;
     std::string pack_manifest_quest_sha16;
     std::vector<PakNolaOverlay> pak_overlays;
@@ -1444,6 +1446,9 @@ OverlaySnap overlay_snapshot()
                     s.pack_dir = std::move(pd);
                 }
             }
+            s.pack_stale = overlay::overlay_stale(s.pak_sig, s.pack_hit);
+            if (s.pack_stale && !mod_dir.empty())
+                s.pack_other_sigs = scan_mod_data_dirs(mod_dir + L"\\pack_data").size();
             if (s.pack_hit && s.mod_pak_found)
             {
                 std::string manifest_txt;
@@ -1463,6 +1468,9 @@ OverlaySnap overlay_snapshot()
         log_nola_pak(snap);
         x0::logf("io.overlay pak_sig=%s pack_hit=%d pak_nola=%zu mods=%zu", snap.pak_sig.c_str(), snap.pack_hit ? 1 : 0,
                  snap.pak_overlays.size(), snap.mod_dirs.size());
+        if (snap.pack_stale)
+            x0::logf(LogLevel::Warn, "io.overlay_stale pak_sig=%s have=%zu", snap.pak_sig.c_str(),
+                     snap.pack_other_sigs);
     }
     return snap;
 }
@@ -1493,6 +1501,17 @@ void reset_overlay_for_test()
 std::string overlay_pak_sig()
 {
     return overlay_snapshot().pak_sig;
+}
+
+bool overlay_stale()
+{
+    auto &st = ov_state();
+    {
+        std::lock_guard<std::mutex> lk(st.mu);
+        if (st.init)
+            return st.snap.pack_stale;
+    }
+    return overlay_snapshot().pack_stale;
 }
 
 std::vector<overlay::DetCfgOv> detector_cfg_overrides()
