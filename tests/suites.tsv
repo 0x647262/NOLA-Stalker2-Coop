@@ -5,6 +5,7 @@ steam	par	120		build steam/build_test:core ;; exe steam/out/steam_test.exe
 steam_glue	par	40	{repo}\cppbuild\Output\_deps\polyhook2-src	build steam/build_test:glue ;; exe steam/out_glue/glue_steam_test.exe	src/s2r_steam*;src/s2r_x0*;tests/steam/*
 savefile	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	build savefile/build_test
 savefile_unit	par	30		build savefile/build_qi	src/s2m_savefile*;tests/savefile/*
+savefile_corpus	par	90	%NOLA_SAVE_CORPUS%,%NOLA_OODLE_DLL%	build savefile/build_corpus	src/s2m_savefile*;src/s2m_strip*;src/s2m_wsplice*;tests/savefile/*
 savefile_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_26123434	build savefile/build_be	src/s2m_savefile*;src/s2m_strip*;tests/savefile/*
 wsplice_be	par	40	%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	build wsplice/build_be	src/s2m_wsplice*;src/s2m_savefile*;src/s2m_strip*;src/s2m_oodle*;tests/wsplice/*
 strip_be	par	60	%NOLA_OFFLINE_DIR%\testsave\be_26123434,%NOLA_OFFLINE_DIR%\testsave\be_sav_26123434,%NOLA_OODLE_DLL%	build strip/build_be	src/s2m_strip*;src/s2m_savefile*;src/s2m_wsplice*;tests/strip/*
@@ -12,7 +13,6 @@ wsplice	par	150	%NOLA_OFFLINE_DIR%\s1\reA\dec	build wsplice/build_test
 wsplice_unit	par	40		build wsplice/build_override_pos ;; build wsplice/build_cap	src/s2m_wsplice*;src/s2m_strip*;src/s2m_savefile*;tests/wsplice/*
 net	par	60		build net/build_test:core ;; build net/build_sxreq	src/s2r_net*;src/s2r_bin*;src/nola_x1.h;tests/net/*
 x0	par	45		build x0/build_test ;; exe x0/out/test_x0.exe	src/s2x_*;src/nola_x1.h;data/flags.tsv;data/nola_runtime.tsv;tools/gen_x0_data.py;tools/gen_x0_order.py;tests/run_tests.py;tests/suites.tsv;tests/test_build.py;tests/baseline.tsv;cppbuild/*
-modbus	par	10		build modbus/build_test	src/s2x_modbus*;include/nola_mod_api.h;tests/modbus/*
 lock	par	40		build lock/build_test ;; exe lock/out/test_lock.exe --self ;; py lock/run_mc.py ;; build lock/build_prod_check	src/s2m_lock*;src/s2m_pop*;tests/lock/*
 damage	par	30		build damage/build_test	data/revive_*.tsv;tools/gen_revive_heal.py;data/mc_tags.tsv
 items	par	40		build items/build_test ;; py items/run_scen_cpp.py	data/s2u_cont*.tsv;data/s2u_drop.tsv;data/loot_sids.tsv;tools/gen_drop_data.py;data/s2u_lootsp.tsv;data/s2u_qpick.tsv;src/s2m_quest_pickup.h;src/s2m_quest_kit_logic.h

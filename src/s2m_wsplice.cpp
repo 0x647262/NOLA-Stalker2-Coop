@@ -156,6 +156,11 @@ auto run_raw(const std::string &rc, const std::string &worldFile, const Codec &c
         {
             if (o.hasOverridePos && wP.unit.atPos > 0)
                 s2m_savefile::patch_pos(rw, wP.unit.atPos, o.overridePos);
+            if (o.hasQuick)
+            {
+                const bool ok = s2m_savefile::patch_quick(rw, wP, o.quick, out.quickWhy);
+                out.quickAct = s2m_savefile::quick_act(ok, out.quickWhy);
+            }
             out.items = wc.items.size();
             out.money = wc.money;
             raw = std::move(rw);

@@ -609,6 +609,26 @@ int main()
         check(!lsh::tx_burst(9000, 10.0, 1000, 10.5), "L6: a counter that went backwards (new session) is ignored");
     }
 
+    {
+        // Quickslot restore log fields: one logfmt tail per load, whatever happened.
+        const std::optional<std::array<std::string, 4>> q = std::array<std::string, 4>{"Medkit", "", "Water", "Vodka"};
+        check(lsh::quick_note("patched", "patched", q) == "act=patched slots=Medkit,-,Water,Vodka",
+              "L7: a patched restore lists the four slots and repeats no reason");
+        check(lsh::quick_note("none", "no_record", std::nullopt) == "act=none why=no_record slots=-,-,-,-",
+              "L7: no record: reason, no slots");
+        check(lsh::quick_note("fail", "name table is not the save tail", q) ==
+                  "act=fail why=name_table_is_not_the_save_tail slots=Medkit,-,Water,Vodka",
+              "L7: a refusal reason is one logfmt word");
+        check(std::string(lsh::quick_missing_why(false, true)) == "splice_donor" &&
+                  std::string(lsh::quick_missing_why(true, true)) == "legacy_package" &&
+                  std::string(lsh::quick_missing_why(true, false)) == "no_record",
+              "L7: a load without a record says whether it was a splice, the legacy package or a missing record");
+        check(std::string(s2m_savefile::quick_act(true, "patched")) == "patched" &&
+                  std::string(s2m_savefile::quick_act(true, "unchanged")) == "none" &&
+                  std::string(s2m_savefile::quick_act(false, "anything")) == "fail",
+              "L7: patch results map to patched, none and fail");
+    }
+
     std::printf("%s %d fail(s)\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

@@ -3,11 +3,13 @@
 #include "nola_seh.h"
 #include <windows.h>
 
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -167,9 +169,21 @@ struct Job
     int st = 0;
     bool installed = false; // raw was already moved into the engine's own save buffer
     std::string raw, detail;
+    std::string quick; // logfmt fields of the quickslot restore for this load
     std::thread worker;
     bool shutdownReg = false;
 };
+
+using Quick = std::optional<std::array<std::string, 4>>;
+
+// The local player's quickslots from the newest record this client holds for the host session it is joining.
+Quick own_quick()
+{
+    std::array<std::string, 4> q;
+    if (s2m_vault::own_quick_for_load(q))
+        return q;
+    return std::nullopt;
+}
 
 struct Hold
 {
@@ -438,7 +452,7 @@ void release_stock(const std::string &why)
 // and, when it fits, the spliced bytes sit in the buffer the engine allocated for the client's own
 // save. Nothing here allocates, copies or touches the disk, so the only blocking work left on this
 // frame is the engine deserialize itself.
-void apply_splice(const std::string &raw, const std::string &detail, bool installed)
+void apply_splice(const std::string &raw, const std::string &detail, const std::string &quick, bool installed)
 {
     Arr a{};
     if (installed && g_h.raw.data)
@@ -460,6 +474,8 @@ void apply_splice(const std::string &raw, const std::string &detail, bool instal
     }
     g_h.raw = Arr{};
     g_last = "host world " + g_h.id;
+    if (!quick.empty())
+        x0::logf("lshold.quick %s", quick.c_str());
     x0::logf("lshold.apply ok=1 mode=%s hs=%d kh=%d cid=%s detail=%s", g_h.fresh ? "host_player" : "client_char",
              g_h.hs, g_h.kh, g_h.cid.c_str(), lf_q(detail).c_str());
     if (x0::fi("hostinvsave", 1) == 1 || x0::fi("sharedstash", 1) == 1)
@@ -474,9 +490,9 @@ void apply_splice(const std::string &raw, const std::string &detail, bool instal
 // join frame on the GameThread only swaps pointers before the engine deserialize.
 void work(uint64_t myGen, const uint8_t *cli, int32_t cliN, std::string world, bool fresh, bool own, bool strip,
           bool keepHostQ, std::set<std::string> qSids, lsh::SpawnPosInput spIn, std::string ap, std::wstring br,
-          uint8_t *dst, int32_t cap)
+          uint8_t *dst, int32_t cap, Quick quick)
 {
-    std::string rc, raw, err, d;
+    std::string rc, raw, err, d, quickNote;
     bool installed = false;
     int st = 2;
     try
@@ -510,10 +526,21 @@ void work(uint64_t myGen, const uint8_t *cli, int32_t cliN, std::string world, b
             o.overridePos[1] = sp.pos[1];
             o.overridePos[2] = sp.pos[2];
         }
+        if (fresh && quick)
+        {
+            o.hasQuick = true;
+            o.quick = *quick;
+        }
         s2m_wsplice::Out out;
         auto t0 = GetTickCount64();
         if (s2m_wsplice::run_raw(rc, world, s2m_oodle::codec(), o, fresh, out, raw, err))
         {
+            if (!fresh || !quick)
+                quickNote = lsh::quick_note("none", lsh::quick_missing_why(fresh, true), std::nullopt);
+            else if (out.quickAct.empty())
+                quickNote = lsh::quick_note("fail", "not_attempted", quick);
+            else
+                quickNote = lsh::quick_note(out.quickAct.c_str(), out.quickWhy, quick);
             if (!s2m_wpkg::write_atomic(br + L"client_applied.txt", ap))
             {
                 d = "client_applied.txt not written";
@@ -562,14 +589,15 @@ void work(uint64_t myGen, const uint8_t *cli, int32_t cliN, std::string world, b
     }
     g_job.raw = std::move(raw);
     g_job.detail = d;
+    g_job.quick = std::move(quickNote);
     g_job.installed = installed;
     g_job.st = st;
 }
 
 void work_raw_ram(uint64_t myGen, std::string rw, bool strip, lsh::SpawnPosInput spIn, std::string ap, std::wstring br,
-                  uint8_t *dst, int32_t cap)
+                  uint8_t *dst, int32_t cap, Quick quick)
 {
-    std::string detail;
+    std::string detail, quickNote;
     bool installed = false;
     int st = 2;
     try
@@ -602,10 +630,22 @@ void work_raw_ram(uint64_t myGen, std::string rw, bool strip, lsh::SpawnPosInput
                 s2m_savefile::patch_pos(rw, wPr->unit.atPos, pos);
                 patchedPos = true;
             }
+            if (!quick)
+                quickNote = lsh::quick_note("none", lsh::quick_missing_why(true, false), std::nullopt);
+            else if (!wPr)
+                quickNote = lsh::quick_note("fail", "world_parse", quick);
+            else
+            {
+                std::string why;
+                const bool ok = s2m_savefile::patch_quick(rw, *wPr, *quick, why);
+                quickNote = lsh::quick_note(s2m_savefile::quick_act(ok, why), why, quick);
+            }
         }
         catch (const std::exception &)
         {
             patchedPos = false;
+            if (quickNote.empty())
+                quickNote = lsh::quick_note("fail", "exception", quick);
         }
         if (!s2m_wpkg::write_atomic(br + L"client_applied.txt", ap))
         {
@@ -639,6 +679,7 @@ void work_raw_ram(uint64_t myGen, std::string rw, bool strip, lsh::SpawnPosInput
     }
     g_job.raw = std::move(rw);
     g_job.detail = std::move(detail);
+    g_job.quick = std::move(quickNote);
     g_job.installed = installed;
     g_job.st = st;
 }
@@ -758,7 +799,7 @@ void take_pkg_from_blob(std::string blob, bool fromRam)
         x0::logf("lshold.cdc_apply id=%s save=%s raw_b=%zu wire_b=%zu ram=%d", g_h.id.c_str(),
                  g_h.hguid.empty() ? "-" : g_h.hguid.substr(0, 8).c_str(), rw.size(), blob.size(), fromRam ? 1 : 0);
         std::thread nw(work_raw_ram, myGen, std::move(rw), x0::fi("wstrip", 1) == 1, spIn, g_h.ap, br, g_h.raw.data,
-                       g_h.raw.max);
+                       g_h.raw.max, own_quick());
         {
             std::lock_guard<std::mutex> l(g_job.m);
             g_job.worker = std::move(nw);
@@ -923,7 +964,7 @@ void take_pkg_from_blob(std::string blob, bool fromRam)
              hasPkgPos ? 1 : 0, snAge, sameCid ? 1 : 0, leashM);
     std::thread nw(work, myGen, g_h.raw.data, g_h.raw.num, std::move(k.data), g_h.fresh, ownPos,
                    x0::fi("wstrip", 1) == 1, keepQ && !qSids.empty(), std::move(qSids), spIn, g_h.ap, br, g_h.raw.data,
-                   g_h.raw.max);
+                   g_h.raw.max, g_h.fresh ? own_quick() : Quick{});
     {
         std::lock_guard<std::mutex> l(g_job.m);
         g_job.worker = std::move(nw);
@@ -958,7 +999,7 @@ void tick()
     {
         int st = 0;
         bool installed = false;
-        std::string raw, d;
+        std::string raw, d, quickNote;
         std::thread doneTh;
         {
             std::lock_guard<std::mutex> l(g_job.m);
@@ -967,6 +1008,7 @@ void tick()
             {
                 raw.swap(g_job.raw);
                 d = g_job.detail;
+                quickNote.swap(g_job.quick);
                 installed = g_job.installed;
                 g_job.st = 0;
                 g_job.installed = false;
@@ -983,7 +1025,7 @@ void tick()
         if (done == lsh::Kind::spliceReady)
         {
             g_h.spliceReadyAt = t;
-            apply_splice(raw, d, installed);
+            apply_splice(raw, d, quickNote, installed);
             if (g_wf.active())
                 x0::log(g_wf.finish("splice_apply"));
         }

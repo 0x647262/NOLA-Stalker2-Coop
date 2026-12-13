@@ -1569,6 +1569,182 @@ auto patch_pos(std::string &raw, size_t atPos, const float xyz[3]) -> bool
     return true;
 }
 
+namespace
+{
+// Quickslot component 0x6a8: u32, four sids, u8. The sids sit in sid type group 0.
+constexpr size_t kQuickHead = 4;
+constexpr size_t kQuickBytes = kQuickHead + 4 * 3 + 1;
+constexpr uint8_t kQuickType = 0;
+
+auto quick_present(const Unit &u, size_t rawSize) -> bool
+{
+    return u.s6a8 != 0 && u.e6a8 == u.s6a8 + kQuickBytes && u.e6a8 <= rawSize;
+}
+auto quick_read(const std::string &raw, const Names &nm, const Unit &u, std::array<std::string, 4> &out) -> bool
+{
+    if (!quick_present(u, raw.size()))
+        return false;
+    try
+    {
+        Rd r(raw, nm, u.s6a8 + kQuickHead);
+        for (auto &s : out)
+            s = r.sidName();
+    }
+    catch (const std::exception &)
+    {
+        return false;
+    }
+    return true;
+}
+} // namespace
+
+auto read_quick(const std::string &raw, std::array<std::string, 4> &out) -> bool
+{
+    auto P = parse_expected(raw, false);
+    return P && quick_read(raw, P->names, P->unit, out);
+}
+
+auto patch_quick(std::string &raw, const Parsed &P, const std::array<std::string, 4> &q, std::string &why) -> bool
+{
+    const Unit &u = P.unit;
+    if (!quick_present(u, raw.size()))
+    {
+        why = "no quickslot component";
+        return false;
+    }
+    for (size_t k = 0; k < q.size(); ++k)
+        if ((uint8_t)raw[u.s6a8 + kQuickHead + 3 * k] != kQuickType)
+        {
+            why = "layout: quickslot " + std::to_string(k) + " is not in sid type group " + std::to_string(kQuickType);
+            return false;
+        }
+    if (P.names.nto >= raw.size() || P.names.nto < u.e6a8 || P.names.groups.size() < 2 ||
+        P.names.groups[1].size() <= kQuickType)
+    {
+        why = "name table layout";
+        return false;
+    }
+    std::array<uint16_t, 4> idx{};
+    std::vector<std::string> missing;
+    const auto &known = P.names.index[1][kQuickType];
+    for (size_t k = 0; k < q.size(); ++k)
+    {
+        if (q[k].size() > 0xffff || q[k].find('\0') != std::string::npos)
+        {
+            why = "quickslot " + std::to_string(k) + " is not a valid sid";
+            return false;
+        }
+        auto it = known.find(q[k]);
+        if (it != known.end())
+        {
+            idx[k] = it->second;
+            continue;
+        }
+        auto m = std::find(missing.begin(), missing.end(), q[k]);
+        idx[k] = (uint16_t)(P.names.groups[1][kQuickType].size() + (size_t)(m - missing.begin()));
+        if (m == missing.end())
+            missing.push_back(q[k]);
+    }
+    if (P.names.groups[1][kQuickType].size() + missing.size() > 0xffff)
+    {
+        why = "name table full";
+        return false;
+    }
+    std::array<std::string, 4> cur;
+    if (missing.empty() && quick_read(raw, P.names, u, cur) && cur == q)
+    {
+        why = "unchanged";
+        return true;
+    }
+    std::string newBlob;
+    if (!missing.empty())
+    {
+        if (raw.compare(P.names.nto, std::string::npos, P.names.blob()) != 0)
+        {
+            why = "name table is not the save tail";
+            return false;
+        }
+        Names nm = P.names;
+        for (const auto &n : missing)
+            nm.get(1, kQuickType, n);
+        newBlob = nm.blob();
+    }
+    char old[kQuickBytes - kQuickHead];
+    std::memcpy(old, &raw[u.s6a8 + kQuickHead], sizeof old);
+    std::string oldTail;
+    const size_t at = u.s6a8 + kQuickHead;
+    for (size_t k = 0; k < q.size(); ++k)
+    {
+        raw[at + 3 * k] = (char)kQuickType;
+        put16(raw, at + 3 * k + 1, idx[k]);
+    }
+    if (!missing.empty())
+    {
+        oldTail = raw.substr(P.names.nto);
+        raw.resize(P.names.nto);
+        raw += newBlob;
+    }
+    auto undo = [&] {
+        if (!missing.empty())
+        {
+            raw.resize(P.names.nto);
+            raw += oldTail;
+        }
+        std::memcpy(&raw[at], old, sizeof old);
+    };
+    auto back = parse_expected(raw, false);
+    std::array<std::string, 4> got;
+    if (!back || back->names.nto != P.names.nto || back->unit.s6a8 != u.s6a8 ||
+        !quick_read(raw, back->names, back->unit, got) || got != q)
+    {
+        undo();
+        why = back ? "read-back differs" : "read-back parse: " + back.error().detail;
+        return false;
+    }
+    why = "patched";
+    return true;
+}
+
+auto coverage() -> std::span<const FieldRule>
+{
+    static constexpr FieldRule kRules[] = {
+        {"Char", "pos", Owner::carried, "x,y,z", "spawn position, written into the loaded save or set after spawn"},
+        {"Char", "u148", Owner::carried, "hp,bleeding,radiation,hunger,sleepiness,thirst",
+         "vitals; restored through the game's setters, the save's eight-word block is not patched"},
+        {"Char", "inv", Owner::host, "", "id of the player's inventory container: the host save's own is reused"},
+        {"Char", "money", Owner::carried, "money", "container money, restored from the record"},
+        {"Char", "hand", Owner::carried, "active_hand_slot", "hand[0] is the worn slot held in the hand"},
+        {"Char", "slots", Owner::carried, "worn", "worn equipment slots: slot kind plus item"},
+        {"Char", "slotSids", Owner::carried, "worn", "sorted view of slots"},
+        {"Char", "quick", Owner::carried, "quick", "four quickslot sids"},
+        {"Char", "gw,gh", Owner::host, "", "backpack grid size: the record keeps no grid"},
+        {"Char", "nArr", Owner::carried, "pack", "length of the container item list, follows the restored pack"},
+        {"Char", "ids", Owner::carried, "pack,worn", "ids of every item the character holds"},
+        {"Char", "items", Owner::carried, "pack,worn", "item bodies are rebuilt from count and enc_sid"},
+        {"Unit", "sidT,sidI", Owner::host, "", "unit class sid, always Player"},
+        {"Unit", "u148", Owner::carried, "hp,bleeding,radiation,hunger,sleepiness,thirst", "mirrors Char.u148"},
+        {"Unit", "hand", Owner::host, "", "only hand[0] (Char.hand) reaches the record; hand[1..3] stay the host's"},
+        {"Unit", "inv", Owner::host, "", "mirrors Char.inv"},
+        {"Unit", "slotK,slotV", Owner::carried, "worn", "mirrors Char.slots"},
+        {"Cont", "money", Owner::carried, "money", "mirrors Char.money"},
+        {"Cont", "sidT,sidI", Owner::host, "", "container class sid"},
+        {"Cont", "arr110", Owner::carried, "pack", "item list of the player's container"},
+        {"Cont", "grid", Owner::host, "", "item cell positions: the record keeps none, the game places restored items"},
+        {"Cont", "gw,gh", Owner::host, "", "mirrors Char.gw and Char.gh"},
+        {"Region", "unit_head", Owner::host, "",
+         "unit header words, handles and tables around position and vitals: layout known, meaning not decoded"},
+        {"Region", "stats_2c8", Owner::host, "", "23-word player stats block, not decoded"},
+        {"Region", "comp668", Owner::host, "",
+         "effects and effect stats: spliced saves take the donor's, host-player keeps the host's"},
+        {"Region", "comp678_head", Owner::host, "", "equipment component words before the hand refs"},
+        {"Region", "comp6a8_head", Owner::host, "", "the word before the quickslots and the byte after them"},
+        {"Region", "comp670,comp690", Owner::host, "", "unit components parsed for layout only"},
+        {"Region", "comp6b0,comp6b8,comp6c0,comp6c8,tail", Owner::host, "",
+         "unit components after the quickslots plus the unit tail flags and counters, not decoded"},
+    };
+    return kRules;
+}
+
 auto file_split(const std::string &file, uint32_t &rawSize, std::string &stream, std::string &err) -> bool
 {
     if (file.size() < kMinSavBytes)

@@ -298,9 +298,75 @@ void write_unit(W &w, uint16_t sidIdx, uint64_t q140, uint32_t ref58, bool withI
     w.u8(0);
 }
 
+// One squad behaviour group: `list230` unit refs, `m10` unit keys (a field with no strip rule), everything else empty.
+void write_group(W &w, const std::vector<uint32_t> &m10, const std::vector<uint32_t> &list230)
+{
+    w.u16((uint16_t)list230.size());
+    for (uint32_t u : list230)
+        w.u32(u);
+    w.u16((uint16_t)m10.size());
+    for (uint32_t u : m10)
+    {
+        w.u32(u);
+        w.zeros(24);
+    }
+    w.u16(0); // 230 s170 list
+    w.u8(0);  // boolvec
+    w.u8(0);  // boolvec
+    w.u16(0); // 88 list
+    w.u16(0); // brain list
+    w.u32(0);
+    w.u8(0);
+    w.u8(0);
+    w.u8(0);  // no task
+    w.u16(0); // 4f8
+    w.u16(0); // 4a8
+    w.u16(0); // 458
+}
+
+// One squad record: the first group as given, optionally one 188 element keyed by `key188` whose own group lists
+// `nested188` refs, everything else empty.
+void write_squad(W &w, const std::vector<uint32_t> &m10, const uint32_t *key188 = nullptr,
+                 const std::vector<uint32_t> &nested188 = {})
+{
+    w.u32(0xffffffffu); // sq_ref20
+    w.u16(0);           // members
+    w.u8(0);
+    write_group(w, m10, {});
+    w.u8(0);
+    w.u32(key188 ? 1 : 0); // 188 list, 32-bit count
+    if (key188)
+    {
+        w.u32(*key188);
+        write_group(w, {}, nested188);
+    }
+    w.u8(0);
+    for (int i = 0; i < 4; ++i)
+        w.u16(0); // 70, 80, 90, a0
+    w.u32(0xffffffffu);
+    w.u32(0xffffffffu);
+    w.u8(0);  // no 858 block
+    w.u16(0); // f8
+    w.u8(0);
+    w.u8(0);
+    w.u32(0);
+    w.u32(0);
+    w.u16(0); // blk24
+    w.u8(0);  // no 850 block
+    w.u32(0);
+    w.u16(0); // 1e0
+    w.u16(0); // 238
+    w.u32(0);
+    w.u8(0);
+    w.u8(0); // no strategy
+    w.u8(0);
+}
+
 auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0Ref58 = 0xffffffffu,
                          bool corruptBark = false, bool withSyntheticMarker = false,
-                         const std::vector<uint32_t> *unit0BrainMem = nullptr) -> std::string
+                         const std::vector<uint32_t> *unit0BrainMem = nullptr,
+                         const std::vector<uint32_t> *squadUnitKeys = nullptr, const uint32_t *squad188Key = nullptr,
+                         const std::vector<uint32_t> &squad188Nested = {}) -> std::string
 {
     constexpr uint32_t kNull = 0xffffffffu;
     constexpr uint64_t kSubj = 0x1122334455667788ULL;
@@ -356,7 +422,14 @@ auto make_synthetic_save(bool withPuppet, uint32_t undecodedWord, uint32_t unit0
     else
         w.u32(0);
     w.sec("struct FModelSquad");
-    w.u32(0);
+    if (squadUnitKeys)
+    {
+        w.u32(1);
+        w.u8(1);
+        write_squad(w, *squadUnitKeys, squad188Key, squad188Nested);
+    }
+    else
+        w.u32(0);
 
     w.sec("struct FModelItem");
     if (withPuppet)
@@ -733,6 +806,50 @@ auto run_unit_tests() -> int
                 err.find("target_unit_class=Nola_Coop_1") != std::string::npos &&
                 err.find("in_list_elem=0") != std::string::npos,
             "unhandled reference names the owner unit class, the target unit class and list membership");
+    }
+
+    // 9. A squad lists the puppet under a field no rule names: any reference to a NOLA unit that sits in a list
+    // element drops that element, and the result is the save that never had the entry.
+    {
+        const std::vector<uint32_t> mixed{0u, 1u}, liveOnly{0u}, puppetOnly{1u}, none{};
+        s2m_strip::Report rep, ref;
+        std::string err, refErr;
+        int rc = s2m_strip::strip(make_synthetic_save(true, 1u, 0xffffffffu, false, false, nullptr, &mixed), rep, err);
+        int refRc =
+            s2m_strip::strip(make_synthetic_save(true, 1u, 0xffffffffu, false, false, nullptr, &liveOnly), ref, refErr);
+        chk(rc == s2m_strip::kOk && refRc == s2m_strip::kOk && rep.raw == ref.raw,
+            "puppet unit key in a squad list with no field rule is dropped, the live key kept");
+        chk(rep.fixes.count({"del-elem-puppet", "Squad", "g290_230_m10_unitkey"}) == 1,
+            "dropped squad entry is reported as a generic puppet list-element delete");
+        s2m_strip::Report r2;
+        std::string e2;
+        chk(s2m_strip::strip(rep.raw, r2, e2) == s2m_strip::kOk && r2.removed[0] == 0 && r2.fixTotal == 0,
+            "squad save is clean on a second pass");
+        s2m_strip::Report r3, r4;
+        std::string e3, e4;
+        int rc3 =
+            s2m_strip::strip(make_synthetic_save(true, 1u, 0xffffffffu, false, false, nullptr, &puppetOnly), r3, e3);
+        int rc4 = s2m_strip::strip(make_synthetic_save(true, 1u, 0xffffffffu, false, false, nullptr, &none), r4, e4);
+        chk(rc3 == s2m_strip::kOk && rc4 == s2m_strip::kOk && r3.raw == r4.raw,
+            "dropping the only squad key leaves the same bytes as an empty list");
+    }
+
+    // 10. The generic drop only takes an element it can account for: a keyed element that carries its own nested
+    // list of refs is refused as before, even though its key names a puppet.
+    {
+        const std::vector<uint32_t> none{}, live{0u};
+        const uint32_t puppet = 1u;
+        s2m_strip::Report empty, nested;
+        std::string e1, e2;
+        int rc1 = s2m_strip::strip(
+            make_synthetic_save(true, 1u, 0xffffffffu, false, false, nullptr, &none, &puppet, none), empty, e1);
+        int rc2 = s2m_strip::strip(
+            make_synthetic_save(true, 1u, 0xffffffffu, false, false, nullptr, &none, &puppet, live), nested, e2);
+        chk(rc1 == s2m_strip::kOk && empty.fixes.count({"del-elem-puppet", "Squad", "sq_188_unitkey"}) == 1,
+            "a keyed squad element with only scalars behind the puppet key is dropped");
+        chk(rc2 == s2m_strip::kUnhandled && e2.find("sq_188_unitkey") != std::string::npos &&
+                e2.find("in_list_elem=1") != std::string::npos,
+            "a keyed squad element holding a nested ref list is refused, not dropped");
     }
 
     std::printf("UNIT %s (%d failed)\n", fails ? "FAIL" : "ALL PASS", fails);

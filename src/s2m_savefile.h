@@ -1,7 +1,9 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -182,6 +184,9 @@ struct Opt
     std::set<std::string> questSids;
     bool hasOverridePos = false;
     float overridePos[3] = {0, 0, 0};
+    // Quickslots to write into a host-player world (wsplice fresh mode). Spliced saves keep the donor's own.
+    bool hasQuick = false;
+    std::array<std::string, 4> quick;
 };
 
 struct Report
@@ -204,6 +209,35 @@ auto splice(const std::string &host, const Parsed &hPIn, const std::string &dono
 auto splice(const std::string &host, const std::string &donor, const Opt &o, Report &rep) -> std::string;
 auto patch_pos(std::vector<uint8_t> &raw, size_t atPos, const float xyz[3]) -> bool;
 auto patch_pos(std::string &raw, size_t atPos, const float xyz[3]) -> bool;
+// Quickslot sids of the player unit; an empty string is the engine's empty sid. False when the save does not parse.
+auto read_quick(const std::string &raw, std::array<std::string, 4> &out) -> bool;
+// Writes the four quickslots in place, adding names to the tail name table when the save lacks them, then re-parses
+// and reads them back. On success `why` is "unchanged" or "patched"; on failure raw is left as it was and `why` says
+// what was refused. `P` describes the save before the call: its name table is stale afterwards.
+auto patch_quick(std::string &raw, const Parsed &P, const std::array<std::string, 4> &q, std::string &why) -> bool;
+// Log word for a patch_quick result: fail, none (already equal) or patched.
+inline auto quick_act(bool ok, const std::string &why) -> const char *
+{
+    return !ok ? "fail" : why == "unchanged" ? "none" : "patched";
+}
+
+// Who owns each player field after a joiner loads the host's world: the joiner's record restores it (carried) or it
+// stays whatever the host save holds (host). One row per parser-visible player field; a field the parser starts to
+// read must get a row.
+enum class Owner : uint8_t
+{
+    carried,
+    host
+};
+struct FieldRule
+{
+    const char *type;    // Char, Unit, Cont, or Region for a block the parser skips without naming its fields
+    const char *members; // comma-separated member names of `type`
+    Owner owner;
+    const char *carriedBy; // comma-separated meta::EnvPlayer members, empty for host-owned rows
+    const char *why;
+};
+auto coverage() -> std::span<const FieldRule>;
 auto same_char(const Char &a, const Char &b, std::string &why) -> bool;
 auto same_char_spliced(const Char &out, const Char &donor, const Char &host, const std::set<std::string> &questSids,
                        std::string &why) -> bool;

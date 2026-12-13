@@ -2,8 +2,11 @@
 #include "../../src/s2m_vault_meta.h"
 #include "../../src/s2x_overlay_logic.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -62,7 +65,7 @@ struct SpecItem
 
 std::string make_save(const std::vector<std::string> &sidNames, const std::vector<SpecItem> &items,
                       const std::vector<uint32_t> &arr110, const std::vector<GridPos> &grid, uint32_t money,
-                      const uint32_t hand[4], const uint32_t slotV[17])
+                      const uint32_t hand[4], const uint32_t slotV[17], const uint16_t quickIdx[4] = nullptr)
 {
     Names nm;
     nm.groups.resize(2);
@@ -181,7 +184,7 @@ std::string make_save(const std::vector<std::string> &sidNames, const std::vecto
             w8(b, 1);
             w32(b, 0);
             for (int k = 0; k < 4; ++k)
-                wsid(b, 0);
+                wsid(b, quickIdx ? quickIdx[k] : 0);
             w8(b, 0);
         }
         else
@@ -281,10 +284,206 @@ std::string make_save(const std::vector<std::string> &sidNames, const std::vecto
     std::memcpy(&b[5], &nto, 4);
     return b;
 }
+
+// Fails to compile when Char or Unit gains or loses a member: update the bindings, the pinned lists in
+// coverage_tests() and the rows of s2m_savefile::coverage() together.
+[[maybe_unused]] void member_count_guard(Char &c, Unit &u)
+{
+    [[maybe_unused]] auto &[pos, u148, inv, money, hand, slots, slotSids, quick, gw, gh, nArr, ids, items] = c;
+    [[maybe_unused]] auto &[at, end, atPos, atU148, s668, e668, s678, e678, s6a8, e6a8, atHand, atInv, atSlots, sidT,
+                            sidI, uU148, uHand, uInv, slotK, slotV, tape] = u;
+}
+
+std::set<std::string> split(const std::string &s)
+{
+    std::set<std::string> out;
+    size_t p = 0;
+    while (p <= s.size())
+    {
+        size_t e = s.find(',', p);
+        if (e == std::string::npos)
+            e = s.size();
+        if (e > p)
+            out.insert(s.substr(p, e - p));
+        p = e + 1;
+    }
+    return out;
+}
+
+void coverage_tests()
+{
+    using Env = s2m_vault::meta::EnvPlayer;
+    std::set<std::string> charM, unitData, unitLayout, contM, envM;
+#define CH(m) ((void)&Char::m, charM.insert(#m))
+#define UD(m) ((void)&Unit::m, unitData.insert(#m))
+#define UL(m) ((void)&Unit::m, unitLayout.insert(#m))
+#define CT(m) ((void)&Cont::m, contM.insert(#m))
+#define EP(m) ((void)&Env::m, envM.insert(#m))
+    CH(pos), CH(u148), CH(inv), CH(money), CH(hand), CH(slots), CH(slotSids), CH(quick), CH(gw), CH(gh), CH(nArr),
+        CH(ids), CH(items);
+    UD(sidT), UD(sidI), UD(u148), UD(hand), UD(inv), UD(slotK), UD(slotV);
+    UL(at), UL(end), UL(atPos), UL(atU148), UL(s668), UL(e668), UL(s678), UL(e678), UL(s6a8), UL(e6a8), UL(atHand),
+        UL(atInv), UL(atSlots), UL(tape);
+    CT(money), CT(sidT), CT(sidI), CT(arr110), CT(grid), CT(gw), CT(gh);
+    EP(x), EP(y), EP(z), EP(hp), EP(bleeding), EP(radiation), EP(hunger), EP(sleepiness), EP(thirst), EP(money),
+        EP(active_hand_slot), EP(worn), EP(pack), EP(quick);
+#undef CH
+#undef UD
+#undef UL
+#undef CT
+#undef EP
+    check(charM.size() == 13 && unitData.size() + unitLayout.size() == 21,
+          "coverage: pinned member lists match the struct sizes");
+
+    std::map<std::string, std::set<std::string>> rows;
+    std::set<std::string> seen;
+    bool shaped = true, owners = true, dup = false, envOk = true;
+    std::string bad;
+    for (const FieldRule &r : coverage())
+    {
+        const std::string type = r.type;
+        const std::set<std::string> ms = split(r.members);
+        const std::set<std::string> by = split(r.carriedBy);
+        if (ms.empty() || !r.why || !*r.why)
+            shaped = false, bad = type + "." + r.members;
+        if ((r.owner == Owner::carried) != !by.empty())
+            owners = false, bad = type + "." + r.members;
+        for (const auto &m : ms)
+        {
+            dup |= !seen.insert(type + "." + m).second;
+            rows[type].insert(m);
+        }
+        for (const auto &e : by)
+            if (!envM.count(e))
+                envOk = false, bad = e;
+    }
+    check(shaped && owners,
+          "coverage: every row has members and a reason; carried rows name their record fields, host rows do not: " +
+              bad);
+    check(!dup, "coverage: no member has two rows");
+    check(envOk, "coverage: every carried-by name is a meta::EnvPlayer member: " + bad);
+    check(rows["Char"] == charM, "coverage: rows for Char are exactly the members of Char");
+    check(rows["Unit"] == unitData, "coverage: rows for Unit are exactly its data members (layout offsets excluded)");
+    std::set<std::string> contRows = rows["Cont"];
+    check(std::includes(contM.begin(), contM.end(), contRows.begin(), contRows.end()) && !contRows.empty(),
+          "coverage: rows for Cont name real members");
+    check(!rows["Region"].empty(), "coverage: skipped unit blocks are listed");
+    bool quickRow = false;
+    for (const FieldRule &r : coverage())
+        quickRow |= std::string(r.type) == "Char" && std::string(r.members) == "quick" && r.owner == Owner::carried &&
+                    std::string(r.carriedBy) == "quick";
+    check(quickRow, "coverage: Char.quick is carried by the record's quick field");
+}
+
+void quick_tests()
+{
+    const std::vector<std::string> qs = {"Player", "Medkit", "Bandage", "Water", "AntiRad", ""};
+    const uint16_t q0[4] = {1, 2, 3, 4};
+    uint32_t hand[4] = {kNone, kNone, kNone, kNone};
+    uint32_t slot[17];
+    for (int k = 0; k < 17; ++k)
+        slot[k] = kNone;
+    const std::string base =
+        make_save(qs, {{1, 1, 5, 2, kCont | 0u}}, {kItem | 0u}, {{kItem | 0u, 0, 0}}, 777, hand, slot, q0);
+    const std::array<std::string, 4> orig = {"Medkit", "Bandage", "Water", "AntiRad"};
+    std::array<std::string, 4> got;
+    check(read_quick(base, got) && got == orig, "quick: read_quick returns the four slot sids");
+    check(!read_quick(std::string("junk"), got), "quick: read_quick refuses a save that does not parse");
+
+    auto diffs = [](const std::string &a, const std::string &b, size_t upTo) {
+        std::vector<size_t> d;
+        for (size_t i = 0; i < upTo && i < a.size() && i < b.size(); ++i)
+            if (a[i] != b[i])
+                d.push_back(i);
+        return d;
+    };
+
+    {
+        std::string raw = base, why;
+        Parsed P = parse(raw, false);
+        const std::array<std::string, 4> want = {"AntiRad", "Water", "", "Medkit"};
+        bool ok = patch_quick(raw, P, want, why);
+        check(ok && why == "patched" && std::string(quick_act(ok, why)) == "patched",
+              "quick: slots already in the name table are rewritten: " + why);
+        check(raw.size() == base.size() && u32at(raw, kOffNameTable) == P.names.nto,
+              "quick: no name added, size and table offset unchanged");
+        auto d = diffs(base, raw, P.names.nto);
+        check(!d.empty() && d.front() >= P.unit.s6a8 + 4 && d.back() < P.unit.s6a8 + 16,
+              "quick: only the twelve sid bytes of the quickslot component changed");
+        Parsed back = parse(raw, false);
+        Char c = character(raw, back);
+        check(std::array<std::string, 4>{c.quick[0], c.quick[1], c.quick[2], c.quick[3]} == want && c.money == 777 &&
+                  c.items.size() == 1,
+              "quick: character() reads the new slots and the rest of the character is intact");
+        std::string again;
+        Parsed P2 = parse(raw, false);
+        const std::string before = raw;
+        check(patch_quick(raw, P2, want, again) && again == "unchanged" && raw == before &&
+                  std::string(quick_act(true, again)) == "none",
+              "quick: writing the same slots again changes nothing");
+    }
+    {
+        std::string raw = base, why;
+        Parsed P = parse(raw, false);
+        const std::array<std::string, 4> want = {"Vodka", "Medkit", "Vodka", "Energetic"};
+        check(patch_quick(raw, P, want, why) && why == "patched", "quick: slots missing from the name table: " + why);
+        Parsed back = parse(raw, false);
+        check(back.names.groups[1][0].size() == qs.size() + 2 &&
+                  back.names.name(1, 0, (uint16_t)qs.size()) == "Vodka" &&
+                  back.names.name(1, 0, (uint16_t)(qs.size() + 1)) == "Energetic",
+              "quick: a repeated new name is added once, in order, at the end of its table");
+        check(raw.size() == base.size() + 2 + 5 + 2 + 9 && back.names.nto == P.names.nto &&
+                  raw.compare(back.names.nto, std::string::npos, back.names.blob()) == 0,
+              "quick: the name table stays the tail of the save");
+        auto d = diffs(base, raw, P.names.nto);
+        check(!d.empty() && d.back() < P.unit.s6a8 + 16, "quick: nothing before the table changed but the slot sids");
+        std::array<std::string, 4> rd;
+        check(read_quick(raw, rd) && rd == want, "quick: read_quick returns what was written");
+        Char c = character(raw, back);
+        check(c.items.size() == 1 && c.items[0].sid == "Medkit" && c.money == 777,
+              "quick: items still resolve against the grown table");
+        std::string again;
+        Parsed P2 = parse(raw, false);
+        const std::string before = raw;
+        check(patch_quick(raw, P2, want, again) && again == "unchanged" && raw == before,
+              "quick: a second write with the same slots is a no-op");
+    }
+    {
+        std::string raw = base, why;
+        Parsed P = parse(raw, false);
+        std::string broken = base;
+        broken.back() = (char)(broken.back() ^ 1);
+        const std::string keep = broken;
+        const std::array<std::string, 4> want = {"Vodka", "Medkit", "Bandage", "Water"};
+        bool ok = patch_quick(broken, P, want, why);
+        check(!ok && broken == keep && why.find("tail") != std::string::npos &&
+                  std::string(quick_act(ok, why)) == "fail",
+              "quick: a name table that is not the tail refuses a name add and leaves the save alone: " + why);
+        const std::array<std::string, 4> nul = {std::string("A\0B", 3), "Medkit", "Bandage", "Water"};
+        ok = patch_quick(raw, P, nul, why);
+        check(!ok && raw == base, "quick: a sid with a NUL byte is refused and the save is untouched: " + why);
+        std::string typed = base;
+        typed[P.unit.s6a8 + 4 + 3 * 2] = 1;
+        const std::string typedKeep = typed;
+        ok = patch_quick(typed, P, want, why);
+        check(!ok && typed == typedKeep && why.rfind("layout", 0) == 0,
+              "quick: a slot outside sid type group 0 is refused and the save is untouched: " + why);
+        std::string typed2 = base;
+        typed2[P.unit.s6a8 + 4] = 3;
+        ok = patch_quick(typed2, P, orig, why);
+        check(!ok && why.rfind("layout", 0) == 0,
+              "quick: even a write of the same slots refuses a foreign type: " + why);
+        std::string tiny = base.substr(0, P.unit.s6a8 + 8);
+        ok = patch_quick(tiny, P, want, why);
+        check(!ok && tiny.size() == P.unit.s6a8 + 8, "quick: a save cut inside the component is refused: " + why);
+    }
+}
 } // namespace
 
 int main()
 {
+    coverage_tests();
+    quick_tests();
     const std::vector<std::string> sids = {
         "Player",         // 0
         "Gun_Lynx_SR",    // 1

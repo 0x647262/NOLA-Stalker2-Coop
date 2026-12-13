@@ -1,6 +1,7 @@
 #include "../../src/s2m_savefile.h"
 #include "../../src/s2m_wsplice.h"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -470,6 +471,46 @@ int main()
             Char oc = character(raw, parse(raw, false));
             check(ok && pos_eq(oc.pos, livePos) && oc.money == 12345 && oc.items.size() == 2,
                   "wsplice::run_raw(fresh=false, overridePos) patches live host pos in splice path (" + err + ")");
+        }
+
+        // 5. quickslots written into the host-player world; spliced saves keep the donor's own
+        {
+            const float livePos[3] = {321.5f, -654.25f, 98.125f};
+            s2m_wsplice::Opt o;
+            o.strip = false;
+            o.hasOverridePos = true;
+            std::memcpy(o.overridePos, livePos, sizeof livePos);
+            o.hasQuick = true;
+            o.quick = {"Medkit", "", "Bandage", "Medkit"};
+            s2m_wsplice::Out out;
+            std::string raw, err;
+            bool ok = s2m_wsplice::run_raw(db, wf, codec, o, true, out, raw, err);
+            std::array<std::string, 4> rq;
+            Char oc = character(raw, parse(raw, false));
+            check(ok && out.quickAct == "patched" && read_quick(raw, rq) && rq == o.quick,
+                  "wsplice::run_raw(fresh=true, quick) writes the record's quickslots (" + out.quickAct + " " +
+                      out.quickWhy + " " + err + ")");
+            check(ok && pos_eq(oc.pos, livePos) && oc.money == 50000 && oc.items.size() == 2,
+                  "wsplice::run_raw(fresh=true, quick) keeps the position patch and the host character");
+            std::string raw2;
+            s2m_wsplice::Out out2;
+            o.quick = {"Player", "Player", "Player", "Player"};
+            ok = s2m_wsplice::run_raw(db, wf, codec, o, true, out2, raw2, err);
+            check(ok && out2.quickAct == "none" && out2.quickWhy == "unchanged" && raw2.size() < raw.size(),
+                  "wsplice::run_raw(fresh=true, quick equal to the world's) reports none and adds no names");
+        }
+        {
+            s2m_wsplice::Opt o;
+            o.strip = false;
+            o.hasQuick = true;
+            o.quick = {"Medkit", "Medkit", "Medkit", "Medkit"};
+            s2m_wsplice::Out out;
+            std::string raw, err;
+            bool ok = s2m_wsplice::run_raw(db, wf, codec, o, false, out, raw, err);
+            std::array<std::string, 4> rq;
+            check(ok && out.quickAct.empty() && read_quick(raw, rq) &&
+                      rq == std::array<std::string, 4>{"Player", "Player", "Player", "Player"},
+                  "wsplice::run_raw(fresh=false, quick) leaves the donor's own quickslots (" + err + ")");
         }
     }
     catch (const std::exception &e)

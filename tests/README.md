@@ -64,7 +64,9 @@ verbatim, so the suite is skipped instead of resolving to a bogus path. The offl
 `NOLA_OFFLINE_DIR` (a root holding `s1\port\oracle`, `s1\reA`, `s1\s1c_oracle` and `testsave\be_*`) and
 `NOLA_OODLE_DLL` (path to an externally supplied `oo2core_9_win64.dll` — Steam STALKER 2 embeds Oodle
 statically inside `Stalker2-Win64-Shipping.exe` rather than shipping a standalone DLL); the matching
-build step for that suite prints the missing variable and exits 2.
+build step for that suite prints the missing variable and exits 2. `savefile_corpus` reads `NOLA_SAVE_CORPUS`, a
+folder of real `.sav` files kept outside the repo (any saves: host, joiner or single-player), and runs parse, strip,
+splice and quickslot round trips on each one.
 
 Targeted `--changed` selection (`select_changed()` in `tests\run_tests.py`) maps touched `src/` headers and
 files to suites by scanning identifier tokens across `tests\<dir>\*` (as well as `suites.tsv` globs), so

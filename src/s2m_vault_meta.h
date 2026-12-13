@@ -3,6 +3,7 @@
 #include "nola_tlv.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <expected>
@@ -76,6 +77,9 @@ inline constexpr uint16_t kPlrModBlobs = 0x0015;
 inline constexpr uint16_t kPlrModKv = 0x0016;
 inline constexpr uint16_t kPlrLegacyV1 = 0x0017;
 inline constexpr uint16_t kPlrSeq = 0x0018;
+// Optional: the player's four quickslot SIDs as a nested record (item tag = slot index 1..4, an absent index is an
+// empty slot). Present only when the quickslots were read; older readers skip the tag.
+inline constexpr uint16_t kPlrQuick = 0x0019;
 
 inline constexpr uint16_t kItSlot = 0x0001;
 inline constexpr uint16_t kItCount = 0x0002;
@@ -169,6 +173,10 @@ struct EnvPlayer
     std::string player_mod_kv;
     std::string legacy_v1_payload;
     uint64_t seq = 0;
+    // Quickslot SIDs (an empty string is an empty slot). Meaningful only when quick_known: a record written before
+    // the quickslots were captured says nothing about them, which is different from "all four slots empty".
+    std::array<std::string, 4> quick;
+    bool quick_known = false;
 };
 
 struct EnvEnvelope
@@ -200,6 +208,14 @@ inline std::vector<uint8_t> encode_player_blob(const EnvPlayer &p)
     pw.write_i64(kPlrMoney, p.money);
     pw.write_i32(kPlrActiveHandSlot, p.active_hand_slot);
     pw.write_u64(kPlrSeq, p.seq);
+    if (p.quick_known)
+    {
+        ::nola::tlv::Writer qw;
+        for (size_t i = 0; i < p.quick.size(); ++i)
+            if (!p.quick[i].empty())
+                qw.write_str(static_cast<uint16_t>(i + 1), p.quick[i]);
+        pw.write_span(kPlrQuick, qw.bytes());
+    }
     for (const EnvWornItem &wi : p.worn)
     {
         ::nola::tlv::Writer iw;
@@ -289,6 +305,21 @@ inline bool decode_player_blob(std::span<const uint8_t> buf, EnvPlayer &p)
         case kPlrSeq:
             (void)::nola::tlv::Reader::as_u64(val, p.seq);
             break;
+        case kPlrQuick: {
+            std::array<std::string, 4> q;
+            ::nola::tlv::Reader qr(val);
+            uint16_t qtag = 0;
+            std::span<const uint8_t> qval;
+            while (qr.next(qtag, qval))
+                if (qtag >= 1 && qtag <= q.size())
+                    q[qtag - 1].assign(::nola::tlv::Reader::as_str(qval));
+            if (qr.eof())
+            {
+                p.quick = std::move(q);
+                p.quick_known = true;
+            }
+            break;
+        }
         case kPlrWornItem: {
             EnvWornItem wi;
             ::nola::tlv::Reader ir(val);

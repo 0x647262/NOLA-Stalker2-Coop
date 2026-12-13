@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -315,6 +316,30 @@ inline bool read_raw_player_pos(const std::string &raw, float out[3])
     {
         return false;
     }
+}
+
+// logfmt fields for the quickslot restore of one load: the act word, why, and the slots the record held.
+inline std::string quick_note(const char *act, std::string why, const std::optional<std::array<std::string, 4>> &q)
+{
+    for (char &c : why)
+        if (c == ' ' || c == '"' || c == '=')
+            c = '_';
+    std::string s = std::string("act=") + act;
+    if (!why.empty() && why != act)
+        s += " why=" + why;
+    s += " slots=";
+    for (size_t k = 0; k < 4; ++k)
+        s += (k ? "," : "") + (q && !(*q)[k].empty() ? (*q)[k] : std::string("-"));
+    return s;
+}
+
+// Why a load restored no quickslots from a record. A spliced save carries the donor's own. The legacy world package
+// has no envelope field, so the only record it can meet is the client's own capture of its saves this session.
+inline const char *quick_missing_why(bool fresh, bool legacyPackage)
+{
+    if (!fresh)
+        return "splice_donor";
+    return legacyPackage ? "legacy_package" : "no_record";
 }
 
 struct SpawnPosInput

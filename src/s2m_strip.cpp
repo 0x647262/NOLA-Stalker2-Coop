@@ -3729,6 +3729,35 @@ auto enclosing_elem(const Parsed &P, const Rec &d, uint32_t pos, Span &bs, uint3
     return have;
 }
 
+// A list element the generic puppet drop may remove: small, and made of references and scalars only. Anything that
+// holds a counted list of its own, or more than a few references, is data the strip cannot account for.
+constexpr uint32_t kPuppetElemMaxBytes = 64;
+constexpr uint32_t kPuppetElemMaxRefs = 4;
+auto puppet_elem_bounded(const Parsed &P, const Rec &d, const Span &bs) -> bool
+{
+    if (bs.e - bs.s > kPuppetElemMaxBytes)
+        return false;
+    uint32_t refs = 0;
+    for (uint32_t ti = d.t0; ti < d.t1; ++ti)
+    {
+        const uint32_t pos = P.T.tags[ti].pos;
+        refs += pos >= bs.s && pos < bs.e;
+    }
+    if (refs > kPuppetElemMaxRefs)
+        return false;
+    for (uint32_t li = d.l0; li < d.l1; ++li)
+    {
+        const Lst &L = P.T.lsts[li];
+        const Span *beg = P.T.spans.data() + L.s0;
+        const Span *end = beg + L.n;
+        for (const Span *it = std::lower_bound(beg, end, bs.s, [](const Span &sp, uint32_t p) { return sp.s < p; });
+             it != end && it->s < bs.e; ++it)
+            if (it->e <= bs.e && !(it->s == bs.s && it->e == bs.e))
+                return false;
+    }
+    return true;
+}
+
 auto plan_edits(const Parsed &P, const Removal &rm, const std::vector<std::string> &kn, std::vector<Edit> &edits,
                 Report &rep, std::vector<Pend> &unknown) -> void
 {
@@ -3803,7 +3832,21 @@ auto plan_edits(const Parsed &P, const Removal &rm, const std::vector<std::strin
                     Span bs{0, 0};
                     uint32_t bcp = 0;
                     uint8_t bw = 0;
-                    pend.push_back({"no-rule", key, idx, k, t.pos, v, enclosing_elem(P, d, t.pos, bs, bcp, bw)});
+                    const bool inList = enclosing_elem(P, d, t.pos, bs, bcp, bw);
+                    // A reference with no field rule that points at a unit NOLA created (rm.U holds exactly the
+                    // S2Coop_/Nola_ units, and a subject hash is only ever the removed unit's own) is dropped with
+                    // the list element that holds it, whatever section or field it sits in, as long as the element
+                    // is bounded (see puppet_elem_bounded). Outside a list, or in a bigger element, there is no
+                    // safe rewrite, so it stays unhandled.
+                    const bool puppetRef = isS64[t.kind] || rm.U.count(static_cast<uint32_t>(v)) > 0;
+                    if (puppetRef && inList && puppet_elem_bounded(P, d, bs))
+                    {
+                        edits.push_back({true, bs.s, bs.e, bcp, bw});
+                        rep.fixes[{"del-elem-puppet", kSecs[key].key, k}]++;
+                        rep.fixTotal++;
+                    }
+                    else
+                        pend.push_back({"no-rule", key, idx, k, t.pos, v, inList});
                 }
             }
         }

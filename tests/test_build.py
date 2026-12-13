@@ -1476,6 +1476,31 @@ def savefile_build_test(ctx: Ctx) -> list[Step]:
     return steps
 
 
+def savefile_build_corpus(ctx: Ctx) -> list[Step]:
+    steps = mkdir("out_corpus")
+    steps.append(
+        cl(
+            *BASE,
+            "/W4",
+            ctx.mp,
+            ctx.opt,
+            "/I..\\..\\src",
+            "/Foout_corpus\\",
+            "/Feout_corpus\\test_savefile_corpus.exe",
+            "test_savefile_corpus.cpp",
+            *src("s2m_savefile.cpp", "s2m_strip.cpp", "s2m_wsplice.cpp"),
+        )
+    )
+    steps.append(
+        run(
+            "out_corpus\\test_savefile_corpus.exe",
+            env("NOLA_OODLE_DLL"),
+            env("NOLA_SAVE_CORPUS"),
+        )
+    )
+    return steps
+
+
 def wsplice_build_be(ctx: Ctx) -> list[Step]:
     off = env("NOLA_OFFLINE_DIR")
     steps = mkdir("out_be")
@@ -1839,6 +1864,12 @@ reg(
     needs=("NOLA_OFFLINE_DIR", "NOLA_OODLE_DLL"),
 )
 reg("savefile/build_be", savefile_build_be, opt="/Od", needs=("NOLA_OFFLINE_DIR",))
+reg(
+    "savefile/build_corpus",
+    savefile_build_corpus,
+    opt="/O2",
+    needs=("NOLA_SAVE_CORPUS", "NOLA_OODLE_DLL"),
+)
 reg(
     "savefile/build_test",
     savefile_build_test,

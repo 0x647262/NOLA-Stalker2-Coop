@@ -31,6 +31,9 @@ struct Out
     uint32_t hostMoney = 0, clientMoney = 0;
     size_t remapMiss = 0, remapUntracked = 0;
     std::string hostInv, clientInv;
+    // Quickslot write into a host-player world: empty when none was requested, else none (already equal), patched
+    // or fail (the world is kept as it was).
+    std::string quickAct, quickWhy;
 };
 
 enum class ErrCode : uint8_t
