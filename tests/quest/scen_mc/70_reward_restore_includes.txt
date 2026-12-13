@@ -1,0 +1,27 @@
+# A client restore whose record already holds a reward must not take it again when the host replays it
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+# First join: host save kh 3831, the reward is new and applies once
+loadedkh 3831 1
+t 10
+part B 3,3835,campA,0,0,3831,tagA
+part W 7;SQ13_mat;6300;
+tick
+tick
+nopart W
+# Client quits holding the reward; the record of the later save kh 3896 carries 6400
+reset
+role client
+pawn 7
+money 6400
+loadedkh 3896 2
+t 50
+part B 3,3900,campA,0,0,3896,tagB
+part W 7;SQ13_mat;6300;
+tick
+tick
+nopart W

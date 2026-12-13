@@ -1304,6 +1304,11 @@ int main(int argc, char **argv)
             Wd.joinp = a[0] != "0";
         else if (c == "vrestore")
             Wd.vaultRestore = a[0] != "0";
+        else if (c == "loadedkh")
+        {
+            Wd.loadedKh = std::atoi(a[0].c_str());
+            Wd.loadedGen = std::strtoull(a[1].c_str(), nullptr, 10);
+        }
         else if (c == "schema")
             Wd.pakSchema = std::atoi(a[0].c_str());
         else if (c == "n7stage")

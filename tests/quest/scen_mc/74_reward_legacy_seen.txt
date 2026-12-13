@@ -1,0 +1,26 @@
+# A rw_seen row written under the old host-kh key marks that reward applied: no second apply after the upgrade
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 6400
+file rw_seen.txt 3831:7:SQ13_mat\n
+loadedkh 3896 1
+t 10
+part B 3,3900,campA,0,0,3896,tagA
+part W 7;SQ13_mat;6300;|8;SQ_NEW;500;
+tick
+tick
+nopart W
+# The matched row was rewritten in the new format, so the next rejoin still skips it
+reset
+role client
+pawn 7
+money 6900
+loadedkh 3920 2
+t 50
+part B 3,3925,campA,0,0,3920,tagB
+part W 7;SQ13_mat;6300;|8;SQ_NEW;500;
+tick
+nopart W

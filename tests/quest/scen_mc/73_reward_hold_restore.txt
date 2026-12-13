@@ -1,0 +1,20 @@
+# A reward replayed while the vault restore is still running waits for it and applies once afterwards
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3896 1
+vrestore 1
+t 10
+part B 3,3900,campA,0,0,3896,tagA
+part W 7;SQ13_mat;6300;
+tick
+t 12
+tick
+vrestore 0
+t 14
+tick
+tick
+nopart W

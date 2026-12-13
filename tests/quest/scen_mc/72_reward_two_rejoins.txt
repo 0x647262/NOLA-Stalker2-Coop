@@ -1,0 +1,33 @@
+# Two rejoins in a row, each loading a different host save kh, still apply a reward exactly once
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3831 1
+t 10
+part B 3,3835,campA,0,0,3831,tagA
+part W 7;SQ13_mat;6300;
+tick
+nopart W
+reset
+role client
+pawn 7
+money 6400
+loadedkh 3896 2
+t 50
+part B 3,3900,campA,0,0,3896,tagB
+part W 7;SQ13_mat;6300;
+tick
+nopart W
+reset
+role client
+pawn 7
+money 6400
+loadedkh 3920 3
+t 90
+part B 3,3925,campA,0,0,3920,tagC
+part W 7;SQ13_mat;6300;
+tick
+nopart W

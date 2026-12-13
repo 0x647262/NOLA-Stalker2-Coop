@@ -1,0 +1,36 @@
+# A reward earned after the restored record, or while the client was away, applies exactly once
+role client
+pawn 7
+flag qnode 1
+flag qworld 1
+flag qreward 1
+money 100
+loadedkh 3896 1
+t 10
+part B 3,3900,campA,0,0,3896,tagA
+tick
+# Reward 8 arrives live after the record: applies once, a second delivery is ignored
+t 20
+part B 3,3950,campA,0,0,3896,tagA
+part W 8;SQ_LIVE;500;
+tick
+tick
+nopart W
+# Reward 9 was earned while the client was away and is replayed at the next join: applies once
+reset
+role client
+pawn 7
+money 100
+loadedkh 3896 2
+t 60
+part B 3,3960,campA,0,0,3896,tagB
+part W 9;SQ_AWAY;800;
+tick
+tick
+nopart W
+# Reward 8 was applied after the record kh: the record state lacks it, so the replay applies it again once
+t 70
+part W 8;SQ_LIVE;500;
+tick
+tick
+nopart W

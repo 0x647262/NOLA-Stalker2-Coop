@@ -5457,15 +5457,69 @@ void rwSeenLoad(Rw &R)
     if (!E->read("rw_seen.txt", txt))
         return;
     for (const auto &ln : lines(txt))
-        if (!ln.empty())
-            R.seenDisk.insert(ln);
+    {
+        if (ln.empty())
+            continue;
+        const size_t tab = ln.find('\t');
+        if (tab == std::string::npos)
+        {
+            // "<kh>:<seq>:<quest>" from before the key carried the campaign id.
+            const size_t c = ln.find(':');
+            if (c != std::string::npos && c + 1 < ln.size())
+                R.seenLegacy.insert(ln.substr(c + 1));
+            continue;
+        }
+        long long at = -1;
+        if (all_digits(ln.substr(tab + 1)))
+            at = std::atoll(ln.c_str() + tab + 1);
+        R.seenDisk[ln.substr(0, tab)] = at;
+    }
 }
 
-std::string rwPeerCid()
+void rwSeenWrite(const Rw &R)
 {
-    std::string b = part("B");
-    auto p = split_keep(b, ',');
-    return p.size() >= 6 && !p[5].empty() && p[5] != "-" ? p[5] : std::string("c0");
+    std::string out;
+    for (const auto &sq : R.seenLegacy)
+        out += "0:" + sq + "\n";
+    for (const auto &[key, at] : R.seenDisk)
+        out += key + "\t" + (at >= 0 ? std::to_string(at) : std::string("-")) + "\n";
+    E->write("rw_seen.txt", out);
+}
+
+// A client restore replaces money and items with the record taken at the loaded save's kh, so a reward applied
+// after that point is no longer in the client's state and must be able to apply again.
+void rwSeenSync(Rw &R)
+{
+    const uint64_t gen = E->client_loaded_gen();
+    if (gen == R.seenGen)
+        return;
+    const int kh = E->client_loaded_kh();
+    if (kh < 0)
+        return;
+    R.seenGen = gen;
+    size_t dropped = 0;
+    for (auto it = R.seenDisk.begin(); it != R.seenDisk.end();)
+    {
+        if (it->second > kh)
+        {
+            it = R.seenDisk.erase(it);
+            ++dropped;
+        }
+        else
+            ++it;
+    }
+    if (dropped)
+        rwSeenWrite(R);
+    log(F("quest.reward act=seen_sync kh=%d gen=%llu kept=%zu dropped=%zu", kh, static_cast<unsigned long long>(gen),
+          R.seenDisk.size(), dropped));
+}
+
+// Campaign id and host quest-log size from the host's #B part ("gen,logN,cid,..."); the log size is -1 when absent.
+std::string rwPeerCid(long long &hostLogN)
+{
+    auto p = split_keep(part("B"), ',');
+    hostLogN = p.size() >= 2 && all_digits(p[1]) ? std::atoll(p[1].c_str()) : -1;
+    return p.size() >= 3 && !p[2].empty() ? p[2] : std::string("c0");
 }
 
 void rewardTickRun()
@@ -5545,10 +5599,19 @@ void rewardTickRun()
     if (!host() || fl("rwtest", 0) == 1)
     {
         if (ledOn && !host())
+        {
             rwSeenLoad(R);
-        std::string cid = ledOn ? rwPeerCid() : std::string();
+            rwSeenSync(R);
+        }
+        long long hostLogN = -1;
+        std::string cid = ledOn ? rwPeerCid(hostLogN) : std::string();
+        // A restore in flight overwrites money and items with the record, so a reward applied before it ends
+        // would be lost; the host keeps offering it and the rows stay unseen until the restore is done.
+        const bool restoring = ledOn && !host() && (E->lshold_busy() || E->vault_restore_busy());
         for (auto &ent : gm(part("W"), '|'))
         {
+            if (restoring)
+                break;
             if (R.seen.count(ent))
                 continue;
             R.seen[ent] = t;
@@ -5561,13 +5624,26 @@ void rewardTickRun()
             const std::string &q = p[1];
             std::string dkey = cid + ":" + p[0] + ":" + q;
             if (ledOn && !host() && R.seenDisk.count(dkey))
+            {
+                log(F("quest.reward act=skip why=already_applied quest=%s seq=%s", lf_q(q).c_str(), p[0].c_str()));
                 continue;
+            }
+            if (ledOn && !host() && R.seenLegacy.erase(p[0] + ":" + q) > 0)
+            {
+                // Applied under an older key format: carry it over so the legacy set drains.
+                R.seenDisk[dkey] = -1;
+                rwSeenWrite(R);
+                log(F("quest.reward act=skip why=already_applied quest=%s seq=%s legacy=1", lf_q(q).c_str(),
+                      p[0].c_str()));
+                continue;
+            }
             if (E->n7_rw(q))
                 continue;
             if (ledOn && !host())
             {
-                R.seenDisk.insert(dkey);
-                E->append("rw_seen.txt", dkey + "\n");
+                R.seenDisk[dkey] = hostLogN;
+                E->append("rw_seen.txt",
+                          dkey + "\t" + (hostLogN >= 0 ? std::to_string(hostLogN) : std::string("-")) + "\n");
             }
             double m0 = E->money(pw);
             long long dm = std::atoll(p[2].c_str());

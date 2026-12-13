@@ -58,6 +58,9 @@ This line started from the v1.5.2 source. It carries most of the v1.6.0 and v1.6
 - **NPC copies that fail to appear:** retries are spaced from 1.5 s to 30 s and then paused until the NPC or the joiner moves, instead of retrying all the time.
 - **Dead NPCs stay quiet:** a dead NPC whose copy has to be made again is killed silently, so the death sounds and effects do not replay.
 - **Items falling through the map:** a dropped item that falls through the floor is put back where it came to rest (`idropfall`).
+- **Leftover dropped items:** after the other player picks up an item you dropped, a copy of it that stays or reappears on your ground within about 3 m is removed for the next 2 minutes, so it can no longer be picked up twice (`idroptomb`).
+- **Mod state after a rejoin:** per-player mod state such as an equipped backpack (Backpacks PoNR) now comes back from the newest record. NOLA checks it after the restore, retries once, and shows a message if it still differs.
+- **Quest rewards on a rejoin:** a quest reward a joiner already received (money or items) is no longer paid again when they rejoin a later host save.
 - **Less traffic from dropped items:** the host sends only the drops that moved, plus the full list every 5 s and when it changes. A drop that keeps sliding is sent at most every 0.5 s (`idropdelta`, `idropslide`, `idropslidegap`).
 
 ### Developer & Build

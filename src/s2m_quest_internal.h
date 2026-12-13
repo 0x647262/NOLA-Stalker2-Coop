@@ -447,7 +447,12 @@ struct Rw
     bool ledLoaded = false;
     std::vector<RwLed> ledger;
     bool seenLoaded = false;
-    std::set<std::string> seenDisk;
+    // Rewards this client applied, keyed campaign:seq:quest, each with the host quest-log size when it was
+    // applied (-1 when unknown). Persisted in rw_seen.txt so a rejoin does not apply a replayed reward twice.
+    std::map<std::string, long long> seenDisk;
+    // Rows written before the campaign id replaced the host kh in the key: "seq:quest" of each reward applied.
+    std::set<std::string> seenLegacy;
+    uint64_t seenGen = 0;
     int peerSess[4] = {-1, -1, -1, -1};
     double replayUntil = -1e9;
 };
