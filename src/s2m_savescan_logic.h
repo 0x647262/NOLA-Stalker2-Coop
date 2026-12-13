@@ -36,16 +36,24 @@ inline bool is_dir(const WIN32_FIND_DATAW &fd)
 // false. False when the pattern opens nothing (a missing folder counts); true once the walk ran.
 template <class F> bool for_each_entry(const std::wstring &pattern, F &&fn)
 {
+    struct FindGuard
+    {
+        HANDLE h;
+        ~FindGuard()
+        {
+            FindClose(h);
+        }
+    };
     WIN32_FIND_DATAW fd{};
     HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE)
         return false;
+    const FindGuard guard{h};
     do
     {
         if (!fn(fd))
             break;
     } while (FindNextFileW(h, &fd));
-    FindClose(h);
     return true;
 }
 

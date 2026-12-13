@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "s2x.h"
+#include "s2x_extern.h"
 
 namespace s2m::damage
 {
@@ -132,7 +133,6 @@ inline bool should_clear_go_on_pawn_swap(const x0::Ref &prev, bool isHost) noexc
 
 extern "C" bool s2m_damage_life_frozen();
 extern "C" bool s2m_damage_god_held();
-extern "C" void s2m_damage_nd_hit(int view, uint32_t atk, double dmg, const char *bone);
 extern "C" bool s2m_life_gm_keep(bool on);
 extern "C" int s2m_life_god_bits(uint64_t pawn);
 extern "C" int s2m_life_knock(uint64_t pawn, int on);

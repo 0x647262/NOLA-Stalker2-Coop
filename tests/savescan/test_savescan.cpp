@@ -14,15 +14,14 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <vector>
 
 #include "s2m_savescan_logic.h"
-
-extern "C" bool s2n_save_api_info(std::string *dir, std::string *stamp, std::string *plat, std::string *newest);
-extern "C" bool s2n_save_api_list(std::string *out);
+#include "s2n_save_api.h"
 
 namespace fs = std::filesystem;
 
@@ -490,6 +489,27 @@ int main()
             return true;
         });
         check(dirs == 1 && onlyFiles == files, "walk: for_each_file skips the GUID-named folder");
+        // A visitor that throws must not leak the find handle.
+        {
+            DWORD before = 0, after = 0;
+            GetProcessHandleCount(GetCurrentProcess(), &before);
+            int caught = 0;
+            for (int i = 0; i < 200; ++i)
+            {
+                try
+                {
+                    s2m_savescan::for_each_entry(dataDir + L"*.sav", [](const WIN32_FIND_DATAW &) -> bool {
+                        throw std::runtime_error("visitor");
+                    });
+                }
+                catch (const std::runtime_error &)
+                {
+                    ++caught;
+                }
+            }
+            GetProcessHandleCount(GetCurrentProcess(), &after);
+            check(caught == 200 && after < before + 20, "walk: a throwing visitor still closes the find handle");
+        }
     }
 
     // NolaMeta cleanup inputs

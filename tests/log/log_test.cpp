@@ -807,6 +807,24 @@ static void test_fmt()
         assert(via_vfmt("<%s|%d>", big.c_str(), 42) == got);
     }
     assert(via_vfmt("").empty());
+
+    // The second pass of a long format: a failed one leaves nothing, a shorter one cuts the string, an equal or
+    // longer one keeps the measured length.
+    {
+        std::string s(8, 'x');
+        nola::fmt_detail::settle_second_pass(s, 8, -1);
+        assert(s.empty());
+        s.assign(8, 'x');
+        nola::fmt_detail::settle_second_pass(s, 8, 3);
+        assert(s == "xxx");
+        s.assign(8, 'x');
+        nola::fmt_detail::settle_second_pass(s, 8, 8);
+        assert(s.size() == 8);
+        nola::fmt_detail::settle_second_pass(s, 8, 20);
+        assert(s.size() == 8);
+        nola::fmt_detail::settle_second_pass(s, 8, 0);
+        assert(s.empty());
+    }
 }
 
 int main()

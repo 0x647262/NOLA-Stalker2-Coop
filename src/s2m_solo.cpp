@@ -27,12 +27,10 @@
 #include "s2n_equip_raw.h"
 #include "s2x.h"
 #include "s2x_extern.h"
+#include "s2m_travel.h"
 #include "nola_diag.h"
 #include "nola_seh.h"
 #include "nola_utf.h"
-
-bool s2m_travel_cine_on();
-bool s2m_travel_cine_signal();
 
 namespace
 {
