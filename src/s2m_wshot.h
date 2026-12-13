@@ -35,6 +35,8 @@ struct WsEnt
     bool dir = false;
     double ap = 0, ay = 0;
     bool sil = false;
+    // Voice entries only: the subtitle the host read for the line (empty text = none sent).
+    std::string sub_name, sub_text;
 };
 std::vector<WsEnt> ws_parse(std::string_view part);
 bool has_dot_leaf(std::string_view p);

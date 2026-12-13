@@ -446,6 +446,40 @@ constexpr uint32_t kMvOtherSlots = 8;
 std::atomic<uint32_t> g_mvOtherIds[kMvOtherSlots]{};
 std::atomic<uint32_t> g_mvOtherW{0};
 std::atomic<uint32_t> g_mvOtherN{0};
+uint64_t g_voLogW = 0;
+
+// -------------------------------------------------------------------------
+// Spoken-line tap (joiner). Every Wwise post the receiver's own game makes is kept in a small ring so
+// a mirrored NPC voice line can be compared with what the copy of the NPC already played. The ring is
+// written from whatever thread posts; the main thread drains it by cursor. Posts that NOLA makes
+// itself to play a mirrored line are flagged by the caller and never enter the ring.
+// -------------------------------------------------------------------------
+constexpr uint64_t kVoRing = 512;
+struct VoSlot
+{
+    std::atomic<uint64_t> stamp{0};
+    std::atomic<uint32_t> id{0};
+    std::atomic<uint64_t> obj{0};
+    std::atomic<uint64_t> at{0};
+};
+VoSlot g_voRing[kVoRing]{};
+std::atomic<uint64_t> g_voW{0};
+std::atomic<bool> g_voTap{false};
+thread_local bool t_voMirror = false;
+
+void vo_note_post(uint32_t id, uint64_t obj)
+{
+    if (!g_voTap.load(std::memory_order_relaxed) || t_voMirror)
+        return;
+    const uint64_t w = g_voW.fetch_add(1, std::memory_order_acq_rel);
+    VoSlot &s = g_voRing[w % kVoRing];
+    s.stamp.store(0, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    s.id.store(id, std::memory_order_relaxed);
+    s.obj.store(obj, std::memory_order_relaxed);
+    s.at.store(GetTickCount64(), std::memory_order_relaxed);
+    s.stamp.store(w + 1, std::memory_order_release);
+}
 
 void mv_note_post(uint32_t id, uint64_t obj)
 {
@@ -517,6 +551,7 @@ uint32_t db_post_event_detour(uint32_t in_eventID, uint64_t in_gameObjectID, uin
                                                               in_pCookie, in_pCustomParam, in_PlayingID);
     if (t_dbInMirror || g_dbShuttingDown.load(std::memory_order_acquire) || ret == 0)
         return ret;
+    vo_note_post(in_eventID, in_gameObjectID);
 
     const int idx = db_find_ev(in_eventID);
     if (idx < 0)
@@ -1566,6 +1601,16 @@ void db_log_10s(double now)
     if (now - g_db.logAt < 10.0)
         return;
     mv_log_10s();
+    if (g_voTap.load(std::memory_order_relaxed))
+    {
+        const uint64_t w = g_voW.load(std::memory_order_relaxed);
+        if (w != g_voLogW)
+        {
+            LOG(fmt("audio.vo_tap hook=%d posts=%llu", (g_dbDet && g_dbDet->isHooked()) ? 1 : 0,
+                    static_cast<unsigned long long>(w - g_voLogW)));
+            g_voLogW = w;
+        }
+    }
     const uint32_t drops = g_dbDropCount.exchange(0, std::memory_order_relaxed);
     if (g_db.detTx || g_db.detRx || g_db.anomTx || g_db.anomRx || g_db.gitTx || g_db.gitRx || g_db.artTx ||
         g_db.artRx || g_db.noAsset || g_db.dropped || drops)
@@ -1581,3 +1626,45 @@ void db_log_10s(double now)
     g_db.logAt = now;
 }
 } // namespace s2m_audio
+
+// Spoken-line tap for the mirrored NPC voice (declared again in s2m_wshot.cpp, which carries offline stubs).
+// Main thread only. `on` arms the ring; arming also makes sure the Wwise post detour is installed.
+extern "C" void s2m_audio_vo_tap(int on)
+{
+    const bool was = g_voTap.exchange(on != 0, std::memory_order_relaxed);
+    if (on && !was)
+        db_install();
+}
+
+// Brackets the calls that post a mirrored line, so NOLA's own post is not mistaken for the game's.
+extern "C" void s2m_audio_vo_mirror(int on)
+{
+    t_voMirror = on != 0;
+}
+
+// Next post at `*cursor` (start with 0; a cursor that fell a full ring behind jumps ahead). Returns 1 and fills
+// the outputs, or 0 when drained. `at` is a GetTickCount64 tick.
+extern "C" int s2m_audio_vo_next(uint64_t *cursor, uint32_t *id, uint64_t *obj, uint64_t *at)
+{
+    const uint64_t w = g_voW.load(std::memory_order_acquire);
+    if (*cursor + kVoRing < w)
+        *cursor = w - kVoRing;
+    while (*cursor < w)
+    {
+        const VoSlot &s = g_voRing[*cursor % kVoRing];
+        const uint64_t want = *cursor + 1;
+        ++*cursor;
+        if (s.stamp.load(std::memory_order_acquire) != want)
+            continue;
+        const uint32_t i = s.id.load(std::memory_order_relaxed);
+        const uint64_t o = s.obj.load(std::memory_order_relaxed), a = s.at.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (s.stamp.load(std::memory_order_relaxed) != want)
+            continue;
+        *id = i;
+        *obj = o;
+        *at = a;
+        return 1;
+    }
+    return 0;
+}

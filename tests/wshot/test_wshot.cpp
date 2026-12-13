@@ -2,10 +2,12 @@
 // gating, the bounded per-epoch preload queue and the per-frame idle gate.
 #include "../../src/s2m_audio_logic.h"
 #include "../../src/s2m_wshot_logic.h"
+#include "../../src/s2m_wsub_logic.h"
 #include "../../src/s2m_wvoice_logic.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <vector>
@@ -568,6 +570,194 @@ void test_mutant_vocal()
     check(f.size() == 4 && f[0] == "Bloodsucker/Bloodsucker_Voice" && f[1] == "Bloodsucker/Bloodsucker_SFX/Voice",
           "the asset folders are tried voice folder first");
 }
+// Model of the receiver's entry scan before subtitles existed: `<seq>,<name>,<k>,<path>,<n>`, then the
+// optional `,d..` and `,s..` fields, then anything else ends the entry and the scan resumes at the next
+// byte. Returns the sequence numbers of the entries it recovers.
+std::vector<int> old_scan(const std::string &s)
+{
+    std::vector<int> out;
+    const size_t n = s.size();
+    auto dig = [](char c) { return c >= '0' && c <= '9'; };
+    auto tok = [](char c) { return c != ',' && c != ';'; };
+    auto run = [&](size_t at, auto pred) {
+        while (at < n && pred(s[at]))
+            ++at;
+        return at;
+    };
+    size_t i = 0;
+    while (i < n)
+    {
+        const size_t a = i, e1 = run(a, dig);
+        bool ok = e1 > a && e1 < n && s[e1] == ',';
+        const size_t b = e1 + 1, e2 = ok ? run(b, tok) : b;
+        ok = ok && e2 > b && e2 < n && s[e2] == ',';
+        const size_t c = e2 + 1;
+        ok = ok && c + 1 < n && (s[c] == 's' || s[c] == 'v' || s[c] == 'x') && s[c + 1] == ',';
+        const size_t d = c + 2, e4 = ok ? run(d, tok) : d;
+        ok = ok && e4 > d && e4 < n && s[e4] == ',';
+        const size_t f = e4 + 1, e5 = ok ? run(f, dig) : f;
+        ok = ok && e5 > f;
+        if (!ok)
+        {
+            ++i;
+            continue;
+        }
+        out.push_back(std::atoi(s.substr(a, e1 - a).c_str()));
+        size_t e = e5;
+        while (e + 1 < n && s[e] == ',' && (s[e + 1] == 'd' || s[e + 1] == 's'))
+            e = run(e + 2, tok);
+        i = e;
+    }
+    return out;
+}
+
+void test_subtitle_wire()
+{
+    // Round trip, including the characters that delimit the wire.
+    const std::string name = "Cpt. Senkevych";
+    const std::string text = "Listen, stalker; the \"zone\" #1 | 100% real? Don't go - it's 5,000 rads.";
+    const std::string f = wsub::pack(name, text);
+    check(!f.empty(), "a line with text packs");
+    wsub::Sub s;
+    check(wsub::parse(f, s) && s.name == name, "a packed line parses back with its speaker");
+    check(s.text == text, "delimiters and quotes survive the round trip");
+    const std::string ru = "\xD0\x9A\xD0\xB0\xD0\xBF, \xD0\xBF\xD0\xBE\xD1\x81\xD0\xBB\xD1\x83\xD1\x88\xD0\xB0\xD0\xB9";
+    wsub::Sub r;
+    check(wsub::parse(wsub::pack(ru, ru), r) && r.name == ru && r.text == ru, "multi-byte text round trips byte-exact");
+
+    // The field never carries a character the receiver scan or the tag splitter reacts to.
+    const std::string nasty = wsub::pack("A,B;C#D|E\n", "x,1,v,2;3,s,4#NV:5\r\n\t|,;");
+    check(nasty.find(',') == std::string::npos && nasty.find(';') == std::string::npos &&
+              nasty.find('#') == std::string::npos && nasty.find('\n') == std::string::npos &&
+              nasty.find('\r') == std::string::npos && std::count(nasty.begin(), nasty.end(), '|') == 1,
+          "the packed field holds no comma, semicolon, hash, newline or second bar");
+
+    // An older peer stops at the unknown field; the entries around it still come through.
+    const std::string wire = "7,Bandit1,v,Voiceover/Bandit/VO_Hi,66,d1.0:2.0,s1,t" + f +
+                             ";8,Bandit2,v,Voiceover/B/VO_Yo,52;9,PLY,s,SK_AK74,1";
+    check(old_scan(wire) == std::vector<int>({7, 8, 9}),
+          "an entry with a subtitle field and its neighbours scan as before");
+    const std::string digits = wsub::pack("N", "1,2,v,3,4 55,s,6 7,8");
+    check(old_scan("1,A,v,p,3,t" + digits + ";2,B,v,q,4") == std::vector<int>({1, 2}),
+          "digits in the text cannot forge an entry for an older peer");
+
+    // Bounds: characters, bytes on the wire and code-point integrity.
+    wsub::Sub t;
+    check(wsub::parse(wsub::pack("N", std::string(1000, 'a')), t) && wsub::cp_count(t.text) == wsub::kMaxChars,
+          "a long line is cut to the character limit");
+    std::string longRu;
+    for (int i = 0; i < 400; ++i)
+        longRu += "\xD0\xB6";
+    const std::string fr = wsub::pack(std::string(80, 'n'), longRu);
+    check(fr.size() <= wsub::kMaxWire, "the encoded field never exceeds the wire cap");
+    wsub::Sub u;
+    check(wsub::parse(fr, u) && !u.text.empty() && wsub::cp_count(u.name) <= wsub::kMaxNameChars,
+          "a cut line parses and its name is bounded");
+    bool whole = u.text.size() % 2 == 0;
+    for (size_t i = 0; whole && i < u.text.size(); i += 2)
+        whole = u.text.compare(i, 2, "\xD0\xB6") == 0;
+    check(whole, "a cut never splits a multi-byte character");
+    check(wsub::pack("N", "   \n\t ").empty() && wsub::pack("N", "<b></>").empty(), "no text packs to nothing");
+
+    // The receiver re-applies every bound, whatever the sender claims.
+    wsub::Sub v;
+    check(!wsub::parse("nobar", v) && !wsub::parse("name|", v) && !wsub::parse("name|%0A%20+", v),
+          "a field with no bar or no visible text is rejected");
+    check(!wsub::parse("n|" + std::string(wsub::kMaxWire, 'a'), v), "an oversize field is rejected");
+    check(wsub::parse("A%0D%0AB|Hi%0Athere%09you", v) && v.name == "A B" && v.text == "Hi there you",
+          "decoded control characters become single spaces");
+    check(wsub::parse("n|100%25+%zz%4", v) && v.text == "100% %zz%4", "a malformed escape stays literal");
+    std::string big = "n|";
+    for (int i = 0; i < 380; ++i)
+        big += "ab";
+    check(wsub::parse(big, v) && wsub::cp_count(v.text) == wsub::kMaxChars, "the receiver caps the text length itself");
+
+    check(wsub::strip_tags("<Name>Hi</> there <3 and a<b") == "Hi there <3 and a<b",
+          "markup is removed, a stray < stays");
+    check(wsub::toast({"Boss", "Go"}) == "Boss: Go" && wsub::toast({"", "Go"}) == "Go",
+          "toast reads speaker then line");
+    check(wsub::ttl_s({"", ""}) == 3.0 && wsub::ttl_s({"", std::string(1000, 'x')}) == 14.0, "toast time is bounded");
+    check(wsub::ttl_s({"", std::string(100, 'x')}) > wsub::ttl_s({"", std::string(20, 'x')}),
+          "a longer line stays longer");
+}
+
+void test_subtitle_timing()
+{
+    check(wsub::fresh("Hello", "Bye", 0.0), "a new text is taken at once");
+    check(!wsub::fresh("Hello", "Hello", 0.1), "the previous line's text is not believed right at the start");
+    check(wsub::fresh("Hello", "Hello", wsub::kStaleAge), "a repeated line is believed once it has run a while");
+    check(!wsub::fresh("", "Bye", 5.0), "an empty text is never taken");
+    check(wsub::keep_looking(0.0) && wsub::keep_looking(wsub::kLateWindow - 0.01) &&
+              !wsub::keep_looking(wsub::kLateWindow),
+          "the host stops looking after the late window");
+    check(wsub::kLateWindow < wvoice::kGap, "a resent entry stays inside the receiver's repeat gap");
+    check(wsub::late_only(true, true, 0.4, wvoice::kGap), "a resend of the playing line only adds the text");
+    check(!wsub::late_only(true, false, 0.4, wvoice::kGap) && !wsub::late_only(false, true, 0.4, wvoice::kGap),
+          "a different line or no line yet is a normal entry");
+    check(!wsub::late_only(true, true, wvoice::kGap + 0.1, wvoice::kGap), "the same line long after is a new playback");
+    check(wvoice::kGap - wsub::kLateWindow >= 0.8,
+          "the host's resend leaves a receiver that predates subtitles room for arrival jitter");
+    // A resend delayed past the repeat gap still only adds text while the NPC plays that very line.
+    check(wsub::text_only(true, true, true, wvoice::kGap + 2.0, wvoice::kGap),
+          "a late resend of the line still playing does not replay it");
+    check(!wsub::text_only(false, true, true, wvoice::kGap + 2.0, wvoice::kGap),
+          "with nothing playing, the same line long after is a new playback");
+    check(!wsub::text_only(false, true, false, 0.2, wvoice::kGap) &&
+              wsub::text_only(false, true, true, 0.2, wvoice::kGap),
+          "a different line is never text-only, a quick repeat of the same line is");
+}
+
+void test_local_voice_dup()
+{
+    check(wvoice::local_dup(true, 0.2) && wvoice::local_dup(true, wvoice::kLocalDupWin),
+          "a local post just before the mirrored line makes it a duplicate");
+    check(!wvoice::local_dup(true, wvoice::kLocalDupWin + 0.01) && !wvoice::local_dup(false, 0.2) &&
+              !wvoice::local_dup(true, -0.1),
+          "an old, missing or future local post does not");
+    check(wvoice::local_replaces(true, true, 1100, 1000, 7, 9), "a local post after the mirrored start replaces it");
+    check(!wvoice::local_replaces(true, true, 1000, 1000, 7, 9),
+          "a post on the same tick as the start is the mirrored one's own");
+    check(!wvoice::local_replaces(true, true, 1100, 1000, 9, 9),
+          "a post on the mirrored component is never a replacement");
+    check(!wvoice::local_replaces(false, true, 1100, 1000, 7, 9) && !wvoice::local_replaces(true, false, 0, 1000, 0, 9),
+          "a finished component or no post is left alone");
+
+    wvoice::LocalPosts p;
+    p.add({0xAAu, 1, 1000}, 1000);
+    p.add({0xBBu, 2, 1500}, 1500);
+    p.add({0xAAu, 3, 2000}, 2000);
+    check(p.latest(0xAAu) && p.latest(0xAAu)->obj == 3, "the newest post of an id is found");
+    check(p.latest(0xAAu, 1500) && p.latest(0xAAu, 1500)->ms == 2000 && !p.latest(0xAAu, 2001),
+          "a floor tick filters older posts");
+    check(p.latest(0xAAu, 0, 3) && p.latest(0xAAu, 0, 3)->obj == 1 && !p.latest(0xBBu, 0, 2),
+          "posts on an excluded game object are skipped");
+    check(!p.latest(0xCCu), "an unseen id is not found");
+    // Only a post tied to the NPC's own copy counts: here object 3 belongs to another actor.
+    auto ownerOf = [](uint64_t obj) -> uint64_t { return obj == 1 ? 100 : obj == 3 ? 200 : 0; };
+    const wvoice::LocalPost *mine =
+        p.latest_if(0xAAu, 0, [&](const wvoice::LocalPost &q) { return wvoice::tied(ownerOf(q.obj), 100); });
+    check(mine && mine->obj == 1, "a newer post of the same event on another actor is skipped");
+    check(!p.latest_if(0xBBu, 0, [&](const wvoice::LocalPost &q) { return wvoice::tied(ownerOf(q.obj), 100); }),
+          "a post whose object resolves to no owner is never tied");
+    check(wvoice::tied(100, 100) && !wvoice::tied(0, 0) && !wvoice::tied(100, 200),
+          "tying needs a resolved owner equal to the NPC's copy");
+    p.prune(1000 + wvoice::LocalPosts::kKeepMs + 1);
+    check(!p.latest(0xAAu, 0, 3) && p.latest(0xBBu), "posts past the keep time are dropped, newer ones stay");
+    wvoice::LocalPosts q;
+    for (uint64_t i = 0; i < wvoice::LocalPosts::kCap + 50; ++i)
+        q.add({static_cast<uint32_t>(i + 1), 1, 100}, 100);
+    check(q.size() == wvoice::LocalPosts::kCap && !q.latest(1) &&
+              q.latest(static_cast<uint32_t>(wvoice::LocalPosts::kCap + 50)),
+          "the history is bounded and drops the oldest first");
+
+    check(wvoice::vo_name("VO_E07_MQ05_Briefing_01") && wvoice::vo_name("vo_x") && !wvoice::vo_name("VO_") &&
+              !wvoice::vo_name("SFX_Bark") && !wvoice::vo_name(""),
+          "only VO_ events count as spoken lines");
+    check(s2m_audio_logic::ak_fnv1("VO_Test_Line") == s2m_audio_logic::ak_fnv1("vo_test_line"),
+          "an event id does not depend on the name's case");
+    wvoice::Playing<int> pl{4, "VO_A", 1.0};
+    check(pl.id == 0 && pl.ms == 0 && pl.obj == 0, "a playing record without an event id carries none");
+}
 } // namespace
 
 int main()
@@ -584,6 +774,9 @@ int main()
     test_voice_gap_cut_own();
     test_voice_bounds();
     test_mutant_vocal();
+    test_subtitle_wire();
+    test_subtitle_timing();
+    test_local_voice_dup();
     std::printf("wshot: %d ok, %d failed\n", g_ok, g_fail);
     return g_fail ? 1 : 0;
 }

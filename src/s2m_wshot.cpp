@@ -20,7 +20,9 @@
 #include "nola_time.h"
 #include "nola_utf.h"
 #include "s2m_wshot_fx_logic.h"
+#include "s2m_audio_logic.h"
 #include "s2m_wshot_logic.h"
+#include "s2m_wsub_logic.h"
 #include "s2m_wvoice_logic.h"
 
 #ifndef S2M_CONSOLE_PURE
@@ -28,6 +30,7 @@
 #include "s2m_qbranch.h"
 #include "s2m_solo_api.h"
 #include "s2x_hot_reg.h"
+#include "s2x_ui.h"
 #include <Unreal/UObject.hpp>
 #include <Unreal/UObjectArray.hpp>
 #endif
@@ -69,10 +72,27 @@ extern "C" bool s2m_wshot_nat_bullet_cov_none(uint64_t)
 {
     return false;
 }
+// Spoken-line tap, defined in s2m_audio.cpp.
+extern "C" void s2m_audio_vo_tap(int on);
+extern "C" void s2m_audio_vo_mirror(int on);
+extern "C" int s2m_audio_vo_next(uint64_t *cursor, uint32_t *id, uint64_t *obj, uint64_t *at);
+extern "C" void s2m_wshot_vo_tap_none(int)
+{
+}
+extern "C" void s2m_wshot_vo_mirror_none(int)
+{
+}
+extern "C" int s2m_wshot_vo_next_none(uint64_t *, uint32_t *, uint64_t *, uint64_t *)
+{
+    return 0;
+}
 #pragma comment(linker, "/alternatename:s2n_hand_sid=s2m_wshot_hand_sid_none")
 #pragma comment(linker, "/alternatename:s2x_isn_hand_suppressed=s2m_wshot_hand_sup_none")
 #pragma comment(linker, "/alternatename:s2n_nat_bullet_on=s2m_wshot_nat_bullet_on_none")
 #pragma comment(linker, "/alternatename:s2n_nat_bullet_covered=s2m_wshot_nat_bullet_cov_none")
+#pragma comment(linker, "/alternatename:s2m_audio_vo_tap=s2m_wshot_vo_tap_none")
+#pragma comment(linker, "/alternatename:s2m_audio_vo_mirror=s2m_wshot_vo_mirror_none")
+#pragma comment(linker, "/alternatename:s2m_audio_vo_next=s2m_wshot_vo_next_none")
 
 namespace s2m_wshot::pure
 {
@@ -247,6 +267,17 @@ std::vector<WsEnt> ws_parse(std::string_view s)
                 size_t g = e5 + 2, e6 = run(g, tok);
                 if (e6 > g && s[g] == '1')
                     w.sil = true;
+                e5 = e6;
+            }
+            else if (s[e5 + 1] == 't')
+            {
+                size_t g = e5 + 2, e6 = run(g, tok);
+                wsub::Sub sb;
+                if (s[c] == 'v' && wsub::parse(s.substr(g, e6 - g), sb))
+                {
+                    w.sub_name = std::move(sb.name);
+                    w.sub_text = std::move(sb.text);
+                }
                 e5 = e6;
             }
             else
@@ -509,6 +540,8 @@ struct WsS
         pdir = 0;
     int vok = 0, vfind = 0, vmiss = 0, vnorule = 0, vdup = 0, vlong = 0, vface = 0, vspk = 0, vsw = 0, vswf = 0;
     int vcut = 0, vnolen = 0, vxrx = 0, vxstop = 0, vnew = 0, vcomp = 0, vown = 0, vownstop = 0;
+    // Subtitles and the receiver's own spoken-line posts.
+    int subok = 0, submiss = 0, sublate = 0, subshow = 0, suboff = 0, vlocal = 0, vldup = 0, vlstop = 0;
     int pretry = 0, pfar = 0, pfarfx = 0, fxdup = 0, psil = 0;
     int preok = 0, premiss = 0;
     uint64_t sq = 0; // diagnostic only: partner shot-FX attempt sequence
@@ -579,6 +612,33 @@ struct Ws
     wvoice::LruMap<std::string, VLine> vline{300};
     // Receiver: the mirrored voice component each NPC is playing, so a host stop can end it.
     wvoice::LruMap<std::string, wvoice::Playing<Ref>> vcur{128};
+    // Host: a sent line whose subtitle text was not readable yet, by NPC name.
+    struct SubWait
+    {
+        std::string p, vx;
+        double t0 = 0;
+    };
+    wvoice::LruMap<std::string, SubWait> subWait{64};
+    std::map<std::string, std::string> psub; // pending wire key -> packed subtitle field
+    std::string subLast;                     // host: text of the last subtitle attached
+    bool subProbed = false;
+    int subMissN = 0;
+    // Receiver: the subtitle on screen, and the setting read from the game.
+    struct SubCur
+    {
+        std::string nm, lf;
+    };
+    std::optional<SubCur> subCur;
+    double subEnAt = -100;
+    bool subEn = true, subEnLogged = false;
+    // Receiver: Wwise posts the game itself made (the ring in s2m_audio.cpp), the names of spoken-line
+    // events seen so far, and whether the tap is armed.
+    wvoice::LocalPosts voPosts;
+    uint64_t voCursor = 0;
+    std::unordered_map<uint32_t, std::string> voNames;
+    double voNamesAt = -100, vRelayAt = -1e9;
+    wvoice::LruMap<uint32_t, double> voLogged{64};
+    bool voTapOn = false;
     double vownLog = -100;
     std::map<std::string, std::optional<std::string>> vfix;
     std::optional<double> vfixAt;
@@ -903,6 +963,177 @@ void ws_shot(Ws &W, const Ref &self)
     W.pend[c.nm + ",s," + c.sk] += 1;
 }
 
+#ifndef S2M_CONSOLE_PURE
+// ---- subtitles, host ----
+// The game's dialogue subtitle widget (SubtitleView: SubtitleName and SubtitleText) is the one source read.
+// Its text is converted through the engine's own FText-to-string call.
+
+std::string ftext_utf8(const Ref &tb)
+{
+    x0::TextKeep k;
+    if (!x0::text_keep(tb, k))
+        return {};
+    Ref lib = x0::find_path(L"/Script/Engine.Default__KismetTextLibrary");
+    if (!valid(lib))
+        return {};
+    Call c(lib, L"Conv_TextToString");
+    c.raw(L"InText", k.b, k.n);
+    if (!c.run())
+        return {};
+    return nola::utf::w2u(c.rs());
+}
+
+// A widget property read as text: a text widget (GetText) or a plain string property.
+bool sub_prop_text(const Ref &view, const char *prop, std::string &out, bool &shown)
+{
+    Ref w = pref(view, prop);
+    if (valid(w))
+    {
+        shown = x0::call_b(w, L"IsVisible", true);
+        out = ftext_utf8(w);
+        return true;
+    }
+    std::wstring s;
+    if (x0::prop<std::wstring>(view, prop, s))
+    {
+        shown = true;
+        out = nola::utf::w2u(s);
+        return true;
+    }
+    return false;
+}
+
+struct SubRead
+{
+    std::string name, text;
+};
+
+// Reads the subtitle widget that is on screen. `why` names the step that failed.
+bool sub_read(SubRead &r, std::string &why)
+{
+    static const wchar_t *const kCls[] = {L"SubtitleView_C", L"SubtitleView"};
+    why = "no_view";
+    for (const Ref &v : x0::all_of_any(kCls, 2, 0.5))
+    {
+        if (!valid(v) || !x0::call_b(v, L"IsInViewport", false))
+            continue;
+        why = "no_text_prop";
+        std::string t, n;
+        bool tShown = false, nShown = false;
+        if (!sub_prop_text(v, "SubtitleText", t, tShown))
+            continue;
+        if (!tShown)
+        {
+            why = "hidden";
+            continue;
+        }
+        if (t.empty())
+        {
+            why = "empty";
+            continue;
+        }
+        if (!sub_prop_text(v, "SubtitleName", n, nShown) || !nShown)
+            n.clear();
+        r.name = std::move(n);
+        r.text = std::move(t);
+        return true;
+    }
+    return false;
+}
+
+// One log of the reflected layout of the classes a subtitle could be read from, so a miss on the first
+// live capture says which property names to use.
+void sub_probe(Ws &W)
+{
+    if (W.subProbed)
+        return;
+    W.subProbed = true;
+    for (const char *cls : {"SubtitleView_C", "SubtitleView", "W_DialogueView_C"})
+    {
+        const std::string d = x0::ref_dump_class(cls);
+        size_t b = 0;
+        for (int n = 0; n < 90 && b <= d.size(); ++n)
+        {
+            size_t e = d.find('\n', b);
+            if (e == std::string::npos)
+                e = d.size();
+            LOG(sf("wshot.sub_probe cls=%s row=%s", cls, lf_quote(d.substr(b, e - b)).c_str()));
+            b = e + 1;
+        }
+    }
+}
+
+// Reads the subtitle of a line that started `now - w.t0` seconds ago. A fresh text goes onto the line's
+// wire entry (queued again when the line was already sent without it) and true is returned.
+bool sub_try(Ws &W, const std::string &nm, const Ws::SubWait &w, double now, std::string &why)
+{
+    SubRead r;
+    const double age = now - w.t0;
+    if (!sub_read(r, why))
+        return false;
+    if (!wsub::fresh(r.text, W.subLast, age))
+    {
+        why = "stale";
+        return false;
+    }
+    const std::string packed = wsub::pack(r.name, r.text);
+    if (packed.empty())
+    {
+        why = "empty";
+        return false;
+    }
+    const std::string key = nm + ",v," + w.p;
+    W.pend[key] = !w.vx.empty() ? static_cast<double>(static_cast<unsigned char>(w.vx[0])) : 1.0;
+    W.psub[key] = packed;
+    W.subLast = r.text;
+    W.s.subok++;
+    if (age >= 0.05)
+        W.s.sublate++;
+    const std::string lf = wvoice::leaf(w.p);
+    LOG(sf("wshot.sub_host line=%s id=0x%08x ok=1 src=view npc=%s age_ms=%d chars=%d", lf.c_str(),
+           s2m_audio_logic::ak_fnv1(lf.c_str()), nm.c_str(), static_cast<int>(age * 1000),
+           static_cast<int>(wsub::cp_count(r.text))));
+    return true;
+}
+
+void sub_start(Ws &W, const std::string &nm, const std::string &p, const std::string &vx, double now)
+{
+    const Ws::SubWait w{p, vx, now};
+    std::string why;
+    if (sub_try(W, nm, w, now, why))
+        W.subWait.erase(nm);
+    else
+        W.subWait.put(nm, w);
+}
+
+void sub_poll(Ws &W, double now)
+{
+    W.subWait.prune([&](const std::string &nm, Ws::SubWait &w) {
+        std::string why;
+        if (sub_try(W, nm, w, now, why))
+            return true;
+        if (wsub::keep_looking(now - w.t0))
+            return false;
+        W.s.submiss++;
+        const int n = ++W.subMissN;
+        const std::string lf = wvoice::leaf(w.p);
+        if (n <= 20 || n % 25 == 0)
+            LOG(sf("wshot.sub_host line=%s id=0x%08x ok=0 src=%s npc=%s", lf.c_str(),
+                   s2m_audio_logic::ak_fnv1(lf.c_str()), why.c_str(), nm.c_str()));
+        if (why == "no_view" || why == "no_text_prop")
+            sub_probe(W);
+        return true;
+    });
+}
+#else
+void sub_start(Ws &, const std::string &, const std::string &, const std::string &, double)
+{
+}
+void sub_poll(Ws &, double)
+{
+}
+#endif
+
 bool wv_send(Ws &W, const std::string &nm, const std::string &p, const std::string &vx, int &src, double now)
 {
     if (!(wv_safe(p) && ws_safe(nm)))
@@ -920,6 +1151,7 @@ bool wv_send(Ws &W, const std::string &nm, const std::string &p, const std::stri
     W.pend[nm + ",v," + p] = !vx.empty() ? (double)(unsigned char)vx[0] : 1.0;
     W.s.voice++;
     src++;
+    sub_start(W, nm, p, vx, now);
     return true;
 }
 
@@ -1202,6 +1434,7 @@ void wv_host(Ws &W, double now)
     if (now - W.vPoll < 0.2)
         return;
     W.vPoll = now;
+    sub_poll(W, now);
     for (auto &e : W.vlist)
     {
         if (!valid(e.o))
@@ -1304,6 +1537,9 @@ void ws_flush(Ws &W, double now)
             ln += sf(",d%.1f:%.1f", d->second.first, d->second.second);
         if (W.psil.count(key))
             ln += ",s1";
+        auto sb = W.psub.find(key);
+        if (sb != W.psub.end())
+            ln += ",t" + sb->second;
         W.q.push_back({now, ln});
         W.s.sent++;
         pushed = true;
@@ -1320,6 +1556,7 @@ void ws_flush(Ws &W, double now)
     W.pend.clear();
     W.pdir.clear();
     W.psil.clear();
+    W.psub.clear();
 }
 
 // Root-set slots for shot FX plus preloaded weapon audio/Niagara. Preloading
@@ -2254,6 +2491,162 @@ bool wv_own(Ws &W, const Ref &a, const Ref &body)
     return wv_mont(W, f, ap).has_value();
 }
 
+// ---- receiver: subtitle toast ----
+#ifndef S2M_CONSOLE_PURE
+constexpr const char *kSubToast = "wsub";
+
+// The game's own subtitle setting (AreSubtitlesEnabled). Subtitles count as on when no object answers.
+bool sub_enabled(Ws &W, double now)
+{
+    if (now - W.subEnAt < 5.0)
+        return W.subEn;
+    W.subEnAt = now;
+    bool en = true;
+    const char *src = "default";
+    static const wchar_t *const kHolders[] = {L"GameUserSettings", L"GameInstance", L"PlayerController",
+                                              L"W_DialogueView_C", L"SubtitleView_C"};
+    for (const wchar_t *cls : kHolders)
+    {
+        const Ref o = x0::first_of(cls);
+        if (!valid(o))
+            continue;
+        Call c(o, L"AreSubtitlesEnabled");
+        if (c.run())
+        {
+            en = c.rb();
+            src = "fn";
+            break;
+        }
+    }
+    if (!W.subEnLogged || en != W.subEn)
+    {
+        W.subEnLogged = true;
+        LOG(sf("wshot.sub_cfg enabled=%d src=%s", en ? 1 : 0, src));
+    }
+    W.subEn = en;
+    return en;
+}
+
+void sub_show(Ws &W, const WsEnt &e, const std::string &lf, double now)
+{
+    if (e.sub_text.empty())
+        return;
+    if (WS_FI("vsub", 1) != 1 || !sub_enabled(W, now))
+    {
+        W.s.suboff++;
+        return;
+    }
+    const wsub::Sub s{e.sub_name, e.sub_text};
+    const double ttl = wsub::ttl_s(s);
+    x0::ui_corner(kSubToast, wsub::toast(s), ttl);
+    W.subCur = Ws::SubCur{e.nm, lf};
+    W.s.subshow++;
+    LOG(sf("wshot.sub_show line=%s npc=%s chars=%d ttl_s=%.1f", lf.c_str(), e.nm.c_str(),
+           static_cast<int>(wsub::cp_count(s.text)), ttl));
+}
+
+// Removes the toast when it belongs to `nm`'s line `lf` (an empty `lf` matches any line of that NPC).
+void sub_clear_if(Ws &W, const std::string &nm, const std::string &lf)
+{
+    if (!W.subCur || W.subCur->nm != nm || (!lf.empty() && W.subCur->lf != lf))
+        return;
+    x0::ui_corner_clear(kSubToast);
+    W.subCur.reset();
+}
+#else
+void sub_show(Ws &, const WsEnt &, const std::string &, double)
+{
+}
+void sub_clear_if(Ws &, const std::string &, const std::string &)
+{
+}
+#endif
+
+// ---- receiver: the game's own spoken-line posts ----
+// Brackets the calls that post a mirrored line so the tap does not mistake NOLA's post for the game's.
+struct VoMirror
+{
+    VoMirror()
+    {
+        s2m_audio_vo_mirror(1);
+    }
+    ~VoMirror()
+    {
+        s2m_audio_vo_mirror(0);
+    }
+    VoMirror(const VoMirror &) = delete;
+    VoMirror &operator=(const VoMirror &) = delete;
+};
+
+// Names of the loaded spoken-line events, so a post seen by the tap can be reported by name.
+void vo_names_scan(Ws &W, double now)
+{
+    W.voNamesAt = now;
+    for (const Ref &o : x0::all_of(L"AkAudioEvent", 5))
+    {
+        if (!valid(o))
+            continue;
+        const std::string n = x0::obj_name(o);
+        if (wvoice::vo_name(n))
+            W.voNames.emplace(s2m_audio_logic::ak_fnv1(n.c_str()), n);
+    }
+}
+
+// Address of the actor a Wwise game object belongs to; zero when the object cannot be resolved.
+uint64_t vo_owner_addr(uint64_t obj)
+{
+    const Ref c = Ref::addr(obj);
+    if (!valid(c))
+        return 0;
+    const Ref ow = ocall(c, L"GetOwner");
+    return valid(ow) ? ow.address() : 0;
+}
+
+// The actor a Wwise game object belongs to, or the raw object id when it cannot be resolved.
+std::string vo_owner(uint64_t obj)
+{
+    const Ref c = Ref::addr(obj);
+    if (valid(c))
+    {
+        const Ref ow = ocall(c, L"GetOwner");
+        return x0::obj_name(valid(ow) ? ow : c);
+    }
+    return sf("0x%llx", static_cast<unsigned long long>(obj));
+}
+
+// Moves the game's own Wwise posts from the audio ring into the short history, and logs the ones that
+// are spoken lines. Names resolve only around a relayed dialogue: the scan of loaded events is rare.
+void vo_pump(Ws &W, double now)
+{
+    if (!W.voTapOn)
+        return;
+    const uint64_t nowMs = GetTickCount64();
+    uint32_t id = 0;
+    uint64_t obj = 0, at = 0;
+    for (int n = 0; n < 512 && s2m_audio_vo_next(&W.voCursor, &id, &obj, &at); ++n)
+    {
+        W.voPosts.add(wvoice::LocalPost{id, obj, at}, nowMs);
+        W.s.vlocal++;
+        if (now - W.vRelayAt > 120.0)
+            continue;
+        auto it = W.voNames.find(id);
+        if (it == W.voNames.end() && now - W.voNamesAt >= 20.0)
+        {
+            vo_names_scan(W, now);
+            it = W.voNames.find(id);
+        }
+        if (it == W.voNames.end() || !wvoice::vo_name(it->second))
+            continue;
+        const double *lg = W.voLogged.find(id);
+        if (lg && now - *lg < 3.0)
+            continue;
+        W.voLogged.put(id, now);
+        LOG(sf("wshot.voice_local ev=%s id=0x%08x obj=%s t=%.2f", it->second.c_str(), id, vo_owner(obj).c_str(),
+               now - static_cast<double>(nowMs > at ? nowMs - at : 0) / 1000.0));
+    }
+    W.voPosts.prune(nowMs);
+}
+
 // Ends the voice component an NPC is playing, if it still exists; an auto-destroyed component that
 // already finished is only forgotten.
 bool wv_stop_cur(Ws &W, const std::string &nm, int &stat)
@@ -2273,6 +2666,7 @@ void wv_stop_rx(Ws &W, const WsEnt &e)
     if (WS_FI("wvoice", 0) < 1 || WS_FI("wvstop", 0) != 1)
         return;
     const std::string lf = wvoice::leaf(e.pl);
+    sub_clear_if(W, e.nm, lf);
     const int before = W.s.vxstop;
     wvoice::stop_if_leaf(
         W.vcur, e.nm, lf, [](const Ref &c) { return valid(c); },
@@ -2284,41 +2678,41 @@ void wv_stop_rx(Ws &W, const WsEnt &e)
         LOG(sf("wshot.voice_stop line=%s npc=%s", lf.c_str(), e.nm.c_str()));
 }
 
-void wv_play(Ws &W, const WsEnt &e, double now)
+// True when the receiver took the line: played it, or left it to its own game, which already said it.
+// Its subtitle shows in either case.
+bool wv_play_line(Ws &W, const WsEnt &e, double now)
 {
-    if (WS_FI("wvoice", 0) < 1)
-        return;
     const bool stopOn = WS_FI("wvstop", 0) == 1, ownOn = WS_FI("wvown", 0) == 1;
     const std::string lf = wvoice::leaf(e.pl);
     const Ws::VGap *g = W.vgap.find(e.nm);
     if (wvoice::gap_cap(g != nullptr, g ? now - g->t : 0.0, stopOn, !g || g->lf == lf))
     {
         W.s.cap++;
-        return;
+        return false;
     }
 #ifndef S2M_CONSOLE_PURE
     if (s2m_solo_scene_take() || s2m_lock::in_scene() || s2m_qbranch_dlg_active())
     {
         W.vDlgUntil = now + 1.0;
         W.s.cap++;
-        return;
+        return false;
     }
     if (now < W.vDlgUntil)
     {
         W.s.cap++;
-        return;
+        return false;
     }
     if (s2nat::dead(e.nm))
-        return;
+        return false;
 #endif
     Ref a, w, body;
     if (!target_i(e.nm, a, w, body))
     {
         W.s.notgt++;
-        return;
+        return false;
     }
     if (!x0::call_b(a, L"IsAlive", true))
-        return;
+        return false;
     if (ownOn && wvoice::own_mute(ownOn, wv_own(W, a, body)))
     {
         W.s.vown++;
@@ -2327,7 +2721,7 @@ void wv_play(Ws &W, const WsEnt &e, double now)
             W.vownLog = now;
             LOG(sf("wshot.voice_own_mute line=%s npc=%s", lf.c_str(), e.nm.c_str()));
         }
-        return;
+        return false;
     }
     std::string pl = (!e.pl.empty() && e.pl[0] == '/') ? e.pl : (PFX() + e.pl);
     if (!has_dot_leaf(pl))
@@ -2336,11 +2730,42 @@ void wv_play(Ws &W, const WsEnt &e, double now)
     if (!valid(ev))
     {
         W.s.noev++;
-        return;
+        return true;
     }
+    // Did the receiver's own game already post this line's event? The tap sees Wwise posts by event id,
+    // and a Wwise event's id is the hash of its name, which is the asset's leaf.
+    const uint32_t evId = s2m_audio_logic::ak_fnv1(lf.c_str());
+    W.voNames.emplace(evId, lf);
+    W.vRelayAt = now;
+    vo_pump(W, now);
+    const uint64_t nowMs = GetTickCount64();
+    // Only a post made on this NPC's own copy counts; the same event posted by another actor says nothing
+    // about this one, and a game object that cannot be resolved is never tied.
+    const uint64_t actorAddr = a.address();
+    const wvoice::LocalPost *lp = W.voPosts.latest_if(
+        evId, 0, [&](const wvoice::LocalPost &p) { return wvoice::tied(vo_owner_addr(p.obj), actorAddr); });
+    const wvoice::LocalPost *lpAny = lp ? lp : W.voPosts.latest(evId);
+    const double lage = lp ? static_cast<double>(nowMs > lp->ms ? nowMs - lp->ms : 0) / 1000.0 : -1.0;
+    const int localMs = lpAny ? static_cast<int>(nowMs > lpAny->ms ? nowMs - lpAny->ms : 0) : -1;
+    const int tiedOwn = lp ? 1 : 0;
     W.vgap.put(e.nm, Ws::VGap{now, lf});
+    if (wvoice::local_dup(lp != nullptr, lage))
+    {
+        W.s.vldup++;
+        LOG(sf("wshot.voice_dup_local line=%s npc=%s id=0x%08x local_ms=%d obj=%s", lf.c_str(), e.nm.c_str(), evId,
+               localMs, vo_owner(lp->obj).c_str()));
+        return true;
+    }
     if (stopOn)
         wv_stop_cur(W, e.nm, W.s.vnew);
+    sub_clear_if(W, e.nm, std::string());
+    VoMirror mirror;
+    auto played = [&](const char *via, bool sw, const Ref &c) {
+        if (stopOn && valid(c))
+            W.vcur.put(e.nm, wvoice::Playing<Ref>{c, lf, now, evId, GetTickCount64(), c.address(), actorAddr});
+        LOG(sf("wshot.voice_play line=%s npc=%s via=%s sw=%d id=0x%08x local_ms=%d tied=%d", lf.c_str(), e.nm.c_str(),
+               via, sw ? 1 : 0, evId, localMs, tiedOwn));
+    };
     Vec3 q;
     loc(a, q);
     Vec3 L{q.x, q.y, q.z + (valid(body) ? 160 : 70)};
@@ -2368,9 +2793,8 @@ void wv_play(Ws &W, const WsEnt &e, double now)
         {
             W.s.vsw++;
             W.s.vplay++;
-            if (stopOn && valid(pc))
-                W.vcur.put(e.nm, wvoice::Playing<Ref>{pc, lf, now});
-            return;
+            played("comp", true, pc);
+            return true;
         }
         W.s.vswf++;
     }
@@ -2392,8 +2816,8 @@ void wv_play(Ws &W, const WsEnt &e, double now)
         {
             W.s.vcomp++;
             W.s.vplay++;
-            W.vcur.put(e.nm, wvoice::Playing<Ref>{pc, lf, now});
-            return;
+            played("comp", false, pc);
+            return true;
         }
     }
     Rot R;
@@ -2405,21 +2829,70 @@ void wv_play(Ws &W, const WsEnt &e, double now)
         .o(L"WorldContextObject", a)
         .run();
     W.s.vplay++;
+    played("post", false, Ref{});
+    return true;
+}
+
+void wv_play(Ws &W, const WsEnt &e, double now)
+{
+    if (WS_FI("wvoice", 0) < 1)
+        return;
+    const std::string lf = wvoice::leaf(e.pl);
+    const Ws::VGap *g = W.vgap.find(e.nm);
+    // The host sends a line again once its subtitle text could be read; that entry only adds the text,
+    // whenever it arrives while the NPC is still playing that line.
+    const wvoice::Playing<Ref> *cur = W.vcur.peek(e.nm);
+    const bool playingSame = cur && cur->lf == lf && valid(cur->h) && now - cur->t <= wvoice::kCurTtl;
+    if (!e.sub_text.empty() &&
+        wsub::text_only(playingSame, g != nullptr, g && g->lf == lf, g ? now - g->t : -1.0, wvoice::kGap))
+    {
+        sub_show(W, e, lf, now);
+        return;
+    }
+    if (wv_play_line(W, e, now))
+        sub_show(W, e, lf, now);
 }
 
 // Receiver upkeep: forgets finished or stale components and, with the local-speech rule on, ends
 // a mirrored line whose NPC copy has started speaking by itself.
 void wv_client_tick(Ws &W, double now)
 {
-    if (WS_FI("wvoice", 0) < 1)
+    const bool on = WS_FI("wvoice", 0) >= 1;
+    if (W.voTapOn != on)
+    {
+        W.voTapOn = on;
+        s2m_audio_vo_tap(on ? 1 : 0);
+    }
+    if (!on)
     {
         W.vcur.clear();
         return;
     }
+    vo_pump(W, now);
+    if (W.vcur.empty())
+        return;
     const bool ownOn = WS_FI("wvown", 0) == 1;
     W.vcur.prune([&](const std::string &nm, wvoice::Playing<Ref> &p) {
         if (!valid(p.h) || now - p.t > wvoice::kCurTtl)
+        {
+            sub_clear_if(W, nm, p.lf);
             return true;
+        }
+        // The receiver's own game started the same line after the mirrored one did: keep the game's.
+        const wvoice::LocalPost *lp =
+            p.id ? W.voPosts.latest_if(p.id, p.ms,
+                                       [&](const wvoice::LocalPost &q) {
+                                           return q.obj != p.obj && wvoice::tied(vo_owner_addr(q.obj), p.actor);
+                                       })
+                 : nullptr;
+        if (wvoice::local_replaces(true, lp != nullptr, lp ? lp->ms : 0, p.ms, lp ? lp->obj : 0, p.obj))
+        {
+            x0::call0(p.h, L"Stop");
+            W.s.vlstop++;
+            LOG(sf("wshot.voice_local_stop line=%s npc=%s id=0x%08x obj=%s", p.lf.c_str(), nm.c_str(), p.id,
+                   vo_owner(lp->obj).c_str()));
+            return true;
+        }
         if (!ownOn)
             return false;
         Ref a, w, body;
@@ -2588,7 +3061,7 @@ void ws_tick_i()
             ws_err(W, "voice", what(ex));
         }
     }
-    else if (!x0::is_host() && !W.vcur.empty())
+    else if (x0::is_client())
     {
         try
         {
@@ -2598,6 +3071,11 @@ void ws_tick_i()
         {
             ws_err(W, "voice_tick", what(ex));
         }
+    }
+    else if (W.voTapOn)
+    {
+        W.voTapOn = false;
+        s2m_audio_vo_tap(0);
     }
     // Out-queue liveness stays on this cadence; sending itself is frame-rate.
     ws_prune(W, now);
@@ -2634,6 +3112,8 @@ void ws_tick_i()
                        "v_nolen=%d sent=%d err=%d",
                        s.hook, s.npc, s.mine, s.noself, s.far, s.vnpc, s.voice, s.vface, s.vspk, W.vsc, s.vok, s.vfind,
                        s.vmiss, s.vnorule, s.vdup, s.vlong, s.vcut, s.vnolen, s.sent, s.err));
+            if (s.subok + s.submiss > 0)
+                LOG(sf("wshot.stat10_sub ok=%d late=%d miss=%d", s.subok, s.sublate, s.submiss));
         }
         else if (s.rx + s.err > 0)
         {
@@ -2642,6 +3122,9 @@ void ws_tick_i()
             if (s.vxrx + s.vxstop + s.vnew + s.vcomp + s.vown + s.vownstop > 0)
                 LOG(sf("wshot.stat10_voice_stop stop_rx=%d stopped=%d replaced=%d comp=%d own_muted=%d own_stopped=%d",
                        s.vxrx, s.vxstop, s.vnew, s.vcomp, s.vown, s.vownstop));
+            if (s.vldup + s.vlstop + s.subshow + s.suboff > 0)
+                LOG(sf("wshot.stat10_voice_local posts=%d dup_skip=%d local_stop=%d sub_shown=%d sub_off=%d", s.vlocal,
+                       s.vldup, s.vlstop, s.subshow, s.suboff));
         }
         if (s.preok + s.premiss > 0)
             LOG(sf("wshot.stat10_preload ok=%d miss=%d q=%d rooted=%d", s.preok, s.premiss, (int)W.preloadQ.size(),

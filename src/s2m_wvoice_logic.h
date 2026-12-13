@@ -3,11 +3,13 @@
 // test builds it directly.
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <list>
 #include <map>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace wvoice
 {
@@ -46,6 +48,98 @@ inline bool gap_cap(bool hasLast, double sinceLast, bool stopOn, bool sameLeaf)
 inline bool own_mute(bool ownOn, bool ownSpeaks)
 {
     return ownOn && ownSpeaks;
+}
+
+// A local post of the mirrored line's own event this recently means the receiver's game already
+// said it; the mirrored copy would be the second playback.
+constexpr double kLocalDupWin = 1.5;
+
+// `found`: the receiver's game posted the line's event; `age`: seconds since that post.
+inline bool local_dup(bool found, double age)
+{
+    return found && age >= 0 && age <= kLocalDupWin;
+}
+
+// A local post of the line's event that starts after the mirrored component did, from some other
+// game object, replaces the mirrored one. `postMs` and `startMs` share a coarse clock and `startMs`
+// is taken once the mirrored post has returned, so a strictly later tick rules out NOLA's own post;
+// `postObj` is the game object the local post went to and `compObj` the mirrored component's own.
+inline bool local_replaces(bool live, bool found, uint64_t postMs, uint64_t startMs, uint64_t postObj, uint64_t compObj)
+{
+    return live && found && postMs > startMs && postObj != compObj;
+}
+
+// True for a Wwise event named like a spoken line (`VO_...`).
+inline bool vo_name(std::string_view n)
+{
+    return n.size() > 3 && (n[0] == 'V' || n[0] == 'v') && (n[1] == 'O' || n[1] == 'o') && n[2] == '_';
+}
+
+// Wwise posts the receiver's own game made, newest last, kept for a few seconds so a mirrored line
+// can be matched against what the receiver already played. Bounded in time and in count.
+struct LocalPost
+{
+    uint32_t id = 0;
+    uint64_t obj = 0, ms = 0;
+};
+
+class LocalPosts
+{
+  public:
+    static constexpr uint64_t kKeepMs = 3000;
+    static constexpr size_t kCap = 512;
+
+    void add(const LocalPost &p, uint64_t nowMs)
+    {
+        prune(nowMs);
+        if (v_.size() >= kCap)
+            v_.erase(v_.begin());
+        v_.push_back(p);
+    }
+    void prune(uint64_t nowMs)
+    {
+        size_t k = 0;
+        while (k < v_.size() && nowMs > v_[k].ms && nowMs - v_[k].ms > kKeepMs)
+            ++k;
+        if (k)
+            v_.erase(v_.begin(), v_.begin() + static_cast<std::ptrdiff_t>(k));
+    }
+    // Newest post of `id` at or after `sinceMs` that did not go to `exclObj` (0 excludes nothing).
+    const LocalPost *latest(uint32_t id, uint64_t sinceMs = 0, uint64_t exclObj = 0) const
+    {
+        for (size_t i = v_.size(); i-- > 0;)
+        {
+            const LocalPost &p = v_[i];
+            if (p.id == id && p.ms >= sinceMs && (exclObj == 0 || p.obj != exclObj))
+                return &p;
+        }
+        return nullptr;
+    }
+    // Newest post of `id` at or after `sinceMs` for which `ok(post)` holds.
+    template <class Pred> const LocalPost *latest_if(uint32_t id, uint64_t sinceMs, Pred &&ok) const
+    {
+        for (size_t i = v_.size(); i-- > 0;)
+        {
+            const LocalPost &p = v_[i];
+            if (p.id == id && p.ms >= sinceMs && ok(p))
+                return &p;
+        }
+        return nullptr;
+    }
+    size_t size() const
+    {
+        return v_.size();
+    }
+
+  private:
+    std::vector<LocalPost> v_;
+};
+
+// A local post belongs to a mirrored line's NPC only when its game object resolves to an owner and that
+// owner is the NPC's copy. An object that cannot be resolved is never tied, so it never dedupes.
+inline bool tied(uint64_t ownerAddr, uint64_t actorAddr)
+{
+    return ownerAddr != 0 && ownerAddr == actorAddr;
 }
 
 // Insert-or-refresh map with a hard size cap. Going over the cap evicts the least recently used
@@ -143,6 +237,11 @@ template <class H> struct Playing
     H h{};
     std::string lf;
     double t = 0;
+    // Wwise short id of the line's event, the start tick (ms) and the component's game object; zero when unknown.
+    uint32_t id = 0;
+    uint64_t ms = 0, obj = 0;
+    // Address of the NPC copy the line plays on; zero when unknown.
+    uint64_t actor = 0;
 };
 
 // Stops what `nm` is playing and forgets it. `alive(h)` is checked first because a finished
