@@ -146,7 +146,9 @@ static std::string dRetirePos(const DRetire &r)
 {
     return r.hasPos ? sf("%.0f,%.0f,%.0f", r.pos.x, r.pos.y, r.pos.z) : std::string("-");
 }
-static DRetire dropRetireHidden(Obj o, double now)
+// `destroy` false: hide, switch collision and interaction off and park, without `K2_DestroyActor`. The game
+// recreates some containers when they are destroyed, so a copy that keeps coming back is only parked.
+static DRetire dropRetireHidden(Obj o, double now, bool destroy = true)
 {
     DRetire r;
     if (!VAL(o))
@@ -158,7 +160,8 @@ static DRetire dropRetireHidden(Obj o, double now)
     D.done[o] = now;
     if (!isArtifactActor(o))
     {
-        E().destroyActor(o);
+        if (destroy)
+            E().destroyActor(o);
         r.validAfterDestroy = VAL(o);
         // GSC item containers are Blueprint-managed and can ignore `K2_DestroyActor()`. Cancelling
         // collision and interaction alone left their child meshes rendered on the floor: visible,
@@ -492,6 +495,29 @@ void dropRegister(DPre &p, double now)
                L.p.x, L.p.y, L.p.z));
     D.loc.push_back(L);
 }
+// The drop is never larger than what its container holds of the item: the count the pawn lost can include something
+// that left another way, and the registry must not invent the difference. The container is read here, after the
+// settle wait, because the game fills a new one over a few frames; a read that finds none of the item is ignored.
+static void dropCapToContainer(DPre &p)
+{
+    if (!isOn() || !VAL(p.o))
+        return;
+    bool ok = false;
+    long long held = 0;
+    for (const auto &gi : isRead(p.o, InvWhere::Ground, ok, false))
+        if (gi.st.sid == p.sid)
+            held += std::max<long long>(gi.n, 1);
+    if (!ok || held <= 0 || p.n <= held)
+        return;
+    LOG(sf("drop.cap sid=%s n=%lld held=%lld", p.sid.c_str(), p.n, held));
+    p.n = held;
+    std::vector<s2x_is::IState> st;
+    if (!p.st.empty() && s2x_is::decList(p.st, st) && (long long)st.size() > held)
+    {
+        st.resize((size_t)held);
+        p.st = s2x_is::encList(st);
+    }
+}
 void dropPre(double now)
 {
     Drop &D = S().drop;
@@ -523,6 +549,7 @@ void dropPre(double now)
         if (now - p.since >= settle || now - p.born > maxWait)
         {
             p.p = q;
+            dropCapToContainer(p);
             DPre c = p;
             D.pre.erase(D.pre.begin() + (long)i);
             dropRegister(c, now);
@@ -1456,6 +1483,23 @@ void dropGone(Obj pw, double now)
         D.loc.erase(D.loc.begin() + (long)i);
     }
 }
+// One line with what keeps a bound container out of sight: hidden, collision, physics, its height and the local
+// pawn's foot height. Property reads only. Written at the bind and a second later, so a container that was seen
+// and then hidden, parked or dropped through the floor shows in the log.
+static void dropVisLog(const DLoc &L, const char *act)
+{
+    DropVis v;
+    if (!VAL(L.o) || !E().dropVis(L.o, E().pawn(), v))
+        return;
+    const std::string line =
+        sf("drop.vis act=%s id=%s actor=%s hidden=%d collision=%d phys=%d z=%.0f floor_z=%.0f", act, L.id.c_str(),
+           E().name(L.o).c_str(), v.hidden, v.collision, v.phys, v.hasZ ? v.z : 0.0, v.floorZ);
+    // Only a container that is hidden, has no collision or sits well below the ground is worth an Info line.
+    if (v.hidden == 1 || v.collision == 0 || (v.hasZ && v.z < v.floorZ - 300.0))
+        LOG(line);
+    else
+        LOGD(line);
+}
 bool dropBind(DLoc &L, DropBindDiag *diag = nullptr)
 {
     Drop &D = S().drop;
@@ -1550,6 +1594,8 @@ bool dropBind(DLoc &L, DropBindDiag *diag = nullptr)
            m.c_str(), sameMesh(m, L.mesh) ? 1 : 0, bd));
     dropWakeArtifact(found);
     dropIset(L);
+    dropVisLog(L, "bind");
+    L.visAt = L.bindAt + 1.0;
     return true;
 }
 bool dropAdopt(DLoc &L)
@@ -2115,8 +2161,10 @@ static bool dropTombRetire(Obj o, double now)
     double d = 0;
     bool same = false;
     droptomb::Tomb *t = dropTombFor(D, o, q, d, same);
-    if (!t || dropHas(o))
+    // An actor the drop registry binds, or that ground sync keeps for a ground item, is NOLA's own.
+    if (!t || dropHas(o) || S().ground.usedLocal.count(gLocal(o)))
         return false;
+    int items = -1;
     if (!same)
     {
         bool hid = false;
@@ -2133,16 +2181,31 @@ static bool dropTombRetire(Obj o, double now)
             if (ok && !hv.empty() &&
                 std::none_of(hv.begin(), hv.end(), [&](const auto &i) { return i.st.sid == t->sid; }))
                 return false;
+            if (ok)
+                items = (int)hv.size();
         }
         if (!droptomb::settled(T, E().addr(o), now))
             return false;
     }
+    // The tombstone already retired its leftover copy and another one came: something recreates the drop, and
+    // destroying it again is what makes it come back. The copy is only hidden and parked (so it can never be picked
+    // up) and the loop is reported once.
+    const bool destroy = droptomb::mayRetire(*t, same);
+    if (!destroy && !t->loopLogged)
+    {
+        t->loopLogged = true;
+        LOGW(sf("drop.tombstone_loop act=park sid=%s actor=%s dist_cm=%.0f replaced=%d age_s=%.0f", t->sid.c_str(),
+                E().name(o).c_str(), d, t->replaced, now - t->at));
+    }
     const std::string actor = E().name(o);
-    const DRetire r = dropRetireHidden(o, now);
+    const DRetire r = dropRetireHidden(o, now, destroy);
+    if (!same && destroy)
+        ++t->replaced;
     if (droptomb::firstReport(T, actor))
         LOG(sf("drop.local_hide act=rehide why=tombstone actor=%s dist_cm=%.0f same=%d valid_after_destroy=%d "
-               "retired=%d pos=%s",
-               actor.c_str(), d, same ? 1 : 0, r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0, dRetirePos(r).c_str()));
+               "retired=%d pos=%s age_s=%.1f items=%d destroyed=%d",
+               actor.c_str(), d, same ? 1 : 0, r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0, dRetirePos(r).c_str(),
+               now - t->at, items, destroy ? 1 : 0));
     return true;
 }
 // Looks for a retired drop's ghost: the container the player is looking at every call, and once per kScanSec every
@@ -2214,13 +2277,18 @@ void dropSync(Obj pw, double now)
                 continue;
             DRetire r;
             std::string actor = "-";
+            // A leftover copy is only expected after the other player took the item. An entry that left the
+            // registry any other way (a rebuild, an eviction) or that this player took back leaves no tombstone.
+            const DTake *tk = dTake(L.id);
+            const bool takenByOther = tk && tk->pid != me;
             if (VAL(L.o))
             {
                 actor = E().name(L.o);
-                dropTombAdd(L, now);
+                if (takenByOther)
+                    dropTombAdd(L, now);
                 r = dropRetireHidden(L.o, now);
             }
-            else if (L.wait)
+            else if (L.wait && takenByOther)
                 dropTombAdd(L, now);
             LOG(sf("drop.local_hide why=gone_from_registry id=%s actor=%s valid_after_destroy=%d retired=%d pos=%s",
                    L.id.c_str(), actor.c_str(), r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0, dRetirePos(r).c_str()));
@@ -2298,6 +2366,11 @@ void dropSync(Obj pw, double now)
         {
             L.nextT = now + 1;
             dropIset(L);
+        }
+        if (L.o && L.visAt > 0.0 && now >= L.visAt)
+        {
+            L.visAt = -1e9;
+            dropVisLog(L, "late");
         }
         if (L.o || L.gone || L.id.empty())
             continue;

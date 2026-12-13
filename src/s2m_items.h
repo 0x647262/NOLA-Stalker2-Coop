@@ -47,6 +47,17 @@ struct Rot3
     double pitch = 0, yaw = 0, roll = 0;
 };
 
+// What a spawned ground container is doing to stay out of sight, for the drop diagnostic: -1 means not readable.
+struct DropVis
+{
+    int hidden = -1;    // actor hidden in game
+    int collision = -1; // actor collision enabled
+    int phys = -1;      // the mesh simulates physics
+    double z = 0;       // actor height
+    double floorZ = 0;  // the local pawn's foot height, the nearest ground that is known without a trace
+    bool hasZ = false;
+};
+
 struct DeadMark
 {
     uint64_t key = 0;
@@ -130,6 +141,14 @@ class Env
     }
     virtual bool alive(Obj o, bool &out) = 0;
     virtual bool maxHp(Obj o, double &out) = 0;
+    // Cheap reads of a ground container's visibility state (property reads, no trace); false when it is not readable.
+    virtual bool dropVis(Obj o, Obj pawn, DropVis &out)
+    {
+        (void)o;
+        (void)pawn;
+        (void)out;
+        return false;
+    }
     virtual bool hidden(Obj o, bool &out) = 0;
     virtual bool setHidden(Obj o, bool on) = 0;
     virtual bool setCollision(Obj o, bool on) = 0;
@@ -423,6 +442,8 @@ bool isQuestItem(const std::string &sid);
 // A static item the host has to collect itself as part of a quest (see s2m_quest_pickup.h).
 bool hostQuestGround(Obj actor);
 bool qshareOn();
+// Copies of a quest item the shared-pickup ledger granted this peer that it still holds (at most `have`).
+long long qshareHeld(const std::string &sid, long long have);
 Counts invSnap(Obj pawn, long long *money = nullptr);
 bool natPawnCounts(Counts &out);
 bool itemRemove(const std::string &kind, const std::string &a, const std::string &b, const std::string &c);

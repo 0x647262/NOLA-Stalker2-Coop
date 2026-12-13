@@ -16,6 +16,7 @@
 #include "s2m_items_drop_logic.h"
 #include "s2m_items_ground_logic.h"
 #include "s2m_quest_pickup.h"
+#include "s2m_quest_share_logic.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -77,6 +78,7 @@ enum class InterRole : int
     Search = 1,
     Drag = 2,
     LiveNpc = 3,
+    Container = 4, // the item-container prompt (ItemContainerInteractionComponent), not a quest or examine prompt
 };
 
 // MaxHP window clTick uses to recognize a freshly spawned proxy corpse. ObjPrototype
@@ -99,6 +101,8 @@ inline InterRole interRole(const std::string &cls)
         return InterRole::Drag;
     if (interHas(cls, "DeadBody"))
         return InterRole::Search;
+    if (interHas(cls, "ItemContainerInteraction"))
+        return InterRole::Container;
     return InterRole::Other;
 }
 
@@ -112,6 +116,8 @@ constexpr const char *interRoleName(InterRole r)
         return "drag";
     case InterRole::LiveNpc:
         return "npc";
+    case InterRole::Container:
+        return "container";
     case InterRole::Other:
         break;
     }
@@ -124,11 +130,14 @@ struct InterOp
     bool on = true;
 };
 
-// Ordered activation plan for a corpse's interaction components. Search components are enabled
-// first; an already-active hold/drag component is cycled off and back on only when a search
-// component still had to be enabled, so it settles below the search. With `forceOrder`, the same
-// cycle also runs when both were engine-activated already, so the search re-registers into the
-// first slot. Live NPC talk/trade components are never enabled on a dead body.
+// Activation plan for a corpse that holds loot. The state the game itself uses for such a body is the search
+// prompt alone: the pickup hold and the item-container prompt are off, and a corpse with both a search and a pickup
+// hold active does not loot on a tap (the tap walks the components in order and lands on the hold). So the plan only
+// enables the search; a hold or item-container prompt that is active next to it is switched off, never switched on.
+// Any other component (a quest or examine prompt the game enabled) is left as it is.
+// That is done when the search had to be enabled, and with `forceOrder` (first arming of a bound corpse) also when
+// the search is already active. A body without any search component (a mutant) is looted through its other
+// component, which is enabled when the game left it off. Live NPC talk/trade components are never touched.
 inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const std::vector<bool> &active, bool on,
                                       bool forceOrder = false)
 {
@@ -142,40 +151,66 @@ inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const
                 ops.push_back({(int)i, false});
         return ops;
     }
-    bool hasSearch = false, hasActiveDrag = false, needSearch = false;
+    bool hasSearch = false, needSearch = false;
     for (size_t i = 0; i < n; ++i)
-    {
         if (roles[i] == InterRole::Search)
         {
             hasSearch = true;
             needSearch = needSearch || !isActive(i);
         }
-        else if (roles[i] == InterRole::Drag && isActive(i))
-            hasActiveDrag = true;
+    if (!hasSearch)
+    {
+        for (size_t i = 0; i < n; ++i)
+            if (roles[i] == InterRole::Other && !isActive(i))
+                ops.push_back({(int)i, true});
+        return ops;
     }
-    const bool reorder = needSearch || (forceOrder && hasSearch && hasActiveDrag);
-    // An active pickup hold already owns the first prompt slot: switch it off before the search
-    // is enabled so the search registers ahead of it, then bring the hold back below the search.
-    // With every search already active, the search is cycled too so it re-registers first.
-    const bool cycleSearch = reorder && !needSearch;
-    if (reorder)
+    // Off first, so the search registers ahead of anything left on.
+    if (needSearch || forceOrder)
         for (size_t i = 0; i < n; ++i)
-            if (roles[i] == InterRole::Drag && isActive(i))
-                ops.push_back({(int)i, false});
-    if (cycleSearch)
-        for (size_t i = 0; i < n; ++i)
-            if (roles[i] == InterRole::Search && isActive(i))
+            if ((roles[i] == InterRole::Drag || roles[i] == InterRole::Container) && isActive(i))
                 ops.push_back({(int)i, false});
     for (size_t i = 0; i < n; ++i)
-        if (roles[i] == InterRole::Search && (!isActive(i) || cycleSearch))
-            ops.push_back({(int)i, true});
-    for (size_t i = 0; i < n; ++i)
-        if (roles[i] == InterRole::Drag && (!isActive(i) || reorder))
-            ops.push_back({(int)i, true});
-    for (size_t i = 0; i < n; ++i)
-        if (roles[i] == InterRole::Other && !isActive(i))
+        if (roles[i] == InterRole::Search && !isActive(i))
             ops.push_back({(int)i, true});
     return ops;
+}
+
+// Equipped items that no other source counts. `extra` is the "slot=sid,slot=sid" list of equipped items; a slot whose
+// item uid (`slotUid`, indexed by slot) is already one of the inventory's instances (`held`) is the same item, so it
+// is left out, but only when `confirm(sid)` agrees (empty: always): the other count source has to account for every
+// instance of that sid too, or leaving the slot out would make an equip read as a drop. `dropped` (optional)
+// receives the left-out "slot=sid" entries.
+inline std::string wornExtraUnique(const std::string &extra, const std::vector<uint32_t> &slotUid,
+                                   const std::set<uint32_t> &held, std::string *dropped = nullptr,
+                                   const std::function<bool(const std::string &)> &confirm = {})
+{
+    std::string kept;
+    size_t p = 0;
+    while (p < extra.size())
+    {
+        size_t e = extra.find(',', p);
+        const std::string t = extra.substr(p, e == std::string::npos ? std::string::npos : e - p);
+        p = e == std::string::npos ? extra.size() : e + 1;
+        const size_t q = t.find('=');
+        long slot = -1;
+        if (q != std::string::npos && q > 0)
+        {
+            char *end = nullptr;
+            slot = std::strtol(t.c_str(), &end, 10);
+            if (end != t.c_str() + q)
+                slot = -1;
+        }
+        const bool dup = slot >= 0 && (size_t)slot < slotUid.size() && held.count(slotUid[(size_t)slot]) != 0 &&
+                         (!confirm || confirm(t.substr(q + 1)));
+        std::string *dst = dup ? dropped : &kept;
+        if (!dst)
+            continue;
+        if (!dst->empty())
+            *dst += ",";
+        *dst += t;
+    }
+    return kept;
 }
 
 // Number of search components that are switched off. On a corpse whose interactions were already
@@ -917,6 +952,7 @@ struct DLoc
     V3 p, last;
     double born = 0, nextT = 0, spawnT = 0;
     double bindAt = -1e9, posSendAt = -1e9, suppressMoveUntil = -1e9, moveSince = 0, moveBorn = 0, moveSendT = -1e9;
+    double visAt = -1e9; // when the follow-up visibility line is due, -1e9 when none is
     V3 moveAnchor, movePos, posBase, visPos{}, prevVisPos{};
     Rot3 rot{}, moveRot{}, visRot{}, prevVisRot{};
     bool movePending = false, posBaseSet = false, hasVisPos = false, physPaused = false, rolling = false;
@@ -1021,6 +1057,8 @@ struct Qg
     std::map<std::string, double> hold;
     std::vector<std::string> todo;
     std::map<std::string, std::vector<std::string>> rel;
+    // Copies this peer was granted that it has not used up: the quest-item mirror never takes them away.
+    s2m_quest_share::Pins pins;
     long long claims = 0, grants = 0, dups = 0, rms = 0, nosrc = 0;
     int err = 0;
 };
@@ -1087,6 +1125,8 @@ bool questNativeInv(const std::string &sid);
 bool questHostGround(double x, double y, double z, const std::string &cls, const std::string &mesh);
 bool dropHas(Obj o);
 bool dropSeen(Obj o);
+// Key under which ground sync records a local actor (see Ground::usedLocal).
+std::string gLocal(Obj o);
 std::string dKey(Obj o);
 bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj actor, const std::string &dkey,
                       double now);

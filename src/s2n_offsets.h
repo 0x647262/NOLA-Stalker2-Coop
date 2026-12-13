@@ -41,6 +41,20 @@ inline constexpr uintptr_t kEqSlotStride = 0x18;
 inline constexpr int kEqSlotMin = 1;
 inline constexpr int kEqSlotMax = 16;
 
+// UInteractionComponent, as the game's tap check reads it (RVA 0x57feda): TArray of condition objects, each answering
+// vtable slot 1 with (pawn, 0); component vtable slot 0xa2 answers whether the pawn-state gate is skipped; the gate
+// refuses while bit 4 of byte +0x251 of the pawn's ObjData (kObjData) is set. UObject flags sit at +8, bit 30 is
+// pending kill.
+inline constexpr uintptr_t kInterCondArr = 0x1f0;
+inline constexpr uintptr_t kInterCondCount = 0x1f8;
+inline constexpr int kInterCondMax = 64;
+inline constexpr int kCondVtCheck = 1;
+inline constexpr int kInterVtGateSkip = 0xa2;
+inline constexpr uintptr_t kObjDataGateByte = 0x251;
+inline constexpr uint8_t kObjDataGateBit = 0x10;
+inline constexpr uintptr_t kUObjFlags = 0x8;
+inline constexpr uint32_t kUObjPendingKillBit = 1u << 30;
+
 // ItemContainer TArray<ItemUID> (16-byte stride) and InventoryNew widget container
 inline constexpr uintptr_t kCtrType = 0xdc;
 inline constexpr uintptr_t kCtrArr = 0x110;

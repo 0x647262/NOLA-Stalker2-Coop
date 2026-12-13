@@ -17,6 +17,12 @@ struct Comp
     std::string cls;
     std::string role; // search, drag, npc or other
     bool active = false;
+    // What the game's own check of this component says about the tapping pawn: how many of its conditions it
+    // carries and which of them refuse. condN < 0: not read.
+    int condN = -1;
+    int condBad = 0;  // how many of them refuse
+    std::string bad;  // classes of the refusing conditions joined with '+'
+    int blocked = -1; // 1 when the pawn state gate refuses, 0 when it passes, -1 when not read
 };
 
 enum class Fired
@@ -53,6 +59,19 @@ inline Fired firedOfRole(const std::string &role)
     return Fired::Other;
 }
 
+// `:cond=<passing>/<total>[:bad=<classes>][:gate=<0|1>]` once the component's conditions were read, empty before.
+inline std::string condText(const Comp &c)
+{
+    if (c.condN < 0)
+        return std::string();
+    std::string s = ":cond=" + std::to_string(c.condN - c.condBad) + "/" + std::to_string(c.condN);
+    if (!c.bad.empty())
+        s += ":bad=" + c.bad;
+    if (c.blocked >= 0)
+        s += std::string(":gate=") + (c.blocked ? "1" : "0");
+    return s;
+}
+
 // `class:role:active:index` for every component, in order; "-" for a corpse without any.
 inline std::string describe(const std::vector<Comp> &comps)
 {
@@ -68,6 +87,7 @@ inline std::string describe(const std::vector<Comp> &comps)
         out += comps[i].role.empty() ? std::string("other") : comps[i].role;
         out += comps[i].active ? ":1:" : ":0:";
         out += std::to_string(i);
+        out += condText(comps[i]);
     }
     return out;
 }

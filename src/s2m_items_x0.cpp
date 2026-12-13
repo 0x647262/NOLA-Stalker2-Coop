@@ -119,6 +119,66 @@ bool unitFlagsSeh(uintptr_t a, uint8_t &flags)
     }
 }
 
+// What the game's tap handler asks of an interaction component before it acts on it (shipping build 26123434,
+// the check at RVA 0x57feda): a TArray of condition objects at +0x1f0 (count at +0x1f8), each answering vtable slot 1
+// with (pawn, 0); then a gate that refuses while the pawn's state byte says so, unless component vtable slot 0xa2
+// answers true. The tap diagnostic asks the same questions, only to log the answers.
+struct CondRead
+{
+    int n = -1;
+    int bad = 0;
+    uintptr_t badObj[8] = {};
+    int gate = -1;
+};
+
+bool condReadSeh(uintptr_t comp, uintptr_t pawn, CondRead &o)
+{
+    if (comp < s2n::off::kMinValidPtr || pawn < s2n::off::kMinValidPtr)
+        return false;
+    __try
+    {
+        const uintptr_t arr = *reinterpret_cast<volatile uintptr_t *>(comp + s2n::off::kInterCondArr);
+        const int32_t cnt = *reinterpret_cast<volatile int32_t *>(comp + s2n::off::kInterCondCount);
+        if (cnt < 0 || cnt > s2n::off::kInterCondMax || (cnt > 0 && arr < s2n::off::kMinValidPtr))
+            return false;
+        o.n = cnt;
+        for (int32_t i = 0; i < cnt; ++i)
+        {
+            const uintptr_t cond = reinterpret_cast<volatile uintptr_t *>(arr)[i];
+            bool pass = false;
+            if (cond >= s2n::off::kMinValidPtr)
+            {
+                const uintptr_t *vt = *reinterpret_cast<uintptr_t *const *>(cond);
+                if (vt)
+                    pass = reinterpret_cast<bool (*)(uintptr_t, uintptr_t, uint64_t)>(vt[s2n::off::kCondVtCheck])(
+                        cond, pawn, 0);
+            }
+            if (!pass)
+            {
+                if (o.bad < 8)
+                    o.badObj[o.bad] = cond;
+                ++o.bad;
+            }
+        }
+        const uintptr_t *cvt = *reinterpret_cast<uintptr_t *const *>(comp);
+        const bool skip = cvt && reinterpret_cast<bool (*)(uintptr_t)>(cvt[s2n::off::kInterVtGateSkip])(comp);
+        o.gate = 0;
+        if (!skip &&
+            !(*reinterpret_cast<volatile uint32_t *>(pawn + s2n::off::kUObjFlags) & s2n::off::kUObjPendingKillBit))
+        {
+            const uintptr_t st = *reinterpret_cast<volatile uintptr_t *>(pawn + s2n::off::kObjData);
+            if (st >= s2n::off::kMinValidPtr &&
+                (*reinterpret_cast<volatile uint8_t *>(st + s2n::off::kObjDataGateByte) & s2n::off::kObjDataGateBit))
+                o.gate = 1;
+        }
+        return true;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+
 uint8_t *exeBase()
 {
     return reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
@@ -719,6 +779,41 @@ class XEnv : public Env
         x0::Ref x = to_x(o);
         return x.valid() && x0::prop<bool>(x, "bHidden", out);
     }
+    bool dropVis(Obj o, Obj pawn, DropVis &out) override
+    {
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return false;
+        bool b = false;
+        out.hidden = x0::prop<bool>(a, "bHidden", b) ? (b ? 1 : 0) : -1;
+        x0::Call col(a, L"GetActorEnableCollision");
+        out.collision = col.run() ? (col.rb() ? 1 : 0) : -1;
+        x0::Ref m;
+        if (!x0::prop<x0::Ref>(a, "StaticMeshComponent", m) || !m.valid())
+            if (!x0::prop<x0::Ref>(a, "MeshComponent", m) || !m.valid())
+                m = x0::Ref{};
+        if (m.valid())
+        {
+            x0::Call sp(m, L"IsSimulatingPhysics");
+            out.phys = sp.run() ? (sp.rb() ? 1 : 0) : -1;
+        }
+        V3 q;
+        if (loc(o, q))
+        {
+            out.z = q.z;
+            out.hasZ = true;
+        }
+        x0::Ref p = to_x(pawn);
+        V3 pq;
+        if (p.valid() && loc(pawn, pq))
+        {
+            x0::Call hh(p, L"GetScaledCapsuleHalfHeight");
+            out.floorZ = pq.z - (hh.run() ? static_cast<double>(hh.rf()) : 0.0);
+        }
+        else
+            out.floorZ = 0.0;
+        return true;
+    }
     bool setHidden(Obj o, bool on) override
     {
         return callB(o, L"SetActorHiddenInGame", L"bNewHidden", on);
@@ -950,7 +1045,35 @@ class XEnv : public Env
         x0::Ref x = to_x(pawn);
         if (!x.valid())
             return false;
-        return s2n_join_api_worn_extra(x.address(), &out);
+        if (!s2n_join_api_worn_extra(x.address(), &out))
+            return false;
+        if (out.empty())
+            return true;
+        // An equipped item can already be one of the pawn's inventory instances (the device slot is). Counted from
+        // both sources it would be two items, so a slot whose item the instance list holds is left out.
+        uint32_t slots[17] = {0};
+        std::vector<s2x_is::Inst> held;
+        if (!s2n::equip_raw::pawn_equip_slots_seh(static_cast<uintptr_t>(x.address()), slots) ||
+            !natInst(pawn, static_cast<int>(InvWhere::Pawn), false, held))
+            return true;
+        std::set<uint32_t> uids;
+        std::map<std::string, long long> instN;
+        for (const auto &i : held)
+        {
+            if (i.uid != 0)
+                uids.insert(i.uid);
+            instN[i.st.sid] += std::max<long long>(i.n, 1);
+        }
+        // The slot is only left out when the game's own count of that sid covers every instance listed for it.
+        auto agrees = [&](const std::string &sid) {
+            long long c = 0;
+            return count(pawn, sid, c) && c >= instN[sid];
+        };
+        std::string dropped;
+        out = pure::wornExtraUnique(out, std::vector<uint32_t>(slots, slots + 17), uids, &dropped, agrees);
+        if (!dropped.empty())
+            x0::log_every(x0::LogLevel::Debug, "items_worn_dup", 10.0, "items.worn_dup slots=" + lf_q(dropped));
+        return true;
     }
     std::optional<long long> guid(Obj pawn) override
     {
@@ -1151,7 +1274,24 @@ class XEnv : public Env
             if (!c.valid())
                 continue;
             const InterInfo info = interInfo(c);
-            d.rep.comps.push_back({info.cls, pure::interRoleName(info.role), info.active});
+            tapdiag::Comp tc{info.cls, pure::interRoleName(info.role), info.active};
+            CondRead cr;
+            // Calls into the game's condition objects: only while a diagnostic level is on.
+            if ((x0::log_enabled(x0::LogLevel::Debug) || nola::diag::enabled()) &&
+                condReadSeh(static_cast<uint64_t>(c.address()), static_cast<uint64_t>(pw.address()), cr))
+            {
+                tc.condN = cr.n;
+                tc.condBad = cr.bad;
+                tc.blocked = cr.gate;
+                for (int i = 0; i < cr.bad && i < 8; ++i)
+                {
+                    std::string cn = x0::class_name(x0::Ref::addr(cr.badObj[i]));
+                    if (!tc.bad.empty())
+                        tc.bad += "+";
+                    tc.bad += cn.empty() ? std::string("?") : cn;
+                }
+            }
+            d.rep.comps.push_back(std::move(tc));
         }
         d.at = x0::now();
         d.tickMs = GetTickCount64();
@@ -1220,11 +1360,10 @@ class XEnv : public Env
                 noteInterTouch(a, false);
             return n;
         }
-        // A corpse has separate search and hold interaction components. Whichever one is
-        // activated first claims the first prompt slot, so a corpse that died without loot has
-        // the pickup hold in slot 0 and a later search would land below it. Enable the search
-        // first and cycle an already-active pickup hold off and back on so only holding the key
-        // picks the body up. Live NPC talk/trade components are never enabled on a corpse.
+        // A corpse has separate search and hold interaction components. The game leaves only the search on
+        // a body that holds loot, and a tap lands on the pickup hold when that is on next to it. Enable
+        // the search and switch off a hold or container prompt that is active beside it (see interPlan);
+        // never switch one on. Live NPC talk/trade components are never enabled on a corpse.
         std::vector<x0::Ref> comps;
         std::vector<std::string> classes;
         std::vector<pure::InterRole> roles;
@@ -1265,17 +1404,20 @@ class XEnv : public Env
                 x0::Call ch(a, L"GetHP");
                 if (ch.run())
                     hp = ch.rd();
-                int dragOn = 0, otherOn = 0;
+                int dragOn = 0, otherOn = 0, contOn = 0;
                 for (size_t i = 0; i < roles.size(); ++i)
                 {
                     if (roles[i] == pure::InterRole::Drag && active[i])
                         ++dragOn;
+                    else if (roles[i] == pure::InterRole::Container && active[i])
+                        ++contOn;
                     else if (roles[i] == pure::InterRole::Other && active[i])
                         ++otherOn;
                 }
                 x0::logf(x0::LogLevel::Info,
-                         "loot.inter_lost actor=%s search_off=%d drag_on=%d other_on=%d alive=%d hp=%.1f",
-                         lf_q(x0::obj_name(a)).c_str(), searchOffBefore, dragOn, otherOn, isAlive ? 1 : 0, hp);
+                         "loot.inter_lost actor=%s search_off=%d drag_on=%d container_on=%d other_on=%d alive=%d "
+                         "hp=%.1f",
+                         lf_q(x0::obj_name(a)).c_str(), searchOffBefore, dragOn, contOn, otherOn, isAlive ? 1 : 0, hp);
             }
         }
         for (const pure::InterOp &op : plan)

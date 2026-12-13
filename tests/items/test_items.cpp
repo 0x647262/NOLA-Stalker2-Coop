@@ -2865,6 +2865,103 @@ static int run4Fixes()
               "R5-1: equipped weapon present in backpack drops as x1 (no x2 double-count via wornExtra)");
     }
 
+    // An equipped device that the inventory read also lists is one item: dropping it registers n=1 and the host's
+    // container is never topped up. The pawn's two sources overlap here (the worn list still names the device), so
+    // only the cap by the container that was read keeps the registry honest.
+    {
+        struct NvWorld : public R4World
+        {
+            bool dataText(const std::string &n, std::string &out) override
+            {
+                if (n == "s2u_drop.tsv")
+                {
+                    out = "sid\tmesh\nNVG_Gen1\tSM_dev_nvg_body_gen1\n";
+                    return true;
+                }
+                if (n == "loot_sids.tsv")
+                {
+                    out = "k1\tt\tv\ni1\ts\tNVG_Gen1\n";
+                    return true;
+                }
+                return false;
+            }
+        };
+        NvWorld w;
+        w.isHost = true;
+        w.fl["idrop"] = FlagV{true, 1, ""};
+        w.fl["idropui"] = FlagV{true, 1, ""};
+        w.fl["istate"] = FlagV{true, 1, ""};
+        w.useWornExtra = true;
+        w.wornVal = "9=NVG_Gen1";
+        w.extraWornStr = "9=NVG_Gen1";
+        w.acts[0].pos = {5000, 300, 10};
+        w.acts[0].inv["NVG_Gen1"] = 1;
+        w.vis = false;
+        w.step(1.0);
+        w.vis = true;
+        w.step(2.0);
+        w.acts[0].inv.erase("NVG_Gen1");
+        w.extraWornStr.clear();
+        w.wornVal.clear();
+        int gi = w.item(5020, "SM_dev_nvg_body_gen1", "BP_StaticItemContainer_C");
+        w.acts[gi].inv["NVG_Gen1"] = 1;
+        w.step(3.0);
+        w.step(4.0);
+        std::string ids = outIDS();
+        check(ids.find("NVG_Gen1;1;") != std::string::npos && ids.find("NVG_Gen1;2;") == std::string::npos,
+              "device drop: one equipped device that two sources both count is registered as one");
+
+        // A container read while the game is still filling it must not cap the drop: three dropped, one visible at the
+        // first scan, three by the time the drop registers.
+        NvWorld f;
+        f.isHost = true;
+        f.fl["idrop"] = FlagV{true, 1, ""};
+        f.fl["idropui"] = FlagV{true, 1, ""};
+        f.fl["istate"] = FlagV{true, 1, ""};
+        f.acts[0].pos = {5000, 300, 10};
+        f.acts[0].inv["NVG_Gen1"] = 3;
+        f.vis = false;
+        f.step(1.0);
+        f.vis = true;
+        f.step(2.0);
+        f.acts[0].inv.erase("NVG_Gen1");
+        const int fi = f.item(5020, "SM_dev_nvg_body_gen1", "BP_StaticItemContainer_C");
+        f.acts[fi].inv["NVG_Gen1"] = 1;
+        f.step(3.0);
+        f.acts[fi].inv["NVG_Gen1"] = 3;
+        f.step(4.0);
+        const std::string fids = outIDS();
+        check(fids.find("NVG_Gen1;3;") != std::string::npos,
+              "device drop: a container read before the game filled it does not cap the registered count");
+    }
+    {
+        std::set<uint32_t> held{70, 71};
+        std::vector<uint32_t> slots(17, 0xffffffffu);
+        slots[9] = 70;
+        slots[3] = 12;
+        std::string dropped;
+        check(s2m_items::pure::wornExtraUnique("3=Gun_A,9=NVG_Gen1", slots, held, &dropped) == "3=Gun_A" &&
+                  dropped == "9=NVG_Gen1",
+              "worn extra: a slot whose item the inventory already lists is left out, the others stay");
+        check(s2m_items::pure::wornExtraUnique("3=Gun_A,9=NVG_Gen1", slots, {}) == "3=Gun_A,9=NVG_Gen1",
+              "worn extra: with no overlap every slot stays");
+        dropped.clear();
+        const std::string unconfirmed = s2m_items::pure::wornExtraUnique("3=Gun_A,9=NVG_Gen1", slots, held, &dropped,
+                                                                         [](const std::string &) { return false; });
+        check(unconfirmed == "3=Gun_A,9=NVG_Gen1" && dropped.empty(),
+              "worn extra: a slot stays when the other count does not cover the instances");
+        std::vector<std::string> asked;
+        s2m_items::pure::wornExtraUnique("3=Gun_A,9=NVG_Gen1", slots, held, nullptr, [&](const std::string &sid) {
+            asked.push_back(sid);
+            return true;
+        });
+        check(asked == std::vector<std::string>{"NVG_Gen1"},
+              "worn extra: only an overlapping slot is checked against the other count");
+        const std::string odd = s2m_items::pure::wornExtraUnique("bad,=x,20=y", slots, held);
+        check(s2m_items::pure::wornExtraUnique("", slots, held).empty() && odd == "bad,=x,20=y",
+              "worn extra: an empty or malformed list passes through");
+    }
+
     std::printf("run4 fixes: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
@@ -6249,6 +6346,21 @@ static int corpseTapDiagLogic()
     check(td::describe(armed) == "DeadBody:search:1:0,DeadBodyHoldComponent:drag:1:1,"
                                  "ItemContainerInteractionComponent:other:1:2",
           "tapdiag: components are listed as class:role:active:index in walk order");
+    {
+        std::vector<Comp> read = armed;
+        read[0].condN = 3;
+        read[0].condBad = 2;
+        read[0].bad = "CondA+CondB";
+        read[0].blocked = 0;
+        read[1].condN = 0;
+        read[1].blocked = 1;
+        const std::string d = td::describe(read);
+        check(d.find("bad=CondA+CondB") != std::string::npos && d.find("gate=1") != std::string::npos &&
+                  d.find("ItemContainerInteractionComponent:other:1:2") != std::string::npos &&
+                  d.find("ItemContainerInteractionComponent:other:1:2:") == std::string::npos,
+              "tapdiag: a component whose conditions were read names the refusing ones and the gate, an unread one "
+              "adds nothing");
+    }
     check(td::describe({}) == "-", "tapdiag: a corpse without interaction components is described as -");
     check(td::describe(std::vector<Comp>{Comp{"", "", false}}) == "-:other:0:0",
           "tapdiag: an unnamed component keeps its slot");
@@ -6339,30 +6451,52 @@ static int corpseInteractionFixes()
           "corpse: DeadBodyHoldComponent classified as pickup hold");
     check(interRole("NPCComponent") == InterRole::LiveNpc, "corpse: NPCComponent classified as live npc");
     check(interRole("PlayerInteractionComponent") == InterRole::Other, "corpse: unrelated component left alone");
+    check(interRole("ItemContainerInteractionComponent") == InterRole::Container,
+          "corpse: the item-container prompt has its own role");
+    check(interRole("MutantLootInteractionComponent") == InterRole::Other,
+          "corpse: a mutant loot prompt is not the container role");
 
     {
-        // Spawned copy order: pickup hold active first, search inactive, live npc present.
+        // Spawned copy: pickup hold active, search inactive, live npc present. The hold goes off and stays off.
         std::vector<InterRole> roles{InterRole::Drag, InterRole::Search, InterRole::LiveNpc};
         std::vector<bool> active{true, false, false};
         const auto ops = interPlan(roles, active, true);
-        check(ops.size() == 3 && ops[0].slot == 0 && !ops[0].on, "corpse: active pickup hold dropped before search");
-        check(ops.size() == 3 && ops[1].slot == 1 && ops[1].on, "corpse: search enabled ahead of pickup hold");
-        check(ops.size() == 3 && ops[2].slot == 0 && ops[2].on, "corpse: pickup hold returned below search");
-        bool live = false;
+        check(ops.size() == 2 && ops[0].slot == 0 && !ops[0].on, "corpse: active pickup hold dropped before search");
+        check(ops.size() == 2 && ops[1].slot == 1 && ops[1].on, "corpse: search enabled");
         for (const auto &op : ops)
-            live = live || op.slot == 2;
-        check(!live, "corpse: live npc component never enabled");
+            check(!(op.slot == 0 && op.on) && op.slot != 2, "corpse: neither the hold nor the live npc is switched on");
     }
     {
-        // Fresh corpse with both prompts off: search claims the first slot, then the hold follows.
-        const auto ops = interPlan({InterRole::Drag, InterRole::Search}, {false, false}, true);
-        check(ops.size() == 2 && ops[0].slot == 1 && ops[0].on && ops[1].slot == 0 && ops[1].on,
-              "corpse: search activated first when both prompts start off");
+        // Fresh corpse with both prompts off: only the search is enabled, the hold the game left off stays off.
+        const auto ops =
+            interPlan({InterRole::Drag, InterRole::Search, InterRole::Container}, {false, false, false}, true);
+        check(ops.size() == 1 && ops[0].slot == 1 && ops[0].on,
+              "corpse: a prompt the game left off is not enabled next to the search");
     }
     {
-        // Already-ordered corpse: no re-activation churn on every loot tick.
-        const auto ops = interPlan({InterRole::Drag, InterRole::Search}, {true, true}, true);
-        check(ops.empty(), "corpse: already-ordered interactions left untouched");
+        // The search is the only prompt that is on: nothing to do.
+        const auto ops =
+            interPlan({InterRole::Search, InterRole::Drag, InterRole::Container}, {true, false, false}, true);
+        check(ops.empty(), "corpse: a corpse armed the way the game arms it is left untouched");
+    }
+    {
+        // A prompt the game enabled for another purpose (quest, examine) next to the search stays on, forced or not.
+        for (bool force : {false, true})
+        {
+            const auto ops =
+                interPlan({InterRole::Search, InterRole::Drag, InterRole::Other}, {true, true, true}, true, force);
+            bool otherOff = false;
+            for (const auto &op : ops)
+                otherOff = otherOff || (op.slot == 2 && !op.on);
+            check(!otherOff, "corpse: an unrelated active prompt is never switched off");
+        }
+    }
+    {
+        // A body without any search component (a mutant) is looted through its other component.
+        const auto ops = interPlan({InterRole::Other}, {false}, true);
+        check(ops.size() == 1 && ops[0].slot == 0 && ops[0].on, "corpse: a mutant's loot component is enabled");
+        check(interPlan({InterRole::Other}, {true}, true).empty(), "corpse: an enabled mutant loot component stays");
+        check(interPlan({InterRole::Drag}, {false}, true).empty(), "corpse: a hold-only body keeps the game's state");
     }
     {
         // Live talk/trade must never be re-enabled on a dead body; disabling still turns it off.
@@ -6373,20 +6507,17 @@ static int corpseInteractionFixes()
     }
 
     {
-        // The forced order only applies when asked for; an ordered pair is left alone otherwise.
+        // A search that is on beside an active hold only loses the hold when the arming is forced.
         check(interPlan({InterRole::Drag, InterRole::Search}, {true, true}, true, false).empty(),
-              "corpse: forceOrder=false leaves an ordered pair alone");
+              "corpse: forceOrder=false leaves a search that is on alone");
         const auto forced = interPlan({InterRole::Drag, InterRole::Search}, {true, true}, true, true);
-        check(forced.size() == 4 && forced[0].slot == 0 && !forced[0].on && forced[1].slot == 1 && !forced[1].on &&
-                  forced[2].slot == 1 && forced[2].on && forced[3].slot == 0 && forced[3].on,
-              "corpse: forceOrder cycles search off and on ahead of the active hold");
+        check(forced.size() == 1 && forced[0].slot == 0 && !forced[0].on,
+              "corpse: forceOrder switches off the hold that is active beside the search");
         const auto missing = interPlan({InterRole::Drag, InterRole::Search}, {true, false}, true, false);
-        check(missing.size() == 3 && missing[0].slot == 0 && !missing[0].on && missing[1].slot == 1 && missing[1].on &&
-                  missing[2].slot == 0 && missing[2].on,
-              "corpse: missing search cycles the active hold below it");
+        check(missing.size() == 2 && missing[0].slot == 0 && !missing[0].on && missing[1].slot == 1 && missing[1].on,
+              "corpse: a missing search is enabled and the active hold stays off");
         const auto holdOnly = interPlan({InterRole::Drag, InterRole::Search}, {false, true}, true, true);
-        check(holdOnly.size() == 1 && holdOnly[0].slot == 0 && holdOnly[0].on,
-              "corpse: forceOrder without an active hold only enables the hold");
+        check(holdOnly.empty(), "corpse: forceOrder never enables a hold the game left off");
         for (bool force : {false, true})
         {
             const auto ops =
@@ -6399,17 +6530,17 @@ static int corpseInteractionFixes()
     }
 
     {
-        // The state the game left a zombie corpse in after it was armed: pickup hold and item container on,
-        // search off. The loss is counted and the plan restores the search ahead of the hold.
-        const std::vector<InterRole> roles{InterRole::Search, InterRole::Drag, InterRole::Other};
+        // The state a corpse ends up in with the pickup hold and item container on and the search off. The loss is
+        // counted and the plan restores the search with the other two off.
+        const std::vector<InterRole> roles{InterRole::Search, InterRole::Drag, InterRole::Container};
         const std::vector<bool> lost{false, true, true};
         check(interSearchOff(roles, lost) == 1, "corpse: a switched-off search component is counted as lost");
         check(interSearchOff(roles, {true, true, true}) == 0, "corpse: an armed corpse has no lost search");
         check(interSearchOff({InterRole::Drag}, {true}) == 0, "corpse: a corpse without a search component loses none");
         const auto ops = interPlan(roles, lost, true, false);
-        check(ops.size() == 3 && ops[0].slot == 1 && !ops[0].on && ops[1].slot == 0 && ops[1].on && ops[2].slot == 1 &&
+        check(ops.size() == 3 && ops[0].slot == 1 && !ops[0].on && ops[1].slot == 2 && !ops[1].on && ops[2].slot == 0 &&
                   ops[2].on,
-              "corpse: a lost search is re-enabled between the hold's off and on");
+              "corpse: a lost search is re-enabled with the hold and the container prompt off");
     }
 
     // ObjPrototype MaxHP of the spawned proxy has to sit inside clTick's adoption window.
@@ -7258,9 +7389,11 @@ static int lootDropArtifactFixes()
             ++childHides[o];
             return 1;
         }
-        bool destroyActor(Obj) override
+        std::set<Obj> destroyed;
+        bool destroyActor(Obj o) override
         {
             // GSC Blueprint containers can ignore K2_DestroyActor and keep living.
+            destroyed.insert(o);
             return false;
         }
     };
@@ -7305,7 +7438,8 @@ static int lootDropArtifactFixes()
     {
         const char *const kCont = "BP_StaticItemContainer_C";
         V3 rest;
-        auto retiredDrop = [&](DropWorld &c, const std::function<void(DropWorld &)> &beforeRetire = {}) {
+        auto retiredDrop = [&](DropWorld &c, const std::function<void(DropWorld &)> &beforeRetire = {},
+                               const char *retireIds = "V;ep1;2|T;1.0.1;0") {
             c.isHost = false;
             c.me = 1;
             c.dropTsv = artDrop;
@@ -7321,7 +7455,7 @@ static int lootDropArtifactFixes()
             rest = c.acts[ci].pos;
             if (beforeRetire)
                 beforeRetire(c);
-            c.parts["IDS"] = "V;ep1;2|T;1.0.1;0";
+            c.parts["IDS"] = retireIds;
             c.step(2.0);
             return ci;
         };
@@ -7411,6 +7545,76 @@ static int lootDropArtifactFixes()
             check(!c.acts[far].hid && c.acts[far].pos.z == rest.z,
                   "drop tombstone: a container outside the radius is left alone");
             check(rehides(c) == 0, "drop tombstone: nothing is reported when nothing matches");
+        }
+
+        // A copy that keeps coming back after its tombstone retired one is something the engine recreates: the
+        // tombstone stops after one replacement and says so once.
+        {
+            DropWorld c;
+            retiredDrop(c);
+            const int first = addContainer(c, "SM_Medkit", 60.0, 0.0);
+            for (double t : {3.0, 4.0, 5.0})
+                c.step(t);
+            check(c.acts[first].hid && rehides(c) == 1, "drop tombstone loop: the first replacement is retired");
+            const int again = addContainer(c, "SM_Medkit", 61.0, 0.0);
+            const int third = addContainer(c, "SM_Medkit", 62.0, 0.0);
+            for (double t : {6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0})
+                c.step(t);
+            check(c.acts[again].hid && c.acts[again].pos.z <= -49000.0 && !c.coll[c.objOf(again)] &&
+                      !c.inter[c.objOf(again)],
+                  "drop tombstone loop: a replacement over the budget is hidden, collision off and parked, not left "
+                  "live");
+            check(c.acts[third].hid && c.acts[third].pos.z <= -49000.0,
+                  "drop tombstone loop: every later replacement is parked too");
+            check(c.destroyed.count(c.objOf(first)) == 1 && c.destroyed.count(c.objOf(again)) == 0 &&
+                      c.destroyed.count(c.objOf(third)) == 0,
+                  "drop tombstone loop: only the first replacement is destroyed, the rest are not");
+            int warns = 0;
+            for (const auto &l : c.logs)
+                if (l.find("drop.tombstone_loop") != std::string::npos)
+                    ++warns;
+            check(warns == 1, "drop tombstone loop: the loop is reported once");
+        }
+
+        // The retired actor itself coming back stays covered after a replacement used the budget.
+        {
+            DropWorld c;
+            const int ci = retiredDrop(c);
+            const int ri = addContainer(c, "SM_Medkit", 60.0, 0.0);
+            for (double t : {3.0, 4.0, 5.0})
+                c.step(t);
+            check(c.acts[ri].hid, "drop tombstone loop: the replacement is retired");
+            const Obj o = c.objOf(ci);
+            c.acts[ci].hid = false;
+            c.acts[ci].pos = {rest.x - 83.0, rest.y + 43.0, rest.z};
+            c.coll[o] = true;
+            c.step(6.0);
+            check(c.acts[ci].hid && c.acts[ci].pos.z <= -49000.0,
+                  "drop tombstone loop: the retired actor that comes back is still retired");
+        }
+
+        // An entry that left the registry without the other player taking it leaves no tombstone.
+        {
+            DropWorld c;
+            retiredDrop(c, {}, "V;ep1;2");
+            const int ri = addContainer(c, "SM_Medkit", 60.0, 0.0);
+            for (double t : {3.0, 4.0, 5.0, 6.0})
+                c.step(t);
+            check(!c.acts[ri].hid && c.acts[ri].pos.z == rest.z && rehides(c) == 0,
+                  "drop tombstone: no tombstone when the registry lost the entry without a take");
+        }
+
+        // A container ground sync keeps for a ground item is never a ghost.
+        {
+            DropWorld c;
+            retiredDrop(c);
+            const int ri = addContainer(c, "SM_Medkit", 60.0, 0.0);
+            s2m_items::detail::S().ground.usedLocal.insert(s2m_items::detail::gLocal(c.objOf(ri)));
+            for (double t : {3.0, 4.0, 5.0, 6.0})
+                c.step(t);
+            check(!c.acts[ri].hid && c.acts[ri].pos.z == rest.z && rehides(c) == 0,
+                  "drop tombstone: a container ground sync keeps is left alone");
+            s2m_items::detail::S().ground.usedLocal.clear();
         }
 
         // Once the tombstone expired nothing is touched.

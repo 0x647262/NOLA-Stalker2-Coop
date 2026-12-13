@@ -32,6 +32,10 @@ constexpr size_t kMax = 16;
 constexpr size_t kMaxSeen = 64;
 // Containers already lying within the radius when a tombstone is made (world loot) are never its ghosts.
 constexpr size_t kMaxPre = 32;
+// One retired drop leaves one leftover copy at most. A tombstone retires this many replacement actors; a replacement
+// that keeps coming back after that is something the engine recreates on its own, and retiring it again would only
+// start a loop.
+constexpr int kMaxReplacements = 1;
 
 struct Tomb
 {
@@ -41,6 +45,8 @@ struct Tomb
     uint64_t obj = 0;       // the actor that was retired
     std::string actor;      // and its name
     std::set<uint64_t> pre; // addresses of the other containers within kRadiusCm at that moment
+    int replaced = 0;       // replacement actors retired so far
+    bool loopLogged = false;
 };
 
 struct Set
@@ -68,6 +74,11 @@ inline void add(Set &s, Tomb t, double now)
     if (s.t.size() >= kMax)
         s.t.erase(s.t.begin());
     s.t.push_back(std::move(t));
+}
+// The retired actor itself coming back is always retired. A replacement only while the tombstone has budget left.
+inline bool mayRetire(const Tomb &t, bool same)
+{
+    return same || t.replaced < kMaxReplacements;
 }
 inline double dist(const Tomb &t, double x, double y, double z)
 {
