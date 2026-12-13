@@ -326,7 +326,7 @@ inline std::string nola_help(std::string_view topic)
                "  [Diag]    nola log [status|debug|info|warn|error|silent|off|dump]  log level & diag\n"
                "            nola perf [top|all|sys|threads|net|reset]                live perf counters\n"
                "            nola rearm [all|<mod>]                   re-arm rows and callbacks taken off by errors\n"
-               "            nola debug <tp|unstick|fr|census|inv|savestore|clock|pos|anoms|seh|ref>";
+               "            nola debug <tp|unstick|fr|census|inv|savestore|stashrestore|clock|pos|anoms|seh|ref>";
     }
     if (t == "status" || t == "st" || t == "mods")
     {
@@ -423,6 +423,7 @@ inline std::string nola_help(std::string_view topic)
                "  nola debug fr [status|dump|mark|dir]     flight recorder control\n"
                "  nola debug census [path] | inv           invariant census or inventory dump\n"
                "  nola debug savestore [auto|normal|coop_host|coop_client]\n"
+               "  nola debug stashrestore [list|<n>]       host: put a backed-up shared stash back (n=1 newest)\n"
                "  nola debug clock | pos | anoms [r_cm]    peer clock RTT, local pos, nearby anomalies\n"
                "  nola debug seh                           recent SEH faults: site, code, where, rip, caller\n"
                "  nola debug ref                           reflection miss table: top 32 (kind, class, name) by count\n"
@@ -489,7 +490,7 @@ inline DebugOp resolve_debug_op(std::string_view rawAct)
         return DebugOp::pos;
     if (a == "peers")
         return DebugOp::peers;
-    if (a == "fr" || a == "census" || a == "inv" || a == "savestore")
+    if (a == "fr" || a == "census" || a == "inv" || a == "savestore" || a == "stashrestore")
         return DebugOp::allowlisted_cmd;
     if (a == "clock")
         return DebugOp::clock;

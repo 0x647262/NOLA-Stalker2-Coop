@@ -2546,7 +2546,7 @@ std::string debug_command(const std::vector<std::string> &parts)
         return b;
     }
 
-    if (act == "fr" || act == "census" || act == "inv" || act == "savestore")
+    if (act == "fr" || act == "census" || act == "inv" || act == "savestore" || act == "stashrestore")
     {
         std::vector<std::string> args = {act};
         args.insert(args.end(), parts.begin() + 3, parts.end());

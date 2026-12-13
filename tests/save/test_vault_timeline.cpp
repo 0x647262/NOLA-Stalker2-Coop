@@ -79,6 +79,11 @@ struct StubEnv
     bool mockPawnReady = false;
     std::vector<s2x_is::Inst> mockPawnItems;
     bool stashOpen = false;
+    bool containerLive = false;                 // s2x_isn::create/remove act on mockPawnItems
+    std::unordered_set<std::string> rejectSids; // s2x_is::decSid refuses these
+    std::function<void()> onRemove;
+    std::function<std::string()> ssProducer;
+    std::unordered_map<std::string, x0::CmdFn> cmds;
     std::function<void(std::string_view, const x0::Snap &)> ssConsumer;
     std::function<void(std::string_view, const x0::Snap &, int)> scConsumer;
 
@@ -287,6 +292,8 @@ bool own_tag(Mod, std::string_view tag, Producer p)
         G.vbProducer = std::move(p);
     else if (tag == "VS")
         G.vsProducer = std::move(p);
+    else if (tag == "SS")
+        G.ssProducer = std::move(p);
     return true;
 }
 bool own_tag_hub(Mod, std::string_view tag, ProducerV p)
@@ -323,6 +330,10 @@ void on_role(Mod, RoleCb cb)
 }
 void status(Mod, std::function<std::string()>)
 {
+}
+void cmd(Mod, const char *name, CmdFn fn)
+{
+    G.cmds[name] = std::move(fn);
 }
 void io_urgent(const char *why)
 {
@@ -530,7 +541,7 @@ bool decSid(const std::string &s, IState &out)
 {
     out = IState{};
     out.sid = s;
-    return !out.sid.empty();
+    return !out.sid.empty() && G.rejectSids.count(s) == 0;
 }
 } // namespace s2x_is
 
@@ -581,10 +592,31 @@ bool create(uintptr_t, const s2x_is::IState &st, long long n, uint32_t &uid)
         return false;
     uid = 9000 + static_cast<uint32_t>(G.createdItems.size());
     G.createdItems.emplace_back(st.sid, n, uid);
+    if (G.containerLive)
+    {
+        s2x_is::Inst it;
+        it.uid = uid;
+        it.n = n;
+        it.st = st;
+        G.mockPawnItems.push_back(it);
+    }
     return true;
 }
-bool remove(uintptr_t, uint32_t, long long, long long &)
+bool remove(uintptr_t, uint32_t uid, long long n, long long &done)
 {
+    done = 0;
+    if (G.onRemove)
+        G.onRemove();
+    if (!G.containerLive)
+        return false;
+    for (auto it = G.mockPawnItems.begin(); it != G.mockPawnItems.end(); ++it)
+    {
+        if (it->uid != uid)
+            continue;
+        done = std::min(n, it->n);
+        G.mockPawnItems.erase(it);
+        return true;
+    }
     return false;
 }
 } // namespace s2x_isn
@@ -2711,7 +2743,7 @@ int main()
             G.mockPawnItems.push_back(it);
         }
         x0::Snap sn;
-        G.ssConsumer("1|0|1", sn);       // we (pid 1) hold the commit lock; no ver stamp
+        G.ssConsumer("1|5|1", sn);       // we (pid 1) hold the commit lock at the stamped ver 5
         G.vaConsumer("SR|5|0/1|S1", sn); // a complete cached stash at ver 5: the client is synced
         G.stashOpen = true;
         G.nowS += 1.0;
@@ -2829,9 +2861,19 @@ int main()
         G.flagsI["sharedstash"] = 1;
         G.nowS += 200.0;
         G.vaultTick(); // a lock left behind by an earlier block times out first
+        // The Host stash needs a baseline (one Host open) before a client may take the lock.
+        s2m_vault::host_on_load("5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A");
+        G.mockPawnReady = true;
+        G.mockPawnItems.clear();
+        G.stashOpen = true;
+        G.nowS += 1.0;
+        G.vaultTick();
+        G.stashOpen = false;
+        G.nowS += 1.0;
+        G.vaultTick();
         vault_clear_logs();
         x0::Snap sc;
-        G.scConsumer("1|" + std::to_string(seq) + "|0", sc, 0); // mode 1: the client asks for the commit lock
+        G.scConsumer("1|" + std::to_string(seq) + "|1", sc, 0); // mode 1: the client asks for the commit lock
         G.scConsumer("2|" + std::to_string(seq), sc, 0);        // mode 2: the commit starts (Syncing)
     };
 
@@ -2882,6 +2924,384 @@ int main()
           "host-lock: a retry under a new seq does not restart the 90 s cap");
 
     G.flagsI["sharedstash"] = 0;
+
+    // -------------------------------------------------------------------------
+    // Shared stash safety: Host baseline, backup before a wipe, payload lineage, lossless apply, final capture
+    // -------------------------------------------------------------------------
+    {
+        const std::string sg = "5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A5A";
+        const fs::path metaDir = root / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
+        const fs::path bakFile = metaDir / ("nola_stash_bak_" + sg + ".txt");
+        x0::Snap sc, sn;
+
+        auto mkItem = [](uint32_t uid, long long n, const char *sid) {
+            s2x_is::Inst it;
+            it.uid = uid;
+            it.n = n;
+            it.st.sid = sid;
+            return it;
+        };
+        auto hasItem = [&](const char *sid) {
+            for (const auto &it : G.mockPawnItems)
+                if (it.st.sid == sid)
+                    return true;
+            return false;
+        };
+        auto ssState = [&] { return G.ssProducer ? G.ssProducer() : std::string("<none>"); };
+        auto tick = [&](double dt) {
+            G.nowS += dt;
+            G.vaultTick();
+        };
+        auto stashUiMsgs = [&] {
+            int n = 0;
+            for (const auto &m : G.uiMsgs)
+                if (m == "stash")
+                    ++n;
+            return n;
+        };
+        // A fresh Host save, optionally carrying a shared stash payload in its NolaMeta envelope.
+        auto hostStash = [&](const char *payload, bool hostBase) {
+            reset_env(root);
+            G.saveApiDir = (root / "saved").string();
+            fs::create_directories(metaDir, ec);
+            if (payload)
+            {
+                s2m_vault::meta::EnvEnvelope e;
+                e.world.shared_stash = payload;
+                e.world.stash_host_base = hostBase;
+                const auto bytes = s2m_vault::meta::encode_envelope(e);
+                raw_write_atomic(metaDir / ("nola_" + sg + ".sav"),
+                                 std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+            }
+            G.flagsI["sharedstash"] = 1;
+            G.mockPawnReady = true;
+            G.containerLive = true;
+            G.stashOpen = false;
+            G.mockPawnItems.clear();
+            G.createdItems.clear();
+            G.failCreateSids.clear();
+            G.rejectSids.clear();
+            G.onRemove = nullptr;
+            G.uiMsgs.clear();
+            tick(10.0);
+            s2m_vault::host_on_load(sg);
+            vault_clear_logs();
+        };
+
+        // 1. Host never captured: a client commit with ver==0 is denied the lock and cannot replace the stash.
+        hostStash(nullptr, false);
+        G.scConsumer("1|7|0", sc, 0);
+        send_vb("TS|7|0/1|S1;1|Medkit");
+        check(vault_log_has("stash.lock act=deny why=host_uncaptured") && !vault_log_has("stash.lock act=acquire") &&
+                  ssState() == "-1|0|0|0",
+              "stash-baseline: a client commit while the Host stash is uncaptured is denied and replaces nothing");
+        G.scConsumer("3", sc, 0);
+        check(stashUiMsgs() == 1, "stash-baseline: the Host gets the open-it-once hint exactly once");
+        // The Host opens the stash once: its container becomes the ver 1 baseline and a client lock is granted.
+        G.mockPawnItems = {mkItem(10, 1, "GunFora")};
+        G.stashOpen = true;
+        tick(0.5);
+        G.stashOpen = false;
+        tick(0.5);
+        check(vault_log_has("stash.baseline act=capture why=open ver=1 items=1") && ssState() == "-1|1|0|1",
+              "stash-baseline: the first Host open captures the container as the ver 1 baseline");
+        G.scConsumer("1|8|1", sc, 0);
+        check(vault_log_has("stash.lock act=acquire pid=2"),
+              "stash-baseline: a client lock is granted once the Host baseline exists");
+
+        // 2. Backup before the wipe, written first; restore brings the old container back.
+        hostStash("S1;1|Medkit", true);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora"), mkItem(11, 2, "Bandage")};
+        bool removeSeen = false, bakAtWipe = false;
+        G.onRemove = [&] {
+            if (!removeSeen)
+            {
+                removeSeen = true;
+                bakAtWipe = fs::exists(bakFile);
+            }
+        };
+        G.stashOpen = true;
+        tick(0.5);
+        std::string bakText;
+        check(removeSeen && bakAtWipe && raw_read_all(bakFile, bakText) &&
+                  bakText.find("S1;1|GunFora;2|Bandage") != std::string::npos &&
+                  vault_log_has("stash.backup ok=1 gen=1 kind=host items=2"),
+              "stash-backup: the container is written to the backup file before the host wipe");
+        check(vault_log_has("wiped_sids=GunFora,Bandage created_sids=Medkit") && hasItem("Medkit") &&
+                  !hasItem("GunFora"),
+              "stash-apply: the host apply logs the wiped and created SIDs");
+        G.stashOpen = false;
+        tick(0.5);
+        const std::string listing =
+            G.cmds.count("stashrestore") ? G.cmds["stashrestore"]({"stashrestore", "list"}) : "";
+        check(listing.find("5A5A5A5A#1 ") != std::string::npos &&
+                  listing.find("kind=host items=2") != std::string::npos,
+              "stash-restore: the backup is listed");
+        G.cmds["stashrestore"]({"stashrestore"});
+        check(vault_log_has("stash.restore ok=1 gen=1 kind=host"),
+              "stash-restore: restoring the newest backup is logged");
+        G.stashOpen = true;
+        tick(0.5);
+        check(hasItem("GunFora") && hasItem("Bandage") && !hasItem("Medkit"),
+              "stash-restore: the next Host open puts the backed-up container back");
+        G.stashOpen = false;
+        tick(0.5);
+
+        // 3. A payload that does not descend from a Host capture never replaces the Host container.
+        hostStash("S1;1|Medkit", false);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora")};
+        G.stashOpen = true;
+        tick(0.5);
+        check(vault_log_has("stash.apply act=refuse why=no_host_base") && G.createdItems.empty() &&
+                  hasItem("GunFora") && vault_log_has("stash.backup ok=1 gen=1 kind=payload") &&
+                  ssState() == "0|2|1|1" && stashUiMsgs() == 1,
+              "stash-origin: a client-origin payload is refused at host apply, set aside, and the Host baseline wins");
+        G.stashOpen = false;
+        tick(0.5);
+        // An empty Host container has nothing to lose: the payload applies and the lineage anchors there.
+        hostStash("S1;1|Medkit", false);
+        G.stashOpen = true;
+        tick(0.5);
+        check(hasItem("Medkit") && vault_log_has("stash.baseline act=adopt why=empty_host") &&
+                  !vault_log_has("stash.apply act=refuse"),
+              "stash-origin: a client-origin payload still applies onto an empty Host container");
+        G.stashOpen = false;
+        tick(0.5);
+
+        // A payload that already holds everything the Host container holds (the Host applied it before the flag
+        // existed) is not set aside: it applies and becomes the Host lineage.
+        hostStash("S1;1|GunFora;1|Medkit", false);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora")};
+        G.stashOpen = true;
+        tick(0.5);
+        check(hasItem("Medkit") && hasItem("GunFora") && vault_log_has("stash.baseline act=adopt why=overlap") &&
+                  !vault_log_has("stash.apply act=refuse"),
+              "stash-origin: an unflagged payload that shares the Host container applies instead of being refused");
+        G.stashOpen = false;
+        tick(0.5);
+
+        // An older save where the joiner withdrew an item after the Host's last open: the payload applies, the
+        // withdrawn item does not come back (no duplication), and the old container is set aside first.
+        hostStash("S1;1|GunFora", false);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora"), mkItem(11, 1, "Medkit")};
+        G.stashOpen = true;
+        tick(0.5);
+        check(!vault_log_has("stash.apply act=refuse") && hasItem("GunFora") && !hasItem("Medkit") &&
+                  G.createdItems.size() == 1 && vault_log_has("stash.backup ok=1 gen=1 kind=host items=2"),
+              "stash-origin: an older save's payload with a joiner withdrawal applies without duplicating items");
+        G.stashOpen = false;
+        tick(0.5);
+
+        // A host that only lacks records the last load could not create is topped up, not wiped, on every load;
+        // a carried record the container already holds is not added twice.
+        hostStash("S1;1|Medkit;2|Unknown", true);
+        G.failCreateSids = {"Unknown"};
+        G.stashOpen = true;
+        tick(0.5);
+        G.stashOpen = false;
+        tick(0.5);
+        s2m_vault::host_on_load(sg);
+        vault_clear_logs();
+        G.stashOpen = true;
+        tick(0.5);
+        check(vault_log_has("stash.apply ok=1 who=host mode=add") && vault_log_has("wiped=0") &&
+                  !vault_log_has("stash.backup") && hasItem("Medkit") && G.mockPawnItems.size() == 1,
+              "stash-lossless: a repeated load with an uncreatable record tops up instead of wiping");
+        G.mockPawnItems.push_back(mkItem(30, 2, "Unknown"));
+        tick(0.5);
+        vault_clear_logs();
+        G.stashOpen = false;
+        tick(0.0);
+        bool dedup = false;
+        {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            for (const auto &l : G.logs)
+                if (l.find("stash.update ok=1 why=close") != std::string::npos &&
+                    l.find("items=2") != std::string::npos)
+                    dedup = true;
+        }
+        check(dedup, "stash-lossless: a carried record the container already holds is not duplicated");
+        G.failCreateSids.clear();
+
+        // stashrestore defaults to this save's backups, never another save's newer one.
+        {
+            const std::string other = "0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F0F";
+            hostStash("S1;1|GunFora", true);
+            raw_write_atomic(metaDir / ("nola_stash_bak_" + sg + ".txt"), "1000\thost\t1\tS1;1|Mine\n");
+            raw_write_atomic(metaDir / ("nola_stash_bak_" + other + ".txt"), "9999999999999\thost\t1\tS1;1|Other\n");
+            G.cmds["stashrestore"]({"stashrestore"});
+            G.mockPawnItems.clear();
+            G.stashOpen = true;
+            tick(0.5);
+            check(hasItem("Mine") && !hasItem("Other"),
+                  "stash-restore: the default backup is the current save's, not a newer one of another save");
+            G.stashOpen = false;
+            tick(0.5);
+            G.cmds["stashrestore"]({"stashrestore", "0F0F0F0F#1"});
+            G.stashOpen = true;
+            tick(0.5);
+            check(hasItem("Other"), "stash-restore: another save's backup needs an explicit selector");
+            G.stashOpen = false;
+            tick(0.5);
+        }
+
+        // A final capture that is nowhere near the last poll is not trusted (the widget's container may be gone).
+        hostStash("S1;1|GunFora", true);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora")};
+        G.stashOpen = true;
+        tick(0.5);
+        G.mockPawnItems.clear();
+        for (uint32_t i = 0; i < 8; ++i)
+            G.mockPawnItems.push_back(mkItem(100 + i, 1, "Junk"));
+        G.stashOpen = false;
+        tick(0.0);
+        check(vault_log_has("stash.update act=skip why=close_skip") && ssState() == "-1|1|0|1",
+              "stash-close: a final capture far from the last poll is dropped");
+
+        // A DLL reload resumes the payload, its version and the applied flag.
+        hostStash("S1;1|GunFora", true);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora")};
+        G.stashOpen = true;
+        tick(0.5);
+        G.mockPawnItems.push_back(mkItem(20, 1, "Bandage"));
+        tick(0.5);
+        G.stashOpen = false;
+        tick(0.0); // the Host edited and closed: ver 2
+        G.hotBlob.clear();
+        if (G.hotCapturer)
+            G.hotCapturer(G.hotHandoff);
+        s2m_vault::host_on_load("0E0E0E0E0E0E0E0E0E0E0E0E0E0E0E0E"); // a stand-in reload: the state is wiped
+        check(ssState() == "-1|0|0|0", "stash-hot: the reset state starts without a baseline");
+        G.modInit();
+        check(ssState() == "-1|2|0|1" && vault_log_has("stash.hot_restore ok=1 ver=2 items=2 base=1 applied=1"),
+              "stash-hot: a reload keeps ver, host base and the applied flag");
+        vault_clear_logs();
+        G.stashOpen = true;
+        tick(0.5);
+        check(!vault_log_has("stash.apply") && !vault_log_has("stash.baseline"),
+              "stash-hot: the first Host open after a reload neither wipes nor re-baselines");
+        G.stashOpen = false;
+        tick(0.5);
+
+        // The stash flags in NolaMeta round-trip on their own.
+        {
+            s2m_vault::meta::EnvEnvelope e;
+            e.world.shared_stash = "S1;1|A";
+            e.world.stash_host_base = true;
+            e.world.stash_ver = 9;
+            e.world.stash_applied = true;
+            auto bytes = s2m_vault::meta::encode_envelope(e);
+            s2m_vault::meta::EnvEnvelope back;
+            const bool ok =
+                s2m_vault::meta::decode_envelope(std::span<const uint8_t>(bytes.data(), bytes.size()), back);
+            e.world.stash_host_base = false;
+            e.world.stash_ver = 0;
+            e.world.stash_applied = false;
+            auto bytes2 = s2m_vault::meta::encode_envelope(e);
+            s2m_vault::meta::EnvEnvelope back2;
+            const bool ok2 =
+                s2m_vault::meta::decode_envelope(std::span<const uint8_t>(bytes2.data(), bytes2.size()), back2);
+            check(ok && ok2 && back.world.stash_host_base && back.world.stash_ver == 9 && back.world.stash_applied &&
+                      !back2.world.stash_host_base && back2.world.stash_ver == 0 && !back2.world.stash_applied,
+                  "stash-meta: the host-base, version and applied TLVs round-trip and default to off");
+        }
+
+        // 4. Records the container cannot take survive a client round trip verbatim.
+        reset_env(root);
+        vault_clear_logs();
+        G.flagsI["sharedstash"] = 1;
+        G.isHost = false;
+        G.isClient = true;
+        G.roleCb("host", "client");
+        G.mockPawnReady = true;
+        G.containerLive = true;
+        G.mockPawnItems.clear();
+        G.createdItems.clear();
+        G.rejectSids = {"BadSid"};
+        G.failCreateSids = {"Unknown"};
+        G.ssConsumer("1|5|1|1", sn);
+        G.vaConsumer("SR|5|0/1|S1;1|BadSid;1|Medkit;2|Unknown", sn);
+        G.stashOpen = true;
+        tick(1.0);
+        check(vault_log_has("stash.apply ok=1 who=client") && vault_log_has("fail=1 skip=1 unapplied=2") &&
+                  vault_log_has("fail_sids=BadSid,Unknown"),
+              "stash-lossless: skipped and failed records are counted and their first SIDs logged");
+        G.mockPawnItems.push_back(mkItem(5000, 1, "Bandage"));
+        tick(0.5);
+        G.stashOpen = false;
+        vault_clear_logs();
+        tick(0.5);
+        const std::string frame = G.vbProducer();
+        check(vault_log_u64("stash.upload act=start", "items=") == 4 && frame.rfind("TS|", 0) == 0 &&
+                  frame.find("1|BadSid") != std::string::npos && frame.find("2|Unknown") != std::string::npos &&
+                  frame.find("1|Medkit") != std::string::npos && frame.find("1|Bandage") != std::string::npos,
+              "stash-lossless: a client upload carries the records it could not apply verbatim");
+        G.rejectSids.clear();
+        G.failCreateSids.clear();
+        G.stashOpen = false;
+
+        // 5. Closing the stash takes a final capture: an edit made after the last 0.25 s poll is not lost.
+        G.isHost = true;
+        G.isClient = false;
+        hostStash("S1;1|GunFora", true);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora")};
+        G.stashOpen = true;
+        tick(0.5);
+        check(vault_log_has("stash.apply act=skip why=same"),
+              "stash-close: a container equal to the payload is not wiped");
+        G.mockPawnItems.push_back(mkItem(20, 1, "Bandage"));
+        G.stashOpen = false;
+        tick(0.0); // no poll ran since the edit
+        check(vault_log_has("stash.update ok=1 why=close ver=2") && ssState() == "-1|2|0|1",
+              "stash-close: the close takes a final capture instead of trusting the last poll");
+        // A close that cannot be read is logged, and the next open treats the container as the Host's latest state.
+        hostStash("S1;1|GunFora", true);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora")};
+        G.stashOpen = true;
+        tick(0.5);
+        G.mockPawnItems.push_back(mkItem(20, 1, "Bandage"));
+        G.mockPawnReady = false;
+        G.stashOpen = false;
+        tick(0.0);
+        check(vault_log_has("stash.capture ok=0 who=host why=close") && !vault_log_has("stash.update") &&
+                  ssState() == "-1|1|0|1",
+              "stash-close: a failed capture is logged and never counted as an unchanged stash");
+        G.mockPawnReady = true;
+        G.stashOpen = true;
+        tick(0.5);
+        check(vault_log_has("stash.update ok=1 why=late_capture"),
+              "stash-close: the next open commits what the unreadable close left behind");
+        G.stashOpen = false;
+        tick(0.5);
+
+        // 6. The NolaMeta write carries the live container while the stash is open.
+        hostStash("S1;1|GunFora", true);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora")};
+        G.stashOpen = true;
+        tick(0.5);
+        G.mockPawnItems.push_back(mkItem(20, 1, "Bandage"));
+        tick(0.5); // the poll picks the edit up
+        s2m_vault::host_on_enqueue_save(sg, nullptr, 0);
+        s2m_vault::vault_flush_sync();
+        std::string metaBin;
+        s2m_vault::meta::EnvEnvelope metaEnv;
+        const fs::path metaFile = metaDir / ("nola_" + sg + ".sav");
+        for (int ms = 0; ms < 500 && !fs::exists(metaFile); ms += 5)
+            Sleep(5);
+        check(raw_read_all(metaFile, metaBin) &&
+                  s2m_vault::meta::decode_envelope(
+                      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(metaBin.data()), metaBin.size()),
+                      metaEnv) &&
+                  metaEnv.world.shared_stash == "S1;1|Bandage;1|GunFora" && metaEnv.world.stash_host_base,
+              "stash-meta: the NolaMeta write uses the live container while the stash is open");
+        G.stashOpen = false;
+        tick(0.5);
+
+        G.containerLive = false;
+        G.mockPawnItems.clear();
+        G.mockPawnReady = false;
+        G.flagsI["sharedstash"] = 0;
+    }
 
     // -------------------------------------------------------------------------
     // Wired Vault hydration <-> loadscreen radiation clamp (lsrad) integration

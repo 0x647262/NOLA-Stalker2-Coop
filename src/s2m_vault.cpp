@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -739,6 +740,9 @@ std::string slot_key(const std::string &hguid)
     return k;
 }
 
+// Host stash backup files (one per save) sit next to the save envelopes and live exactly as long as they do.
+const wchar_t kStashBakPrefix[] = L"nola_stash_bak_";
+
 size_t run_nola_meta_gc(const std::wstring &hostRoot, bool isHostStore)
 {
     if (!isHostStore || x0::fi("coopsaves", 1) == 0 || hostRoot.empty())
@@ -769,36 +773,65 @@ size_t run_nola_meta_gc(const std::wstring &hostRoot, bool isHostStore)
     std::vector<meta::MetaGcEntry> entries;
     std::unordered_map<std::string, std::wstring> pathByKey;
     HANDLE hMeta = FindFirstFileW((metaDir + L"nola_*.sav").c_str(), &fd);
-    if (hMeta == INVALID_HANDLE_VALUE)
-        return 0;
-    do
+    if (hMeta != INVALID_HANDLE_VALUE)
     {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-        std::wstring fn = fd.cFileName;
-        if (fn.size() <= 9) // "nola_" + ".sav"
-            continue;
-        std::string stem = nola::utf::w2u(std::wstring_view(fn).substr(5, fn.size() - 9));
-        if (!tok_ok(stem, 40))
-            continue;
-        std::string key = upper_hex32(stem);
-        ULONGLONG mt = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-        entries.push_back({key, mt});
-        pathByKey[key] = metaDir + fn;
-    } while (FindNextFileW(hMeta, &fd));
-    FindClose(hMeta);
+        do
+        {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                continue;
+            std::wstring fn = fd.cFileName;
+            if (fn.size() <= 9) // "nola_" + ".sav"
+                continue;
+            std::string stem = nola::utf::w2u(std::wstring_view(fn).substr(5, fn.size() - 9));
+            if (!tok_ok(stem, 40))
+                continue;
+            std::string key = upper_hex32(stem);
+            ULONGLONG mt = ((ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+            entries.push_back({key, mt});
+            pathByKey[key] = metaDir + fn;
+        } while (FindNextFileW(hMeta, &fd));
+        FindClose(hMeta);
+    }
 
     auto dels = meta::select_nola_meta_gc_deletes(true, 1, dataHguids, entries, 5);
     size_t deleted = 0;
+    std::unordered_set<std::string> kept;
+    for (const auto &e : entries)
+        kept.insert(e.hguid);
     for (const std::string &k : dels)
     {
         auto it = pathByKey.find(k);
         if (it != pathByKey.end() && DeleteFileW(it->second.c_str()))
+        {
             ++deleted;
+            kept.erase(k);
+        }
     }
-    if (deleted > 0)
-        x0::logf("vault.meta_gc deleted=%zu data_sav=%zu meta_sav=%zu", deleted, dataHguids.size(), entries.size());
-    return deleted;
+    // A stash backup stays while its save (.sav) or its envelope does.
+    size_t bakDeleted = 0;
+    const std::wstring bakPrefix = kStashBakPrefix;
+    HANDLE hBak = FindFirstFileW((metaDir + bakPrefix + L"*.txt").c_str(), &fd);
+    if (hBak != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            std::wstring fn = fd.cFileName;
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fn.size() <= bakPrefix.size() + 4)
+                continue;
+            const std::string stem =
+                nola::utf::w2u(std::wstring_view(fn).substr(bakPrefix.size(), fn.size() - bakPrefix.size() - 4));
+            const std::string key = upper_hex32(stem);
+            // LATEST holds backups made before a new game's first save; it has no .sav to keep it alive.
+            if (key != "LATEST" && tok_ok(stem, 40) && !dataHguids.count(key) && !kept.count(key) &&
+                DeleteFileW((metaDir + fn).c_str()))
+                ++bakDeleted;
+        } while (FindNextFileW(hBak, &fd));
+        FindClose(hBak);
+    }
+    if (deleted > 0 || bakDeleted > 0)
+        x0::logf("vault.meta_gc deleted=%zu stash_bak=%zu data_sav=%zu meta_sav=%zu", deleted, bakDeleted,
+                 dataHguids.size(), entries.size());
+    return deleted + bakDeleted;
 }
 
 struct CdcState
@@ -1424,31 +1457,162 @@ bool stash_capture(uintptr_t ctr, std::string &payload)
     return true;
 }
 
-bool stash_apply(uintptr_t ctr, uint64_t widgetAddr, const std::string &payload, const char *who, uint64_t ver)
+// The container's records after an apply, split by outcome. `unapplied` holds the records the container did not
+// take, verbatim ("<n>|<encSid>"), so a later snapshot of the container can carry them through unchanged.
+struct StashApplyRes
 {
-    if (!ctr || !s2x_isn::ready() || payload.rfind("S1", 0) != 0)
-        return false;
-    auto recs = split(payload, ';');
-    if (recs.empty() || recs[0] != "S1")
-        return false;
+    bool ok = false;
+    int wiped = 0, keptQ = 0, created = 0, fail = 0, skipped = 0;
+    std::vector<std::string> unapplied;
+    std::vector<std::string> wipedSids, createdSids, failSids; // failSids keeps the first 5 only
+};
 
-    std::vector<std::pair<long long, s2x_is::IState>> want;
+// Compact SID list for logs: the first `max` names, then "+N" for the rest, "-" when empty.
+std::string sid_list(const std::vector<std::string> &v, size_t max)
+{
+    if (v.empty())
+        return "-";
+    std::string out;
+    for (size_t i = 0; i < v.size() && i < max; ++i)
+    {
+        if (i)
+            out += ',';
+        out += v[i];
+    }
+    if (v.size() > max)
+        out += "+" + std::to_string(v.size() - max);
+    return out;
+}
+
+// The SID of a "<n>|<sid>=<state>" record, for diagnostics only.
+std::string rec_sid(const std::string &rec)
+{
+    size_t a = rec.find('|');
+    a = a == std::string::npos ? 0 : a + 1;
+    size_t b = rec.find('=', a);
+    return rec.substr(a, std::min<size_t>(b == std::string::npos ? rec.size() - a : b - a, 48));
+}
+
+// Records of two snapshots ("S1;<rec>;..."), compared as multisets: shared, and left over on each side.
+struct StashDiff
+{
+    size_t onlyA = 0, onlyB = 0, shared = 0;
+};
+
+StashDiff stash_diff(const std::string &a, const std::string &b)
+{
+    std::unordered_map<std::string, int> left;
+    size_t na = 0;
+    for (auto &r : split(a, ';'))
+        if (!r.empty() && r != "S1")
+        {
+            ++left[r];
+            ++na;
+        }
+    StashDiff d;
+    for (auto &r : split(b, ';'))
+    {
+        if (r.empty() || r == "S1")
+            continue;
+        auto it = left.find(r);
+        if (it != left.end() && it->second > 0)
+        {
+            --it->second;
+            ++d.shared;
+        }
+        else
+            ++d.onlyB;
+    }
+    d.onlyA = na - d.shared;
+    return d;
+}
+
+// A container snapshot ("S1;<rec>;...") plus records the container could not hold, in the canonical sorted order.
+// A carried record the container already holds (matched by count) is not added a second time.
+std::string stash_merge(const std::string &snap, const std::vector<std::string> &extra)
+{
+    if (extra.empty() || snap.rfind("S1", 0) != 0)
+        return snap;
+    std::vector<std::string> body;
+    std::unordered_map<std::string, int> held;
+    for (auto &r : split(snap, ';'))
+        if (!r.empty() && r != "S1")
+        {
+            ++held[r];
+            body.push_back(std::move(r));
+        }
+    for (const auto &r : extra)
+    {
+        auto it = held.find(r);
+        if (it != held.end() && it->second > 0)
+            --it->second;
+        else
+            body.push_back(r);
+    }
+    std::sort(body.begin(), body.end());
+    std::string out = "S1";
+    for (const auto &r : body)
+    {
+        out += ';';
+        out += r;
+    }
+    return out;
+}
+
+// `have` (the container's current snapshot) switches to add mode: nothing is wiped and only the payload records the
+// container lacks are created.
+StashApplyRes stash_apply(uintptr_t ctr, uint64_t widgetAddr, const std::string &payload, const char *who, uint64_t ver,
+                          const std::string *have = nullptr)
+{
+    StashApplyRes res;
+    if (!ctr || !s2x_isn::ready() || payload.rfind("S1", 0) != 0)
+        return res;
+    const auto recs = split(payload, ';');
+    if (recs.empty() || recs[0] != "S1")
+        return res;
+
+    struct Want
+    {
+        long long n;
+        s2x_is::IState st;
+        const std::string *raw;
+    };
+    std::vector<Want> want;
+    std::unordered_map<std::string, int> held;
+    if (have)
+        for (auto &r : split(*have, ';'))
+            if (!r.empty() && r != "S1")
+                ++held[r];
     for (size_t i = 1; i < recs.size(); ++i)
     {
         if (recs[i].empty())
             continue;
-        auto f = split(recs[i], '|');
-        if (f.size() < 2)
-            continue;
-        long long n = std::strtoll(f[0].c_str(), nullptr, 10);
+        if (have)
+        {
+            auto it = held.find(recs[i]);
+            if (it != held.end() && it->second > 0)
+            {
+                --it->second;
+                continue;
+            }
+        }
+        const auto f = split(recs[i], '|');
+        const long long n = f.size() >= 2 ? std::strtoll(f[0].c_str(), nullptr, 10) : 0;
         s2x_is::IState st;
         if (n > 0 && s2x_is::decSid(f[1], st) && !st.sid.empty())
-            want.push_back({n, std::move(st)});
+        {
+            want.push_back({n, std::move(st), &recs[i]});
+            continue;
+        }
+        ++res.skipped;
+        if (res.failSids.size() < 5)
+            res.failSids.push_back(rec_sid(recs[i]));
+        if (n > 0)
+            res.unapplied.push_back(recs[i]);
     }
 
     std::vector<s2x_is::Inst> cur;
-    int wiped = 0, keptQ = 0, created = 0, fail = 0;
-    if (s2x_isn::list(ctr, false, false, cur))
+    if (!have && s2x_isn::list(ctr, false, false, cur))
     {
         for (const auto &it : cur)
         {
@@ -1456,27 +1620,157 @@ bool stash_apply(uintptr_t ctr, uint64_t widgetAddr, const std::string &payload,
                 continue;
             if (it.uid != 0 && it.uid < 0xfffffff0u && s2x_isn::is_quest_item(it.uid))
             {
-                ++keptQ;
+                ++res.keptQ;
                 continue;
             }
             long long done = 0;
             if (s2x_isn::remove(ctr, it.uid, it.n, done) && done > 0)
-                ++wiped;
+            {
+                ++res.wiped;
+                res.wipedSids.push_back(it.st.sid);
+            }
         }
     }
     for (const auto &w : want)
     {
         uint32_t uid = 0;
-        if (s2x_isn::create(ctr, w.second, w.first, uid))
-            ++created;
-        else
-            ++fail;
+        if (s2x_isn::create(ctr, w.st, w.n, uid))
+        {
+            ++res.created;
+            res.createdSids.push_back(w.st.sid);
+            continue;
+        }
+        ++res.fail;
+        if (res.failSids.size() < 5)
+            res.failSids.push_back(w.st.sid);
+        if (uid != 0)
+        {
+            // A half-built copy would be captured next to the verbatim record that is carried instead.
+            long long done = 0;
+            (void)s2x_isn::remove(ctr, uid, w.n, done);
+        }
+        res.unapplied.push_back(*w.raw);
     }
     if (widgetAddr)
         s2m_items_refresh_widget(widgetAddr);
-    x0::logf("stash.apply ok=1 who=%s ver=%llu wiped=%d kept_q=%d created=%d fail=%d", who, (unsigned long long)ver,
-             wiped, keptQ, created, fail);
-    return true;
+    x0::logf(res.fail + res.skipped > 0 ? x0::LogLevel::Warn : x0::LogLevel::Info,
+             "stash.apply ok=1 who=%s mode=%s ver=%llu wiped=%d kept_q=%d created=%d fail=%d skip=%d unapplied=%zu "
+             "wiped_sids=%s created_sids=%s fail_sids=%s",
+             who, have ? "add" : "wipe", (unsigned long long)ver, res.wiped, res.keptQ, res.created, res.fail,
+             res.skipped, res.unapplied.size(), sid_list(res.wipedSids, 8).c_str(),
+             sid_list(res.createdSids, 8).c_str(), sid_list(res.failSids, 5).c_str());
+    res.ok = true;
+    return res;
+}
+
+// -------------------------------------------------------------------------
+// Host stash backup ring: the last kStashBakGens container states the Host's stash held before a wipe (and
+// payloads set aside instead of applied), one text file per save next to its NolaMeta envelope.
+//   <unix ms> TAB <kind> TAB <items> LF <payload> ... (oldest first)
+// -------------------------------------------------------------------------
+constexpr size_t kStashBakGens = 5;
+
+struct StashBak
+{
+    uint64_t unixMs = 0;
+    std::string kind; // "host": the container before a wipe; "payload": a payload set aside unapplied
+    std::string payload;
+    std::string guid; // owning save, filled when read
+};
+
+std::wstring stash_bak_dir()
+{
+    const std::wstring root = active_host_root();
+    return root.empty() ? std::wstring() : root + L"NolaMeta\\";
+}
+
+std::wstring stash_bak_file(const std::string &guid)
+{
+    return stash_bak_dir() + kStashBakPrefix + wide(tok_ok(guid, 40) ? slot_key(guid) : std::string("LATEST")) +
+           L".txt";
+}
+
+std::vector<StashBak> stash_bak_read(const std::wstring &path, const std::string &guid)
+{
+    std::vector<StashBak> out;
+    std::vector<uint8_t> raw;
+    if (path.empty() || !read_binary_all(path, raw))
+        return out;
+    const std::string text(raw.begin(), raw.end());
+    for (const auto &line : split(text, '\n'))
+    {
+        const auto f = split(line, '\t');
+        if (f.size() < 4 || f[3].rfind("S1", 0) != 0)
+            continue;
+        StashBak b;
+        b.unixMs = std::strtoull(f[0].c_str(), nullptr, 10);
+        b.kind = f[1];
+        b.payload = f[3];
+        b.guid = guid;
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
+// Appends one generation (dropping the oldest past kStashBakGens). Returns the generation number (1 = oldest kept),
+// or 0 when nothing was written; `why` names the reason.
+int stash_bak_push(const std::string &guid, const char *kind, const std::string &payload, const char *&why)
+{
+    why = "";
+    const std::wstring path = stash_bak_file(guid);
+    if (stash_bak_dir().empty())
+    {
+        why = "no_dir";
+        return 0;
+    }
+    auto gens = stash_bak_read(path, guid);
+    if (!gens.empty() && gens.back().payload == payload && gens.back().kind == kind)
+    {
+        why = "same";
+        return 0;
+    }
+    StashBak b;
+    b.unixMs = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count());
+    b.kind = kind;
+    b.payload = payload;
+    gens.push_back(std::move(b));
+    if (gens.size() > kStashBakGens)
+        gens.erase(gens.begin(), gens.end() - static_cast<std::ptrdiff_t>(kStashBakGens));
+    std::string text;
+    for (const auto &g : gens)
+        text += std::to_string(g.unixMs) + "\t" + g.kind + "\t" + std::to_string(count_recs(g.payload)) + "\t" +
+                g.payload + "\n";
+    if (!write_binary_atomic(path,
+                             std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(text.data()), text.size())))
+    {
+        why = "write";
+        return 0;
+    }
+    return static_cast<int>(gens.size());
+}
+
+// Every generation in the NolaMeta directory across saves, newest first.
+std::vector<StashBak> stash_bak_all()
+{
+    std::vector<StashBak> all;
+    const std::wstring dir = stash_bak_dir();
+    if (dir.empty())
+        return all;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+    {
+        const std::wstring name = it->path().filename().wstring();
+        const size_t pl = wcslen(kStashBakPrefix);
+        if (name.size() <= pl + 4 || name.compare(0, pl, kStashBakPrefix) != 0 ||
+            name.compare(name.size() - 4, 4, L".txt") != 0)
+            continue;
+        auto g = stash_bak_read(it->path().wstring(), nola::utf::w2u(name.substr(pl, name.size() - pl - 4)));
+        all.insert(all.end(), std::make_move_iterator(g.begin()), std::make_move_iterator(g.end()));
+    }
+    std::stable_sort(all.begin(), all.end(), [](const StashBak &a, const StashBak &b) { return a.unixMs > b.unixMs; });
+    return all;
 }
 
 // -------------------------------------------------------------------------
@@ -1542,7 +1836,16 @@ struct HostStash
     uint64_t ver = 0;
     uint64_t hostAppliedVer = 0;
     std::string payload;
+    // The payload descends from a capture of the Host's own container. Only such a payload may replace it.
+    bool hostBase = false;
+    // Records the last apply could not put into the Host's container; they ride along into the next payload.
+    std::vector<std::string> unapplied;
     bool isOpen = false;
+    bool baselined = false;       // openSnap is a real capture of the open container
+    bool closeCapUnknown = false; // the last close could not be captured: its edits are unknown
+    uintptr_t lastCtr = 0;        // container of the last open tick, for the final capture on close
+    int capFails = 0;
+    bool hintShown = false;
     std::string openSnap, liveSnap;
     double lastPollAt = 0;
 
@@ -1828,7 +2131,25 @@ std::string host_out_ss()
     if (!x0::is_host() || !stash_on())
         return {};
     return std::to_string(H.stash.lockHolder) + "|" + std::to_string(H.stash.ver) + "|" +
-           std::to_string((int)H.stash.lockState);
+           std::to_string((int)H.stash.lockState) + "|" + (H.stash.hostBase ? "1" : "0");
+}
+
+// A client wants the shared stash while NOLA holds no capture of the Host's own container: no lock is granted, and
+// the Host is told once to open the stash so its items become the baseline.
+void host_note_uncaptured(int vi, int pid, double now)
+{
+    HostView &hv = H.v[vi];
+    if (now - hv.stDenyLogAt >= 2.0)
+    {
+        hv.stDenyLogAt = now;
+        x0::logf("stash.lock act=deny why=host_uncaptured pid=%d view=%d ver=%llu base=%d", pid, vi,
+                 (unsigned long long)H.stash.ver, H.stash.hostBase ? 1 : 0);
+    }
+    if (!H.stash.hintShown)
+    {
+        H.stash.hintShown = true;
+        x0::ui_msg("stash", nola_text::tx(nola_text::T::stash_host_hint), 8.0);
+    }
 }
 
 void host_in_sc(int vi, std::string_view val)
@@ -1855,6 +2176,15 @@ void host_in_sc(int vi, std::string_view val)
         return;
     }
 
+    if (mode == 3)
+    {
+        // A client is waiting at the stash because the Host's baseline is missing; it holds no lock.
+        hv.scAt = now;
+        if (H.stash.ver == 0 || !H.stash.hostBase)
+            host_note_uncaptured(vi, pid, now);
+        return;
+    }
+
     if (mode == 1 && f.size() >= 3)
     {
         uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
@@ -1871,6 +2201,11 @@ void host_in_sc(int vi, std::string_view val)
         }
         if (H.stash.lockHolder == -1 && H.stash.lockState == StashLock::Idle)
         {
+            if (H.stash.ver == 0 || !H.stash.hostBase)
+            {
+                host_note_uncaptured(vi, pid, now);
+                return;
+            }
             if (H.stash.ver > 0 && cver != H.stash.ver)
             {
                 if (now - hv.stDenyLogAt >= 2.0)
@@ -2400,6 +2735,163 @@ std::string host_out_va(int vi)
     return {};
 }
 
+void host_capture_failed(const char *why)
+{
+    ++H.stash.capFails;
+    x0::log_everyf(x0::LogLevel::Warn, "stash.capture.fail", 5.0, "stash.capture ok=0 who=host why=%s fails=%d", why,
+                   H.stash.capFails);
+}
+
+// Sets a container state (or a payload that was not applied) aside before it is replaced.
+void host_stash_backup(const char *kind, const std::string &snap)
+{
+    const char *why = "";
+    const int gen = stash_bak_push(H.curGuid, kind, snap, why);
+    if (gen > 0)
+        x0::logf("stash.backup ok=1 gen=%d kind=%s items=%d save=%s", gen, kind, count_recs(snap),
+                 sub8(H.curGuid).c_str());
+    else if (std::string_view(why) == "same")
+        x0::logf("stash.backup act=skip why=same kind=%s items=%d", kind, count_recs(snap));
+    else
+        x0::logf(x0::LogLevel::Warn, "stash.backup ok=0 why=%s kind=%s items=%d", why, kind, count_recs(snap));
+}
+
+// The Host's container state becomes the payload, so every later payload descends from it.
+void host_stash_set_payload(const std::string &snap, bool baseline, const char *why)
+{
+    H.stash.payload = stash_merge(snap, H.stash.unapplied);
+    ++H.stash.ver;
+    H.stash.hostBase = true;
+    H.stash.hostAppliedVer = H.stash.ver;
+    if (baseline)
+        x0::logf("stash.baseline act=capture why=%s ver=%llu items=%d", why, (unsigned long long)H.stash.ver,
+                 count_recs(H.stash.payload));
+    else
+        x0::logf("stash.update ok=1 why=%s ver=%llu bytes=%zu items=%d", why, (unsigned long long)H.stash.ver,
+                 H.stash.payload.size(), count_recs(H.stash.payload));
+}
+
+// Under half of the smaller snapshot's records are in the other one (nothing to compare when either is empty).
+bool stash_low_overlap(const std::string &payload, const std::string &snap)
+{
+    const StashDiff d = stash_diff(payload, snap);
+    const size_t nP = d.shared + d.onlyA, nS = d.shared + d.onlyB;
+    const size_t smaller = std::min(nP, nS);
+    return smaller > 0 && d.shared * 2 < smaller;
+}
+
+// First look at the container the Host just opened: decides what the Host's stash becomes. False while the container
+// cannot be read (tried again on the next tick); nothing is wiped or replaced then.
+bool host_stash_baseline(uintptr_t ctr, uint64_t w)
+{
+    HostStash &S = H.stash;
+    std::string pre;
+    if (!stash_capture(ctr, pre))
+    {
+        host_capture_failed("open");
+        return false;
+    }
+    const int preItems = count_recs(pre);
+    const bool pending = S.ver > 0 && S.hostAppliedVer < S.ver && !S.payload.empty();
+    if (S.ver == 0)
+    {
+        S.unapplied.clear();
+        host_stash_set_payload(pre, true, "open");
+    }
+    else if (pending && pre == S.payload)
+    {
+        if (!S.hostBase)
+            x0::logf("stash.baseline act=adopt why=same ver=%llu items=%d", (unsigned long long)S.ver, preItems);
+        S.hostBase = true;
+        S.hostAppliedVer = S.ver;
+        S.unapplied.clear();
+        x0::logf("stash.apply act=skip why=same who=host ver=%llu items=%d", (unsigned long long)S.ver, preItems);
+    }
+    else if (pending && !S.hostBase && stash_low_overlap(S.payload, pre))
+    {
+        // A payload that shares (almost) nothing with the Host's own stash is another character's stash, not an
+        // edit of this one.
+        x0::logf(x0::LogLevel::Warn,
+                 "stash.apply act=refuse why=no_host_base who=host ver=%llu host_items=%d payload_items=%d",
+                 (unsigned long long)S.ver, preItems, count_recs(S.payload));
+        host_stash_backup("payload", S.payload);
+        x0::ui_msg("stash", nola_text::tx(nola_text::T::stash_set_aside), 8.0);
+        S.unapplied.clear();
+        host_stash_set_payload(pre, true, "refuse");
+    }
+    else if (pending)
+    {
+        // A container that only lacks payload records (the previous load could not create some) is topped up; any
+        // other difference replaces the container, after it is set aside.
+        const bool add = stash_diff(pre, S.payload).onlyA == 0;
+        if (!add && preItems > 0)
+            host_stash_backup("host", pre);
+        StashApplyRes res = stash_apply(ctr, w, S.payload, "host", S.ver, add ? &pre : nullptr);
+        if (res.ok)
+        {
+            S.hostAppliedVer = S.ver;
+            S.unapplied = std::move(res.unapplied);
+            if (!S.hostBase)
+            {
+                S.hostBase = true;
+                // The payload holds everything the container holds (the Host already applied it, or had nothing).
+                x0::logf("stash.baseline act=adopt why=%s ver=%llu", preItems == 0 ? "empty_host" : "overlap",
+                         (unsigned long long)S.ver);
+            }
+        }
+        std::string post;
+        if (!stash_capture(ctr, post))
+        {
+            // The container was just rewritten and cannot be read back: look again on the next tick.
+            host_capture_failed("apply");
+            return false;
+        }
+        S.closeCapUnknown = false;
+        S.openSnap = post;
+        S.liveSnap = std::move(post);
+        S.baselined = true;
+        return true;
+    }
+    else if (S.closeCapUnknown && stash_merge(pre, S.unapplied) != S.payload)
+    {
+        // The previous close could not be read: whatever the container holds now is the Host's latest state.
+        host_stash_set_payload(pre, false, "late_capture");
+    }
+    S.closeCapUnknown = false;
+    S.openSnap = pre;
+    S.liveSnap = std::move(pre);
+    S.baselined = true;
+    return true;
+}
+
+// The Host closed the stash: its last state (a final capture, then the last poll) becomes the payload when it changed.
+void host_stash_on_close()
+{
+    HostStash &S = H.stash;
+    if (!S.baselined)
+        return;
+    // The container pointer comes from a widget that is already gone: it may no longer be the stash. The capture
+    // counts only when it stays close to the last poll; anything else is dropped and the poll stands.
+    constexpr size_t kCloseMaxDiff = 3;
+    std::string fin;
+    bool finOk = S.lastCtr && stash_capture(S.lastCtr, fin);
+    bool unreadable = !finOk;
+    if (unreadable)
+        host_capture_failed("close");
+    else if (const StashDiff d = stash_diff(fin, S.liveSnap); d.onlyA + d.onlyB > kCloseMaxDiff)
+    {
+        x0::logf(x0::LogLevel::Warn, "stash.update act=skip why=close_skip diff=%zu", d.onlyA + d.onlyB);
+        finOk = false;
+        // The last edits before the close are unknown: the next open republishes the container (late_capture).
+        S.closeCapUnknown = true;
+    }
+    const std::string &snap = finOk ? fin : S.liveSnap;
+    if (snap != S.openSnap)
+        host_stash_set_payload(snap, false, finOk ? "close" : "close_poll");
+    else if (unreadable)
+        S.closeCapUnknown = true;
+}
+
 void host_stash_tick(double now)
 {
     if (!stash_on())
@@ -2427,6 +2919,7 @@ void host_stash_tick(double now)
         {
             bool closed = close_loot_ui();
             H.stash.isOpen = false;
+            H.stash.baselined = false;
             H.stash.openSnap.clear();
             H.stash.liveSnap.clear();
             ++H.stash.hostBlockedOpens;
@@ -2442,6 +2935,7 @@ void host_stash_tick(double now)
             }
             return;
         }
+        H.stash.lastCtr = ctr;
         if (!H.stash.isOpen)
         {
             H.stash.lockHolder = 0;
@@ -2453,59 +2947,145 @@ void host_stash_tick(double now)
             H.stash.lockHbAt = now;
             x0::logf("stash.lock act=acquire pid=0 ver=%llu", (unsigned long long)H.stash.ver);
             x0::io_urgent("stash_lock");
-            if (H.stash.ver > 0 && H.stash.hostAppliedVer < H.stash.ver && !H.stash.payload.empty())
-            {
-                if (stash_apply(ctr, w, H.stash.payload, "host", H.stash.ver))
-                    H.stash.hostAppliedVer = H.stash.ver;
-                std::string post;
-                if (stash_capture(ctr, post))
-                {
-                    H.stash.openSnap = post;
-                    H.stash.liveSnap = post;
-                }
-                else
-                {
-                    H.stash.openSnap = H.stash.payload;
-                    H.stash.liveSnap = H.stash.payload;
-                }
-            }
-            else
-            {
-                std::string snap;
-                if (stash_capture(ctr, snap))
-                {
-                    H.stash.openSnap = snap;
-                    H.stash.liveSnap = snap;
-                }
-            }
             H.stash.isOpen = true;
+            H.stash.baselined = false;
+            H.stash.openSnap.clear();
+            H.stash.liveSnap.clear();
             H.stash.lastPollAt = now;
         }
+        if (!H.stash.baselined)
+            (void)host_stash_baseline(ctr, w);
         else if (now - H.stash.lastPollAt >= 0.25)
         {
             H.stash.lastPollAt = now;
             std::string snap;
             if (stash_capture(ctr, snap))
                 H.stash.liveSnap = std::move(snap);
+            else
+                host_capture_failed("poll");
         }
     }
     else if (H.stash.isOpen)
     {
         H.stash.isOpen = false;
-        if (!H.stash.liveSnap.empty() && (H.stash.liveSnap != H.stash.openSnap || H.stash.ver == 0))
-        {
-            H.stash.payload = H.stash.liveSnap;
-            ++H.stash.ver;
-            H.stash.hostAppliedVer = H.stash.ver;
-            x0::logf("stash.update ok=1 ver=%llu bytes=%zu items=%d", (unsigned long long)H.stash.ver,
-                     H.stash.payload.size(), count_recs(H.stash.payload));
-        }
+        host_stash_on_close();
+        H.stash.baselined = false;
+        H.stash.lastCtr = 0;
         if (H.stash.lockHolder == 0)
             host_release_lock("host_closed");
     }
     else if (H.stash.lockHolder == 0)
     {
         host_release_lock("host_not_open");
+    }
+}
+
+// "nola debug stashrestore [list|<k>|<save8>#<k>]": puts a backed-up stash back as the shared payload. Backups are
+// numbered per save, newest first (k=1); with no selector the current save's newest is used. The Host's container takes
+// the payload the next time the Host opens the stash (the container is backed up first, so this is itself undoable).
+std::string stash_restore_command(const std::vector<std::string> &a)
+{
+    if (!x0::is_host() || !stash_on())
+        return "stashrestore: host with sharedstash=1 only";
+    const std::string cur = tok_ok(H.curGuid, 40) ? slot_key(H.curGuid) : std::string("LATEST");
+    const auto all = stash_bak_all();
+    const std::string arg = a.size() >= 2 ? a[1] : std::string();
+    if (arg == "list")
+    {
+        std::string out = "stashrestore: " + std::to_string(all.size()) + " backup(s), current save " + sub8(cur);
+        std::unordered_map<std::string, int> rank;
+        for (const auto &b : all)
+        {
+            char when[32] = "?";
+            const __time64_t t = static_cast<__time64_t>(b.unixMs / 1000);
+            tm utc{};
+            if (_gmtime64_s(&utc, &t) == 0)
+                std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &utc);
+            out += "\n  " + std::string(ieq_ascii(b.guid, cur) ? "* " : "  ") + sub8(b.guid) + "#" +
+                   std::to_string(++rank[b.guid]) + " " + when + " UTC kind=" + b.kind +
+                   " items=" + std::to_string(count_recs(b.payload));
+        }
+        return out;
+    }
+    std::string save = cur;
+    std::string num = arg;
+    if (const size_t hash = arg.find('#'); hash != std::string::npos)
+    {
+        save = upper_hex32(arg.substr(0, hash));
+        num = arg.substr(hash + 1);
+        // Another save is named by its 8-character prefix, which must match exactly one save.
+        std::unordered_set<std::string> hits;
+        if (save.size() >= 8)
+            for (const auto &b : all)
+                if (b.guid.rfind(save, 0) == 0)
+                    hits.insert(b.guid);
+        if (hits.size() != 1)
+            return "stashrestore: '" + arg.substr(0, hash) +
+                   "' must be an 8-character save prefix that matches one save (try 'stashrestore list')";
+        save = *hits.begin();
+    }
+    const size_t k = num.empty() ? 1 : static_cast<size_t>(std::strtoull(num.c_str(), nullptr, 10));
+    const StashBak *pick = nullptr;
+    size_t seen = 0;
+    for (const auto &b : all)
+        if (k >= 1 && b.guid.rfind(save, 0) == 0 && ++seen == k)
+        {
+            pick = &b;
+            break;
+        }
+    if (!pick)
+        return "stashrestore: no such backup for save " + sub8(save) + " (try 'stashrestore list')";
+    if (H.stash.isOpen || H.stash.lockHolder != -1)
+    {
+        x0::logf(x0::LogLevel::Warn, "stash.restore ok=0 why=busy gen=%zu", k);
+        return "stashrestore: close the shared stash first (it is open or in use)";
+    }
+    H.stash.payload = pick->payload;
+    ++H.stash.ver;
+    H.stash.hostBase = true;
+    H.stash.hostAppliedVer = 0;
+    H.stash.unapplied.clear();
+    x0::logf("stash.restore ok=1 gen=%zu kind=%s save=%s items=%d ver=%llu", k, pick->kind.c_str(),
+             sub8(pick->guid).c_str(), count_recs(pick->payload), (unsigned long long)H.stash.ver);
+    return "stashrestore: restored " + std::to_string(count_recs(pick->payload)) +
+           " item record(s); open the shared stash to apply them";
+}
+
+// The shared stash as the Host would persist it now. While the Host has the stash open its container is the newest
+// state, ahead of the payload. `handoff` adds the counters a hot reload needs to resume without a new baseline.
+void stash_fill_world(meta::EnvWorld &w, bool handoff)
+{
+    if (!stash_on())
+        return;
+    const HostStash &S = H.stash;
+    if (handoff)
+    {
+        // The envelope may still carry the stash of an earlier reload: only the live state is handed over.
+        w.shared_stash.clear();
+        w.stash_host_base = false;
+        w.stash_ver = 0;
+        w.stash_applied = false;
+    }
+    uint64_t ver = S.ver;
+    bool applied = S.ver > 0 && S.hostAppliedVer >= S.ver;
+    if (S.isOpen && S.baselined && !S.liveSnap.empty())
+    {
+        w.shared_stash = stash_merge(S.liveSnap, S.unapplied);
+        w.stash_host_base = true;
+        if (w.shared_stash != S.payload)
+            ++ver;
+        applied = true;
+        x0::logf("stash.meta src=live ver=%llu items=%d", (unsigned long long)S.ver, count_recs(w.shared_stash));
+    }
+    else if (!S.payload.empty())
+    {
+        w.shared_stash = S.payload;
+        w.stash_host_base = S.hostBase;
+    }
+    if (handoff && !w.shared_stash.empty())
+    {
+        w.stash_ver = ver;
+        w.stash_applied = applied;
     }
 }
 
@@ -2713,6 +3293,9 @@ struct ClientStash
     uint64_t ssVer = 0;
     StashLock ssState = StashLock::Idle;
     bool ssSeen = false;
+    bool ssBase = true;                 // the Host's payload descends from a capture of the Host's own container
+    double hostWaitUntil = 0;           // while in the future, #SC tells the Host a player waits for its baseline
+    std::vector<std::string> unapplied; // records of the applied payload this container could not take, verbatim
     uint64_t claimSeq = 0;
     double tieLogAt = -1e9;
 
@@ -3467,6 +4050,7 @@ void client_in_ss(std::string_view val)
     C.stash.ssHolder = holder;
     C.stash.ssVer = ver;
     C.stash.ssState = parse_stash_lock(state);
+    C.stash.ssBase = f.size() < 4 || f[3] != "0"; // a Host that sends no flag cannot be told apart: trust it
     C.stash.ssSeen = true;
     if (ver != 0 && ver != C.stash.ver && !C.stash.rx.on && !C.stash.tx.on && !C.stash.pullOn && C.rs == RState::none)
     {
@@ -3484,6 +4068,8 @@ std::string client_out_sc()
         return "2|" + std::to_string(C.stash.tx.id);
     if (C.stash.isOpen && C.stash.claimSeq != 0)
         return "1|" + std::to_string(C.stash.claimSeq) + "|" + std::to_string(C.stash.ver);
+    if (x0::now() < C.stash.hostWaitUntil)
+        return "3";
     return "0";
 }
 
@@ -3530,6 +4116,7 @@ void client_in_va(std::string_view val)
                 C.stash.ver = 0;
                 C.stash.appliedVer = 0;
                 C.stash.payload.clear();
+                C.stash.unapplied.clear();
             }
             C.stash.synced = true;
             C.stash.pullOn = false;
@@ -3789,6 +4376,7 @@ void client_stash_tick(double now)
             C.stash.ver = 0;
             C.stash.appliedVer = 0;
             C.stash.payload.clear();
+            C.stash.unapplied.clear();
             C.stash.txPayload.clear();
             C.stash.rx.abort();
             C.stash.ssHolder = -1;
@@ -3875,9 +4463,11 @@ void client_stash_tick(double now)
     {
         const bool lockBusy = (C.stash.ssHolder != -1 && C.stash.ssHolder != myPid);
         const bool verStale = (C.stash.ssVer != 0 && C.stash.ver != C.stash.ssVer);
+        // The Host has no capture of its own stash: the view must come from the Host, never from this save.
+        const bool hostUncaptured = C.stash.ssSeen && (C.stash.ssVer == 0 || !C.stash.ssBase);
         if (C.stash.isOpen)
         {
-            if (lockBusy || verStale)
+            if (lockBusy || verStale || hostUncaptured)
             {
                 bool closed = close_loot_ui();
                 C.stash.isOpen = false;
@@ -3886,16 +4476,19 @@ void client_stash_tick(double now)
                 C.stash.openSnap.clear();
                 C.stash.liveSnap.clear();
                 ++C.stash.blockedOpens;
-                x0::ui_msg("stash",
-                           nola_text::tx((verStale && !lockBusy) ? nola_text::T::stash_syncing
-                                                                 : nola_text::T::stash_opened_same_time),
-                           3.0);
+                if (hostUncaptured && !lockBusy)
+                    C.stash.hostWaitUntil = now + 1.5;
+                x0::ui_msg(
+                    "stash",
+                    nola_text::tx(lockBusy ? nola_text::T::stash_opened_same_time
+                                           : (verStale ? nola_text::T::stash_syncing : nola_text::T::stash_host_first)),
+                    3.0);
                 if (now - C.stash.tieLogAt >= 2.0)
                 {
                     C.stash.tieLogAt = now;
                     x0::logf("stash.open act=discard why=%s holder=%d state=%s ss_ver=%llu ver=%llu pid=%d closed=%d",
-                             lockBusy ? "tiebreak_lost" : "ver_updated", C.stash.ssHolder,
-                             stash_lock_name(C.stash.ssState), (unsigned long long)C.stash.ssVer,
+                             lockBusy ? "tiebreak_lost" : (verStale ? "ver_updated" : "host_uncaptured"),
+                             C.stash.ssHolder, stash_lock_name(C.stash.ssState), (unsigned long long)C.stash.ssVer,
                              (unsigned long long)C.stash.ver, myPid, closed ? 1 : 0);
                 }
                 x0::io_urgent("stash_lock");
@@ -3912,8 +4505,10 @@ void client_stash_tick(double now)
         }
         const bool needSync =
             (!C.stash.synced && (peerUp || C.stash.pullOn)) || C.stash.rx.on || C.stash.tx.on || verStale;
-        if (lockBusy || needSync)
+        if (lockBusy || needSync || hostUncaptured)
         {
+            if (hostUncaptured && !lockBusy)
+                C.stash.hostWaitUntil = now + 1.5;
             bool closed = close_loot_ui();
             C.stash.isOpen = false;
             C.stash.claimSeq = 0;
@@ -3929,24 +4524,29 @@ void client_stash_tick(double now)
             if (now - C.stash.blockToastAt >= 2.0)
             {
                 C.stash.blockToastAt = now;
-                nola_text::T tid = lockBusy
-                                       ? (C.stash.ssState == StashLock::Syncing ? nola_text::T::stash_syncing_other
-                                                                                : nola_text::T::stash_in_use)
-                                       : (C.stash.tx.on ? nola_text::T::stash_saving : nola_text::T::stash_syncing);
+                nola_text::T tid =
+                    lockBusy ? (C.stash.ssState == StashLock::Syncing ? nola_text::T::stash_syncing_other
+                                                                      : nola_text::T::stash_in_use)
+                             : (needSync ? (C.stash.tx.on ? nola_text::T::stash_saving : nola_text::T::stash_syncing)
+                                         : nola_text::T::stash_host_first);
                 x0::ui_msg("stash", nola_text::tx(tid), 3.0);
                 x0::logf("stash.open ok=0 why=%s holder=%d state=%s synced=%d rx=%d tx=%d ver=%llu ss_ver=%llu pull=%d "
                          "closed=%d total=%d",
-                         lockBusy ? "busy" : "need_sync", C.stash.ssHolder, stash_lock_name(C.stash.ssState),
-                         C.stash.synced ? 1 : 0, C.stash.rx.on ? 1 : 0, C.stash.tx.on ? 1 : 0,
-                         (unsigned long long)C.stash.ver, (unsigned long long)C.stash.ssVer, C.stash.pullOn ? 1 : 0,
-                         closed ? 1 : 0, C.stash.blockedOpens);
+                         lockBusy ? "busy" : (needSync ? "need_sync" : "host_uncaptured"), C.stash.ssHolder,
+                         stash_lock_name(C.stash.ssState), C.stash.synced ? 1 : 0, C.stash.rx.on ? 1 : 0,
+                         C.stash.tx.on ? 1 : 0, (unsigned long long)C.stash.ver, (unsigned long long)C.stash.ssVer,
+                         C.stash.pullOn ? 1 : 0, closed ? 1 : 0, C.stash.blockedOpens);
             }
             return;
         }
         if (C.stash.ver > 0 && C.stash.appliedVer != C.stash.ver && !C.stash.payload.empty())
         {
-            if (stash_apply(ctr, w, C.stash.payload, "client", C.stash.ver))
+            StashApplyRes res = stash_apply(ctr, w, C.stash.payload, "client", C.stash.ver);
+            if (res.ok)
+            {
                 C.stash.appliedVer = C.stash.ver;
+                C.stash.unapplied = std::move(res.unapplied);
+            }
             std::string post;
             if (stash_capture(ctr, post))
             {
@@ -3997,7 +4597,8 @@ void client_stash_tick(double now)
         }
         else if (!C.stash.liveSnap.empty() && C.stash.liveSnap != C.stash.openSnap)
         {
-            client_start_stash_upload(C.stash.liveSnap);
+            // Records this container could not take go back up exactly as received.
+            client_start_stash_upload(stash_merge(C.stash.liveSnap, C.stash.unapplied));
         }
         else
         {
@@ -4505,6 +5106,18 @@ void init()
                     for (auto &kv : env.players)
                         H.shadow[cidKey][kv.first] = std::move(kv.second);
                     worldKv = H.curWorld.world_mod_kv;
+                    if (stash_on() && H.curWorld.shared_stash.rfind("S1", 0) == 0 && H.curWorld.stash_ver > 0)
+                    {
+                        // A DLL reload leaves the Host's container as it was: resume the payload, its version and
+                        // whether the container already holds it, so peers neither re-sync nor wait for a baseline.
+                        H.stash.payload = H.curWorld.shared_stash;
+                        H.stash.ver = H.curWorld.stash_ver;
+                        H.stash.hostBase = H.curWorld.stash_host_base;
+                        H.stash.hostAppliedVer = H.curWorld.stash_applied ? H.stash.ver : 0;
+                        x0::logf("stash.hot_restore ok=1 ver=%llu items=%d base=%d applied=%d",
+                                 (unsigned long long)H.stash.ver, count_recs(H.stash.payload), H.stash.hostBase ? 1 : 0,
+                                 H.curWorld.stash_applied ? 1 : 0);
+                    }
                     const std::string hkey = !env.header.host_ckey.empty() ? env.header.host_ckey : client_key();
                     if (!hkey.empty())
                     {
@@ -4529,6 +5142,7 @@ void init()
         }
         meta::EnvEnvelope env = host_snapshot_envelope(snapGuid, nullptr);
         env.world.world_mod_kv = s2x_modbus::export_world_kv();
+        stash_fill_world(env.world, true);
         const std::string &hkey = client_key();
         if (!hkey.empty())
         {
@@ -4575,6 +5189,7 @@ void init()
     x0::own_tag(x0::Mod::save, "VS", [] { return client_out_vs(); });
     x0::own_tag(x0::Mod::save, "SS", [] { return host_out_ss(); });
     x0::own_tag(x0::Mod::save, "SC", [] { return client_out_sc(); });
+    x0::cmd(x0::Mod::save, "stashrestore", [](const std::vector<std::string> &a) { return stash_restore_command(a); });
     x0::on_tag_view(x0::Mod::save, "VB", [](std::string_view val, const x0::Snap &, int v) { host_in_vb(v, val); });
     x0::on_tag_view(x0::Mod::save, "VS", [](std::string_view val, const x0::Snap &, int v) { host_in_vs(v, val); });
     x0::on_tag(x0::Mod::save, "VA", [](std::string_view val, const x0::Snap &) { client_in_va(val); });
@@ -4966,6 +5581,7 @@ void host_on_load(const std::string &hguid)
         H.v[i].preClientClone = false;
     bool metaLoaded = false;
     std::string metaStashPayload;
+    bool metaStashBase = false;
     if (enabled())
     {
         // The save watcher's next tick may name a .sav that was already on disk before this load (the game
@@ -5042,6 +5658,7 @@ void host_on_load(const std::string &hguid)
                     meta::EnvEnvelope env = std::move(*dec);
                     metaLoaded = true;
                     metaStashPayload = env.world.shared_stash;
+                    metaStashBase = env.world.stash_host_base;
                     if (!env.header.pak_sig.empty() && !curPak.empty() && env.header.pak_sig != curPak)
                     {
                         x0::logf(x0::LogLevel::Warn, "save.mod_drift save=%s saved_pak=%s cur_pak=%s",
@@ -5212,18 +5829,25 @@ void host_on_load(const std::string &hguid)
                 hasSaved = true;
             }
         }
+        H.stash.baselined = false;
+        H.stash.closeCapUnknown = false;
+        H.stash.lastCtr = 0;
+        H.stash.hintShown = false;
+        H.stash.unapplied.clear();
         if (hasSaved)
         {
             H.stash.payload = std::move(saved);
             ++H.stash.ver;
             H.stash.hostAppliedVer = 0;
-            x0::logf("stash.host_load ok=1 src=nola_meta save=%s ver=%llu items=%d", sub8(hguid).c_str(),
-                     (unsigned long long)H.stash.ver, count_recs(H.stash.payload));
+            H.stash.hostBase = metaStashBase;
+            x0::logf("stash.host_load ok=1 src=nola_meta save=%s ver=%llu items=%d base=%d", sub8(hguid).c_str(),
+                     (unsigned long long)H.stash.ver, count_recs(H.stash.payload), metaStashBase ? 1 : 0);
         }
         else
         {
             H.stash.ver = 0;
             H.stash.hostAppliedVer = 0;
+            H.stash.hostBase = false;
             H.stash.payload.clear();
         }
         for (int i = 0; i < x0::kMaxClients; ++i)
@@ -5372,6 +5996,7 @@ void client_on_host_save_loaded(const std::string &hguid, int hs, int kh)
     C.stash.ver = 0;
     C.stash.appliedVer = 0;
     C.stash.payload.clear();
+    C.stash.unapplied.clear();
     C.stash.isOpen = false;
     C.stash.openSnap.clear();
     C.stash.liveSnap.clear();
@@ -5570,8 +6195,7 @@ void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t
     const bool hasHost = capture_env_player(hkey, true, hostP, v1, wn, pn, mon, ih, mh, true);
 
     meta::EnvWorld worldSnap;
-    if (stash_on() && !H.stash.payload.empty())
-        worldSnap.shared_stash = H.stash.payload;
+    stash_fill_world(worldSnap, false);
     import_legacy_world_readonly(worldSnap);
     worldSnap.dobj_broken = s2m::world_export_dobj_broken();
     worldSnap.world_mod_kv = s2x_modbus::export_world_kv();

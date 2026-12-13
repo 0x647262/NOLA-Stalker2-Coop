@@ -46,6 +46,11 @@ inline constexpr uint16_t kWldRwLedger = 0x0006;
 inline constexpr uint16_t kWldBlkLedger = 0x0007;
 inline constexpr uint16_t kWldDobjBroken = 0x0008;
 inline constexpr uint16_t kWldModKv = 0x0009;
+// "1" when the shared-stash payload descends from a capture of the Host's own container; absent otherwise.
+inline constexpr uint16_t kWldStashHostBase = 0x000A;
+// Hot-reload handoff only: the payload's version counter, and "1" when the Host's container already holds it.
+inline constexpr uint16_t kWldStashVer = 0x000B;
+inline constexpr uint16_t kWldStashApplied = 0x000C;
 
 inline constexpr uint16_t kPlrCkey = 0x0001;
 inline constexpr uint16_t kPlrLegacyCkey = 0x0002;
@@ -112,6 +117,9 @@ struct EnvHeader
 struct EnvWorld
 {
     std::string shared_stash;
+    bool stash_host_base = false;
+    uint64_t stash_ver = 0;
+    bool stash_applied = false;
     std::string loot_taken;
     std::string art_taken;
     std::string world_stash_ops;
@@ -532,6 +540,12 @@ inline std::vector<uint8_t> encode_envelope_with_header(const EnvEnvelope &env, 
             ww.write_str(kWldDobjBroken, k);
         if (!env.world.world_mod_kv.empty())
             ww.write_str(kWldModKv, env.world.world_mod_kv);
+        if (env.world.stash_host_base)
+            ww.write_str(kWldStashHostBase, "1");
+        if (env.world.stash_ver != 0)
+            ww.write_str(kWldStashVer, std::to_string(env.world.stash_ver));
+        if (env.world.stash_applied)
+            ww.write_str(kWldStashApplied, "1");
         top.write_span(kSecWorld, ww.bytes());
     }
 
@@ -680,6 +694,16 @@ inline auto decode_envelope_expected(std::span<const uint8_t> frame) -> std::exp
                     break;
                 case kWldModKv:
                     out.world.world_mod_kv.assign(::nola::tlv::Reader::as_str(val));
+                    break;
+                case kWldStashHostBase:
+                    out.world.stash_host_base = ::nola::tlv::Reader::as_str(val) == "1";
+                    break;
+                case kWldStashVer:
+                    out.world.stash_ver =
+                        std::strtoull(std::string(::nola::tlv::Reader::as_str(val)).c_str(), nullptr, 10);
+                    break;
+                case kWldStashApplied:
+                    out.world.stash_applied = ::nola::tlv::Reader::as_str(val) == "1";
                     break;
                 default:
                     break;
