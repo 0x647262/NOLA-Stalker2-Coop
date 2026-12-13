@@ -43,6 +43,13 @@ struct SearchObj
     bool has_target = false;
     std::vector<LobbyData *> results;
 };
+// A Find completion that has been queued on a platform but not delivered yet.
+struct PendingFind
+{
+    SearchObj *search = nullptr;
+    void(NOLA_EOS_CALL *cb)(const EOS_LobbySearch_FindCallbackInfo *) = nullptr;
+    void *ctx = nullptr;
+};
 struct ModObj
 {
     std::string lobby_id;
@@ -93,6 +100,10 @@ bool g_devIdExists = false;
 bool g_nextLoginInvalidUser = false;
 bool g_releaseFlushesPending = false;
 bool g_failCreateSearch = false;
+bool g_releaseFiresFind = false;
+int g_liveSearches = 0;
+uint64_t g_findSeq = 0;
+std::map<uint64_t, PendingFind> g_finds;
 uint64_t g_lobbySeq = 1;
 uint64_t g_nidSeq = 100;
 std::map<std::string, PuidObj *> g_puids;
@@ -145,6 +156,8 @@ EOS_EXP void FakeEos_Reset(int initAlready, int devIdExists, int loginInvalidUse
     g_nextLoginInvalidUser = loginInvalidUser != 0;
     g_releaseFlushesPending = false;
     g_failCreateSearch = false;
+    g_releaseFiresFind = false;
+    g_finds.clear();
     g_lobbies.clear();
     g_packets.clear();
     g_platforms.clear();
@@ -156,6 +169,21 @@ EOS_EXP void FakeEos_SetReleaseFlushesPending(int on)
 {
     std::lock_guard<std::mutex> g(g_mu);
     g_releaseFlushesPending = on != 0;
+}
+
+// When set, releasing a search whose Find completion is still queued delivers that completion synchronously from
+// inside EOS_LobbySearch_Release, and it is then not delivered again by the platform tick.
+EOS_EXP void FakeEos_SetReleaseFiresFind(int on)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    g_releaseFiresFind = on != 0;
+}
+
+// Number of search handles created and not yet released.
+EOS_EXP int FakeEos_LiveSearches()
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    return g_liveSearches;
 }
 
 // When set, EOS_Lobby_CreateLobbySearch fails, which makes Link::join_code / join_puid fail synchronously.
@@ -475,6 +503,10 @@ EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_Lobby_CreateLobbySearch(EOS_HLobby, const 
         if (g_failCreateSearch)
             return EOS_EResult::EOS_InvalidParameters;
     }
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        ++g_liveSearches;
+    }
     *out = reinterpret_cast<EOS_HLobbySearch>(new SearchObj());
     return EOS_EResult::EOS_Success;
 }
@@ -537,9 +569,20 @@ EOS_EXP void NOLA_EOS_CALL EOS_LobbySearch_Find(EOS_HLobbySearch hs, const EOS_L
     }
     if (targetP)
     {
-        targetP->ticks.push_back([cb, ctx] {
-            EOS_LobbySearch_FindCallbackInfo ci{EOS_EResult::EOS_Success, ctx};
-            cb(&ci);
+        const uint64_t id = ++g_findSeq;
+        g_finds[id] = PendingFind{s, cb, ctx};
+        targetP->ticks.push_back([id] {
+            PendingFind pf;
+            {
+                std::lock_guard<std::mutex> g(g_mu);
+                auto it = g_finds.find(id);
+                if (it == g_finds.end())
+                    return; // already delivered from EOS_LobbySearch_Release
+                pf = it->second;
+                g_finds.erase(it);
+            }
+            EOS_LobbySearch_FindCallbackInfo ci{EOS_EResult::EOS_Success, pf.ctx};
+            pf.cb(&ci);
         });
     }
     else
@@ -570,7 +613,30 @@ EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_LobbySearch_CopySearchResultByIndex(
 
 EOS_EXP void NOLA_EOS_CALL EOS_LobbySearch_Release(EOS_HLobbySearch hs)
 {
-    delete reinterpret_cast<SearchObj *>(hs);
+    auto *s = reinterpret_cast<SearchObj *>(hs);
+    PendingFind pf;
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        --g_liveSearches;
+        if (g_releaseFiresFind)
+        {
+            for (auto it = g_finds.begin(); it != g_finds.end(); ++it)
+            {
+                if (it->second.search == s)
+                {
+                    pf = it->second;
+                    g_finds.erase(it);
+                    break;
+                }
+            }
+        }
+    }
+    if (pf.cb)
+    {
+        EOS_LobbySearch_FindCallbackInfo ci{EOS_EResult::EOS_Success, pf.ctx};
+        pf.cb(&ci);
+    }
+    delete s;
 }
 
 EOS_EXP EOS_EResult NOLA_EOS_CALL EOS_Lobby_CopyLobbyDetailsHandle(EOS_HLobby,

@@ -33,6 +33,7 @@ using FakeEosResetFn = void (*)(int initAlready, int devIdExists, int loginInval
 using FakeEosTriggerAuthFn = void (*)(s2r::eos::abi::EOS_HPlatform);
 using FakeEosSetFlushFn = void (*)(int on);
 using FakeEosSetFlagFn = void (*)(int on);
+using FakeEosCountFn = int (*)();
 
 static int g_pass = 0;
 static int g_fail = 0;
@@ -316,6 +317,169 @@ int main()
         LC.stop();
         LH.stop();
         check("stop() with a scan in flight and no late callback is clean", !LC.running() && !LH.running());
+    }
+
+    // 6b2. Releasing a search handle can deliver that search's completion synchronously, and that completion retires
+    // the query from the very list stop() is walking. Both in-flight queries must be released exactly once.
+    auto setFiresFn = reinterpret_cast<FakeEosSetFlagFn>(GetProcAddress(fakeDll, "FakeEos_SetReleaseFiresFind"));
+    auto liveSearchesFn = reinterpret_cast<FakeEosCountFn>(GetProcAddress(fakeDll, "FakeEos_LiveSearches"));
+    check("FakeEos_SetReleaseFiresFind / FakeEos_LiveSearches exported", setFiresFn && liveSearchesFn);
+    resetFn(1, 1, 1);
+    if (setFlushFn && setFiresFn && liveSearchesFn)
+    {
+        s2r::eos::Config base;
+        base.module = fakeDll;
+        base.creds.product_id = "prod";
+        base.creds.sandbox_id = "sand";
+        base.creds.deployment_id = "dep";
+        base.creds.client_id = "cid";
+        base.creds.client_secret = "csec";
+        s2r::eos::Config ch = base;
+        ch.role = "host";
+        ch.display_name = "HostStalker";
+        ch.net_port = 50014;
+        s2r::eos::Config cc = base;
+        cc.role = "client";
+        cc.display_name = "ClientStalker";
+        cc.net_port = 50015;
+
+        s2r::eos::Link LH, LC;
+        std::vector<std::string> logsC;
+        auto logC = [&](uint8_t, const std::string &m) { logsC.push_back(m); };
+        auto countHits = [&] {
+            size_t n = 0;
+            for (auto &s : logsC)
+                if (s.find("eos.scan_hit") != std::string::npos)
+                    ++n;
+            return n;
+        };
+        LH.start(ch, [](uint8_t, const std::string &) {}, {});
+        LC.start(cc, logC, {});
+        pump_both(&LH, &LC, 15);
+        s2r::eos::HostOpts ho;
+        ho.members = 4;
+        ho.multi = true;
+        ho.relay_port = 50014;
+        LH.host_open(ho);
+        pump_both(&LH, &LC, 15);
+
+        const int liveBefore = liveSearchesFn();
+        LC.scan_puids({{LH.self_puid(), "A"}, {"0002a8f41234567890abcdef1122b91c", "B"}});
+        const bool twoInFlight = liveSearchesFn() == liveBefore + 2 && LC.scan_pending();
+        const size_t hitsBefore = countHits();
+        setFiresFn(1);
+        LC.stop();
+        setFiresFn(0);
+        check("stop() releasing two in-flight scan searches whose release fires the completion: each released once, "
+              "no result reported",
+              twoInFlight && liveSearchesFn() == liveBefore && countHits() == hitsBefore && !LC.scan_pending() &&
+                  !LC.running() && LC.peer_snaps().empty());
+
+        LC.start(cc, logC, {});
+        pump_both(&LH, &LC, 15);
+        LC.scan_puids({{LH.self_puid(), "A"}});
+        pump_both(&LH, &LC, 15);
+        check("Link scans normally after a stop() whose search release fired the completion",
+              LC.ready() && countHits() == hitsBefore + 1 && liveSearchesFn() == liveBefore);
+        LC.stop();
+        LH.stop();
+    }
+
+    // 6b3. Completions of non-scan requests delivered while stop() releases the platform are dropped: no event, no
+    // state change, nothing called back into the releasing platform.
+    resetFn(1, 1, 1);
+    if (setFlushFn)
+    {
+        s2r::eos::Config base;
+        base.module = fakeDll;
+        base.creds.product_id = "prod";
+        base.creds.sandbox_id = "sand";
+        base.creds.deployment_id = "dep";
+        base.creds.client_id = "cid";
+        base.creds.client_secret = "csec";
+        s2r::eos::Config ch = base;
+        ch.role = "host";
+        ch.display_name = "HostStalker";
+        ch.net_port = 50016;
+        s2r::eos::Config cc = base;
+        cc.role = "client";
+        cc.display_name = "ClientStalker";
+        cc.net_port = 50017;
+
+        auto count = [](const std::vector<std::string> &logs, const char *what) {
+            size_t n = 0;
+            for (auto &s : logs)
+                if (s.find(what) != std::string::npos)
+                    ++n;
+            return n;
+        };
+
+        // Device id request still pending.
+        {
+            s2r::eos::Link L;
+            std::vector<std::string> logs;
+            size_t events = 0;
+            L.start(
+                cc, [&](uint8_t, const std::string &m) { logs.push_back(m); },
+                [&](const s2r::steam::Event &) { ++events; });
+            setFlushFn(1);
+            L.stop();
+            setFlushFn(0);
+            check("stop() with the device id request pending: the late completion is dropped",
+                  count(logs, "eos.device_id") == 0 && count(logs, "eos.connect") == 0 && events == 0);
+        }
+
+        // Lobby creation still pending.
+        {
+            s2r::eos::Link LH;
+            std::vector<std::string> logs;
+            std::vector<s2r::steam::Event> evs;
+            LH.start(
+                ch, [&](uint8_t, const std::string &m) { logs.push_back(m); },
+                [&](const s2r::steam::Event &e) { evs.push_back(e); });
+            pump_both(&LH, nullptr, 15);
+            s2r::eos::HostOpts ho;
+            ho.members = 4;
+            ho.multi = true;
+            ho.relay_port = 50016;
+            LH.host_open(ho);
+            setFlushFn(1);
+            LH.stop();
+            setFlushFn(0);
+            bool hosted = false;
+            for (auto &e : evs)
+                hosted = hosted || e.kind == s2r::steam::Event::Kind::hosting;
+            check("stop() with lobby creation pending: the late completion raises no hosting event",
+                  !hosted && count(logs, "eos.host_open ok=1") == 0 && LH.lobby_id().empty() && !LH.hosting());
+        }
+
+        // Lobby join still pending.
+        {
+            s2r::eos::Link LH, LC;
+            std::vector<std::string> logsC;
+            std::vector<s2r::steam::Event> evsC;
+            LH.start(ch, [](uint8_t, const std::string &) {}, {});
+            LC.start(
+                cc, [&](uint8_t, const std::string &m) { logsC.push_back(m); },
+                [&](const s2r::steam::Event &e) { evsC.push_back(e); });
+            pump_both(&LH, &LC, 15);
+            s2r::eos::HostOpts ho;
+            ho.members = 4;
+            ho.multi = true;
+            ho.relay_port = 50016;
+            LH.host_open(ho);
+            pump_both(&LH, &LC, 15);
+            LC.join_code(LH.join_code());
+            pump_both(&LH, &LC, 1); // the search completes and the join request is issued
+            const bool joining = LC.state() == s2r::eos::State::joining;
+            const size_t evsBefore = evsC.size();
+            setFlushFn(1);
+            LC.stop();
+            setFlushFn(0);
+            check("stop() with a lobby join pending: the late completion raises no joined or join_fail event",
+                  joining && evsC.size() == evsBefore && count(logsC, "eos.join_ok") == 0 && LC.lobby_id().empty());
+            LH.stop();
+        }
     }
 
     // 6c. An event handler that re-enters the Link (as the x0 glue does on `ready`) sees each event exactly once.

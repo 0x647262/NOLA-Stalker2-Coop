@@ -858,83 +858,93 @@ struct Link::Impl
             it->second.close_at = now + cfg.linger_s;
     }
 
+    // The SDK may deliver completions and notifications while Link::stop() is releasing the platform (it completes
+    // outstanding requests on shutdown). Every handler therefore runs only while the link is alive: a late one would
+    // otherwise raise toasts or call back into a platform that is being released. The scan completion is the one
+    // exception, see cb_scan_one.
+    static Impl *live(void *client_data)
+    {
+        auto *self = static_cast<Impl *>(client_data);
+        return self && self->alive.load() ? self : nullptr;
+    }
+
     static void NOLA_EOS_CALL cb_create_dev(const EOS_Connect_CreateDeviceIdCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_create_dev(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_create_dev(d);
     }
     static void NOLA_EOS_CALL cb_login(const EOS_Connect_LoginCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_login(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_login(d);
     }
     static void NOLA_EOS_CALL cb_create_user(const EOS_Connect_CreateUserCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_create_user(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_create_user(d);
     }
     static void NOLA_EOS_CALL cb_auth_exp(const EOS_Connect_AuthExpirationCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_auth_exp(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_auth_exp(d);
     }
     static void NOLA_EOS_CALL cb_lobby_created(const EOS_Lobby_CreateLobbyCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_lobby_created(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_lobby_created(d);
     }
     static void NOLA_EOS_CALL cb_lobby_updated(const EOS_Lobby_UpdateLobbyCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_lobby_updated(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_lobby_updated(d);
     }
     static void NOLA_EOS_CALL cb_lobby_joined(const EOS_Lobby_JoinLobbyCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_lobby_joined(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_lobby_joined(d);
     }
     static void NOLA_EOS_CALL cb_search_join(const EOS_LobbySearch_FindCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_search_join(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_search_join(d);
     }
     static void NOLA_EOS_CALL cb_mem_stat(const EOS_Lobby_LobbyMemberStatusReceivedCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_mem_stat(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_mem_stat(d);
     }
     static void NOLA_EOS_CALL cb_lob_upd(const EOS_Lobby_LobbyUpdateReceivedCallbackInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_lob_upd(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_lob_upd(d);
     }
     static void NOLA_EOS_CALL cb_mem_upd(const EOS_Lobby_LobbyMemberUpdateReceivedCallbackInfo *)
     {
     }
     static void NOLA_EOS_CALL cb_p2p_req(const EOS_P2P_OnIncomingConnectionRequestInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_p2p_req(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_p2p_req(d);
     }
     static void NOLA_EOS_CALL cb_p2p_est(const EOS_P2P_OnPeerConnectionEstablishedInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_p2p_est(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_p2p_est(d);
     }
     static void NOLA_EOS_CALL cb_p2p_int(const EOS_P2P_OnPeerConnectionInterruptedInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_p2p_int(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_p2p_int(d);
     }
     static void NOLA_EOS_CALL cb_p2p_cls(const EOS_P2P_OnRemoteConnectionClosedInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_p2p_cls(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_p2p_cls(d);
     }
     static void NOLA_EOS_CALL cb_q_full(const EOS_P2P_OnIncomingPacketQueueFullInfo *d)
     {
-        if (d && d->ClientData)
-            static_cast<Impl *>(d->ClientData)->on_q_full(d);
+        if (Impl *self = d ? live(d->ClientData) : nullptr)
+            self->on_q_full(d);
     }
 
     void begin_login()
@@ -1991,16 +2001,22 @@ void Link::stop()
         I.api.LobbySearch_Release(I.active_join_search);
         I.active_join_search = nullptr;
     }
-    // Platform_Release may still deliver the completion callback of an in-flight query. Mark each one dead and keep
-    // it alive across the release: the callback retires it, and whatever it did not reach is freed afterwards.
+    // Platform_Release may still deliver the completion callback of an in-flight query, and so may releasing a search
+    // handle. A callback retires its query from scan_active, so nothing may release (or iterate) while walking it:
+    // mark every query dead and take its handle first, release the handles afterwards, and keep the queries alive
+    // across the platform release. Whatever no callback reached is freed after it.
+    std::vector<EOS_HLobbySearch> searches;
+    searches.reserve(I.scan_active.size());
     for (auto &pq : I.scan_active)
     {
         pq->dead = true;
         if (pq->search)
-            I.api.LobbySearch_Release(pq->search);
+            searches.push_back(pq->search);
         pq->search = nullptr;
     }
     I.scan_queue.clear();
+    for (EOS_HLobbySearch search : searches)
+        I.api.LobbySearch_Release(search);
 
     if (I.platform)
     {

@@ -228,7 +228,7 @@ void on_eos_event(const steam::Event &e)
     }
 }
 
-// Inputs start_eos_locked() needs from x0_config() and steam. Gathered before g_emu is taken: steam_persona_name()
+// Inputs start_eos() needs from x0_config() and steam. Gathered before g_emu is taken: steam_persona_name()
 // takes g_smu, and g_smu must not be taken under g_emu.
 struct StartInputs
 {
@@ -359,6 +359,7 @@ void reg_init()
         eos_set_relay_mode(static_cast<int>(x0::fi("eosrelay", 1)));
     });
     x0::on_flag(x0::Mod::x0, "wirechk", [](const std::string &, const x0::Val &, const x0::Val &) {
+        X0_ASSERT_GAME_THREAD();
         eos::Link *l = nullptr;
         std::string wire;
         int chk = 1;
