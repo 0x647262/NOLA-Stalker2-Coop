@@ -8,6 +8,7 @@
 #endif
 #include "nola_seh.h"
 #include "s2n_nat_internal.h"
+#include "s2n_client_logic.h"
 #include "s2m_digest_logic.h"
 #include "s2n_nat.h"
 
@@ -121,6 +122,25 @@ auto pelvis_of(UObject *a, double &x, double &y, double &z, int8_t *hasCache) ->
     Call c(m, STR("GetSocketLocation"));
     c.nm(STR("InSocketName"), hips);
     return c.run() && c.rv(x, y, z) && !(x == 0 && y == 0);
+}
+// World height of the mesh root, which on a standing character sits on its feet.
+auto mesh_root_z(UObject *a, double &z) -> bool
+{
+    UObject *m = a ? obj_at(a, STR("Mesh")) : nullptr;
+    if (!m && a)
+        m = prop_obj(a, STR("Mesh"));
+    if (!m)
+        return false;
+    Call c(m, STR("K2_GetComponentLocation"));
+    double x = 0, y = 0;
+    return c.run() && c.rv(x, y, z) && !(x == 0 && y == 0);
+}
+std::unordered_map<int, s2n_cli::FeetTrack> g_feet;
+// Correction (<= 0) added to a host row's feet reference, see s2n_cli::FeetTrack.
+auto feet_dz(int uid) -> double
+{
+    auto it = g_feet.find(uid);
+    return it == g_feet.end() ? 0.0 : it->second.applied;
 }
 auto head_name() -> FName
 {
@@ -1882,12 +1902,33 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
                 s.hh = h;
             s.hhAt = crouchFlip ? (now - 0.7) : now;
             s.hhCrouch = crouchNow;
+            if (!s.mut)
+            {
+                if (g_feet.size() > 512)
+                    g_feet.clear();
+                s2n_cli::FeetTrack &ft = g_feet[s.uid];
+                const double before = ft.applied;
+                double mz = 0;
+                const double capFeet = z - s.hh;
+                const double after = ft.feed(mesh_root_z(o, mz) ? mz - capFeet : 0.0);
+                if ((before == 0.0) != (after == 0.0) && C.natlog)
+                {
+                    char fb[260];
+                    snprintf(fb, sizeof fb,
+                             "npc.host_feet uid=%d nm=%s act=%s mesh_dz=%.0f capsule_feet=%.0f z=%.0f hh=%.0f", s.uid,
+                             s.nm.c_str(), after != 0.0 ? "set" : "clear", after != 0.0 ? after : before, capFeet, z,
+                             s.hh);
+                    logl(fb);
+                }
+            }
         }
+        // A dead row carries the pelvis height, not the actor's, so only a living row takes the correction.
+        const double feetAdj = al ? feet_dz(s.uid) : 0.0;
         if (ascii_out)
         {
             char b[320];
             snprintf(b, sizeof b, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%u,%d,%08x,%d,%d,%d,%d,%d,%d,%d,%d,%s", s.uid, s.pid,
-                     s.nm.c_str(), (int)std::lround(x), (int)std::lround(y), (int)std::lround(z - s.hh),
+                     s.nm.c_str(), (int)std::lround(x), (int)std::lround(y), (int)std::lround(z - s.hh + feetAdj),
                      (int)std::lround(yaw), (int)std::lround(vx), (int)std::lround(vy), fl, hpp, s.lk, eq, ls, cb, bs,
                      ws, fx, fy, fz, s.sid.empty() ? "-" : s.sid.c_str());
             ascii_out->rec = b;
@@ -1907,7 +1948,7 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
             st.nm = s.nm;
             st.x = static_cast<int32_t>(std::lround(x));
             st.y = static_cast<int32_t>(std::lround(y));
-            st.zg = static_cast<int32_t>(std::lround(z - s.hh));
+            st.zg = static_cast<int32_t>(std::lround(z - s.hh + feetAdj));
             st.yaw_q = s2r::bin::quantize_yaw(yaw);
             st.vx = s2r::bin::clamp_i16(static_cast<int32_t>(std::lround(al ? vx : dvx)));
             st.vy = s2r::bin::clamp_i16(static_cast<int32_t>(std::lround(al ? vy : dvy)));

@@ -329,6 +329,12 @@ bool Travel::mqOk()
     return fl("mqpull", 0) != 1 || cv_.mEp;
 }
 
+// A quest conversation the host announced (any quest, not only the main story) pulls the joiner beside the host.
+bool Travel::dlgOk()
+{
+    return fl("dlgpull", 1) == 1 && cv_.qEp;
+}
+
 int Travel::mqFlag()
 {
     if (!cv_.on)
@@ -598,7 +604,9 @@ std::string Travel::outV()
     if (fl("cine", 0) != 1 || !(env_->isHost() || fl("cinetest", 0) == 1))
         return "";
     int mf = mqFlag();
-    return fmt("#V:%d,%d,%s,%d", cv_.on ? 1 : 0, cv_.tseq, cv_.kind.empty() ? "c" : cv_.kind.c_str(), mf == 1 ? 1 : 0);
+    // Fourth field: 1 = main-story scene, 2 = other quest conversation. Older peers read only `1`.
+    const int tag = mf == 1 ? 1 : (cv_.on && cv_.qd ? 2 : 0);
+    return fmt("#V:%d,%d,%s,%d", cv_.on ? 1 : 0, cv_.tseq, cv_.kind.empty() ? "c" : cv_.kind.c_str(), tag);
 }
 
 void Travel::cineTick0()
@@ -653,7 +661,30 @@ void Travel::cineTick0()
         if (on != cv_.on)
         {
             cv_.on = on;
+            if (on)
+                cv_.onAt = now;
             log(fmt("travel.cine_host on=%d kind=%s", on ? 1 : 0, cv_.kind == "d" ? "dialog" : "cinematic"));
+        }
+        if (!cv_.on)
+        {
+            cv_.qd = false;
+            cv_.qdAt = -1e9;
+        }
+        else if (cv_.kind == "d" && !cv_.qd && fl("dlgpull", 1) == 1 && now - cv_.qdAt >= 0.25)
+        {
+            // The conversation is a quest one when its partner is a known quest speaker, or, for any other
+            // partner, when the quest system did something during the scene (a quest-graph answer shown, a quest
+            // event or journal change). Either can resolve a few ticks after the scene edge, so ask until one does.
+            // The signal may land just before the scene edge, hence the small lead.
+            cv_.qdAt = now;
+            const char *why = env_->questSpeakerTalk()                  ? "speaker"
+                              : env_->questSignalAt() >= cv_.onAt - 0.5 ? "signal"
+                                                                        : nullptr;
+            if (why)
+            {
+                cv_.qd = true;
+                log(fmt("travel.cine_host quest=1 kind=dialog why=%s", why));
+            }
         }
         Vec3 q;
         if (env_->pawnValid() && env_->pawnPos(q))
@@ -711,8 +742,11 @@ void Travel::cineTick0()
                     cOn = (c == '1');
                     cv_.rk = rk.empty() ? "c" : rk;
                     cv_.rm = (rm == "1");
+                    cv_.rq = (rm == "2");
                     if (cOn && cv_.rm)
                         cv_.mEp = true;
+                    if (cOn && cv_.rq)
+                        cv_.qEp = true;
                 }
             }
         }
@@ -733,6 +767,7 @@ void Travel::cineTick0()
         if (cOn)
         {
             cv_.mEp = cv_.rm;
+            cv_.qEp = cv_.rq;
             cv_.placeEnd = false;
             cv_.cjWant = (cv_.rk == "d");
             // The same conversation can raise the edge again after a short gap; only the first edge
@@ -746,7 +781,7 @@ void Travel::cineTick0()
         }
         if (cOn && cv_.rk == "d")
         {
-            log(fmt("travel.cine_remote on=1 kind=dialog mq_ok=%d", mqOk() ? 1 : 0));
+            log(fmt("travel.cine_remote on=1 kind=dialog mq_ok=%d quest=%d", mqOk() ? 1 : 0, cv_.qEp ? 1 : 0));
         }
         else if (cOn)
         {
@@ -757,6 +792,7 @@ void Travel::cineTick0()
             cv_.hideUntil = now + 1;
             cv_.offAt = now;
             cv_.cjWant = false;
+            cv_.qEp = false;
             bool ok = mqOk();
             cv_.hasFollow = ok;
             cv_.followUntil = ok ? now + 3 : 0;
@@ -770,7 +806,9 @@ void Travel::cineTick0()
     // host alive) keep the remote-cinematic window armed even after a local skip.
     if (!cOn && s2m_solo_scene_video_hold())
         cv_.hideUntil = std::max(cv_.hideUntil, now + 1.0);
-    if (cv_.cjWant && mqOk())
+    // A quest conversation announced after the edge (the host classifies its partner a few ticks in) still pulls
+    // while the scene lasts: cjWant stays armed until it is spent or the scene ends.
+    if (cv_.cjWant && (mqOk() || dlgOk()))
     {
         cv_.cjWant = false;
         Remote r;
@@ -786,7 +824,8 @@ void Travel::cineTick0()
                     ok = tpfNow(r.x, r.y, r.z, r.hasYaw ? std::optional<double>(r.yaw) : std::nullopt, "cjoin_dialog");
                 else
                     ok = env_->pawnSetLocation(r.x + fl("cjoff", 150), r.y, r.z + 50);
-                log(fmt("travel.cjoin ok=%d act=dialog dist_cm=%.0f", ok ? 1 : 0, d));
+                log(fmt("travel.cjoin ok=%d act=dialog why=%s dist_cm=%.0f", ok ? 1 : 0,
+                        cv_.mEp ? "main" : (cv_.qEp ? "quest" : "any"), d));
             }
         }
     }

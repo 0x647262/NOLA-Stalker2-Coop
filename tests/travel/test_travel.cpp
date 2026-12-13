@@ -371,8 +371,187 @@ static void test_cine_cjoin_dialog()
     Travel T(&e);
     e.x1["V"] = "1,1,d,1";
     T.tickA();
-    CHECK(e.hasLog("travel.cjoin ok=1 act=dialog dist_cm=50000"));
+    CHECK(e.hasLog("travel.cjoin ok=1 act=dialog why=main dist_cm=50000"));
     CHECK(e.hasCall("set 50150,100,70"));
+}
+
+static FakeEnv hostDialogEnv();
+
+static void test_cine_quest_dialog_pull()
+{
+    // The host's conversation with a quest speaker carries wire value 2; with mqpull on, only that value
+    // (or main-story 1) brings a far joiner to the host.
+    auto client = [](double dlgpull) {
+        FakeEnv e;
+        e.flags["cine"] = 1;
+        e.flags["cjoin"] = 1;
+        e.flags["mqpull"] = 1;
+        e.flags["dlgpull"] = dlgpull;
+        e.pos = {0, 0, 0};
+        e.hasRemote = true;
+        e.remote = {50000, 100, 20, 0, false, e.t};
+        return e;
+    };
+    auto tick = [](FakeEnv &e, Travel &T, const char *v) {
+        e.advance(0.25);
+        e.remote.recv = e.t;
+        e.x1["V"] = v;
+        T.tickA();
+    };
+
+    // Side-quest conversation: the quest bit is on the edge packet.
+    FakeEnv q = client(1);
+    Travel Q(&q);
+    tick(q, Q, "1,1,d,2");
+    CHECK(q.hasLog("travel.cine_remote on=1 kind=dialog mq_ok=0 quest=1"));
+    CHECK(q.hasLog("travel.cjoin ok=1 act=dialog why=quest dist_cm=50000"));
+    CHECK(q.hasCall("set 50150,100,70"));
+
+    // The bit may arrive a few ticks after the edge; the pull waits for it and fires once.
+    FakeEnv late = client(1);
+    Travel L(&late);
+    tick(late, L, "1,1,d,0");
+    tick(late, L, "1,1,d,0");
+    CHECK(late.countLog("act=dialog") == 0);
+    tick(late, L, "1,1,d,2");
+    CHECK(late.countLog("travel.cjoin ok=1 act=dialog why=quest") == 1);
+    late.pos = {0, 0, 0};
+    tick(late, L, "1,1,d,2");
+    CHECK(late.countLog("act=dialog") == 1);
+
+    // A trader or small-talk conversation never carries the bit: no pull for the whole scene.
+    FakeEnv trader = client(1);
+    Travel R(&trader);
+    for (int i = 0; i < 6; ++i)
+        tick(trader, R, "1,1,d,0");
+    CHECK(trader.countLog("act=dialog") == 0);
+    CHECK(trader.pos.x == 0);
+
+    // dlgpull 0: back to main-story-only; value 2 pulls nobody, value 1 still does.
+    FakeEnv off = client(0);
+    Travel O(&off);
+    tick(off, O, "1,1,d,2");
+    CHECK(off.countLog("act=dialog") == 0);
+    FakeEnv mainEp = client(0);
+    Travel M(&mainEp);
+    tick(mainEp, M, "1,1,d,1");
+    CHECK(mainEp.hasLog("travel.cjoin ok=1 act=dialog why=main dist_cm=50000"));
+
+    // The master flag and same-scene suppression still apply.
+    FakeEnv nj = client(1);
+    nj.flags["cjoin"] = 0;
+    Travel N(&nj);
+    tick(nj, N, "1,1,d,2");
+    CHECK(nj.countLog("act=dialog") == 0);
+    FakeEnv again = client(1);
+    Travel A(&again);
+    tick(again, A, "1,1,d,2");
+    CHECK(again.countLog("act=dialog") == 1);
+    again.pos = {0, 0, 0};
+    tick(again, A, "0,1,d,2");
+    tick(again, A, "1,1,d,2");
+    CHECK(again.countLog("act=dialog") == 1);
+    CHECK(again.hasLog("travel.cjoin ok=0 why=same_scene"));
+}
+
+static void test_cine_host_quest_bit()
+{
+    // The host marks a quest conversation on the wire once its partner resolves, keeps it for the scene,
+    // and drops it with the scene. Without the flag nothing is asked or sent.
+    FakeEnv e = hostDialogEnv();
+    Travel T(&e);
+    e.dlgVis = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.outV() == "#V:1,0,d,0");
+    e.questTalk = true;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.outV() == "#V:1,0,d,2");
+    CHECK(e.countLog("travel.cine_host quest=1") == 1);
+    e.questTalk = false;
+    e.advance(0.25);
+    T.tickA();
+    CHECK(T.outV() == "#V:1,0,d,2");
+    e.dlgVis = false;
+    e.advance(2.0);
+    T.tickA();
+    CHECK(T.outV() == "#V:0,0,d,0");
+
+    FakeEnv t = hostDialogEnv();
+    Travel U(&t);
+    t.dlgVis = true;
+    for (int i = 0; i < 8; ++i)
+    {
+        t.advance(0.25);
+        U.tickA();
+    }
+    CHECK(U.outV() == "#V:1,0,d,0");
+
+    // A partner that is not a known quest speaker still counts when the quest system acts during the scene
+    // (quest event or quest-graph answer shown). A signal from before the scene does not, so a trader
+    // conversation that merely follows earlier quest activity stays plain.
+    FakeEnv s = hostDialogEnv();
+    s.questSigAt = s.t - 30;
+    Travel S(&s);
+    s.dlgVis = true;
+    for (int i = 0; i < 4; ++i)
+    {
+        s.advance(0.25);
+        S.tickA();
+    }
+    CHECK(S.outV() == "#V:1,0,d,0");
+    CHECK(s.countLog("travel.cine_host quest=1") == 0);
+    s.questSigAt = s.t;
+    s.advance(0.25);
+    S.tickA();
+    CHECK(S.outV() == "#V:1,0,d,2");
+    CHECK(s.hasLog("travel.cine_host quest=1 kind=dialog why=signal"));
+
+    FakeEnv f = hostDialogEnv();
+    f.flags["dlgpull"] = 0;
+    f.questTalk = true;
+    Travel F(&f);
+    f.dlgVis = true;
+    f.advance(0.25);
+    F.tickA();
+    CHECK(F.outV() == "#V:1,0,d,0");
+}
+
+static void test_cine_unlisted_npc_quest_event_pull()
+{
+    // End to end: the host talks to an NPC the speaker table does not know; a quest event fires a few ticks into
+    // the dialogue. The host's wire value reaches the far client, which is pulled beside the host once, and a
+    // dialogue with no quest activity pulls nobody.
+    auto run = [](bool questEvent, FakeEnv &h, FakeEnv &c) {
+        h = hostDialogEnv();
+        h.dlgVis = true;
+        c.flags["cine"] = 1;
+        c.flags["cjoin"] = 1;
+        c.flags["mqpull"] = 1;
+        c.pos = {0, 0, 0};
+        c.hasRemote = true;
+        c.remote = {50000, 100, 20, 0, false, c.t};
+        Travel H(&h), C(&c);
+        for (int i = 0; i < 8; ++i)
+        {
+            h.advance(0.25);
+            c.advance(0.25);
+            if (questEvent && i == 3)
+                h.questSigAt = h.t;
+            H.tickA();
+            c.remote.recv = c.t;
+            c.x1["V"] = H.outV().substr(3);
+            C.tickA();
+        }
+    };
+    FakeEnv h, c;
+    run(true, h, c);
+    CHECK(h.hasLog("travel.cine_host quest=1 kind=dialog why=signal"));
+    CHECK(c.countLog("travel.cjoin ok=1 act=dialog why=quest dist_cm=50000") == 1);
+    FakeEnv h2, c2;
+    run(false, h2, c2);
+    CHECK(c2.countLog("act=dialog") == 0);
 }
 
 static void test_cj()
@@ -1681,6 +1860,9 @@ int main()
     test_cine_mqpull();
     test_cine_follow();
     test_cine_cjoin_dialog();
+    test_cine_quest_dialog_pull();
+    test_cine_host_quest_bit();
+    test_cine_unlisted_npc_quest_event_pull();
     test_cine_dialog_debounce();
     test_cine_scene_holds_and_caps();
     test_cine_camera_lock_unaffected();

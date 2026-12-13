@@ -38,6 +38,8 @@ struct FakeEnv : Env
     bool dlgVis = false;
     bool dlgFound = false;
     bool questDlg = false;
+    bool questTalk = false;
+    double questSigAt = -1e9;
     bool sceneOpen = false;
     bool lifeDownV = false, lifeFrozenV = false, emGodV = false, ndDeadV = false, leadMine = false;
     bool accept = true;
@@ -298,6 +300,14 @@ struct FakeEnv : Env
     bool questDialogActive() override
     {
         return questDlg;
+    }
+    bool questSpeakerTalk() override
+    {
+        return questTalk;
+    }
+    double questSignalAt() override
+    {
+        return questSigAt;
     }
     bool hostSceneOpen() override
     {

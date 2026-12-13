@@ -22,7 +22,9 @@ alifeoff	i	0		1	internal	0	0
 alifetrader	i	12000			internal	0	0
 anim	i	0			internal	0	0
 anomcd	i	3			internal	0	0
+anompeerr	i	2500			internal	1	0
 anomr	i	6000			internal	0	0
+anomshotpop	i	1			internal	1	0
 anomsync	i	1			internal	1	0
 appsper	i	2			internal	0	0
 artauthhid	i	1			internal	0	0
@@ -188,6 +190,7 @@ diag	i	0			dev	0	0
 dieload	i	1			user	1	0
 difficulty	s	Medium			user	1	0
 disablemove	i	1			internal	0	0
+dlgpull	i	1			user	1	0
 dmgap10	i	10			internal	0	0
 dmgcap	i	300			internal	0	0
 dmgchain	i	1			internal	0	0
@@ -319,7 +322,7 @@ idropclaimwait_s	f	2			internal	0	0
 idropfix	f	0.8			internal	0	0
 idropgrp	i	1			internal	0	0
 idropidle	i	60			internal	0	0
-idropmax	i	60			internal	0	0
+idropmax	i	200			internal	0	0
 idropmaxwait	f	2.5			internal	0	0
 idropnear	i	600			internal	0	0
 idroppeak	i	1			internal	0	0
@@ -732,6 +735,7 @@ palt	i	1			internal	0	0
 palthold	i	1			internal	0	0
 pamaxr	f	1.25			internal	0	0
 paml	i	1			internal	0	0
+pamvoice	i	1			internal	0	0
 papda	i	1			internal	0	0
 papt	i	1			internal	0	0
 paptov	i	1			internal	0	0
@@ -816,6 +820,7 @@ pupmvslot	s	DefaultSlot			internal	0	0
 pupmvsprint	i	520			internal	0	0
 pupnoai	i	1			internal	0	0
 pupnoreinit	i	1			internal	0	0
+pupparts	i	1			internal	0	0
 pupretry	i	1			internal	0	0
 pupweapon	i	1			internal	0	0
 pupwfree	i	1			internal	0	0

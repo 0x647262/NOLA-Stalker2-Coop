@@ -2690,6 +2690,43 @@ static int run4Fixes()
               "empty snapshot: '#CL:-' marks the last corpse entry gone without parsing '-' as an entry");
     }
 
+    // A local corpse resting 15 m from the host's copy (ragdoll, held dead pose) is still polled: the player
+    // loots the body on their own screen, so a take there must reach the host.
+    {
+        R4World w;
+        w.isHost = false;
+        w.fl["cloot"] = FlagV{true, 1, ""};
+        w.fl["clnat"] = FlagV{true, 1, ""};
+        w.fl["cllog"] = FlagV{true, 1, ""};
+        w.vis = false;
+        w.acts[0].pos = {5000, 100, 0};
+        Act body;
+        body.name = "BP_AI_Bloodsucker_C_local2";
+        body.cls = "BP_AI_Bloodsucker_C";
+        body.pos = {5100, 100, 0};
+        body.alive = false;
+        body.lb = true;
+        body.uid = 2910;
+        body.inv["A919D"] = 5;
+        body.inv["Bread"] = 1;
+        w.acts.push_back(body);
+        int bi = (int)w.acts.size() - 1;
+        w.byName[body.name] = bi;
+        w.order.push_back(bi);
+        w.natBodies["BP_AI_Bloodsucker_C_host2"] = w.addr(w.objOf(bi));
+        w.parts["CL"] = "BP_AI_Bloodsucker_C_host2,6600,100,0,2910,1,0,A919D*5.Bread*1";
+        w.step(1.0);
+        w.step(2.0);
+        w.step(3.0);
+        w.acts[bi].inv.erase("Bread");
+        w.step(4.5);
+        std::string clOut = outCl();
+        check(clOut.find("#CLT:") != std::string::npos &&
+                  clOut.find("BP_AI_Bloodsucker_C_host2") != std::string::npos &&
+                  clOut.find("A919D*5") != std::string::npos && clOut.find("Bread") == std::string::npos,
+              "passive take: a local corpse away from the host's position still reports the client take");
+    }
+
     // Run5 Fix 1: wornExtra excludes equipped weapons already in backpack container so drop does not double-count x2.
     {
         R4World w;
@@ -4660,6 +4697,7 @@ static int track9AFixes()
               "10F-#1h: a joiner that finishes loading opens the host's fast pull window");
 
         PeerLoadWorld d;
+        d.fl["idropmax"] = FlagV{true, 60, ""};
         d.step(1);
         for (int i = 1; i <= 55; ++i)
             s2m_items::detail::dropHostAdd(0, i, "0.0", "Bread", "SM_Bread", 1, 5200, 300, 10, "");
@@ -6095,6 +6133,20 @@ static int corpseInteractionFixes()
         }
     }
 
+    {
+        // The state the game left a zombie corpse in after it was armed: pickup hold and item container on,
+        // search off. The loss is counted and the plan restores the search ahead of the hold.
+        const std::vector<InterRole> roles{InterRole::Search, InterRole::Drag, InterRole::Other};
+        const std::vector<bool> lost{false, true, true};
+        check(interSearchOff(roles, lost) == 1, "corpse: a switched-off search component is counted as lost");
+        check(interSearchOff(roles, {true, true, true}) == 0, "corpse: an armed corpse has no lost search");
+        check(interSearchOff({InterRole::Drag}, {true}) == 0, "corpse: a corpse without a search component loses none");
+        const auto ops = interPlan(roles, lost, true, false);
+        check(ops.size() == 3 && ops[0].slot == 1 && !ops[0].on && ops[1].slot == 0 && ops[1].on && ops[2].slot == 1 &&
+                  ops[2].on,
+              "corpse: a lost search is re-enabled between the hold's off and on");
+    }
+
     // ObjPrototype MaxHP of the spawned proxy has to sit inside clTick's adoption window.
     {
         auto fileText = [](const char *rel) {
@@ -6750,6 +6802,19 @@ static int lootDropArtifactFixes()
         const auto &forces = w.deadForce[ob];
         check(forces.size() >= 2 && forces.front() && !forces[1],
               "loot native: first live arm forces search order, later live ticks do not");
+
+        // The game can switch a corpse's search prompt off by itself between two heavy ticks: the corpse the
+        // player looks at gets its prompt order back on the next light tick, before the tap.
+        const int armed = w.deadCalls[ob];
+        w.step(4.2);
+        check(w.deadCalls[ob] == armed, "loot native: an unfocused corpse waits for the heavy tick");
+        w.ia = bi;
+        w.step(4.35);
+        check(w.deadCalls[ob] == armed + 1 && !w.deadForce[ob].back(),
+              "loot native: the focused corpse's prompt order is restored on the next light tick");
+        w.ia = -1;
+        w.step(4.46);
+        check(w.deadCalls[ob] == armed + 1, "loot native: no focus, no extra re-arm");
     }
 
     // Remaking a loot-bound corpse drops its list binding; the replacement is bound with the host's inventory and

@@ -461,6 +461,40 @@ void ans_detour(uint64_t mgr, uint32_t *h)
     reinterpret_cast<AnsFn>(g_ansTr)(mgr, h);
 }
 
+// Answer phrases that belong to a quest-graph dialogue (the `A` rows of s2u_qbranch.tsv). Trader menus and ambient
+// talk offer answers too, but never these, so one shown means the conversation is a quest one.
+std::set<std::string> g_questAns;
+bool g_questAnsLoaded = false;
+std::atomic<double> g_questAnsAt{-1e9};
+
+bool quest_answer_phrase(const std::string &ph)
+{
+    if (!g_questAnsLoaded)
+    {
+        g_questAnsLoaded = true;
+        std::string text;
+        if (x0::data("s2u_qbranch.tsv", text))
+        {
+            size_t i = 0;
+            while (i < text.size())
+            {
+                size_t e = text.find('\n', i);
+                if (e == std::string::npos)
+                    e = text.size();
+                if (e - i > 2 && text[i] == 'A' && text[i + 1] == '\t')
+                {
+                    size_t b = i + 2, t = text.find('\t', b);
+                    if (t != std::string::npos && t < e && t > b)
+                        g_questAns.insert(lc(text.substr(b, t - b)));
+                }
+                i = e + 1;
+            }
+        }
+        x0::logf(x0::LogLevel::Info, "qbranch.quest_answers n=%d", (int)g_questAns.size());
+    }
+    return g_questAns.count(lc(ph)) != 0;
+}
+
 void show_detour(uint64_t w, uint64_t owner, int *e, uint64_t st)
 {
     reinterpret_cast<ShowFn>(g_showTr)(w, owner, e, st);
@@ -487,6 +521,8 @@ void show_detour(uint64_t w, uint64_t owner, int *e, uint64_t st)
     s.s = ph;
     s.dlg = cur_dlg();
     s.t = t;
+    if (s.dlg && quest_answer_phrase(ph))
+        g_questAnsAt.store(t, std::memory_order_relaxed);
     if (live())
         s2m_quest::qb_on_show(ph);
 }
@@ -1129,6 +1165,11 @@ bool dlg_active()
     return cur_dlg() != 0;
 }
 
+double quest_answer_at()
+{
+    return cur_dlg() != 0 ? g_questAnsAt.load(std::memory_order_relaxed) : -1e9;
+}
+
 bool pick_busy()
 {
     return g_sim.active || g_simInConfirm;
@@ -1207,6 +1248,11 @@ bool has_shown_answers()
 extern "C" bool s2m_qbranch_dlg_active()
 {
     return s2m_qbranch::dlg_active();
+}
+
+extern "C" double s2m_qbranch_quest_answer_at()
+{
+    return s2m_qbranch::quest_answer_at();
 }
 
 extern "C" bool s2m_qbranch_close_active_dlg()

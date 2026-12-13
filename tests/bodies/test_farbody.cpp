@@ -71,6 +71,24 @@ static void test_trim()
     check(pri.size() == 3 && pri[0].main && pri[1].path == "/G/SK_head_x" && pri[2].path == "/G/SK_helmet_x",
           "trim: main, then head, then helmet");
 
+    // The game's own part names: body, then face, then gloves, ahead of headgear and clothing.
+    std::vector<Mesh> game = {
+        {"/Game/_STALKER2/Ch/sta/sta_01/SK_tor_sta_01.SK_tor_sta_01", false, true},
+        {"/Game/_STALKER2/Ch/sta/sta_01/SK_hea_sta_03_a.SK_hea_sta_03_a", false, true},
+        {"/Game/_STALKER2/Ch/gen/SK_glo_gen_01_a.SK_glo_gen_01_a", false, true},
+        {"/Game/_STALKER2/Ch/sta/sta_01/SK_ful_sta_01.SK_ful_sta_01", true, true},
+        {"/Game/_STALKER2/Ch/gen/SK_fac_30_04.SK_fac_30_04", false, true},
+        {"/Game/_STALKER2/Ch/sta/sta_01/SK_mas_sta_03_d.SK_mas_sta_03_d", false, true},
+    };
+    lg::far_trim(game);
+    check(game.size() == 3 && game[0].main, "trim: game naming keeps the body first within the cap");
+    check(has_path(game, "/Game/_STALKER2/Ch/gen/SK_fac_30_04.SK_fac_30_04"), "trim: game naming keeps the face");
+    check(has_path(game, "/Game/_STALKER2/Ch/gen/SK_glo_gen_01_a.SK_glo_gen_01_a"),
+          "trim: game naming keeps the gloves");
+    check(lg::far_mesh_prio(false, "/G/Han_02_b.Han_02_b") < lg::far_mesh_prio(false, "/G/SK_hea_x.SK_hea_x") &&
+              lg::far_mesh_prio(false, "/G/SK_hea_x.SK_hea_x") < lg::far_mesh_prio(false, "/G/SK_tor_x.SK_tor_x"),
+          "trim: hands, then headgear, then clothing");
+
     std::vector<Mesh> none = {{"/G/SK_dummy_head", false, false}, {"/G/SK_body", true, false}};
     lg::far_trim(none);
     check(none.empty(), "trim: nothing visible leaves an empty list");
@@ -175,8 +193,92 @@ static void test_playout_delay()
     g_fl.clear();
 }
 
+static std::vector<lg::PartSt> mk_parts(std::initializer_list<std::pair<const char *, bool>> l)
+{
+    std::vector<lg::PartSt> v;
+    for (const auto &[leaf, shown] : l)
+    {
+        lg::PartSt p;
+        p.leaf = leaf;
+        p.asset = leaf[0] != 0;
+        p.shown = shown;
+        v.push_back(p);
+    }
+    return v;
+}
+
+static void test_parts_plan()
+{
+    const auto picks = lg::parts_picks("Ful_sta_01/Fac_30_08_mas_01_a/-/Empty/");
+    check(picks.size() == 2 && picks[0] == "ful_sta_01" && picks[1] == "fac_30_08_mas_01_a",
+          "parts: picks are split, lower-cased and the empty slots dropped");
+
+    lg::PartPlan ok = lg::parts_plan(picks, mk_parts({{"sk_ful_sta_01", true}, {"sk_fac_30_08_mas_01_a", true}}));
+    check(ok.lack == 0 && ok.shown == 2 && ok.reshow.empty(), "parts: body and face rendering is healthy");
+
+    // The face exists but does not render: it is shown again, so nothing is lacking.
+    lg::PartPlan hid = lg::parts_plan(picks, mk_parts({{"sk_ful_sta_01", true}, {"sk_fac_30_08_mas_01_a", false}}));
+    check(hid.reshow.size() == 1 && hid.reshow[0] == 1 && hid.lack == 0, "parts: a hidden face is shown again");
+
+    // A leftover hidden part that is not one of the picks is never shown.
+    lg::PartPlan junk = lg::parts_plan(picks, mk_parts({{"sk_ful_sta_01", true}, {"sk_hea_old", false}}));
+    check(junk.reshow.empty() && junk.lack == 1,
+          "parts: a hidden part outside the picks stays hidden and the face is lacking");
+
+    // The face component is gone (or has no asset): the shortage is reported.
+    lg::PartPlan gone = lg::parts_plan(picks, mk_parts({{"sk_ful_sta_01", true}, {"", true}}));
+    check(gone.lack == 1 && gone.bare == 1, "parts: a part without an asset does not stand for a pick");
+
+    lg::PartPlan unk = lg::parts_plan({}, mk_parts({{"sk_ful_sta_01", true}}));
+    check(unk.lack == 0 && unk.reshow.empty(), "parts: unknown picks never report a shortage");
+}
+
+static void test_parts_watch()
+{
+    using A = lg::PartAct;
+    const auto picks = lg::parts_picks("Ful_x/Fac_y");
+    const lg::PartPlan lack = lg::parts_plan(picks, mk_parts({{"sk_ful_x", true}}));
+    const lg::PartPlan good = lg::parts_plan(picks, mk_parts({{"sk_ful_x", true}, {"sk_fac_y", true}}));
+
+    lg::PartWatch w;
+    check(!lg::parts_due(w, 100.0), "parts watch: an unarmed watch never fires");
+    lg::parts_arm(w, 10.0, true);
+    check(!lg::parts_due(w, 10.5) && lg::parts_due(w, 11.0), "parts watch: first check one second after arming");
+
+    // A shortage is confirmed on a second check before the puppet is re-dressed, at most twice.
+    check(lg::parts_step(w, 11.0, lack) == A::ok, "parts watch: first sighting of a shortage waits");
+    check(lg::parts_step(w, 12.0, lack) == A::redress, "parts watch: the confirmed shortage re-dresses");
+    lg::parts_arm(w, 12.5, false);
+    check(lg::parts_step(w, 13.5, lack) == A::ok, "parts watch: the re-dressed puppet is confirmed again");
+    check(lg::parts_step(w, 14.5, lack) == A::redress, "parts watch: second re-dress");
+    lg::parts_arm(w, 15.0, false);
+    lg::parts_step(w, 16.0, lack);
+    check(lg::parts_step(w, 17.0, lack) == A::giveup, "parts watch: the budget runs out and is reported once");
+    check(lg::parts_step(w, 19.0, lack) == A::ok, "parts watch: giving up is reported once");
+    check(w.redress == lg::kPartRedressMax, "parts watch: re-dress count stays bounded");
+
+    // A healthy audit clears the budget and the shortage count.
+    lg::PartWatch h;
+    lg::parts_arm(h, 0.0, true);
+    lg::parts_step(h, 1.0, lack);
+    check(lg::parts_step(h, 2.0, good) == A::ok && h.shortRuns == 0 && h.redress == 0,
+          "parts watch: a healthy check resets the shortage run");
+
+    // Hidden-then-shown wins over a re-dress and the schedule goes idle after the burst.
+    lg::PartWatch r;
+    lg::parts_arm(r, 0.0, true);
+    const lg::PartPlan hid = lg::parts_plan(picks, mk_parts({{"sk_ful_x", true}, {"sk_fac_y", false}}));
+    check(lg::parts_step(r, 1.0, hid) == A::reshow, "parts watch: a hidden pick part is shown before anything else");
+    for (int i = 0; i < lg::kPartBurst; ++i)
+        lg::parts_step(r, 10.0 + i, good);
+    check(std::fabs(r.nextAt - (10.0 + lg::kPartBurst - 1 + lg::kPartIdleS)) < 1e-9,
+          "parts watch: after the burst the audit ticks slowly");
+}
+
 int main()
 {
+    test_parts_plan();
+    test_parts_watch();
     test_trim();
     test_capture_retry();
     test_rate();

@@ -1136,6 +1136,8 @@ void drop_body(Body &B)
     B.eqStr.reset();
     B.armorGen.clear();
     B.armorKey.clear();
+    B.armorPicks.clear();
+    B.parts = lg::PartWatch{};
     B.armorTryAt = 0;
     B.armorFails = 0;
     B.spawnAt.reset();
@@ -1547,8 +1549,12 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         P.eqStr.reset();
         P.armorGen.clear();
         P.armorKey.clear();
+        P.armorPicks.clear();
         P.armorTryAt = 0;
         P.armorFails = 0;
+        P.parts = lg::PartWatch{};
+        if (isPup)
+            lg::parts_arm(P.parts, now, true);
         P.tgtCrouch.reset();
         int freed = 0;
         if (FL("pupwfree", 1) == 1)
@@ -1781,7 +1787,7 @@ bool far_build_step(Far &F, int pid)
     auto *fl = s.farLookByPid.find(pid);
     if (!fl)
         return false;
-    size_t cap = std::min<size_t>(fl->size(), 3);
+    size_t cap = std::min<size_t>(fl->size(), lg::kFarMeshMax);
     if (!valid(F.actor) || F.buildIdx >= cap)
         return false;
     LookE &e = (*fl)[F.buildIdx++];
@@ -1968,7 +1974,7 @@ void far_tick(Far &F, const lg::RSnap &r, [[maybe_unused]] const Vec3 &lp, doubl
         if (!far_build(F, pid, Vec3{r.x, r.y, r.z - 90}))
             return;
     }
-    else if (!away && F.buildIdx < std::min<size_t>(fl->size(), 3))
+    else if (!away && F.buildIdx < std::min<size_t>(fl->size(), lg::kFarMeshMax))
     {
         if (!far_build_step(F, pid) && !valid(F.actor))
             return;
@@ -4037,6 +4043,8 @@ void pup_armor(Body &P)
         P.eqStr = eqs;
         P.armorGen = res.suitGen;
         P.armorKey = wantKey;
+        P.armorPicks = picksBuf;
+        lg::parts_arm(P.parts, now, false);
         P.armorFails = 0;
         P.state.reset();
         P.uroFor.reset();
@@ -4058,6 +4066,86 @@ void pup_armor(Body &P)
             LOG(fmt("body.armor_redress ok=0 eq=%s gen=%s helmet=%s try=%d", lf_quote(eqs).c_str(),
                     lf_quote(res.suitGen).c_str(), res.helmetMesh.empty() ? "-" : lf_quote(res.helmetMesh).c_str(),
                     P.armorFails));
+    }
+}
+
+// Audits the puppet's body parts (body, face/mask, gloves, ...) after adoption and after every
+// armor redress: a part that has an asset but does not render is shown again, and a pick with no
+// rendering part at all re-dresses the puppet through pup_armor (bounded). Prop components the
+// builder added (weapon, detector, artifact, PDA, flashlight) and shadow proxies are not parts.
+void pup_parts(Body &P)
+{
+    if (FL("pupparts", 1) != 1 || !valid(P.pawn) || P.hidden)
+        return;
+    const double now = x0::now();
+    if (!lg::parts_due(P.parts, now))
+        return;
+    auto is_prop = [&](const Ref &c) {
+        if (c.same(P.wsComp) || c.same(P.pdaComp) || c.same(P.flMesh))
+            return true;
+        for (const Ref &w : P.wcomps)
+            if (c.same(w))
+                return true;
+        std::string n = x0::obj_name(c);
+        for (char &ch : n)
+            ch = (char)std::tolower((unsigned char)ch);
+        return n.find("shadow") != std::string::npos;
+    };
+    std::vector<lg::PartSt> st;
+    std::vector<Ref> refs;
+    for (const Ref &c : comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent"))
+    {
+        if (!valid(c) || is_prop(c))
+            continue;
+        lg::PartSt s;
+        Ref a = ocall(c, L"GetSkeletalMeshAsset");
+        s.asset = valid(a);
+        if (s.asset)
+            s.leaf = lg::det_lower(leaf_dot(sfull(a)));
+        bool vis = true;
+        s.shown = !bcall(c, L"IsVisible", vis) || vis;
+        bool ons = false;
+        if (x0::prop<bool>(c, "bOwnerNoSee", ons) && ons)
+            s.shown = false;
+        st.push_back(std::move(s));
+        refs.push_back(c);
+    }
+    const lg::PartPlan plan = lg::parts_plan(lg::parts_picks(P.armorPicks), st);
+    const lg::PartAct act = lg::parts_step(P.parts, now, plan);
+    int n = 0;
+    if (act == lg::PartAct::reshow)
+    {
+        for (size_t i : plan.reshow)
+        {
+            Call(refs[i], L"SetHiddenInGame").b(L"NewHidden", false).b(L"bPropagateToChildren", false).run();
+            Call(refs[i], L"SetVisibility").b(L"bNewVisibility", true).b(L"bPropagateToChildren", false).run();
+            bool ons = false;
+            if (x0::prop<bool>(refs[i], "bOwnerNoSee", ons) && ons)
+                x0::prop_set<bool>(refs[i], "bOwnerNoSee", false);
+            ++n;
+        }
+    }
+    else if (act == lg::PartAct::redress)
+    {
+        P.armorKey.clear();
+        P.eqStr.reset();
+        P.armorTryAt = 0;
+    }
+    const bool first = P.parts.chk == 1;
+    if (first || (act != lg::PartAct::ok && (P.parts.chk <= 6 || P.parts.chk % 12 == 0)))
+    {
+        std::string list;
+        for (size_t i = 0; i < st.size() && i < 12; ++i)
+        {
+            if (i)
+                list += ',';
+            list += st[i].asset ? st[i].leaf : std::string("none");
+            list += st[i].asset ? (st[i].shown ? ":v" : ":h") : ":n";
+        }
+        LOG(fmt("body.puppet_parts chk=%d act=%s picks=%d shown=%d hidden=%d bare=%d lack=%d reshow=%d redress=%d "
+                "list=%s",
+                P.parts.chk, lg::part_act_name(act), plan.picks, plan.shown, plan.hidden, plan.bare, plan.lack, n,
+                P.parts.redress, lf_quote(list).c_str()));
     }
 }
 
@@ -5017,7 +5105,10 @@ void tick500()
         CvScope cv(v);
         Pl &p = V();
         if (!p.gone && !p.far.on && !p.pup.hidden)
+        {
             pup_armor(p.pup);
+            pup_parts(p.pup);
+        }
     }
 }
 
@@ -6286,6 +6377,7 @@ X0_MODULE(bodies)
     x0::own_tag(MOD, "AB", [] { return ab_str(); });
     x0::own_tag(MOD, "EQ", [] { return eq_str(); });
     x0::own_tag(MOD, "DB", [] { return s2m_audio::out_db(); });
+    x0::own_tag(MOD, "NV", [] { return s2m_audio::out_mv(); });
     x0::every(MOD, "bodies50", x0::Rate::t50, [] { tick50(); });
     x0::every(MOD, "bodies100", x0::Rate::t100, [] { tick100(); });
     x0::every(MOD, "bodies250", x0::Rate::t250, [] { tick250(); });

@@ -467,6 +467,12 @@ sDB	sscope	s	peer
 sDB	srelay	i	1
 sDB	srule	s	puppet_per_peer
 sDB	slane	i	0
+sNV	smodule	s	bodies
+sNV	sfrom	s	host
+sNV	sscope	s	host
+sNV	srelay	i	0
+sNV	srule	s	host_list
+sNV	slane	i	0
 sWP	smodule	s	bodies
 sWP	sfrom	s	both
 sWP	sscope	s	peer

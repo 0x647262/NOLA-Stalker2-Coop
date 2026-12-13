@@ -6,11 +6,16 @@
 #include "s2m_lock.h"
 #include "s2m_dlgview.h"
 #include "s2m_qbranch.h"
+#include "s2m_gather_api.h"
 #include "s2m_solo_api.h"
 #include "s2m_bodies.h"
 #include "s2m_cine_x0.h"
 #include "s2x_hot_reg.h"
 
+// Defined in s2m_quest_host.cpp: when the host quest layer last logged a quest event, on the x0::now() clock.
+extern "C" double s2m_quest_host_last_event_at();
+
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -361,6 +366,18 @@ class XEnv : public s2t::Env
         if (s2m_lock::in_vendor() || s2m_lock::vend_trade_open())
             return false;
         return s2m_qbranch_dlg_active();
+    }
+    bool questSpeakerTalk() override
+    {
+        if (s2m_lock::in_vendor() || s2m_lock::vend_trade_open())
+            return false;
+        return s2m_gather_quest_talk();
+    }
+    double questSignalAt() override
+    {
+        if (s2m_lock::in_vendor() || s2m_lock::vend_trade_open())
+            return -1e9;
+        return std::max(s2m_qbranch_quest_answer_at(), s2m_quest_host_last_event_at());
     }
     bool hostSceneOpen() override
     {

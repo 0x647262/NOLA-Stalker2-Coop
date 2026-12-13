@@ -4575,6 +4575,8 @@ struct NoWeap
 
 const wchar_t *const NW_SID = L"Nola_DownedBlock";
 
+bool dv_getup_active();
+
 bool nw_effect(bool on)
 {
     return player_fx(on, NW_SID);
@@ -4584,7 +4586,10 @@ void noweap_tick()
 {
     Ref pw = local_pawn();
     bool alive = pw && alive_of(pw);
-    bool want = F_downnoweap.i() == 1 && F_lifeguard.i() == 1 && LF.down && alive && peer_in();
+    // The block outlives the downed state through the stand-up animation: lifting it at the revive
+    // lets the game draw the weapon while the hands are still hidden for the getup, so the gun hangs
+    // in the air. Released at the getup end, the game plays its normal equip once the player is up.
+    bool want = F_downnoweap.i() == 1 && F_lifeguard.i() == 1 && (LF.down || dv_getup_active()) && alive && peer_in();
     if (pw && !pw.same(NW.pawn))
     {
         NW.pawn = pw;
@@ -4628,6 +4633,11 @@ struct DownView
     double getupAt = -1;
     std::string getupWhy;
 } DV;
+
+bool dv_getup_active()
+{
+    return DV.getup;
+}
 
 constexpr double kGetupMax = 4.0;
 
@@ -6598,8 +6608,8 @@ X0_MODULE(damage)
         life_guard();
         god_keep();
         rescue_tick();
-        noweap_tick();
         downview_tick();
+        noweap_tick();
     });
     x0::every(x0::Mod::damage, "revive", x0::Rate::t100, [] {
         rv_tick();

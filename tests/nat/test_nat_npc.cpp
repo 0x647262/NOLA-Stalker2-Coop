@@ -1,3 +1,4 @@
+#include "../../src/s2n_client_logic.h"
 #include "../../src/s2n_nat_api.h"
 #include "../../src/s2r_bin.h"
 
@@ -149,6 +150,104 @@ static void test_floor_snap()
     CHECK(!s2nat::floor_snap_ok(zg + 13.0, zg), "just above the upward window is rejected");
 }
 
+// Feeds `n` probes 0.5 s apart at one spot; returns the last verdict.
+static bool feed_still(s2n_cli::HoverTrack &t, double &now, int n, double zg, double floorZ, bool supported = false,
+                       double x = 531616.0, double y = 465185.0)
+{
+    bool r = false;
+    for (int i = 0; i < n; ++i)
+    {
+        r = t.feed(now, x, y, zg, floorZ, true, supported);
+        now += 0.5;
+    }
+    return r;
+}
+
+static void test_hover_ground()
+{
+    const double zg = 3940.0;
+    // The measured case (a zombie copy): the host feet reference sat ~92 cm above the client floor.
+    {
+        s2n_cli::HoverTrack t;
+        double now = 100.0;
+        CHECK(!t.feed(now, 0, 0, zg, zg - 92.0, true, false), "the first probe of a deep floor is not trusted");
+        CHECK(!feed_still(t, now, 1, zg, zg - 92.0), "two probes are still not a hover");
+        CHECK(feed_still(t, now, 2, zg, zg - 92.0), "the same deep floor over a second grounds the copy");
+        CHECK(t.grounded && std::fabs(t.drop - 92.0) < 1e-9, "the confirmed hover remembers its depth");
+    }
+    // The same for a human that is not a zombie: nothing in the tracker knows the class.
+    {
+        s2n_cli::HoverTrack t;
+        double now = 10.0;
+        CHECK(feed_still(t, now, 4, 1500.0, 1500.0 - 75.0), "a standing human hovering 75 cm is grounded too");
+    }
+    // A floor inside the NavMesh window is the ordinary snap and never a hover.
+    {
+        s2n_cli::HoverTrack t;
+        double now = 10.0;
+        CHECK(!feed_still(t, now, 6, zg, zg - 30.0), "a floor 30 cm below the host feet is not a hover");
+        CHECK(!feed_still(t, now, 6, zg, zg - 50.0), "the 50 cm window edge is not a hover");
+    }
+    // What the 55 cm rejection protects: ledges, stairs, props and one-off hits.
+    {
+        s2n_cli::HoverTrack t;
+        double now = 10.0;
+        CHECK(!feed_still(t, now, 8, zg, zg - 92.0, true), "an NPC standing on a prop the probe cannot see stays up");
+        CHECK(!feed_still(t, now, 8, zg, zg - 300.0), "a floor a storey down is never the standing floor");
+    }
+    {
+        s2n_cli::HoverTrack t;
+        double now = 10.0;
+        bool any = false;
+        for (int i = 0; i < 10; ++i)
+        {
+            // Walking down stairs: the floor depth changes with every step.
+            any = any || t.feed(now, 100.0 * i, 0.0, zg, zg - 60.0 - 12.0 * i, false, false);
+            now += 0.5;
+        }
+        CHECK(!any, "a moving NPC on stairs is never grounded");
+        s2n_cli::HoverTrack u;
+        double n2 = 10.0;
+        bool wob = false;
+        for (int i = 0; i < 10; ++i)
+        {
+            wob = wob || u.feed(n2, 531616.0, 465185.0, zg, zg - 60.0 - 15.0 * (i % 3), true, false);
+            n2 += 0.5;
+        }
+        CHECK(!wob, "a floor depth that keeps changing never confirms");
+    }
+    {
+        s2n_cli::HoverTrack t;
+        double now = 10.0;
+        feed_still(t, now, 4, zg, zg - 92.0);
+        CHECK(t.grounded, "setup: confirmed hover");
+        CHECK(t.feed(now, 531616.0, 465185.0, zg + 3.0, zg - 92.0 + 3.0, false, false),
+              "a confirmed hover is kept while the NPC walks at the same depth");
+        CHECK(!t.feed(now + 0.5, 531700.0, 465185.0, zg, zg - 30.0, false, false) && !t.grounded,
+              "the grounding drops when the floor returns to the ordinary window");
+        feed_still(t, now, 4, zg, zg - 92.0);
+        CHECK(t.grounded, "setup: confirmed again");
+        CHECK(!t.feed(now, 531616.0, 465185.0, zg, zg - 92.0, true, true) && !t.grounded,
+              "a prop appearing under the feet drops the grounding");
+    }
+}
+
+static void test_host_feet()
+{
+    // Mesh root on the capsule bottom: nothing to correct.
+    s2n_cli::FeetTrack t;
+    for (int i = 0; i < 6; ++i)
+        CHECK(t.feed(0.0) == 0.0, "a mesh on the capsule bottom needs no correction");
+    // The measured case: the mesh stands ~75 cm below the capsule bottom.
+    s2n_cli::FeetTrack u;
+    CHECK(u.feed(-75.0) == 0.0 && u.feed(-74.0) == 0.0, "a displaced mesh is not trusted on one or two samples");
+    CHECK(u.feed(-75.0) == -75.0, "three agreeing samples correct the feet reference");
+    CHECK(u.feed(-120.0) == 0.0 && u.applied == 0.0, "a disagreeing sample drops the correction");
+    CHECK(u.feed(-5.0) == 0.0, "a mesh within the capsule tolerance is left alone");
+    CHECK(u.feed(-400.0) == 0.0, "a mesh implausibly far below is ignored");
+    CHECK(u.feed(40.0) == 0.0, "a mesh above the capsule bottom never lowers the reference");
+}
+
 static void test_leap_tracking()
 {
     CHECK(s2nat::leap_rate_cap(true, 4, 100.0, 450.0) > 450.0, "a falling leap lifts the correction cap");
@@ -263,6 +362,8 @@ int main()
     test_talk_copy_selection();
     test_pick_species();
     test_floor_snap();
+    test_hover_ground();
+    test_host_feet();
     test_leap_tracking();
     test_kill_weapon_strip();
     test_look_body_mesh();

@@ -394,6 +394,7 @@ class XEnv : public Env
     long long clNtSkip_ = 0;
     double clNtSkipLogAt_ = -1e9;
     std::unordered_map<uint64_t, double> deadInterLogAt_;
+    std::unordered_map<uint64_t, double> deadInterLostAt_;
     uint64_t invKeyGen_ = 0;
     uint64_t liveQuestEpoch_ = 0;
     std::unordered_set<std::string> liveQuestSids_;
@@ -1085,7 +1086,43 @@ class XEnv : public Env
         }
         int ok = 0;
         std::string order;
-        const auto plan = pure::interPlan(roles, active, on, forceOrder);
+        // An already armed corpse that has lost its search prompt: nothing of ours switches the search
+        // component off, so the game did. The forced order is re-run at once (hold off, search on, hold
+        // on) and the state the game did it in is recorded.
+        const int searchOffBefore = on ? pure::interSearchOff(roles, active) : 0;
+        const bool lost = allowDeadBody && !forceOrder && searchOffBefore > 0;
+        const auto plan = pure::interPlan(roles, active, on, forceOrder || lost);
+        if (lost)
+        {
+            const uint64_t key = static_cast<uint64_t>(a.address());
+            const double t = x0::now();
+            auto it = deadInterLostAt_.find(key);
+            if (it == deadInterLostAt_.end() || t - it->second >= 10.0)
+            {
+                if (deadInterLostAt_.size() > 64)
+                    deadInterLostAt_.clear();
+                deadInterLostAt_[key] = t;
+                bool isAlive = false;
+                x0::Call ca(a, L"IsAlive");
+                if (ca.run())
+                    isAlive = ca.rb();
+                double hp = -1.0;
+                x0::Call ch(a, L"GetHP");
+                if (ch.run())
+                    hp = ch.rd();
+                int dragOn = 0, otherOn = 0;
+                for (size_t i = 0; i < roles.size(); ++i)
+                {
+                    if (roles[i] == pure::InterRole::Drag && active[i])
+                        ++dragOn;
+                    else if (roles[i] == pure::InterRole::Other && active[i])
+                        ++otherOn;
+                }
+                x0::logf(x0::LogLevel::Info,
+                         "loot.inter_lost actor=%s search_off=%d drag_on=%d other_on=%d alive=%d hp=%.1f",
+                         lf_q(x0::obj_name(a)).c_str(), searchOffBefore, dragOn, otherOn, isAlive ? 1 : 0, hp);
+            }
+        }
         for (const pure::InterOp &op : plan)
         {
             if (op.slot < 0 || op.slot >= (int)comps.size())
@@ -1096,6 +1133,24 @@ class XEnv : public Env
                 order += ",";
             order += classes[op.slot];
             order += op.on ? ":1" : ":0";
+        }
+        // The plan enabled the search but the game left it off: the engine refuses the prompt on this body.
+        if (on && searchOffBefore > 0)
+        {
+            int refused = 0;
+            for (size_t i = 0; i < comps.size(); ++i)
+            {
+                if (roles[i] != pure::InterRole::Search)
+                    continue;
+                bool act = false;
+                x0::prop<bool>(comps[i], "bIsInteractionActive", act);
+                if (!act)
+                    ++refused;
+            }
+            if (refused > 0)
+                x0::log_every(x0::LogLevel::Info, "items_inter_refused", 10.0,
+                              "loot.inter_refused actor=" + lf_q(x0::obj_name(a)) +
+                                  " search_off=" + std::to_string(refused) + " forced=" + (forceOrder ? "1" : "0"));
         }
         if (allowDeadBody && !comps.empty() && x0::log_enabled(x0::LogLevel::Debug) &&
             (!order.empty() || ok < (int)plan.size()))

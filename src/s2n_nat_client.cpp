@@ -693,7 +693,10 @@ auto half_height_try(UObject *a, double &out) -> bool
     }
     return false;
 }
-auto floor_trace_z(UObject *worldCtx, UObject *ignoreActor, double x, double y, double zg, double &outZ) -> bool
+// `wide` also traces the physics-body, vehicle and destructible channels: a hit there under the feet means the
+// NPC stands on a prop the floor probe (static and dynamic world only) cannot see.
+auto floor_trace_z(UObject *worldCtx, UObject *ignoreActor, double x, double y, double zg, double &outZ,
+                   double below = 65.0, bool wide = false) -> bool
 {
     if (!worldCtx)
         return false;
@@ -714,16 +717,17 @@ auto floor_trace_z(UObject *worldCtx, UObject *ignoreActor, double x, double y, 
     // TArray<TEnumAsByte<EObjectTypeQuery>> (16 bytes: data, num, max).
     // ObjectTypeQuery1 (WorldStatic) is 0-indexed 0, ObjectTypeQuery2
     // (WorldDynamic) is 1; Pawn is 2 and must not be traced.
-    uint8_t types[2] = {0, 1};
+    uint8_t types[5] = {0, 1, 3, 4, 5};
+    const int32_t nTypes = wide ? 5 : 2;
     struct ObjArr
     {
         void *d;
         int32_t n, m;
-    } ots{types, 2, 2};
+    } ots{types, nTypes, nTypes};
     x0::Call c(ksl, L"LineTraceSingleForObjects");
     c.o(L"WorldContextObject", ctx)
         .v(L"Start", x0::Vec3{x, y, zg + 25.0})
-        .v(L"End", x0::Vec3{x, y, zg - 65.0})
+        .v(L"End", x0::Vec3{x, y, zg - below})
         .raw(L"ObjectTypes", &ots, static_cast<int>(sizeof ots))
         .b(L"bTraceComplex", false)
         .raw(L"ActorsToIgnore", &ign, static_cast<int>(sizeof ign))
@@ -6289,6 +6293,107 @@ auto gait_pick(Ent &e, UObject *a, double now, double sp, double err, bool movin
     return o.gait;
 }
 
+// Per-copy hover state (see s2n_cli::HoverTrack), keyed by the entry's address and stamped with its uid so a
+// recycled entry starts over.
+struct HoverSlot
+{
+    int uid = 0;
+    s2n_cli::HoverTrack tr;
+};
+std::unordered_map<const Ent *, HoverSlot> g_hover;
+auto hover_slot(const Ent &e) -> s2n_cli::HoverTrack &
+{
+    if (g_hover.size() > 512)
+        g_hover.clear();
+    HoverSlot &s = g_hover[&e];
+    if (s.uid != e.h.uid)
+    {
+        s.uid = e.h.uid;
+        s.tr.reset();
+    }
+    return s.tr;
+}
+auto hover_grounded(const Ent &e) -> bool
+{
+    auto it = g_hover.find(&e);
+    return it != g_hover.end() && it->second.uid == e.h.uid && it->second.tr.grounded;
+}
+
+// Probes the floor under a kinematic copy at (x, y) and stores it for the target height. The narrow window takes
+// the NavMesh standing floor. A floor further below is the standing floor only once it has proved to be a hover
+// (s2n_cli::HoverTrack): the same depth under the host's feet reference over several probes while the host NPC
+// stands, with nothing else solid under its feet.
+auto probe_floor(Ent &e, UObject *world, UObject *a, double x, double y, double now) -> void
+{
+    double hitZ = 0;
+    const bool hasHit = floor_trace_z(world, a, x, y, e.h.zg, hitZ);
+    if (hasHit)
+        K.flMaxDz = std::max(K.flMaxDz, std::fabs(hitZ - e.h.zg));
+    s2n_cli::HoverTrack &tr = hover_slot(e);
+    const bool wasGrounded = tr.grounded;
+    if (hasHit && s2nat::floor_snap_ok(hitZ, e.h.zg))
+    {
+        ++K.flOk;
+        e.floorZ = hitZ;
+        e.hasFloor = true;
+        tr.reset();
+    }
+    else
+    {
+        double deepZ = 0;
+        bool grounded = false;
+        // A hit above the feet is an obstacle, not a floor: only a miss or a hit below the window goes deeper.
+        const bool goDeep = !hasHit || hitZ < e.h.zg - s2n_cli::kHoverMinDropCm;
+        if (goDeep && floor_trace_z(world, a, x, y, e.h.zg, deepZ, s2n_cli::kHoverMaxDropCm))
+        {
+            double propZ = 0;
+            const bool supported =
+                floor_trace_z(world, a, x, y, e.h.zg, propZ, 50.0, true) && s2nat::floor_snap_ok(propZ, e.h.zg);
+            const bool still = std::hypot(e.h.vx, e.h.vy) <= C.natstill;
+            grounded = tr.feed(now, x, y, e.h.zg, deepZ, still, supported);
+            if (grounded)
+            {
+                e.floorZ = deepZ;
+                if (!wasGrounded && C.natlog)
+                {
+                    static int logged = 0;
+                    if (logged < 80)
+                    {
+                        ++logged;
+                        char b[260];
+                        snprintf(b, sizeof b,
+                                 "npc.hover_ground uid=%d nm=%s luid=%d mut=%d host_feet=%.0f floor=%.0f drop_cm=%.0f "
+                                 "hh=%.0f kz=%.0f samples=%d",
+                                 e.h.uid, e.h.nm.c_str(), e.luid, e.h.mut() ? 1 : 0, e.h.zg, deepZ, e.h.zg - deepZ,
+                                 e.hh, e.kz, tr.n);
+                        logl(b);
+                    }
+                }
+            }
+        }
+        else
+            tr.reset();
+        if (!grounded && wasGrounded && C.natlog)
+        {
+            static int logged = 0;
+            if (logged < 80)
+            {
+                ++logged;
+                logl("npc.hover_release uid=" + std::to_string(e.h.uid) + " nm=" + e.h.nm +
+                     " luid=" + std::to_string(e.luid));
+            }
+        }
+        e.hasFloor = grounded;
+        if (grounded)
+            ++K.flOk;
+        else
+            hasHit ? ++K.flRej : ++K.flMiss;
+    }
+    e.floorAt = now;
+    e.floorX = x;
+    e.floorY = y;
+}
+
 auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *tgt) -> void
 {
     bool soft = e.how == CopyHow::kAdoptSoft;
@@ -8082,28 +8187,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             const int nProbe = std::min<int>((int)cands.size(), kFloorBudget);
             for (int i = 0; i < nProbe; ++i)
             {
-                Ent &e = *cands[i].e;
-                double hitZ = 0;
-                const bool hasHit = floor_trace_z(me, cands[i].a, e.kx, e.ky, e.h.zg, hitZ);
-                if (hasHit)
-                    K.flMaxDz = std::max(K.flMaxDz, std::fabs(hitZ - e.h.zg));
-                if (hasHit && s2nat::floor_snap_ok(hitZ, e.h.zg))
-                {
-                    ++K.flOk;
-                    e.floorZ = hitZ;
-                    e.hasFloor = true;
-                    e.floorX = e.kx;
-                    e.floorY = e.ky;
-                    e.floorAt = now;
-                }
-                else
-                {
-                    hasHit ? ++K.flRej : ++K.flMiss;
-                    e.hasFloor = false;
-                    e.floorAt = now;
-                    e.floorX = e.kx;
-                    e.floorY = e.ky;
-                }
+                probe_floor(*cands[i].e, me, cands[i].a, cands[i].e->kx, cands[i].e->ky, now);
             }
         }
     }
@@ -8918,10 +9002,10 @@ auto kin_frame() -> void
         e.kvx = tvx;
         e.kvy = tvy;
         e.kvz = tvz;
-        if (!mut && C.natfloor && e.hasFloor && now - e.floorAt < 2.0 && std::fabs(tvz) < 20.0 &&
-            std::hypot(e.kx - e.floorX, e.ky - e.floorY) <= 25.0 && s2nat::floor_snap_ok(e.floorZ, tz))
-            tz = e.floorZ;
-        tz += e.hh;
+        // A copy known to hover is probed at the spot it stands on before its first write after a restart
+        // (spawn, or the stand-up hold ending), or its height would rise toward the host's reference for the
+        // half second until the periodic probe.
+        const bool firstFrame = !e.kOn || e.kAt < 0;
         if (!e.kOn)
         {
             e.kOn = true;
@@ -9003,6 +9087,13 @@ auto kin_frame() -> void
                 }
             }
         }
+        if (!mut && firstFrame && C.natfloor && me && std::fabs(tvz) < 20.0 && hover_grounded(e))
+            probe_floor(e, me, a, e.kx, e.ky, now);
+        if (!mut && C.natfloor && e.hasFloor && now - e.floorAt < 2.0 && std::fabs(tvz) < 20.0 &&
+            std::hypot(e.kx - e.floorX, e.ky - e.floorY) <= 25.0 &&
+            (s2nat::floor_snap_ok(e.floorZ, tz) || hover_grounded(e)))
+            tz = e.floorZ;
+        tz += e.hh;
         const double gainZ = mut ? 20.0 : 12.0;
         const double snapZ = mut ? 100.0 : 150.0;
         {

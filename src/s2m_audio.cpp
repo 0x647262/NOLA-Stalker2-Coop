@@ -8,9 +8,12 @@
 #include <windows.h>
 
 #include "s2m_audio.h"
+#include "s2m_audio_logic.h"
 #include "s2m_bodies.h"
 #include "s2m_bodies_logic.h"
+#include "s2n_nat_api.h"
 #include "s2x.h"
+#include "s2x_archetype.h"
 #include "s2x_extern.h"
 #include "s2x_hot.h"
 
@@ -22,6 +25,8 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 extern "C" uint64_t s2m_audio_load_asset_none(const wchar_t *)
@@ -149,18 +154,7 @@ std::vector<Ref> comps(const Ref &o, const wchar_t *cls)
 // -------------------------------------------------------------------------
 // #10 Detector Beeps + S2.2 Player Campfire Guitar via shared PostEvent detour (#DB)
 // -------------------------------------------------------------------------
-constexpr uint32_t ak_fnv1(const char *s)
-{
-    uint32_t h = 0x811c9dc5u;
-    for (; *s; ++s)
-    {
-        unsigned char c = static_cast<unsigned char>(*s);
-        if (c >= 'A' && c <= 'Z')
-            c = static_cast<unsigned char>(c + 32);
-        h = (h * 0x01000193u) ^ c;
-    }
-    return h;
-}
+using s2m_audio_logic::ak_fnv1;
 
 struct DbEvRow
 {
@@ -416,6 +410,94 @@ std::atomic<uint32_t> g_dbRingRead{0};
 std::atomic<uint32_t> g_dbTxSeq{0};
 std::atomic<uint32_t> g_dbDropCount{0};
 
+// -------------------------------------------------------------------------
+// Mutant vocal relay (roars, screams, howls, growls, barks). The host's PostEvent detour sees every
+// Wwise post; a vocal posted on a mutant's AkComponent is queued for the main thread. The copy of a
+// mutant runs no AI on the client, so nothing posts these there.
+// -------------------------------------------------------------------------
+constexpr int kMvMaxAk = 160;
+constexpr size_t kMvMaxActors = 16;
+struct MvAkSnap
+{
+    int n = 0;
+    uint64_t ak[kMvMaxAk]{};
+    uint32_t nm[kMvMaxAk]{};
+};
+MvAkSnap g_mvAkBuf[2]{};
+std::atomic<int> g_mvAkIdx{0};
+std::atomic<int> g_mvRole{0}; // 0 off, 1 host, 2 client
+
+constexpr uint32_t kMvRingSize = 64;
+struct MvRingItem
+{
+    std::atomic<uint32_t> ready{0};
+    uint16_t ev = 0;
+    uint32_t nm = 0;
+    uint64_t obj = 0;
+};
+MvRingItem g_mvRing[kMvRingSize]{};
+std::atomic<uint32_t> g_mvRingWrite{0};
+std::atomic<uint32_t> g_mvRingRead{0};
+std::atomic<uint32_t> g_mvRingDrop{0};
+// Client: tick of the last vocal posted by the game itself, per table row.
+std::atomic<uint64_t> g_mvNativeMs[s2m_audio_logic::kMvEvCount]{};
+// Host: the last few event ids posted on a mutant that are not in the vocal table, for the log.
+constexpr uint32_t kMvOtherSlots = 8;
+std::atomic<uint32_t> g_mvOtherIds[kMvOtherSlots]{};
+std::atomic<uint32_t> g_mvOtherW{0};
+std::atomic<uint32_t> g_mvOtherN{0};
+
+void mv_note_post(uint32_t id, uint64_t obj)
+{
+    const int role = g_mvRole.load(std::memory_order_relaxed);
+    if (role == 0)
+        return;
+    const int ev = s2m_audio_logic::mv_find(id);
+    if (role == 2)
+    {
+        if (ev >= 0)
+            g_mvNativeMs[ev].store(GetTickCount64(), std::memory_order_relaxed);
+        return;
+    }
+    const MvAkSnap &snap = g_mvAkBuf[g_mvAkIdx.load(std::memory_order_acquire)];
+    const int n = std::clamp(snap.n, 0, kMvMaxAk);
+    uint32_t nm = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        if (snap.ak[i] == obj)
+        {
+            nm = snap.nm[i];
+            break;
+        }
+    }
+    if (ev < 0)
+    {
+        if (nm)
+        {
+            g_mvOtherIds[g_mvOtherW.fetch_add(1, std::memory_order_relaxed) % kMvOtherSlots].store(
+                id, std::memory_order_relaxed);
+            g_mvOtherN.fetch_add(1, std::memory_order_relaxed);
+        }
+        return;
+    }
+    uint32_t w = g_mvRingWrite.load(std::memory_order_relaxed);
+    for (;;)
+    {
+        if (w - g_mvRingRead.load(std::memory_order_acquire) >= kMvRingSize)
+        {
+            g_mvRingDrop.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        if (g_mvRingWrite.compare_exchange_weak(w, w + 1, std::memory_order_acq_rel, std::memory_order_relaxed))
+            break;
+    }
+    MvRingItem &it = g_mvRing[w & (kMvRingSize - 1)];
+    it.ev = static_cast<uint16_t>(ev);
+    it.nm = nm;
+    it.obj = obj;
+    it.ready.store(1, std::memory_order_release);
+}
+
 bool db_sig_ok(const uint8_t *p)
 {
     __try
@@ -438,7 +520,10 @@ uint32_t db_post_event_detour(uint32_t in_eventID, uint64_t in_gameObjectID, uin
 
     const int idx = db_find_ev(in_eventID);
     if (idx < 0)
+    {
+        mv_note_post(in_eventID, in_gameObjectID);
         return ret;
+    }
 
     const uint8_t kind = kDbEvs[idx].kind;
     if (kind == 1 && !g_dbAllowDetArt.load(std::memory_order_relaxed))
@@ -1015,6 +1100,389 @@ void db_rx_tick(double now)
         }
     }
 }
+
+// ---- mutant vocal relay, main thread ----
+struct MvActor
+{
+    uint32_t nm = 0;
+    std::vector<uint64_t> aks;
+    double at = -100;
+};
+struct MvTx
+{
+    uint16_t ev = 0;
+    uint32_t nm = 0;
+    uint32_t seq = 0;
+    double at = 0;
+};
+struct MvRxView
+{
+    uint32_t lastSeq = 0;
+    double rxAt = -100;
+    int lastSess = -1;
+    uint64_t lastSnapSeq = 0;
+};
+struct MvState
+{
+    double akAt = -100, logAt = 0;
+    std::unordered_map<uint64_t, MvActor> actors;
+    std::vector<MvTx> txQ;
+    uint32_t txSeq = 0;
+    s2m_audio_logic::MvGate gate{256};
+    std::array<MvRxView, x0::kMaxClients> rx{};
+    std::array<Ref, s2m_audio_logic::kMvEvCount> assets{};
+    std::array<bool, s2m_audio_logic::kMvEvCount> miss{};
+    uint64_t worldEpoch = 0;
+    int nActors = 0, nAk = 0;
+    int tx = 0, gated = 0, unk = 0, rxN = 0, played = 0, dup = 0, noTgt = 0, tooFar = 0, noAsset = 0;
+    int unkLogged = 0, otherLogged = 0;
+    std::array<int, s2m_audio_logic::kMvClassCount> clsTx{}, clsRx{};
+};
+MvState g_mv;
+
+bool mv_log_due(int n)
+{
+    return n <= 20 || n % 25 == 0;
+}
+
+// Host: the AkComponents of the mutants near a remote player, keyed to the actor's name id.
+void mv_refresh_ak(double now)
+{
+    if (now - g_mv.akAt < 0.5)
+        return;
+    g_mv.akAt = now;
+    const int next = 1 - g_mvAkIdx.load(std::memory_order_relaxed);
+    MvAkSnap &dst = g_mvAkBuf[next];
+    dst.n = 0;
+    std::vector<std::pair<double, Ref>> cands;
+    std::vector<const x0::Snap *> rs;
+    for (int v = 0; v < x0::views(); ++v)
+    {
+        const x0::Snap &r = x0::remote(v);
+        if (r.ok && r.has_pos)
+            rs.push_back(&r);
+    }
+    if (!rs.empty())
+    {
+        const double R = x0::fd("wsr", 11000.0);
+        const double R2 = R * R;
+        for (const Ref &o : x0::all_of(L"Pawn"))
+        {
+            if (!valid(o))
+                continue;
+            const std::string name = x0::obj_name(o);
+            if (!nola::archetype::is_mutant_class(name) || s2m_audio_logic::mv_actor_nm(name) == 0)
+                continue;
+            Vec3 q{};
+            if (!loc(o, q))
+                continue;
+            double best = R2 + 1.0;
+            for (const x0::Snap *r : rs)
+                best = std::min(best, (q.x - r->x) * (q.x - r->x) + (q.y - r->y) * (q.y - r->y));
+            if (best <= R2)
+                cands.emplace_back(best, o);
+        }
+        std::sort(cands.begin(), cands.end(),
+                  [](const std::pair<double, Ref> &a, const std::pair<double, Ref> &b) { return a.first < b.first; });
+        if (cands.size() > kMvMaxActors)
+            cands.resize(kMvMaxActors);
+    }
+    std::unordered_set<uint64_t> live;
+    for (const auto &c : cands)
+    {
+        const Ref &o = c.second;
+        const uint32_t nm = s2m_audio_logic::mv_actor_nm(x0::obj_name(o));
+        MvActor &a = g_mv.actors[o.address()];
+        if (a.nm != nm || now - a.at > 3.0)
+        {
+            a.nm = nm;
+            a.at = now;
+            a.aks.clear();
+            for (const Ref &ak : comps(o, L"/Script/AkAudio.AkComponent"))
+                if (valid(ak))
+                    a.aks.push_back(ak.address());
+        }
+        live.insert(o.address());
+        for (uint64_t ak : a.aks)
+            if (dst.n < kMvMaxAk)
+            {
+                dst.ak[dst.n] = ak;
+                dst.nm[dst.n] = nm;
+                ++dst.n;
+            }
+    }
+    for (auto it = g_mv.actors.begin(); it != g_mv.actors.end();)
+        it = live.count(it->first) ? std::next(it) : g_mv.actors.erase(it);
+    g_mv.nActors = static_cast<int>(cands.size());
+    g_mv.nAk = dst.n;
+    g_mvAkIdx.store(next, std::memory_order_release);
+}
+
+void mv_drain_tx(double now)
+{
+    using namespace s2m_audio_logic;
+    for (uint32_t steps = 0; steps < kMvRingSize; ++steps)
+    {
+        const uint32_t r = g_mvRingRead.load(std::memory_order_relaxed);
+        MvRingItem &it = g_mvRing[r & (kMvRingSize - 1)];
+        if (it.ready.load(std::memory_order_acquire) == 0)
+            break;
+        const uint16_t ev = it.ev;
+        const uint32_t nm = it.nm;
+        const uint64_t obj = it.obj;
+        it.ready.store(0, std::memory_order_release);
+        g_mvRingRead.store(r + 1, std::memory_order_release);
+        if (ev >= kMvEvCount)
+            continue;
+        if (nm == 0)
+        {
+            // Posted by something that is not a known mutant component (a temporary component or an
+            // attached actor): the log shows which object to map next.
+            g_mv.unk++;
+            if (mv_log_due(++g_mv.unkLogged))
+                LOG(fmt("audio.mv_unk ev=%s obj=0x%llx n=%d", kMvEvs[ev].name, static_cast<unsigned long long>(obj),
+                        g_mv.unkLogged));
+            continue;
+        }
+        if (!g_mv.gate.allow(nm, ev, now))
+        {
+            g_mv.gated++;
+            continue;
+        }
+        if (++g_mv.txSeq == 0)
+            g_mv.txSeq = 1;
+        g_mv.txQ.push_back(MvTx{ev, nm, g_mv.txSeq, now});
+        g_mv.tx++;
+        const int cn = ++g_mv.clsTx[kMvEvs[ev].cls];
+        if (mv_log_due(cn))
+            LOG(fmt("audio.mv_tx class=%s ev=%s nm=%u n=%d", kMvClassName[kMvEvs[ev].cls], kMvEvs[ev].name, nm, cn));
+    }
+    std::vector<MvTx> keep;
+    for (const MvTx &e : g_mv.txQ)
+        if (now - e.at < kMvKeepS)
+            keep.push_back(e);
+    while (keep.size() > kMvWireMax)
+        keep.erase(keep.begin());
+    g_mv.txQ.swap(keep);
+}
+
+Ref mv_load_ev(uint16_t ev)
+{
+    using namespace s2m_audio_logic;
+    if (ev >= kMvEvCount)
+        return Ref{};
+    if (valid(g_mv.assets[ev]))
+        return g_mv.assets[ev];
+    if (g_mv.miss[ev])
+        return Ref{};
+    const MvEvRow &row = kMvEvs[ev];
+    const std::string pfx = "/Game/_STALKER2/Audio/WwiseAudio/Events/Mutants/";
+    Ref a;
+    const char *how = "path";
+    for (const std::string &folder : mv_folders(row.mutant))
+    {
+        const std::wstring p = W(pfx + folder + "/" + row.name + "." + row.name);
+        a = x0::find_path(p.c_str());
+        if (!valid(a))
+        {
+            const uint64_t q = s2x_load_asset(p.c_str());
+            if (q)
+                a = Ref::addr(q);
+        }
+        if (valid(a))
+            break;
+    }
+    if (!valid(a))
+    {
+        how = "scan";
+        for (const Ref &o : x0::all_of(L"AkAudioEvent", 2))
+            if (valid(o) && x0::obj_name(o) == row.name)
+            {
+                a = o;
+                break;
+            }
+    }
+    if (valid(a))
+        g_mv.assets[ev] = a;
+    else
+    {
+        g_mv.miss[ev] = true;
+        how = "none";
+    }
+    LOG(fmt("audio.mv_asset ev=%s ok=%d how=%s", row.name, valid(a) ? 1 : 0, how));
+    return a;
+}
+
+void mv_play_remote(uint16_t ev, uint32_t nm)
+{
+    using namespace s2m_audio_logic;
+    const MvEvRow &row = kMvEvs[ev];
+    if (mv_native_heard(g_mvNativeMs[ev].load(std::memory_order_relaxed), GetTickCount64()))
+    {
+        g_mv.dup++;
+        return;
+    }
+    uint64_t wa = 0, ma = 0, aa = 0;
+    try
+    {
+        aa = s2nat::actor(std::to_string(nm), wa, ma);
+    }
+    catch (...)
+    {
+        aa = 0;
+    }
+    const Ref actor = aa ? Ref::addr(aa) : Ref{};
+    Vec3 L{};
+    if (!valid(actor) || !loc(actor, L))
+    {
+        g_mv.noTgt++;
+        return;
+    }
+    const Ref lp = local_pawn();
+    Vec3 me{};
+    if (loc(lp, me))
+    {
+        const double dx = L.x - me.x, dy = L.y - me.y, dz = L.z - me.z;
+        if (std::sqrt(dx * dx + dy * dy + dz * dz) > kMvMaxDistCm)
+        {
+            g_mv.tooFar++;
+            return;
+        }
+    }
+    const Ref evAsset = mv_load_ev(ev);
+    if (!valid(evAsset))
+    {
+        g_mv.noAsset++;
+        return;
+    }
+    const Ref ak = x0::find_path(L"/Script/AkAudio.Default__AkGameplayStatics");
+    if (!valid(ak))
+        return;
+    Rot R{};
+    rot(actor, R);
+    struct MirrorGuard
+    {
+        MirrorGuard()
+        {
+            t_dbInMirror = true;
+        }
+        ~MirrorGuard()
+        {
+            t_dbInMirror = false;
+        }
+    } mg;
+    Call(ak, L"PostEventAtLocation")
+        .o(L"AkEvent", evAsset)
+        .v(L"Location", L)
+        .r(L"Orientation", R)
+        .o(L"WorldContextObject", valid(lp) ? lp : actor)
+        .run();
+    g_mv.played++;
+    const int cn = ++g_mv.clsRx[row.cls];
+    if (mv_log_due(cn))
+        LOG(fmt("audio.mv_rx class=%s ev=%s nm=%u n=%d", kMvClassName[row.cls], row.name, nm, cn));
+}
+
+void mv_rx_tick(double now)
+{
+    using namespace s2m_audio_logic;
+    const uint64_t ep = x0::local_world_epoch();
+    if (ep && g_mv.worldEpoch && ep != g_mv.worldEpoch)
+    {
+        g_mv.assets.fill(Ref{});
+        g_mv.miss.fill(false);
+    }
+    if (ep)
+        g_mv.worldEpoch = ep;
+    const int nv = std::clamp(x0::views(), 1, x0::kMaxClients);
+    for (int v = 0; v < nv; ++v)
+    {
+        MvRxView &rv = g_mv.rx[v];
+        const int sess = x0::peer(v).sessions;
+        if (sess != rv.lastSess)
+        {
+            rv.lastSess = sess;
+            rv.lastSeq = 0;
+            rv.lastSnapSeq = 0;
+        }
+        const uint64_t snapSeq = x0::remote(v).seq;
+        if (snapSeq != 0 && snapSeq == rv.lastSnapSeq)
+            continue;
+        rv.lastSnapSeq = snapSeq;
+        std::string part;
+        if (!x0::rpart("NV", part, v) || part.empty())
+            continue;
+        size_t pos = 0;
+        while (pos < part.size())
+        {
+            const size_t semi = part.find(';', pos);
+            const std::string_view tok = (semi == std::string::npos) ? std::string_view(part).substr(pos)
+                                                                     : std::string_view(part).substr(pos, semi - pos);
+            pos = (semi == std::string::npos) ? part.size() : semi + 1;
+            MvWire w;
+            if (!mv_decode(tok, w) || !mv_seq_accept(rv.lastSeq, rv.rxAt, w.seq, now))
+                continue;
+            g_mv.rxN++;
+            mv_play_remote(w.ev, w.nm);
+        }
+    }
+}
+
+void mv_frame(double now, bool on)
+{
+    const int role = !on ? 0 : (x0::is_host() ? 1 : (x0::is_client() ? 2 : 0));
+    const int prev = g_mvRole.exchange(role, std::memory_order_relaxed);
+    if (role != prev)
+    {
+        g_mv.txQ.clear();
+        g_mv.gate.clear();
+        g_mv.actors.clear();
+        g_mvAkBuf[0].n = g_mvAkBuf[1].n = 0;
+    }
+    if (role == 1)
+    {
+        mv_refresh_ak(now);
+        mv_drain_tx(now);
+    }
+    else if (role == 2)
+        mv_rx_tick(now);
+}
+
+void mv_log_10s()
+{
+    const int role = g_mvRole.load(std::memory_order_relaxed);
+    if (role == 0)
+        return;
+    const uint32_t drop = g_mvRingDrop.exchange(0, std::memory_order_relaxed);
+    const uint32_t other = g_mvOtherN.exchange(0, std::memory_order_relaxed);
+    if (other)
+    {
+        std::vector<uint32_t> ids;
+        for (auto &slot : g_mvOtherIds)
+            if (const uint32_t id = slot.exchange(0, std::memory_order_relaxed))
+                ids.push_back(id);
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        std::string s;
+        for (uint32_t id : ids)
+            s += (s.empty() ? "" : ",") + fmt("0x%08x", id);
+        if (mv_log_due(++g_mv.otherLogged))
+            LOG(fmt("audio.mv_other n=%u ids=%s", other, s.c_str()));
+    }
+    if (g_mv.tx || g_mv.gated || g_mv.unk || drop || g_mv.rxN || g_mv.played || g_mv.dup || g_mv.noTgt || g_mv.tooFar ||
+        g_mv.noAsset)
+    {
+        const auto &c = role == 1 ? g_mv.clsTx : g_mv.clsRx;
+        LOG(fmt("audio.mv_stat10 role=%s tx=%d gated=%d unk=%d ring_drop=%u rx=%d played=%d dup=%d no_tgt=%d far=%d "
+                "no_asset=%d roar=%d scream=%d howl=%d growl=%d bark=%d actors=%d ak=%d",
+                role == 1 ? "host" : "client", g_mv.tx, g_mv.gated, g_mv.unk, drop, g_mv.rxN, g_mv.played, g_mv.dup,
+                g_mv.noTgt, g_mv.tooFar, g_mv.noAsset, c[s2m_audio_logic::kMvRoar], c[s2m_audio_logic::kMvScream],
+                c[s2m_audio_logic::kMvHowl], c[s2m_audio_logic::kMvGrowl], c[s2m_audio_logic::kMvBark], g_mv.nActors,
+                g_mv.nAk));
+        g_mv.tx = g_mv.gated = g_mv.unk = g_mv.rxN = g_mv.played = g_mv.dup = g_mv.noTgt = g_mv.tooFar = g_mv.noAsset =
+            0;
+    }
+}
 } // namespace
 
 namespace s2m_audio
@@ -1027,6 +1495,18 @@ void db_note_local_det(bool on)
 void db_note_local_art_inspect(bool on)
 {
     g_dbLocalArtInspectOn.store(on, std::memory_order_relaxed);
+}
+
+std::string out_mv()
+{
+    if (g_mvRole.load(std::memory_order_relaxed) != 1 || g_mv.txQ.empty())
+        return "";
+    const double now = x0::now();
+    std::string s;
+    for (const MvTx &e : g_mv.txQ)
+        if (now - e.at < s2m_audio_logic::kMvKeepS)
+            s2m_audio_logic::mv_encode(s, s2m_audio_logic::MvWire{e.ev, e.nm, e.seq});
+    return s.empty() ? s : "#NV:" + s;
 }
 
 std::string out_db()
@@ -1052,6 +1532,7 @@ void db_frame()
 {
     const bool anyOn = (x0::fi("padetbeep", 1) == 1) || (x0::fi("padetanombeep", 1) == 1) ||
                        (x0::fi("paguitar", 1) == 1) || (x0::fi("paartaudio", 1) == 1);
+    const bool mvOn = x0::fi("pamvoice", 1) == 1;
     if (!anyOn)
     {
         g_dbAllowDetArt.store(false, std::memory_order_relaxed);
@@ -1059,15 +1540,23 @@ void db_frame()
         g_dbAllowGuitar.store(false, std::memory_order_relaxed);
         g_dbAllowArtInspect.store(false, std::memory_order_relaxed);
         g_dbHasLocalPawn.store(false, std::memory_order_relaxed);
-        return;
+        if (!mvOn)
+        {
+            g_mvRole.store(0, std::memory_order_relaxed);
+            return;
+        }
     }
     if (!g_dbDet && !g_dbTried)
         db_install();
     const double now = x0::now();
-    db_refresh_local_ak(now);
-    db_drain_tx(now);
-    db_preload_step(now);
-    db_rx_tick(now);
+    if (anyOn)
+    {
+        db_refresh_local_ak(now);
+        db_drain_tx(now);
+        db_preload_step(now);
+        db_rx_tick(now);
+    }
+    mv_frame(now, mvOn);
 }
 
 void db_log_10s(double now)
@@ -1076,6 +1565,7 @@ void db_log_10s(double now)
         g_db.logAt = now;
     if (now - g_db.logAt < 10.0)
         return;
+    mv_log_10s();
     const uint32_t drops = g_dbDropCount.exchange(0, std::memory_order_relaxed);
     if (g_db.detTx || g_db.detRx || g_db.anomTx || g_db.anomRx || g_db.gitTx || g_db.gitRx || g_db.artTx ||
         g_db.artRx || g_db.noAsset || g_db.dropped || drops)

@@ -105,6 +105,11 @@ struct Env
     // An active quest-graph dialogue and an open host scene, both already false inside a vendor screen.
     virtual bool questDialogActive() = 0;
     virtual bool hostSceneOpen() = 0;
+    // The host is talking to a quest speaker that is not a vendor (false inside a vendor screen).
+    virtual bool questSpeakerTalk() = 0;
+    // When the host's quest system last did something tied to a quest (a quest-graph answer shown in a dialogue,
+    // a quest event or journal change); -1e9 when never, and inside a vendor screen.
+    virtual double questSignalAt() = 0;
     virtual TraceHit trace(double ax, double ay, double az, double bx, double by, double bz) = 0;
     virtual ActorRef spawnStreamingSource(double x, double y, double z) = 0;
     virtual int streamReady(double x, double y, double z, double radius) = 0;
@@ -199,6 +204,11 @@ struct Cine
     std::string rk;
     bool rm = false;
     bool mEp = false;
+    bool rq = false;  // this packet: the host's conversation is a quest one
+    bool qEp = false; // a quest conversation was announced during the current remote scene
+    bool qd = false;  // host: the current conversation partner is a quest speaker
+    double qdAt = -1e9;
+    double onAt = -1e9; // host: when the current scene signal rose
     bool rc = false;
     double hideUntil = 0;
     bool cjWant = false;
@@ -415,6 +425,7 @@ class Travel
     void lrApply();
 
     bool mqOk();
+    bool dlgOk();
     int mqFlag();
     void cineTick0();
     void cineFreeze();

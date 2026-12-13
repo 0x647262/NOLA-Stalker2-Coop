@@ -3713,18 +3713,31 @@ inline FarOut far_step(const Ctx &C, FarPos &F, double now, double recv, double 
 
 // Far-body mesh choice. Meshes that are not visible on the source pawn (dummy heads, hidden armour
 // parts) are dropped before the cap so they can never evict a visible one.
+// The game's modular parts are named by slot prefix (SK_fac_* face, SK_glo_*/SK_han_* gloves, SK_hea_*
+// headgear, SK_mas_* mask), so the asset leaf is matched on those prefixes as well as on plain words.
+// Order: main body, head/face, hands, helmet/mask, everything else.
+inline bool far_leaf_slot(const std::string &leaf, const char *slot)
+{
+    const std::string s(slot);
+    return leaf.rfind(s, 0) == 0 || leaf.rfind("sk_" + s, 0) == 0;
+}
 inline int far_mesh_prio(bool main, const std::string &path)
 {
     if (main)
         return 0;
     std::string low = det_lower(path);
+    size_t sl = low.find_last_of('/');
+    const std::string leaf = sl == std::string::npos ? low : low.substr(sl + 1);
     if (low.find("head") != std::string::npos || low.find("face") != std::string::npos ||
-        low.find("hair") != std::string::npos)
+        low.find("hair") != std::string::npos || far_leaf_slot(leaf, "fac_"))
         return 1;
-    if (low.find("helmet") != std::string::npos || low.find("mask") != std::string::npos ||
-        low.find("hood") != std::string::npos)
+    if (far_leaf_slot(leaf, "glo_") || far_leaf_slot(leaf, "han_") || low.find("glove") != std::string::npos ||
+        low.find("hand") != std::string::npos)
         return 2;
-    return 3;
+    if (low.find("helmet") != std::string::npos || low.find("mask") != std::string::npos ||
+        low.find("hood") != std::string::npos || far_leaf_slot(leaf, "hea_") || far_leaf_slot(leaf, "mas_"))
+        return 3;
+    return 4;
 }
 constexpr size_t kFarMeshMax = 3;
 template <class E> inline void far_trim(std::vector<E> &list)
@@ -4528,6 +4541,157 @@ inline NullMeshAct null_mesh_step(std::optional<double> &nullAt, bool hasAsset, 
     if (now - *nullAt >= grace)
         return NullMeshAct::recycle;
     return NullMeshAct::ok;
+}
+
+// Puppet body-part audit. The armor redress swaps the generator picks (body, face/mask, gloves, ...)
+// on the puppet, and the native rebuild can leave a pick without a visible skeletal component (the
+// head or the arms vanish while the hit proxy keeps working). `picks` is the generator pick list
+// ("Ful_x/Fac_y/Glo_z"). The shortage test is count-based because asset leaf names are not a stable
+// function of the pick name; leaf names are only used to choose which hidden part to show again.
+inline std::vector<std::string> parts_picks(const std::string &picks)
+{
+    std::vector<std::string> out;
+    size_t i = 0;
+    while (i <= picks.size())
+    {
+        size_t j = picks.find('/', i);
+        if (j == std::string::npos)
+            j = picks.size();
+        std::string t = det_lower(picks.substr(i, j - i));
+        if (!t.empty() && t != "-" && t != "empty")
+            out.push_back(std::move(t));
+        i = j + 1;
+    }
+    return out;
+}
+struct PartSt
+{
+    std::string leaf; // lower-case asset leaf, empty without an asset
+    bool asset = false;
+    bool shown = true; // visible, not hidden in game, not owner-no-see
+};
+struct PartPlan
+{
+    int picks = 0;
+    int shown = 0;  // parts with an asset that render
+    int hidden = 0; // parts with an asset that do not render
+    int bare = 0;   // parts without an asset
+    int lack = 0;   // picks that no rendering part can stand for, after the reshow list is applied
+    std::vector<size_t> reshow;
+};
+inline bool part_matches_pick(const std::string &leaf, const std::vector<std::string> &picks)
+{
+    if (leaf.empty())
+        return false;
+    for (const std::string &p : picks)
+        if (leaf.find(p) != std::string::npos)
+            return true;
+    return false;
+}
+inline PartPlan parts_plan(const std::vector<std::string> &picks, const std::vector<PartSt> &parts)
+{
+    PartPlan o;
+    o.picks = (int)picks.size();
+    for (size_t i = 0; i < parts.size(); ++i)
+    {
+        const PartSt &p = parts[i];
+        if (!p.asset)
+            o.bare++;
+        else if (p.shown)
+            o.shown++;
+        else
+        {
+            o.hidden++;
+            if (part_matches_pick(p.leaf, picks))
+                o.reshow.push_back(i);
+        }
+    }
+    o.lack = std::max(0, o.picks - o.shown - (int)o.reshow.size());
+    return o;
+}
+// Audit schedule: a burst of checks after the puppet is adopted or re-dressed (the native rebuild
+// can finish a frame or more later), then a slow tick that only restores visibility. A shortage has
+// to be seen on two checks in a row before the puppet is re-dressed, and re-dressing is bounded.
+constexpr int kPartBurst = 4;
+constexpr double kPartBurstAt[kPartBurst] = {1.0, 2.0, 4.0, 8.0};
+constexpr double kPartIdleS = 5.0;
+constexpr int kPartRedressMax = 2;
+struct PartWatch
+{
+    double from = -1;
+    double nextAt = 0;
+    int chk = 0;
+    int shortRuns = 0;
+    int redress = 0;
+    bool gaveUp = false;
+};
+enum class PartAct
+{
+    ok,
+    reshow,
+    redress,
+    giveup
+};
+inline const char *part_act_name(PartAct a)
+{
+    switch (a)
+    {
+    case PartAct::reshow:
+        return "reshow";
+    case PartAct::redress:
+        return "redress";
+    case PartAct::giveup:
+        return "giveup";
+    default:
+        return "ok";
+    }
+}
+// `fresh`: a new body (clears the redress budget); otherwise only the check burst restarts.
+inline void parts_arm(PartWatch &w, double now, bool fresh)
+{
+    if (fresh)
+    {
+        w.redress = 0;
+        w.gaveUp = false;
+    }
+    w.from = now;
+    w.chk = 0;
+    w.shortRuns = 0;
+    w.nextAt = now + kPartBurstAt[0];
+}
+inline bool parts_due(const PartWatch &w, double now)
+{
+    return w.from >= 0 && now >= w.nextAt;
+}
+inline PartAct parts_step(PartWatch &w, double now, const PartPlan &p)
+{
+    const bool burst = w.chk < kPartBurst;
+    w.chk++;
+    w.nextAt = w.chk < kPartBurst ? w.from + kPartBurstAt[w.chk] : now + kPartIdleS;
+    if (!p.reshow.empty())
+    {
+        w.shortRuns = 0;
+        return PartAct::reshow;
+    }
+    if (p.lack <= 0)
+    {
+        w.shortRuns = 0;
+        w.redress = 0;
+        w.gaveUp = false;
+        return PartAct::ok;
+    }
+    if (++w.shortRuns < 2)
+        return PartAct::ok;
+    if (!burst || w.redress >= kPartRedressMax)
+    {
+        if (w.gaveUp)
+            return PartAct::ok;
+        w.gaveUp = true;
+        return PartAct::giveup;
+    }
+    w.shortRuns = 0;
+    w.redress++;
+    return PartAct::redress;
 }
 
 // A body keeps its last `uid` after its pawn is gone (body_remove / view_gone only clear the pawn),

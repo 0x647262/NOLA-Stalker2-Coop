@@ -3582,6 +3582,26 @@ bool clByOther(const std::string &hid)
     auto f = m.find(hid);
     return f != m.end() && f->second != E().myPid();
 }
+// A native corpse can lose its search prompt between two heavy ticks (the game switches it off by itself on some
+// bodies). The corpse the player is looking at gets the prompt order back on the next light tick, so the first
+// tap already finds the search first.
+void clFocusHeal(Cl &C, Obj lp)
+{
+    if (HOST() || !clNatOn())
+        return;
+    Obj a = interacted(lp);
+    if (!a)
+        return;
+    const uint64_t ad = E().addr(a);
+    for (auto &kv : C.B)
+    {
+        const ClB &B = kv.second;
+        if (!B.nat || B.ad != ad || B.st != "live" || B.gv.empty() || !B.interOrdered)
+            continue;
+        E().setInteractionDeadBody(a, true, false);
+        return;
+    }
+}
 void clLight(Cl &C, Obj lp, double now)
 {
     bool host = HOST();
@@ -4041,6 +4061,15 @@ void clBodies(Cl &C, Obj lp, double now)
     V3 me;
     E().loc(lp, me);
     auto d2 = [&](const ClW &W) { return sq(W.x - me.x) + sq(W.y - me.y); };
+    // A local corpse can come to rest metres away from the host's (ragdoll, held dead pose), and the
+    // player loots the one on their own screen: measure the poll range from either position.
+    auto pollNear = [&](const ClW &W, Obj o) {
+        const double r2 = sq(F("clpollr", 600));
+        if (d2(W) <= r2)
+            return true;
+        V3 q;
+        return E().loc(o, q) && sq(q.x - me.x) + sq(q.y - me.y) <= r2;
+    };
     std::vector<std::string> keys;
     for (auto &kv : C.B)
         keys.push_back(kv.first);
@@ -4134,8 +4163,8 @@ void clBodies(Cl &C, Obj lp, double now)
                 else
                     E().setInteraction(o, on);
                 if (!HOST() && on && B.nat && !B.hstr.empty() && (!C.open || *C.open != hid) &&
-                    (!C.cnt || C.cnt->hid != hid) && d2(*W) <= sq(F("clpollr", 600)) &&
-                    now - B.rcAt >= F("clpolls", 1.0) && E().invReadable(o))
+                    (!C.cnt || C.cnt->hid != hid) && pollNear(*W, o) && now - B.rcAt >= F("clpolls", 1.0) &&
+                    E().invReadable(o))
                 {
                     B.rcAt = now;
                     Counts ct, cq;
@@ -4619,6 +4648,7 @@ void clTick()
     try
     {
         clLight(C, lp, now);
+        clFocusHeal(C, lp);
     }
     catch (const std::exception &e)
     {

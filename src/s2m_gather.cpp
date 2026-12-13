@@ -394,3 +394,26 @@ void gather_init()
 }
 ::x0::ModReg g_gather_reg(::x0::Mod::travel, "gather", &gather_init);
 } // namespace
+
+extern "C" bool s2m_gather_quest_talk()
+{
+    if (!x0::is_host() || !x0::coop() || !table())
+        return false;
+    x0::Ref p = x0::first_of(L"BP_Stalker2Character_C");
+    if (!p)
+        return false;
+    x0::Ref a = x0::call_o(p, L"GetInteractedActor");
+    if (!a)
+        return false;
+    const std::string name = x0::obj_name(a);
+    if (name.rfind("BP_AI_Human", 0) != 0)
+        return false;
+    std::string key;
+    const gather::Speaker *sp = speaker_of(a, name, key);
+    if (!sp || sp->trader || near_vendor(a))
+        return false;
+    for (const std::string &q : sp->quests)
+        if (s2m_quest_journal_state(q.c_str()) != 2)
+            return true;
+    return false;
+}

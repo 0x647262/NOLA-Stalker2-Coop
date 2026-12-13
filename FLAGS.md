@@ -67,6 +67,8 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `pcompmark` 🔗 | `30` | HUD compass marker icon ID for connected teammates. | Uses the selected marker icon ID (`0`–`35`). |
 | `pmapmark` | `0` | Optional dedicated PDA world-map marker icon ID for teammates (`0` = off, `1`–`35` = icon). | `0` (default) = HUD compass marker only, no extra PDA map marker. |
 | `anomsync` 🔗 | `1` | When a player triggers an anomaly, it also goes off for the other player. | Anomalies only react to the players on the PC where they are. |
+| `anompeerr` 🔗 | `2500` | Anomaly hits and bubble pops within this many cm of the other player are shared with them, even when they happen far from you. | `0` = only anomalies around your own character are shared. |
+| `anomshotpop` 🔗 | `1` | When the other player shoots a bubble that only your game has loaded, it pops for you and the pop is sent back to them. | Such bubbles stay intact on your side. |
 | `idrop` 🔗 | `1` | An item that one player drops on the ground lies on the ground for everybody. | Dropped items stay only on your own PC. |
 | `ground` 🔗 | `1` | When one player picks up an item lying on the ground, it disappears for the other players. | The same item can be picked up again by the other player. |
 | `lootshare` 🔗 | `1` | A dead body has one shared list of loot, so every player sees the same items on it. | Each player can see a different list on the same body. |
@@ -81,6 +83,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `sleepmode` 🔗 | `1` | How the other player goes to sleep. `1` = at once. `2` = they must lie down in a bed themselves (they get a short time to do it). | Not an on/off switch. Only `1` and `2` mean something. |
 | `wshot` | `1` | The host sends NPC gunshots to the joiners. | Joiners do not get those shots. |
 | `wvoice` | `1` | NPC voice lines are sent to the joiners and played there. | Joiners do not hear those voices. |
+| `pamvoice` | `1` | The roars, screams, howls, growls and barks of the host's mutants are played on the joiners' copy of the mutant. | Joiners do not hear mutant roars. |
 | `wvstop` | `1` | When the host's NPC is cut off mid-line, the joiner's copy of that voice line stops too. | The relayed line plays to its end. |
 | `wvown` | `0` | When `1`, a relayed voice line is muted or stopped if your own copy of that NPC is already speaking. | `0` (default): relayed lines always play. |
 | `wsfx` | `1` | Joiners: the relayed NPC shots and voices are played on your PC, with the gun sound and a muzzle flash. `2` also adds the bullet trace. | You do not hear or see them. |
@@ -101,6 +104,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `qdrop` 🔗 | `1` | Drop a quest item by holding **D** on it in the inventory (enabled for both host and clients). | You cannot drop quest items. |
 | `cine` 🔗 | `1` | The host's cutscenes and scenes are announced to everyone. Friendly fire is also paused during a cutscene. | Joiners are not told about the host's scenes. |
 | `cjoin` 🔗 | `1` | Before a story scene starts, a player who is far away is moved next to the other player (far means more than about 15 m). | Players who are far apart stay where they are when the scene starts. |
+| `dlgpull` 🔗 | `1` | When the host starts a quest conversation (main or side quest, not a trader or small talk), a player who is far away is moved next to the host. Needs `cjoin=1`. | Only main-story scenes bring far players to the host. |
 | `gatherdlg` 🔗 | `1` | Before the host starts a conversation for a mission already in the journal by pressing the talk key, the host waits until every player in the world is within about 15 m. A toast in the top-right corner shows who is missing and how far away they are. Pressing the talk key again after 10 s starts the conversation anyway, and the wait ends by itself after 30 s. Traders (including traders who also host a mission conversation) are never held, and other players are never held. | The host starts a mission conversation at once, wherever the others are. |
 | `ftfollow` 🔗 | `1` | When one player uses a guide's fast travel, the other is taken along. **Not tested in game yet**, see [Features](FEATURES.md). | Each player fast travels on their own. |
 

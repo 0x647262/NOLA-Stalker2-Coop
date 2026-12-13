@@ -170,6 +170,8 @@ struct Body
     std::optional<std::string> eqStr;
     std::string armorGen;
     std::string armorKey;
+    std::string armorPicks; // generator picks of the last successful redress, joined with '/'
+    lg::PartWatch parts;
     double armorTryAt = 0;
     int armorFails = 0;
     std::optional<bool> tgtCrouch;
@@ -911,6 +913,7 @@ void refresh_self_scan();
 
 std::string eq_str();
 void pup_armor(Body &P);
+void pup_parts(Body &P);
 
 void pup_flash(Body &P, const Far &F);
 

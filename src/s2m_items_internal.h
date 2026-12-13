@@ -176,6 +176,18 @@ inline std::vector<InterOp> interPlan(const std::vector<InterRole> &roles, const
             ops.push_back({(int)i, true});
     return ops;
 }
+
+// Number of search components that are switched off. On a corpse whose interactions were already
+// armed this is the loss the game causes by itself (a zombie body kept the pickup hold and lost the
+// search prompt while nothing of ours had switched it off).
+inline int interSearchOff(const std::vector<InterRole> &roles, const std::vector<bool> &active)
+{
+    int off = 0;
+    for (size_t i = 0; i < roles.size(); ++i)
+        if (roles[i] == InterRole::Search && !(i < active.size() && active[i]))
+            ++off;
+    return off;
+}
 } // namespace pure
 
 namespace detail

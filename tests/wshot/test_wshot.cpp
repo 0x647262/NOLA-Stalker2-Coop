@@ -1,5 +1,6 @@
 // Offline checks for the pure shooting-audio decision logic: frame-rate flush
 // gating, the bounded per-epoch preload queue and the per-frame idle gate.
+#include "../../src/s2m_audio_logic.h"
 #include "../../src/s2m_wshot_logic.h"
 #include "../../src/s2m_wvoice_logic.h"
 
@@ -492,6 +493,81 @@ void test_voice_bounds()
     check(dropped == 1 && !r.peek("a") && r.size() == 2, "prune removes only the selected entries");
     check(r.erase("d") && !r.erase("d") && r.size() == 1, "erase removes an entry once");
 }
+
+void test_mutant_vocal()
+{
+    using namespace s2m_audio_logic;
+    // Table: every row has its own id, and the lookup is by the lower-cased name.
+    bool distinct = true;
+    for (size_t i = 0; i < kMvEvCount; ++i)
+    {
+        for (size_t j = i + 1; j < kMvEvCount; ++j)
+            if (kMvEvs[i].id == kMvEvs[j].id)
+                distinct = false;
+        if (mv_find(kMvEvs[i].id) != static_cast<int>(i))
+            distinct = false;
+    }
+    check(distinct, "every vocal row is found by its own id and no two rows share an id");
+    check(ak_fnv1("SFX_Foo_Bar") == ak_fnv1("sfx_foo_bar"), "the event id ignores the name's case");
+    const int sc = mv_find(ak_fnv1("SFX_Bloodsucker_Scream_Combat"));
+    check(sc >= 0 && kMvEvs[sc].cls == kMvScream, "the bloodsucker combat scream is a relayed scream");
+    check(mv_find(ak_fnv1("SFX_Bloodsucker_Step")) < 0 && mv_find(ak_fnv1("SFX_Bloodsucker_Breathing_Start")) < 0,
+          "footsteps and breathing loops are not relayed");
+    check(mv_find(0) < 0, "an unknown id is not relayed");
+
+    // Rate gate: one actor repeating one vocal is cut, other pairs pass, the window reopens.
+    MvGate g(8);
+    check(g.allow(100, 1, 10.0), "the first vocal of an actor passes");
+    check(!g.allow(100, 1, 10.5), "the same actor and vocal inside the gap is dropped");
+    check(g.allow(100, 2, 10.5), "another vocal of the same actor passes");
+    check(g.allow(200, 1, 10.5), "the same vocal of another actor passes");
+    check(g.allow(100, 1, 10.9), "the pair passes again once the gap has run out");
+    check(g.allow(100, 1, 5.0), "a clock that went backwards never blocks");
+    MvGate small(2);
+    for (uint32_t i = 1; i <= 50; ++i)
+        small.allow(i, 0, 1.0);
+    check(small.allow(1, 0, 1.1), "the gate table is bounded and forgets the oldest pairs");
+
+    // Wire form.
+    std::string wire;
+    mv_encode(wire, MvWire{3, 2147457419u, 7});
+    mv_encode(wire, MvWire{1, 12, 8});
+    check(wire == "3,2147457419,7;1,12,8", "entries are joined with a semicolon");
+    MvWire w;
+    check(mv_decode("3,2147457419,7", w) && w.ev == 3 && w.nm == 2147457419u && w.seq == 7, "a token round-trips");
+    check(!mv_decode("", w) && !mv_decode("1,2", w) && !mv_decode("1,2,3,4", w) && !mv_decode("a,2,3", w) &&
+              !mv_decode("1,-2,3", w) && !mv_decode("1,2,", w) && !mv_decode(",2,3", w),
+          "malformed tokens are rejected");
+    check(!mv_decode("1,0,3", w) && !mv_decode("1,2,0", w), "a zero actor or a zero sequence is rejected");
+    check(!mv_decode((std::to_string(kMvEvCount) + ",2,3").c_str(), w) &&
+              mv_decode((std::to_string(kMvEvCount - 1) + ",2,3").c_str(), w),
+          "an event index past the table is rejected");
+    check(!mv_decode("1,4294967296,3", w) && !mv_decode("1,2,99999999999", w), "an oversize number is rejected");
+
+    // Receiver sequence rule.
+    uint32_t last = 0;
+    double rxAt = -100;
+    check(mv_seq_accept(last, rxAt, 5, 1.0) && last == 5, "a new sequence plays");
+    check(!mv_seq_accept(last, rxAt, 5, 1.1) && !mv_seq_accept(last, rxAt, 4, 1.1),
+          "a repeated or older sequence inside the window does not play again");
+    check(mv_seq_accept(last, rxAt, 6, 1.2), "the next sequence plays");
+    check(!mv_seq_accept(last, rxAt, 1, 2.0), "a sequence that goes back inside two seconds is a stale repeat");
+    check(mv_seq_accept(last, rxAt, 1, 4.0) && last == 1, "a sequence that goes back after a quiet spell is a restart");
+    check(!mv_seq_accept(last, rxAt, 0, 9.0), "a zero sequence never plays");
+
+    // Duplicate check against the copy's own sound.
+    check(!mv_native_heard(0, 5000), "no native post means the mirrored vocal plays");
+    check(mv_native_heard(4000, 5000), "a native post a second ago counts as already heard");
+    check(!mv_native_heard(1000, 5000), "an old native post does not mute a new vocal");
+    check(!mv_native_heard(6000, 5000), "a native tick from the future never mutes");
+
+    check(mv_actor_nm("BP_AI_Bloodsucker_C_2147457419") == 2147457419u && mv_actor_nm("BP_AI_Bloodsucker_C") == 0 &&
+              mv_actor_nm("nounderscore") == 0 && mv_actor_nm("BP_AI_X_C_99999999999") == 0,
+          "the actor id is the trailing number of the name");
+    const std::vector<std::string> f = mv_folders("Bloodsucker");
+    check(f.size() == 4 && f[0] == "Bloodsucker/Bloodsucker_Voice" && f[1] == "Bloodsucker/Bloodsucker_SFX/Voice",
+          "the asset folders are tried voice folder first");
+}
 } // namespace
 
 int main()
@@ -507,6 +583,7 @@ int main()
     test_voice_stop();
     test_voice_gap_cut_own();
     test_voice_bounds();
+    test_mutant_vocal();
     std::printf("wshot: %d ok, %d failed\n", g_ok, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -605,6 +605,125 @@ inline bool kin_target(const KinSmp *s, int n, double rt, bool mut, double extMs
     return true;
 }
 
+// The floor snap accepts a hit only within [zg-50, zg+12] of the host's feet
+// reference, and rejects a floor further below. That rejection is deliberate: a
+// floor a storey down is what the probe finds under an NPC that stands on a
+// ledge, stairs or a balcony edge (the lagging copy position is off the edge) or
+// on something the probe cannot see (a physics prop, a vehicle). The host feet
+// reference can also be wrong for a long time: a story zombie's copy hovered
+// about 90 cm above the floor the client has, and sank to it every time it was
+// knocked down. `HoverTrack` tells the two apart by persistence: the floor
+// found below must be the same floor, at the same depth below the host's
+// reference, for several probes taken over more than a second while the host
+// NPC stands still, and nothing else solid may sit under its feet. A ledge or a
+// stair changes depth as the NPC moves, and a one-off hit never repeats.
+constexpr double kHoverMinDropCm = 50.0;   // the narrow window's lower bound
+constexpr double kHoverMaxDropCm = 250.0;  // deeper is another storey
+constexpr double kHoverSameCm = 10.0;      // anchor tolerance for xy-less quantities
+constexpr double kHoverStillXyCm = 25.0;   // the probes may not wander further than this
+constexpr double kHoverOffsetTolCm = 20.0; // a confirmed hover is kept while its depth varies by less
+constexpr int kHoverSamples = 3;
+constexpr double kHoverMinSpanS = 1.0;
+
+struct HoverTrack
+{
+    int n = 0;
+    double t0 = 0, x0 = 0, y0 = 0, zg0 = 0, floor0 = 0;
+    bool grounded = false;
+    double drop = 0;
+
+    void reset() noexcept
+    {
+        n = 0;
+        grounded = false;
+        drop = 0;
+    }
+
+    // One probe result: `floorZ` is the first floor found below `zg` (the host feet reference). `still`: the host
+    // NPC is standing. `supported`: a solid object on a channel the floor probe skips lies under the feet.
+    // Returns true while the copy should stand on `floorZ`.
+    bool feed(double now, double x, double y, double zg, double floorZ, bool still, bool supported) noexcept
+    {
+        const double d = zg - floorZ;
+        if (supported || d <= kHoverMinDropCm || d > kHoverMaxDropCm)
+        {
+            reset();
+            return false;
+        }
+        if (grounded)
+        {
+            if (std::fabs(d - drop) <= kHoverOffsetTolCm)
+                return true;
+            reset();
+        }
+        if (!still)
+        {
+            n = 0;
+            return false;
+        }
+        if (n == 0 || std::hypot(x - x0, y - y0) > kHoverStillXyCm || std::fabs(zg - zg0) > kHoverSameCm ||
+            std::fabs(floorZ - floor0) > kHoverSameCm)
+        {
+            n = 1;
+            t0 = now;
+            x0 = x;
+            y0 = y;
+            zg0 = zg;
+            floor0 = floorZ;
+            return false;
+        }
+        ++n;
+        if (n >= kHoverSamples && now - t0 >= kHoverMinSpanS)
+        {
+            grounded = true;
+            drop = d;
+            return true;
+        }
+        return false;
+    }
+};
+
+// The host sends its feet reference as the actor height minus the capsule half height. When the capsule is not
+// where the body is (a shrunk or displaced capsule, a story actor posed by script) that reference is too high and
+// every copy of the actor hovers by the difference. The skeletal mesh root of a standing character sits on its
+// feet, so a mesh root persistently below the capsule bottom gives the host's own measure of the error. It is
+// applied once several samples agree, and dropped again as soon as one does not.
+constexpr double kFeetMeshMinCm = 25.0;
+constexpr double kFeetMeshMaxCm = 200.0;
+constexpr double kFeetSameCm = 10.0;
+constexpr int kFeetSamples = 3;
+
+struct FeetTrack
+{
+    int n = 0;
+    double seen = 0;
+    double applied = 0;
+
+    // `meshDz` = mesh root height minus capsule bottom (negative: the mesh sits below the capsule). Returns the
+    // correction (<= 0) to add to the feet reference.
+    double feed(double meshDz) noexcept
+    {
+        if (meshDz > -kFeetMeshMinCm || meshDz < -kFeetMeshMaxCm)
+        {
+            n = 0;
+            applied = 0;
+            return 0.0;
+        }
+        if (n == 0 || std::fabs(meshDz - seen) > kFeetSameCm)
+        {
+            n = 1;
+            seen = meshDz;
+            applied = 0;
+            return 0.0;
+        }
+        ++n;
+        seen = meshDz;
+        if (n >= kFeetSamples)
+            applied = meshDz;
+        return applied;
+    }
+};
+
 // Mutant copies lag a lunge: the standing limits (30 ms playout, 100 ms
 // extrapolation, snap at 200 cm) are tuned for walking speeds. When the host
 // moves faster than 1.2x the class sprint speed, or the copy is already more
