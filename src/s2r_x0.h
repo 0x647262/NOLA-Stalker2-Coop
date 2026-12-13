@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include "s2r_link_logic.h"
 
 namespace s2r
 {
@@ -38,6 +39,13 @@ bool x0_stats(Stats &out);
 void x0_world(const std::string &w);
 void x0_set_netbin(bool on);
 std::string x0_wire_ver();
+// This process as told to peers: proc/log ids, hot generation, wire build, host world and kh.
+link::Ident x0_link_self();
+// What the peer on `view` said in T_HELLO; false when no net is running.
+bool x0_peer_link(int view, link::PeerLink &out);
+// Host's loaded save (first 8 chars of its guid) and timeline kh, for the hello. kh < 0 clears it.
+void x0_link_world_save(const std::string &guid);
+void x0_link_world_kh(int kh);
 void x0_set_link_metrics_port(uint16_t local_port, int ping_ms, float quality_min, bool proxy_active = true);
 using SxBuildFn = std::function<bool(const std::string &wid, const std::string &base_hguid, std::string &out_buf)>;
 using SxRecvFn = std::function<void(const std::string &wid, std::string data)>;

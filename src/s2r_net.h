@@ -1,5 +1,6 @@
 #pragma once
 #include "s2r_bin.h"
+#include "s2r_link_logic.h"
 #include <atomic>
 #include <algorithm>
 #include <array>
@@ -891,6 +892,11 @@ struct Config
     double jitter_ms = 0.0;
     bool reorder = false;
     std::unordered_map<std::string, uint8_t> tag_lanes;
+    // Identity this process tells its peer in T_HELLO (called on the net thread). Unset in tests that skip it.
+    std::function<link::Ident()> link_self;
+    // Join counts kept across a host hot reload: seed read at start, save called after each new join.
+    std::string joins_seed;
+    std::function<void(const std::string &)> joins_save;
 };
 
 struct PoseStamp
@@ -990,6 +996,9 @@ class Net
     Roster roster() const;
     bool hub() const;
     Stats stats() const;
+    // What the peer on `view` said in T_HELLO (host: the client on that hub slot; client: the host on view 0).
+    // Kept apart from Stats so the per-frame stats copy does not carry the id strings.
+    bool peer_link(int view, link::PeerLink &out) const;
     int x1_budget(int view) const;
     const Config &config() const;
     void set_netbin(bool on);

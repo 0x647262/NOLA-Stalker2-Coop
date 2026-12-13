@@ -33,11 +33,19 @@ namespace z = s2r::z;
 using s2r::clock_s;
 using s2r::Config;
 using s2r::CRx;
+using s2r::HelloMsg;
 using s2r::Hub;
 using s2r::Net;
+using s2r::pack_hello;
+using s2r::parse_hello;
 using s2r::relay_tags_d1;
 using s2r::Roster;
 using s2r::Stats;
+
+// The per-frame stats copy must not carry the peer id strings; they are read through Net::peer_link.
+template <class T>
+concept HasViewLink = requires(T s) { s.view_link; };
+static_assert(!HasViewLink<Stats>);
 
 static int fails = 0;
 static void check(bool ok, const char *what)
@@ -1572,6 +1580,194 @@ int main()
                   "T11e: matching client admitted and view_last_rx_age[0] is fresh");
             ocli.stop();
             whub.stop();
+
+            // T11f: link ids ride T_HELLO as extra keys
+            {
+                Config lc;
+                lc.wire_ver = "AAAA1111BBBB2222";
+                lc.hot_epoch = 4;
+                lc.link_self = [] {
+                    s2r::link::Ident id;
+                    id.proc = "1a2c.69a1b2c3";
+                    id.log = "ce7639be3e129a10";
+                    id.world = "ab12cd34";
+                    id.kh = 7;
+                    id.up_s = 1200;
+                    return id;
+                };
+                const s2r::link::JoinStamp js2{2, 1};
+                HelloMsg rt;
+                check(parse_hello(pack_hello(lc, false, 1, &js2), rt) && rt.ok == 1 && rt.epoch == 4 &&
+                          rt.wire == "AAAA1111BBBB2222",
+                      "T11f: hello with link ids still parses ok/epoch/wire");
+                check(rt.link.id.proc == "1a2c.69a1b2c3" && rt.link.id.log == "ce7639be3e129a10" &&
+                          rt.link.id.world == "ab12cd34" && rt.link.id.kh == 7 && rt.link.id.up_s == 1200 &&
+                          rt.link.id.gen == 4 && rt.link.id.build == "AAAA1111BBBB2222" && rt.link.join.n == 2 &&
+                          rt.link.join.rejoin == 1,
+                      "T11f: link ids and join count round-trip through pack_hello/parse_hello");
+
+                // A hello from a build without the keys: same fields as before, nothing invented.
+                js::V oldh = js::V::Object();
+                oldh.set("wire", js::V::Str("AAAA1111BBBB2222"));
+                oldh.set("epoch", js::V::Int(3));
+                oldh.set("reloading", js::V::Int(0));
+                oldh.set("chk", js::V::Int(1));
+                oldh.set("ok", js::V::Int(1));
+                HelloMsg oh;
+                check(parse_hello(proto::pack(proto::T_HELLO, oldh), oh) && oh.ok == 1 && oh.epoch == 3 &&
+                          oh.wire == "AAAA1111BBBB2222",
+                      "T11f: hello without link keys keeps ok/epoch/wire");
+                check(oh.link.id.proc.empty() && oh.link.id.log.empty() && oh.link.id.world.empty() && !oh.link.id.kh &&
+                          !oh.link.id.up_s && !oh.link.join.n && !oh.link.join.rejoin,
+                      "T11f: hello without link keys leaves the link ids empty");
+
+                // Wrong-typed or hostile values are dropped, not trusted.
+                js::V badh = oldh;
+                badh.set("proc", js::V::Int(5));
+                badh.set("log", js::V::Str("a b\r\nc=\"d"));
+                badh.set("kh", js::V::Str("x"));
+                badh.set("jn", js::V::Int(-3));
+                HelloMsg bh;
+                check(parse_hello(proto::pack(proto::T_HELLO, badh), bh) && bh.link.id.proc.empty() &&
+                          bh.link.id.log == "abcd" && !bh.link.id.kh && !bh.link.join.n,
+                      "T11f: wrong-typed or unsafe link keys are dropped or cleaned");
+
+                // A later hello fills what it carries; a new process id starts a clean record.
+                s2r::link::PeerLink pl = rt.link;
+                s2r::link::PeerLink later;
+                later.id.gen = 5;
+                pl.merge(later);
+                check(pl.id.proc == "1a2c.69a1b2c3" && pl.id.gen == 5 && pl.join.n == 2,
+                      "T11f: merge keeps earlier ids and takes the newer generation");
+                s2r::link::PeerLink other;
+                other.id.proc = "ffff.1";
+                pl.merge(other);
+                check(pl.id.proc == "ffff.1" && !pl.join.n && pl.id.log.empty(),
+                      "T11f: a different process id resets the merged record");
+            }
+
+            // T11g: over real sockets the client learns the host's ids and join count; a second join by the same
+            // client process counts 2 and flags the rejoin, and a new host process starts over at 1.
+            {
+                fs::path gh = d / "g_hub", gc = d / "g_cli";
+                fs::create_directories(gh);
+                fs::create_directories(gc);
+                auto host_cfg = [&](const std::string &proc, const std::string &seed) {
+                    Config c = whc;
+                    c.listen = pick_port();
+                    c.dir = gh.wstring();
+                    c.joins_seed = seed;
+                    c.link_self = [proc] {
+                        s2r::link::Ident id;
+                        id.proc = proc;
+                        id.log = "hostlog";
+                        id.world = "ab12cd34";
+                        id.kh = 7;
+                        return id;
+                    };
+                    return c;
+                };
+                auto cli_cfg = [&](const Config &h, const std::string &proc) {
+                    Config c = h;
+                    c.role = "client";
+                    c.maxclients = 1;
+                    c.listen = pick_port();
+                    c.peer_port = h.listen;
+                    c.dir = gc.wstring();
+                    c.link_self = [proc] {
+                        s2r::link::Ident id;
+                        id.proc = proc;
+                        id.log = "clilog";
+                        return id;
+                    };
+                    return c;
+                };
+                auto join_once = [&](const Config &hc, Net &host, const std::string &cproc, s2r::link::PeerLink &seen) {
+                    Config cc = cli_cfg(hc, cproc);
+                    Net cli;
+                    if (!cli.start(cc, [](const std::string &) {}))
+                        return false;
+                    double w0 = clock_s();
+                    while (clock_s() - w0 < 3.0 && !cli.stats().wire_hello_ok)
+                        Sleep(10);
+                    send_hello(cli, "g-ok", 1);
+                    while (clock_s() - w0 < 3.0 && (cli.roster().you < 1 || !cli.peer_link(0, seen) || !seen.join.n))
+                        Sleep(10);
+                    cli.peer_link(0, seen);
+                    cli.bye(200);
+                    cli.stop();
+                    w0 = clock_s();
+                    while (clock_s() - w0 < 3.0 && host.stats().conns != 0)
+                        Sleep(10);
+                    return host.stats().conns == 0;
+                };
+                std::string saved;
+                Config hc1 = host_cfg("h1.aa", "");
+                hc1.joins_save = [&saved](const std::string &s) { saved = s; };
+                Net h1;
+                check(h1.start(hc1, [](const std::string &) {}), "T11g: host started");
+                s2r::link::PeerLink s1, s2;
+                check(join_once(hc1, h1, "c1.bb", s1), "T11g: first client left the host");
+                check(s1.id.proc == "h1.aa" && s1.id.log == "hostlog" && s1.id.world == "ab12cd34" && s1.id.kh == 7 &&
+                          s1.id.gen == 0 && s1.id.build == "AAAA1111BBBB2222" && s1.join.n == 1 && s1.join.rejoin == 0,
+                      "T11g: client learns host ids and join_n=1 rejoin=0 on the first join");
+                check(join_once(hc1, h1, "c1.bb", s2) && s2.join.n == 2 && s2.join.rejoin == 1 && s2.id.proc == "h1.aa",
+                      "T11g: the same client process joining again gets join_n=2 rejoin=1");
+                check(saved == "c1.bb:2", "T11g: join counts are handed to the save hook for a hot reload");
+                h1.stop();
+                // The same host process after a hot reload (seeded) counts on; a new host process starts at 1.
+                Config hc2 = host_cfg("h1.aa", saved);
+                Net h2;
+                s2r::link::PeerLink s3, s4;
+                check(h2.start(hc2, [](const std::string &) {}) && join_once(hc2, h2, "c1.bb", s3) && s3.join.n == 3 &&
+                          s3.join.rejoin == 1,
+                      "T11g: a host hot reload keeps the join count");
+                h2.stop();
+                Config hc3 = host_cfg("h2.cc", "");
+                Net h3;
+                check(h3.start(hc3, [](const std::string &) {}) && join_once(hc3, h3, "c1.bb", s4) &&
+                          s4.id.proc == "h2.cc" && s4.join.n == 1 && s4.join.rejoin == 0,
+                      "T11g: a new host process starts the same client at join_n=1");
+                h3.stop();
+
+                // T11h: a different process answering from the same address ends the old process's join, so the old
+                // one coming back counts as a new join and the new one starts at 1.
+                {
+                    Config hcfg = hc3;
+                    hcfg.maxclients = 4;
+                    hcfg.dir = (d / "hub_proc_swap").wstring();
+                    fs::create_directories(d / "hub_proc_swap");
+                    Hub hub(hcfg);
+                    hub.send = [](const std::string &, const sockaddr_in &) { return true; };
+                    hub.say = [](const std::string &) {};
+                    hub.warn = [](const char *, const std::string &) {};
+                    hub.view_bye = [](int, const std::string &, bool) {};
+                    hub.publish = [](const Roster &) {};
+                    Stats hst;
+                    uint64_t tot = 0;
+                    sockaddr_in a{};
+                    a.sin_family = AF_INET;
+                    a.sin_port = htons(41101);
+                    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                    auto hello_from = [&](const std::string &proc) {
+                        Config cc = hcfg;
+                        cc.role = "client";
+                        cc.link_self = [proc] {
+                            s2r::link::Ident id;
+                            id.proc = proc;
+                            return id;
+                        };
+                        return pack_hello(cc, false);
+                    };
+                    hub.rx(hello_from("p1.aa"), a, 10.0, hst, tot);
+                    check(hub.gates.begin()->second.peer_link.join.n == 1, "T11h: first process joins as 1");
+                    hub.rx(hello_from("p2.bb"), a, 11.0, hst, tot);
+                    check(hub.gates.size() == 1 && hub.gates.begin()->second.peer_link.id.proc == "p2.bb" &&
+                              hub.gates.begin()->second.peer_link.join.n == 1,
+                          "T11h: the process that took the address starts at 1");
+                    check(hub.joins.join("p1.aa").n == 2, "T11h: the process it replaced no longer counts as joined");
+                }
+            }
         }
     }
 

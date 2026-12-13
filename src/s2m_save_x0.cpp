@@ -1,6 +1,7 @@
 #include "nola_seh.h"
 #include "s2m_save.h"
 #include "s2m_vault.h"
+#include "s2r_x0.h"
 #include "s2x.h"
 #include "s2m_items.h"
 #include "s2m_lock.h"
@@ -1119,7 +1120,12 @@ class XEnv : public Env
     }
     void vaultHostLoad(const std::string &guid) override
     {
+        s2r::x0_link_world_save(guid);
         s2m_vault::host_on_load(guid);
+    }
+    void linkTimeline(int kh) override
+    {
+        s2r::x0_link_world_kh(kh);
     }
     void vaultHostSave(const std::string &guid) override
     {

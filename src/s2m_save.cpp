@@ -3041,6 +3041,8 @@ void syncHostTimeline()
         N.tlKh = kh;
         N.tlBusy = busy;
         s2m_vault::host_set_timeline(cid, kh, busy);
+        if (E)
+            E->linkTimeline(kh);
     }
 }
 
@@ -3356,6 +3358,7 @@ void roleChanged()
         if (N.wsp && N.wsp->run)
             E->wspCancel();
         s2m_vault::host_set_timeline("", -1, false);
+        E->linkTimeline(-1);
     }
     const uint64_t nextWpGen = N.wpGen + 1;
     Q = QState{};
@@ -3397,6 +3400,7 @@ void host_session_end()
     if (E)
     {
         s2m_vault::host_set_timeline("", -1, false);
+        E->linkTimeline(-1);
         E->sxHost(-1);
     }
 }

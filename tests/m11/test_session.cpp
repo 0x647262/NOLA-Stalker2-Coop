@@ -97,6 +97,19 @@ struct Fake : Env
     {
         return isHost ? v + 1 : (v == 0 ? 0 : (v < mypid ? v : v + 1));
     }
+    bool linkOn = false;
+    s2r::link::Ident linkMe;
+    s2r::link::PeerLink linkThem;
+    bool linkSelf(s2r::link::Ident &o) override
+    {
+        o = linkMe;
+        return linkOn;
+    }
+    bool linkPeer(int, s2r::link::PeerLink &o) override
+    {
+        o = linkThem;
+        return linkOn;
+    }
     bool x1partView(int v, const char *tag, std::string &out) override
     {
         if (v == 0)
@@ -552,6 +565,121 @@ static void keepFresh(Fake &f, double t1)
 {
     f.ri.recv = f.t;
     f.ri.t = t1;
+}
+
+static int countLines(Fake &f, const std::string &s)
+{
+    int n = 0;
+    for (auto &l : f.lines)
+        if (l.find(s) != std::string::npos)
+            ++n;
+    return n;
+}
+
+static void tLinkLogic()
+{
+    using namespace s2r::link;
+    // A client process joining twice counts 2 and flags the rejoin; a repeat while it is live counts once.
+    JoinLedger l;
+    JoinStamp a = l.join("c1.aa");
+    CHECK(a.n == 1 && a.rejoin == 0);
+    CHECK(l.join("c1.aa").n == 1);
+    l.leave("c1.aa");
+    JoinStamp b = l.join("c1.aa");
+    CHECK(b.n == 2 && b.rejoin == 1);
+    CHECK(l.join("c2.bb").n == 1 && l.join("c2.bb").rejoin == 0);
+    CHECK(!JoinLedger{}.join("").n);
+    // A host hot reload keeps the counts; its next join counts as one more. A new host process starts over.
+    JoinLedger reloaded;
+    reloaded.load(l.serialize());
+    JoinStamp c = reloaded.join("c1.aa");
+    CHECK(c.n == 3 && c.rejoin == 1);
+    JoinLedger fresh;
+    CHECK(fresh.join("c1.aa").n == 1 && fresh.join("c1.aa").rejoin == 0);
+    JoinLedger junk;
+    junk.load("a:1,:3,b:,c:x,e:0,,f:7");
+    CHECK(junk.join("a").n == 2 && junk.join("f").n == 8);
+    CHECK(junk.join("b").n == 1 && junk.join("c").n == 1 && junk.join("e").n == 1);
+
+    // A hot reload builds the same process and log ids; only the generation moves.
+    Ident before = self_ident(0x1a2c, 1797130000, "ce7639be3e129a10", 1797130100, "ab12cd34ef", 5);
+    before.gen = 0;
+    Ident after = self_ident(0x1a2c, 1797130000, "ce7639be3e129a10", 1797130900, "ab12cd34ef", 5);
+    after.gen = *before.gen + 1;
+    CHECK(before.proc == proc_id(0x1a2c, 1797130000));
+    CHECK(before.proc == after.proc && before.log == after.log && *after.gen == 1 && *before.up_s == 100 &&
+          *after.up_s == 900);
+    CHECK(before.world == "ab12cd34" && *before.kh == 5 && !self_ident(1, 2, "x", 3, "", -1).kh);
+    CHECK(proc_id(0x1a2c, 0x69a1b2c3) == "1a2c.69a1b2c3" && proc_id(7, 0) == "7.0");
+    CHECK(proc_id(0x1a2c, 5) != proc_id(0x1a2c, 6) && proc_id(1, 5) != proc_id(2, 5));
+    CHECK(clean_id("a b\r\n=\"c.d_e-f") == "abc.d_e-f" && clean_id(std::string(100, 'x')).size() == 40);
+    CHECK(hot_line(2, "1a2c.69a1b2c3") == "session.hot gen=2 proc=1a2c.69a1b2c3" &&
+          hot_line(1, "") == "session.hot gen=1 proc=-");
+
+    // The two lines pair on host_log == self_log of the host; fields an old peer did not send are `-`.
+    PeerLink old;
+    Ident me;
+    me.proc = "bb.2";
+    me.log = "hostlog";
+    me.gen = 1;
+    me.world = "ab12cd34";
+    me.kh = 9;
+    CHECK(link_line(true, me, 1, old) ==
+          "session.link role=host self_proc=bb.2 self_log=hostlog self_gen=1 peer=1 peer_proc=- peer_log=- peer_gen=- "
+          "peer_build=- join_n=- rejoin=- world=ab12cd34 kh=9");
+    CHECK(link_line(false, Ident{}, 0, old) ==
+          "session.link role=client self_proc=- self_log=- self_gen=- host_proc=- host_log=- host_gen=- host_build=- "
+          "host_up_s=- world=- kh=- join_n=- rejoin=-");
+}
+
+static void tLink()
+{
+    // Client: logs which host process it joined, once.
+    {
+        Fake f;
+        defaults(f);
+        f.linkOn = true;
+        f.linkMe.proc = "aa.1";
+        f.linkMe.log = "clientlog";
+        f.linkMe.gen = 0;
+        f.linkThem.id.proc = "bb.2";
+        f.linkThem.id.log = "hostlog";
+        f.linkThem.id.build = "wire9";
+        f.linkThem.id.gen = 3;
+        f.linkThem.id.up_s = 120;
+        f.linkThem.id.world = "ab12cd34";
+        f.linkThem.id.kh = 7;
+        f.linkThem.join.n = 2;
+        f.linkThem.join.rejoin = 1;
+        Session s(f);
+        run(f, s, 1);
+        CHECK(f.has("session.link role=client self_proc=aa.1 self_log=clientlog self_gen=0 host_proc=bb.2 "
+                    "host_log=hostlog host_gen=3 host_build=wire9 host_up_s=120 world=ab12cd34 kh=7 join_n=2 "
+                    "rejoin=1"));
+        for (int i = 0; i < 5; i++)
+        {
+            keepFresh(f, 2.0 + i);
+            run(f, s, 1);
+        }
+        CHECK(countLines(f, "session.link ") == 1);
+    }
+    // Host: logs each client; a client that sent no ids logs `-`.
+    {
+        Fake f;
+        defaults(f);
+        f.isHost = true;
+        f.ri.hello = "client,v37-b53,b205,Medium,BBB";
+        f.linkOn = true;
+        f.linkMe.proc = "bb.2";
+        f.linkMe.log = "hostlog";
+        f.linkMe.gen = 1;
+        f.linkMe.world = "ab12cd34";
+        f.linkMe.kh = 7;
+        Session s(f);
+        run(f, s, 1);
+        CHECK(f.has("session.link role=host self_proc=bb.2 self_log=hostlog self_gen=1 peer=1 peer_proc=- peer_log=- "
+                    "peer_gen=- peer_build=- join_n=- rejoin=- world=ab12cd34 kh=7"));
+    }
 }
 
 static void tEmission()
@@ -3172,6 +3300,8 @@ int main()
     tDigestFrGate();
     tDigestViewComparable();
     tDigestSettle();
+    tLinkLogic();
+    tLink();
     tPeer();
     tPeerLoadingAndIds();
     tManifest();

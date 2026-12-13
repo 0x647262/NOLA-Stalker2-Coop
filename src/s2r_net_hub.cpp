@@ -240,6 +240,12 @@ void Net::Impl::run()
         uint64_t disc_rx = 0, disc_tx = 0;
         double last_rx = -1, last_in = -1, peer_seen = -1;
         WireGate wg1v1;
+        // Single-peer host: joins by the one client process (the hub keeps its own in Hub::joins).
+        link::JoinLedger joins1v1 = [&] {
+            link::JoinLedger l;
+            l.load(cfg.joins_seed);
+            return l;
+        }();
         double ping_at = -1e9;
         std::string last, last_bin;
         bool has_last = false;
@@ -1023,7 +1029,10 @@ void Net::Impl::run()
                             const bool prev_retry = wg1v1.retrying;
                             const bool prev_mis = wg1v1.mismatch;
                             const uint32_t prev_epoch = wg1v1.peer_epoch;
+                            const std::string prev_proc = wg1v1.peer_link.id.proc;
                             const bool ok = wg1v1.on_hello(cfg, hm, in_sess, hot_retry_on.load(), now);
+                            if (!prev_proc.empty() && wg1v1.peer_link.id.proc != prev_proc)
+                                joins1v1.leave(prev_proc);
                             if (ok || wg1v1.retrying)
                                 last_rx = now;
                             if (!ok)
@@ -1047,11 +1056,20 @@ void Net::Impl::run()
                                 }
                                 return;
                             }
+                            link::JoinStamp stamp;
+                            if (!client_on)
+                            {
+                                bool counted = false;
+                                stamp = joins1v1.join(wg1v1.peer_link.id.proc, &counted);
+                                wg1v1.peer_link.join = stamp;
+                                if (counted && cfg.joins_save)
+                                    cfg.joins_save(joins1v1.serialize());
+                            }
                             if (s.valid() && peer_ok &&
                                 (!prev_ok || prev_retry || (hm.ok != 1 && now - wg1v1.last_hello_tx >= 0.5)))
                             {
                                 wg1v1.last_hello_tx = now;
-                                std::string hdg = pack_hello(cfg, false, 1);
+                                std::string hdg = pack_hello(cfg, false, 1, client_on ? nullptr : &stamp);
                                 sendto(s.get(), hdg.data(), (int)hdg.size(), 0, reinterpret_cast<sockaddr *>(&peer),
                                        sizeof(peer));
                             }
@@ -1085,6 +1103,7 @@ void Net::Impl::run()
                                     bye_sid = bsid;
                                 }
                                 bye_real = true;
+                                joins1v1.leave(wg1v1.peer_link.id.proc);
                                 pose_head[0] = 0;
                                 pose_len[0] = 0;
                             }
@@ -1865,12 +1884,17 @@ void Net::Impl::run()
                     {
                         auto &k = hub->c[(size_t)i];
                         if (!k.used)
+                        {
+                            put_link(i, link::PeerLink{});
                             continue;
+                        }
                         pub.x1budget[i] =
                             k.peer_frag ? (int)(proto::FRAG_SLICE * proto::FRAG_MAX_PARTS)
                                         : (k.hdr_over < proto::MTU_SAFE ? (int)(proto::MTU_SAFE - k.hdr_over) : 0);
                         if (k.last_rx >= 0.0)
                             pub.view_last_rx_age[i] = std::max(0.0, now - k.last_rx);
+                        if (auto ge = hub->gates.find(k.akey); ge != hub->gates.end())
+                            put_link(i, ge->second.peer_link);
                         pub.view_peer_lanes[i] = netbin_on.load() && k.peer_lanes;
                         pub.view_peer_loading[i] = k.asmb.peer_loading();
                     }
@@ -1887,6 +1911,7 @@ void Net::Impl::run()
                     pub.wire_retry_age =
                         (wg1v1.retrying && wg1v1.retry_t0 >= 0.0) ? std::max(0.0, now - wg1v1.retry_t0) : 0.0;
                     pub.wire_peer = wg1v1.peer_wire;
+                    put_link(0, wg1v1.peer_link);
                     pub.rxmax = rxmax_peer;
                     pub.x1budget[0] =
                         peer_frag ? (int)(proto::FRAG_SLICE * proto::FRAG_MAX_PARTS)

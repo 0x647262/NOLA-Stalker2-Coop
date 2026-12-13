@@ -702,6 +702,15 @@ class XEnv : public Env
             return x0::is_host() ? 1 : 0;
         return x0::view_pid(v);
     }
+    bool linkSelf(s2r::link::Ident &out) override
+    {
+        out = s2r::x0_link_self();
+        return true;
+    }
+    bool linkPeer(int v, s2r::link::PeerLink &out) override
+    {
+        return s2r::x0_peer_link(v, out);
+    }
     bool remoteView(int v, RemoteInfo &o) override
     {
         if (v == 0)

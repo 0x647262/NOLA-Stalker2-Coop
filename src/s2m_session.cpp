@@ -442,6 +442,15 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
                     primary ? env.viewPid(0) : pid, v, P.sessions, first ? 0 : 1, nz(role).c_str(), nz(mod).c_str(),
                     nz(core).c_str(), nz(diff).c_str(), lfQuote(id).c_str(), nzRaw(env.myNonce()).c_str(),
                     nz(nonce).c_str()));
+        // Pairs this process's log with the peer's: a client has one host (view 0), a host logs each client.
+        if (env.host() || primary)
+        {
+            s2r::link::Ident me;
+            s2r::link::PeerLink them;
+            env.linkSelf(me);
+            env.linkPeer(v, them);
+            env.log(s2r::link::link_line(env.host(), me, primary ? env.viewPid(0) : pid, them));
+        }
     }
     std::string nmRaw;
     if (env.x1partView(v, "NM", nmRaw) && !nmRaw.empty())

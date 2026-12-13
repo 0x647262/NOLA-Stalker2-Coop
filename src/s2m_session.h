@@ -1,5 +1,6 @@
 #pragma once
 #include "nola_loglevel.h"
+#include "s2r_link_logic.h"
 #include <algorithm>
 #include <cstdint>
 #include <map>
@@ -130,6 +131,16 @@ class SessionEnv
     virtual bool remoteView(int v, RemoteInfo &out)
     {
         return v == 0 && remote(out);
+    }
+    // This process and the peer on view `v` as the link handshake told them. False when the transport did not
+    // exchange them.
+    virtual bool linkSelf(s2r::link::Ident &)
+    {
+        return false;
+    }
+    virtual bool linkPeer(int, s2r::link::PeerLink &)
+    {
+        return false;
     }
     virtual bool x1partView(int v, const char *tag, std::string &out)
     {

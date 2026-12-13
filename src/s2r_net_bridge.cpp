@@ -134,6 +134,11 @@ bool Net::start(const Config &c, LogFn log)
         p_->pub = Stats{};
     }
     {
+        std::lock_guard<std::mutex> g(p_->ml);
+        for (auto &l : p_->link_pub)
+            l = link::PeerLink{};
+    }
+    {
         std::lock_guard<std::mutex> g(p_->m_metrics);
         p_->pending_metrics.clear();
     }
@@ -346,6 +351,15 @@ Stats Net::stats() const
 {
     std::lock_guard<std::mutex> g(p_->ms);
     return p_->pub;
+}
+
+bool Net::peer_link(int view, link::PeerLink &out) const
+{
+    if (view < 0 || view >= proto::MAXV)
+        return false;
+    std::lock_guard<std::mutex> g(p_->ml);
+    out = p_->link_pub[view];
+    return true;
 }
 
 int Net::x1_budget(int view) const

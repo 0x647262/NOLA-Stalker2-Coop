@@ -379,6 +379,10 @@ class Env
     virtual void vaultHostLoad(const std::string &)
     {
     }
+    // The host's current timeline kh (-1 unknown), for the link identity peers log.
+    virtual void linkTimeline(int)
+    {
+    }
     virtual void vaultHostSave(const std::string &)
     {
     }

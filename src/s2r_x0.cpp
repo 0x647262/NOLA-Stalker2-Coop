@@ -268,6 +268,52 @@ struct RoleSnap
     bool hotRetry = false;
 };
 
+// This process: id from process id + creation time, so a hot-reloaded DLL (a fresh image in the same process) tells
+// peers the same id.
+struct ProcInfo
+{
+    uint32_t pid = 0;
+    int64_t started_unix = 0;
+};
+
+const ProcInfo &proc_info()
+{
+    static const ProcInfo p = [] {
+        ProcInfo r;
+        FILETIME created{}, exited{}, kernel{}, user{};
+        if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+        {
+            ULARGE_INTEGER t;
+            t.LowPart = created.dwLowDateTime;
+            t.HighPart = created.dwHighDateTime;
+            r.started_unix = static_cast<int64_t>(t.QuadPart / 10000000ULL) - 11644473600LL;
+        }
+        r.pid = GetCurrentProcessId();
+        return r;
+    }();
+    return p;
+}
+
+constexpr const char *kJoinsEnv = "NOLA_LINK_JOINS";
+
+std::mutex g_linkMu; // leaf lock: the net thread reads the world while the game thread writes it
+std::string g_linkWorld;
+int g_linkKh = -1;
+
+// What this process tells its peer in T_HELLO. Runs on the net thread: takes no lock but g_linkMu.
+link::Ident link_ident()
+{
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    ULARGE_INTEGER t;
+    t.LowPart = ft.dwLowDateTime;
+    t.HighPart = ft.dwHighDateTime;
+    const int64_t now = static_cast<int64_t>(t.QuadPart / 10000000ULL) - 11644473600LL;
+    const ProcInfo &pi = proc_info();
+    std::lock_guard<std::mutex> g(g_linkMu);
+    return link::self_ident(pi.pid, pi.started_unix, x0::log_session_id(), now, g_linkWorld, g_linkKh);
+}
+
 // Caller holds g_mu.
 RoleSnap role_snap_locked()
 {
@@ -328,6 +374,14 @@ Config role_config(bool host, const RoleSnap &s)
     c.wire_chk = static_cast<int>(x0::fi("wirechk", 1));
     c.hot_epoch = s.hotEpoch;
     c.hot_retry = s.hotRetry;
+    c.link_self = link_ident;
+    {
+        char buf[1024];
+        const DWORD n = GetEnvironmentVariableA(kJoinsEnv, buf, sizeof buf);
+        if (n > 0 && n < sizeof buf)
+            c.joins_seed.assign(buf, n);
+    }
+    c.joins_save = [](const std::string &v) { SetEnvironmentVariableA(kJoinsEnv, v.c_str()); };
     c.proxy_active = steam_proxy_active();
     c.sx_wan_kbps = static_cast<int>(std::clamp<int64_t>(x0::fi("sxwankbps", 256), 8, 100000));
 #ifdef S2X_DEVCMD
@@ -633,7 +687,10 @@ bool x0_session(int mode, const std::string &peer, int port, std::string &why)
         x0::coop_session_reset();
     }
     if (was == SessionMode::Host && m != SessionMode::Host)
+    {
         s2m_save_host_session_end();
+        SetEnvironmentVariableA(kJoinsEnv, nullptr); // the host session is over: the next one counts joins afresh
+    }
     // The Steam link opens its relay port before set_session_role runs below, so pass the
     // session-role listen port explicitly instead of reading the stale boot role.
     const int listen = x0_config_role(m == SessionMode::Host).listen;
@@ -701,7 +758,10 @@ void x0_stop_relay_keep_steam()
     if (was != SessionMode::Off)
         x0::coop_session_reset();
     if (was == SessionMode::Host)
+    {
         s2m_save_host_session_end();
+        SetEnvironmentVariableA(kJoinsEnv, nullptr);
+    }
     static const x0::Flag f_menurole{"menurole", int64_t{1}};
     if (f_menurole.i() == 1)
         x0::set_session_role("", "relay_stop_keep_steam");
@@ -781,6 +841,34 @@ std::string x0_wire_ver()
 {
     std::lock_guard<std::mutex> g(g_mu);
     return g_wireVer;
+}
+
+link::Ident x0_link_self()
+{
+    link::Ident id = link_ident();
+    std::lock_guard<std::mutex> g(g_mu);
+    id.gen = g_hotEpoch;
+    id.build = link::clean_id(g_wireVer, 64);
+    return id;
+}
+
+bool x0_peer_link(int view, link::PeerLink &out)
+{
+    std::lock_guard<std::mutex> g(g_mu);
+    return g_net && g_net->running() && g_net->peer_link(view, out);
+}
+
+void x0_link_world_save(const std::string &guid)
+{
+    const std::string w = link::clean_id(guid.substr(0, 8), 8);
+    std::lock_guard<std::mutex> g(g_linkMu);
+    g_linkWorld = w;
+}
+
+void x0_link_world_kh(int kh)
+{
+    std::lock_guard<std::mutex> g(g_linkMu);
+    g_linkKh = kh;
 }
 
 void x0_set_link_metrics_port(uint16_t local_port, int ping_ms, float quality_min, bool proxy_active)
@@ -945,6 +1033,8 @@ void x0_init()
             std::lock_guard<std::mutex> g(g_mu);
             const uint32_t gen = static_cast<uint32_t>(std::max<long long>(0, x0::hot::logic::cur_gen()));
             g_hotEpoch = h.hot_epoch > 0 ? h.hot_epoch : gen;
+            if (g_hotEpoch > 0)
+                x0::log(link::hot_line(g_hotEpoch, link::proc_id(proc_info().pid, proc_info().started_unix)));
             if (h.active)
             {
                 g_mode = h.role == "host"     ? SessionMode::Host

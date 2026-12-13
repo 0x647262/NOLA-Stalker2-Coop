@@ -455,9 +455,12 @@ struct HelloMsg
     bool reloading = false;
     int chk = 1;
     int ok = -1;
+    link::PeerLink link; // keys an older peer does not send stay empty
 };
 
-std::string pack_hello(const Config &cfg, bool reloading, int ok = -1)
+// Extra keys are additive: parse_hello of an older build ignores them, and a hello without them leaves `link` empty.
+// `join` rides only the host's ok=1 reply.
+std::string pack_hello(const Config &cfg, bool reloading, int ok = -1, const link::JoinStamp *join = nullptr)
 {
     V o = V::Object();
     o.set("wire", V::Str(cfg.wire_ver));
@@ -466,6 +469,24 @@ std::string pack_hello(const Config &cfg, bool reloading, int ok = -1)
     o.set("chk", V::Int(cfg.wire_chk));
     if (ok >= 0)
         o.set("ok", V::Int(ok));
+    if (cfg.link_self)
+    {
+        const link::Ident id = cfg.link_self();
+        if (!id.proc.empty())
+            o.set("proc", V::Str(id.proc));
+        if (!id.log.empty())
+            o.set("log", V::Str(id.log));
+        if (!id.world.empty())
+            o.set("world", V::Str(id.world));
+        if (id.kh)
+            o.set("kh", V::Int(*id.kh));
+        if (id.up_s)
+            o.set("up", V::Int(*id.up_s));
+    }
+    if (join && join->n)
+        o.set("jn", V::Int(*join->n));
+    if (join && join->rejoin)
+        o.set("rj", V::Int(*join->rejoin));
     return proto::pack(proto::T_HELLO, o);
 }
 
@@ -491,6 +512,30 @@ bool parse_hello(std::string_view dg, HelloMsg &out)
     out.reloading = rel != 0;
     out.chk = static_cast<int>(chk);
     out.ok = static_cast<int>(ok);
+    link::PeerLink pl;
+    if (!out.wire.empty())
+        pl.id.build = link::clean_id(out.wire, 64);
+    if (obj.get("epoch"))
+        pl.id.gen = out.epoch;
+    auto str = [&](const char *k) {
+        const V *v = obj.get(k);
+        return v && v->t == V::string ? link::clean_id(v->s) : std::string();
+    };
+    auto num = [&](const char *k) {
+        std::optional<int64_t> r;
+        int64_t x = 0;
+        if (const V *v = obj.get(k); v && py_int(*v, x) && x >= 0)
+            r = x;
+        return r;
+    };
+    pl.id.proc = str("proc");
+    pl.id.log = str("log");
+    pl.id.world = str("world");
+    pl.id.kh = num("kh");
+    pl.id.up_s = num("up");
+    pl.join.n = num("jn");
+    pl.join.rejoin = num("rj");
+    out.link = std::move(pl);
     return true;
 }
 
@@ -508,6 +553,7 @@ struct WireGate
     std::string peer_wire;
     uint32_t peer_epoch = 0;
     bool peer_reloading = false;
+    link::PeerLink peer_link;
 
     static inline bool active_required(const Config &cfg)
     {
@@ -525,6 +571,7 @@ struct WireGate
         peer_wire = hm.wire;
         peer_epoch = hm.epoch;
         peer_reloading = hm.reloading;
+        peer_link.merge(hm.link);
         if (!active_required(cfg) || (!hm.wire.empty() && hm.wire == cfg.wire_ver))
         {
             hello_ok = true;
@@ -675,6 +722,26 @@ struct Hub
     explicit Hub(const Config &k)
         : cfg(k), max(std::clamp(k.maxclients, 1, proto::MAXV)), c((size_t)std::clamp(k.maxclients, 1, proto::MAXV))
     {
+        joins.load(k.joins_seed);
+    }
+
+    // Joins per client process. A client counts when its hello is accepted or its slot is admitted, and stops
+    // counting once its slot is dropped; repeats while it counts leave the number alone.
+    link::JoinLedger joins;
+    link::JoinStamp note_join(WireGate &wg)
+    {
+        bool counted = false;
+        const link::JoinStamp s = joins.join(wg.peer_link.id.proc, &counted);
+        wg.peer_link.join = s;
+        if (counted && cfg.joins_save)
+            cfg.joins_save(joins.serialize());
+        return s;
+    }
+    void note_leave(const std::string &ak)
+    {
+        auto g = gates.find(ak);
+        if (g != gates.end())
+            joins.leave(g->second.peer_link.id.proc);
     }
 
     int count() const
@@ -718,6 +785,8 @@ struct Hub
         k.akey = ak;
         k.sid = peer_sid;
         k.last_rx = now;
+        if (auto g = gates.find(ak); g != gates.end() && g->second.hello_ok)
+            note_join(g->second);
         k.peer_netbin = false;
         k.peer_bundle = false;
         k.peer_lanes = false;
@@ -760,6 +829,7 @@ struct Hub
         std::string ls = k.sid.empty() ? k.last_sid : k.sid;
         int pid = k.pid;
         std::string ak = k.akey, peer_sid = k.sid;
+        note_leave(ak);
         k = Conn{};
         k.last_sid = ls;
         for (int m = 0; m < (int)c.size(); ++m)
@@ -947,7 +1017,10 @@ struct Hub
             const bool prev_retry = wg.retrying;
             const bool prev_mis = wg.mismatch;
             const uint32_t prev_epoch = wg.peer_epoch;
+            const std::string prev_proc = wg.peer_link.id.proc;
             const bool ok = wg.on_hello(cfg, hm, in_sess, hot_retry_on, now);
+            if (!prev_proc.empty() && wg.peer_link.id.proc != prev_proc)
+                joins.leave(prev_proc); // another process took over this address: the old one is gone
             if (!ok)
             {
                 if (wg.retrying && !prev_retry)
@@ -978,10 +1051,11 @@ struct Hub
                 }
                 return;
             }
+            const link::JoinStamp stamp = note_join(wg);
             if (!prev_ok || prev_retry || (hm.ok != 1 && now - wg.last_hello_tx >= 0.5))
             {
                 wg.last_hello_tx = now;
-                send(pack_hello(cfg, false, 1), from);
+                send(pack_hello(cfg, false, 1, &stamp), from);
             }
             if (i >= 0)
             {
@@ -2065,7 +2139,10 @@ struct Hub
                 send(pack_hello(cfg, false, 0), c[(size_t)slot].addr);
             }
             if (slot < 0 && now - wg.last_seen > 150.0)
+            {
+                joins.leave(wg.peer_link.id.proc);
                 git = gates.erase(git);
+            }
             else
                 ++git;
         }
@@ -2422,6 +2499,15 @@ struct Net::Impl
     Roster ros;
     mutable std::mutex ms;
     Stats pub;
+    // Peer link ids per view: written only when a view's record changes.
+    mutable std::mutex ml;
+    link::PeerLink link_pub[proto::MAXV];
+    void put_link(int v, const link::PeerLink &l)
+    {
+        std::lock_guard<std::mutex> g(ml);
+        if (!(link_pub[v] == l))
+            link_pub[v] = l;
+    }
     proto::FragRing frag_rx;
     bool peer_frag = (proto::PROTO >= 2);
     uint32_t frag_seq = 0;
