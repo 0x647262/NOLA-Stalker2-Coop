@@ -9,6 +9,7 @@
 #include "s2m_damage_notice_logic.h"
 #include "s2m_damage_relmir_logic.h"
 #include "s2m_damage_rescue_logic.h"
+#include "s2m_damage_scene_logic.h"
 #include "s2m_hitshield.h"
 #include "s2m_bodies.h"
 #include "s2m_lock.h"
@@ -606,6 +607,15 @@ struct MdSt
     bool cfg = false;
 } MD;
 
+// Host scene state for the joiner-hit gate: the edge tracker behind the scene log, and the NPCs the host has
+// interacted with since the scene began.
+struct SceneSt
+{
+    scene::Tracker tr;
+    std::vector<Ref> cast;
+    std::vector<std::string> names;
+} MS;
+
 struct FfSt
 {
     int64_t seq = 0;
@@ -810,6 +820,15 @@ bool host_cine_now()
 bool cine_frozen_now()
 {
     return g_links.cine_frozen && g_links.cine_frozen();
+}
+
+// What the running host scene refuses from a joiner's melee and bullet hits. A camera-locked cutscene (or a link that
+// cannot tell) refuses the whole world; a dialogue refuses only its cast.
+scene::Mode scene_mode_now()
+{
+    if (!host_cine_now())
+        return scene::Mode::off;
+    return scene::mode_of(true, !g_links.cine_camera || g_links.cine_camera());
 }
 
 bool move_back(const Ref &pw)
@@ -1823,7 +1842,7 @@ void shot_resolve(const std::string &str, const Ref &pawn)
     shotSeen[seq] = nowS;
     if (seen)
         return;
-    if (host_cine_now())
+    if (scene_mode_now() == scene::Mode::full)
     {
         g_cineShots++;
         return;
@@ -6298,7 +6317,7 @@ void ff_tick()
 
 bool md_on()
 {
-    return F_meleesync.i() == 1 && peer_in() && !host_cine_now();
+    return F_meleesync.i() == 1 && peer_in();
 }
 bool md_bullet_src(int s);
 
@@ -6547,6 +6566,58 @@ void md_refuse(const char *why, int v, const MdHit &h)
                  h.f[0], h.src);
 }
 
+// True when a hit on `npc` is refused because the running dialogue holds it: the NPC the host interacted with since
+// the scene began, or an NPC standing next to the host.
+bool scene_cast_refuses(const Ref &npc, const Ref &hostPawn)
+{
+    if (scene_mode_now() != scene::Mode::narrow)
+        return false;
+    bool partner = false;
+    for (const Ref &c : MS.cast)
+        partner = partner || c.same(npc);
+    double dist = -1.0;
+    Vec3 a, b;
+    if (hostPawn.valid() && loc_of(hostPawn, a) && loc_of(npc, b))
+        dist = std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+    return scene::refuses(scene::Mode::narrow, partner, dist);
+}
+
+// Once per host tick: learn the dialogue's cast and log the scene's edges. A start edge reports the partner known so
+// far, an end edge reports that stretch's refused and applied hit counts.
+void scene_tick()
+{
+    const scene::Mode m = scene_mode_now();
+    if (m == scene::Mode::narrow && g_links.scene_partner)
+    {
+        Ref p = g_links.scene_partner();
+        bool known = !p.valid();
+        for (const Ref &c : MS.cast)
+            known = known || c.same(p);
+        if (!known && MS.cast.size() < 8)
+        {
+            MS.cast.push_back(p);
+            MS.names.push_back(x0::obj_name(p));
+        }
+    }
+    const scene::Tracker::Step st = MS.tr.step(m);
+    std::string who;
+    for (const std::string &n : MS.names)
+        who += (who.empty() ? "" : ",") + n;
+    if (who.empty())
+        who = "-";
+    if (st.ended != scene::Mode::off)
+        x0::logf("damage.md_scene act=%s edge=end partner=%s dropped=%d applied=%d", scene::name(st.ended),
+                 lf_quote(who).c_str(), st.endedDropped, st.endedApplied);
+    if (st.started != scene::Mode::off)
+        x0::logf("damage.md_scene act=%s edge=start partner=%s dropped=0 applied=0", scene::name(st.started),
+                 lf_quote(who).c_str());
+    if (m == scene::Mode::off)
+    {
+        MS.cast.clear();
+        MS.names.clear();
+    }
+}
+
 bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss = nullptr)
 {
     if (pendMiss)
@@ -6604,6 +6675,12 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
     if (g_links.shot_deny ? g_links.shot_deny(npc) : s2m_lock::shot_deny(npc))
     {
         md_refuse("npc_protected", v, h);
+        return false;
+    }
+    if (scene_cast_refuses(npc, pawn))
+    {
+        MS.tr.dropped++;
+        md_refuse("scene_cast", v, h);
         return false;
     }
     std::string sid = after_last(full, ".");
@@ -6815,6 +6892,8 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
     }
     prov_note(npc, v);
     rep_after(npc, sid, h0, h1, true, v);
+    if (MS.tr.mode != scene::Mode::off)
+        MS.tr.applied++;
     if (hasMatchedRs && v >= 0 && v < x0::kMaxClients)
     {
         auto &rvec = VL[v].recentShots;
@@ -6858,6 +6937,7 @@ void md_in(double now)
         return;
     session_check();
     shot_pend_tick(now);
+    scene_tick();
     Ref hostPawn = local_pawn();
     x0::each_view([&](int v, const x0::Snap &, const x0::Peer &) {
         if (v < 0 || v >= x0::kMaxClients)
@@ -6918,9 +6998,10 @@ void md_in(double now)
                 md_refuse("no_session", v, h);
                 continue;
             }
-            if (host_cine_now())
+            if (scene_mode_now() == scene::Mode::full)
             {
                 L.mdSeen[seq] = now;
+                MS.tr.dropped++;
                 md_refuse("cinematic", v, h);
                 continue;
             }

@@ -391,6 +391,11 @@ class Travel
     {
         return cv_.on;
     }
+    // The running host scene is a camera-locked cutscene (not a free-roaming dialogue).
+    bool cineCamera() const
+    {
+        return cv_.on && cv_.kind == "c";
+    }
     // The host's cinematic/dialogue signal without the quest scene term, for the scene tracker that
     // itself decides whether that scene is still open.
     bool cineSignal() const
@@ -566,6 +571,7 @@ std::string s2m_travel_out_ft();
 bool s2m_travel_remote_cine();
 bool s2m_travel_local_cine();
 bool s2m_travel_cine_on();
+bool s2m_travel_cine_camera();
 bool s2m_travel_cine_signal();
 bool s2m_travel_remote_cine_cam_view(int view);
 // The peer's body must stay visible through an in-world NPC conversation: only a camera-takeover

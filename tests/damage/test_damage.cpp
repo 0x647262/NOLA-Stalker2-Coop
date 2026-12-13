@@ -8,6 +8,7 @@
 #include "s2m_damage_nd_logic.h"
 #include "s2m_damage_notice_logic.h"
 #include "s2m_damage_rescue_logic.h"
+#include "s2m_damage_scene_logic.h"
 #include "s2m_hitshield.h"
 #include "s2n_stimm.h"
 #include "s2x_archetype.h"
@@ -1500,6 +1501,96 @@ int main(int argc, char **argv)
         s2m::damage::links().md_apply = prevMdApply;
         W[npc].hp = 100;
         W[npc].alive = true;
+        // Host scene gate: a dialogue refuses joiner hits on its cast (the interacted NPC, NPCs next to the host) and
+        // applies every other hit; a camera-locked cutscene refuses all; outside a scene nothing is refused.
+        {
+            const int partnerI = add("partner", "BP_AI_Human_C /Game:PersistentLevel.partner", true);
+            W[partnerI].uid = 424243;
+            W[partnerI].hp = W[partnerI].mx = 100;
+            W[partnerI].alive = true;
+            W[partnerI].x = 5000;
+            const int nearI = add("near", "BP_AI_Human_C /Game:PersistentLevel.near", true);
+            W[nearI].uid = 424244;
+            W[nearI].hp = W[nearI].mx = 100;
+            W[nearI].alive = true;
+            W[nearI].x = 300;
+            bool dialogueOn = false, cameraOn = false;
+            s2m::damage::links().host_cine = [&] { return dialogueOn; };
+            s2m::damage::links().cine_camera = [&] { return cameraOn; };
+            s2m::damage::links().scene_partner = [&] { return ref_of(partnerI); };
+            int64_t seq = 500;
+            auto hitAll = [&] {
+                mdCalls = 0;
+                LOGCAP.clear();
+                X1["MD"].clear();
+                for (int64_t uid : {424242, 424243, 424244})
+                    X1["MD"] += (X1["MD"].empty() ? "" : ";") + std::to_string(++seq) + "," + std::to_string(uid) +
+                                ",25,1,0.5,0,0,6,11,1,0,0,0,0,0,0,0,0,Head";
+                NOW += 0.2;
+                SNAP.recv = NOW;
+                ROWS["md"]();
+            };
+            auto logged = [&](const char *needle) {
+                return std::any_of(LOGCAP.begin(), LOGCAP.end(),
+                                   [&](const std::string &l) { return l.find(needle) != std::string::npos; });
+            };
+            hitAll();
+            ck(mdCalls == 3, "scene gate: outside a scene every joiner hit applies");
+            dialogueOn = true;
+            hitAll();
+            ck(mdCalls == 1, "scene gate: in a dialogue only the hit on the unrelated NPC applies");
+            ck(logged("why=scene_cast pid=1 uid=424243") && logged("why=scene_cast pid=1 uid=424244") &&
+                   !logged("why=scene_cast pid=1 uid=424242"),
+               "scene gate: the partner and the NPC beside the host are refused, the far one is not");
+            ck(logged("damage.md_scene act=narrow edge=start") && !logged("md_cfg"),
+               "scene gate: a dialogue logs a narrow start edge and does not switch the hit capture off");
+            cameraOn = true;
+            hitAll();
+            ck(mdCalls == 0 && logged("damage.md_scene act=narrow edge=end partner=partner dropped=2 applied=1") &&
+                   logged("damage.md_scene act=full edge=start"),
+               "scene gate: a camera-locked cutscene refuses every hit and the mode switch is logged");
+            cameraOn = dialogueOn = false;
+            hitAll();
+            ck(mdCalls == 3 && logged("damage.md_scene act=full edge=end partner=partner dropped=3 applied=0"),
+               "scene gate: the scene's end restores every hit and logs the stretch's counts");
+            // A new scene starts with an empty cast: the partner of the last scene is no longer held.
+            dialogueOn = true;
+            s2m::damage::links().scene_partner = [] { return x0::Ref{}; };
+            hitAll();
+            ck(mdCalls == 2, "scene gate: with no interacted NPC only the one beside the host is refused");
+            dialogueOn = false;
+            hitAll();
+            s2m::damage::links().host_cine = [] { return false; };
+            s2m::damage::links().cine_camera = nullptr;
+            s2m::damage::links().scene_partner = nullptr;
+            W[partnerI].live = W[nearI].live = false;
+            W[npc].hp = 100;
+            W[npc].alive = true;
+            mdCalls = 0;
+            LOGCAP.clear();
+        }
+        {
+            namespace sc = s2m::damage::scene;
+            ck(sc::mode_of(false, true) == sc::Mode::off && sc::mode_of(true, false) == sc::Mode::narrow &&
+                   sc::mode_of(true, true) == sc::Mode::full,
+               "scene logic: a camera lock makes a scene full, a dialogue narrow, none off");
+            ck(!sc::refuses(sc::Mode::off, true, 0) && sc::refuses(sc::Mode::full, false, 1e9) &&
+                   sc::refuses(sc::Mode::narrow, true, 1e9) && sc::refuses(sc::Mode::narrow, false, 799.0) &&
+                   !sc::refuses(sc::Mode::narrow, false, 801.0) && !sc::refuses(sc::Mode::narrow, false, -1.0),
+               "scene logic: narrow refuses the partner and NPCs within the hold radius only");
+            sc::Tracker t;
+            sc::Tracker::Step s = t.step(sc::Mode::narrow);
+            t.dropped = 4;
+            t.applied = 7;
+            sc::Tracker::Step same = t.step(sc::Mode::narrow);
+            sc::Tracker::Step sw = t.step(sc::Mode::full);
+            sc::Tracker::Step end = t.step(sc::Mode::off);
+            ck(s.started == sc::Mode::narrow && s.ended == sc::Mode::off && same.started == sc::Mode::off &&
+                   same.ended == sc::Mode::off && sw.ended == sc::Mode::narrow && sw.endedDropped == 4 &&
+                   sw.endedApplied == 7 && sw.started == sc::Mode::full && end.ended == sc::Mode::full &&
+                   end.endedDropped == 0 && end.started == sc::Mode::off,
+               "scene logic: one start edge, one end edge with the stretch's counts, a switch ends and starts");
+        }
         // HIGH-3: client melee hit (src=11) does not consume bullet g_shotCtx.
         ROLE = "client";
         NOW = 20.0;

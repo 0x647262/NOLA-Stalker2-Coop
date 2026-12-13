@@ -655,6 +655,11 @@ X0_MODULE(travel)
         return x0::port(x0::Mod::travel) && s2m_travel_remote_cine_cam_view(view);
     };
     s2m::damage::links().host_cine = [] { return x0::port(x0::Mod::travel) && s2m_travel_cine_on(); };
+    s2m::damage::links().cine_camera = [] { return x0::port(x0::Mod::travel) && s2m_travel_cine_camera(); };
+    s2m::damage::links().scene_partner = [] {
+        Ref p = x0::first_of(L"BP_Stalker2Character_C");
+        return p ? x0::call_o(p, L"GetInteractedActor") : Ref{};
+    };
     s2m::damage::links().cine_frozen = [] {
         return x0::fi("godown", 1) == 1 && x0::port(x0::Mod::travel) && s2m_travel_frozen();
     };

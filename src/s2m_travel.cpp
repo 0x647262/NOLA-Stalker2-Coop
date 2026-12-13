@@ -2341,6 +2341,10 @@ bool s2m_travel_cine_on()
 {
     return g_travel && g_travel->cineOn();
 }
+bool s2m_travel_cine_camera()
+{
+    return g_travel && g_travel->cineCamera();
+}
 bool s2m_travel_cine_signal()
 {
     return g_travel && g_travel->cineSignal();

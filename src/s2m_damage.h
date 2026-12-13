@@ -50,6 +50,10 @@ struct Links
     std::function<bool(const x0::Ref &npc)> shot_deny;
     std::function<bool()> nd_dead;
     std::function<bool()> host_cine;
+    // The running host scene is a camera-locked cutscene. Unset reads as true: every hit is refused for the scene.
+    std::function<bool()> cine_camera;
+    // The NPC the host is interacting with (its dialogue partner); null when none.
+    std::function<x0::Ref()> scene_partner;
     std::function<bool()> cine_frozen;
     std::function<bool()> nd_on;
     std::function<int(double &)> last_cause;
