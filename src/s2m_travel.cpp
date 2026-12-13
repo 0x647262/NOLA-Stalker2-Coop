@@ -1029,6 +1029,7 @@ void Travel::shutdown()
     cjCauseAt_.clear();
     cjScene_.clear();
     cjSceneAt_ = -1e9;
+    cjStartAt_.clear();
 }
 
 void Travel::cjTables()
@@ -1059,6 +1060,29 @@ double Travel::cjBeforeStart(const std::string &sid)
     auto it = cj_.scene.find(sid);
     if (it == cj_.scene.end() || it->second.tpFirst)
         return 0;
+    // A scene start that fires again within the window is a looping sequence (a flyby, an ambient
+    // loop), not a cutscene: only its first start may move the far player. Every start refreshes the
+    // stamp, so a loop stays suppressed for as long as it keeps firing. A new local pawn (a load or
+    // a reload) forgets every stamp, so a cutscene replayed after a reload pulls again.
+    const std::uint64_t pawn = env_->pawnAddr();
+    if (pawn != cjStartPawn_)
+    {
+        cjStartAt_.clear();
+        cjStartPawn_ = pawn;
+    }
+    const double now = env_->now();
+    auto [st, fresh] = cjStartAt_.try_emplace(sid, CjStart{now, 0});
+    const double prev = st->second.at;
+    st->second.at = now;
+    if (!fresh && now - prev < fl("cjloopwin", 600))
+    {
+        const int rep = ++st->second.repeats;
+        if (rep <= 3 || rep % 20 == 0)
+            log(fmt("travel.cjoin ok=0 act=before_start why=repeat gap_s=%.1f n=%d sid=%s", now - prev,
+                    st->second.repeats, lfQuote(sid).c_str()));
+        return 0;
+    }
+    st->second.repeats = 0;
     Remote r;
     bool hr = env_->remoteIn("cj68", r);
     Vec3 p;

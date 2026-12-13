@@ -695,8 +695,13 @@ static void test_talk_evidence()
     ev.tapAge = 0.2;
     ev.haveActor = true;
     ev.sameActor = true;
+    ev.alive = true;
     ev.distCm = 300;
     CHECK(ev_is(talk_evidence(ev, win, range), "ix"));
+    // Looting or carrying a human corpse is a press on a BP_AI_Human actor too, and must not open a conversation.
+    TalkEv corpse = ev;
+    corpse.alive = false;
+    CHECK(talk_evidence(corpse, win, range) == nullptr);
     // A press that is old, made on another actor, or an NPC out of range is not a conversation.
     TalkEv stale = ev;
     stale.tapAge = 5;
@@ -798,8 +803,15 @@ static void test_cj()
     CHECK(T.cjBeforeStart("Benchmark_Sphere_Main_SequenceStart") == 0);
     CHECK(e.calls.empty());
     CHECK(T.cjBeforeStart("not_a_scene") == 0);
+    // Each later start of the same scene is moved past the loop window so the guard under test decides.
+    auto later = [&e] {
+        e.t += 700;
+        e.remote.recv = e.t;
+    };
+    later();
     e.pos = {19900, 500, 30};
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0);
+    later();
     e.pos = {0, 0, 0};
     e.remote.recv = e.t - 2;
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0);
@@ -811,6 +823,7 @@ static void test_cj()
     e.flags["mqpull"] = 1;
     e.pos = {0, 0, 0};
     CHECK(T.cjBeforeStart("Benchmark_SequenceStart") == 0);
+    later();
     e.flags["cjoin"] = 0;
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0);
     e.flags["cjoin"] = 1;
@@ -821,10 +834,45 @@ static void test_cj()
             return TraceHit{true, true, true, bz + 210};
         return TraceHit{true, false, false, 0};
     };
+    later();
     e.calls.clear();
     CHECK(T.cjBeforeStart("BarScene_Test_SetDialog_C_E02_MQ01_Bar") == 0.7);
     CHECK(e.hasLog("travel.tpf_now ok=1 why=cjoin_scene"));
     dump("cj", e);
+}
+
+// A scene start that keeps firing (a looping sequence) moves the far player only on its first start.
+static void test_cj_loop()
+{
+    FakeEnv e;
+    e.flags["cjoin"] = 1;
+    e.pos = {0, 0, 0};
+    e.hasRemote = true;
+    e.remote = {20000, 500, 30, 0, false, e.t};
+    Travel T(&e);
+    CHECK(T.loadCine(slurp(kCineTsv)));
+    const char *sid = "BarScene_Test_SetDialog_C_E02_MQ01_Bar";
+    CHECK(T.cjBeforeStart(sid) == 0.7);
+    for (int i = 0; i < 5; ++i)
+    {
+        e.t += 24;
+        e.remote.recv = e.t;
+        e.pos = {0, 0, 0};
+        e.calls.clear();
+        CHECK(T.cjBeforeStart(sid) == 0);
+        CHECK(e.calls.empty());
+    }
+    CHECK(e.countLog("why=repeat") == 3);
+    // A quiet gap longer than the window makes the next start a new scene again.
+    e.t += 601;
+    e.remote.recv = e.t;
+    CHECK(T.cjBeforeStart(sid) == 0.7);
+    // A reload (new local pawn) right after a start: the replayed cutscene pulls again.
+    e.t += 30;
+    e.remote.recv = e.t;
+    e.pos = {0, 0, 0};
+    e.addr += 1;
+    CHECK(T.cjBeforeStart(sid) == 0.7);
 }
 
 static void test_cj_guards()
@@ -2102,6 +2150,7 @@ int main()
     test_cine_cjoin_once_per_scene();
     test_cine_scene_end_placement();
     test_cj();
+    test_cj_loop();
     test_cj_guards();
     test_tpf_now_basic();
     test_tpf_now_fly();

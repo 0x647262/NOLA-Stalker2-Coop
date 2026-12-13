@@ -43,6 +43,7 @@ struct TalkEv
     double tapAge = 1e9;    // seconds since the host's last interact press was first seen
     bool haveActor = false; // the pawn's interacted actor is an NPC and its position is known
     bool sameActor = false; // that actor is the one the press was made on
+    bool alive = false;     // that actor is alive: a press on a corpse loots or carries it, it never talks
     double distCm = 1e9;    // distance from the pawn to that actor
 };
 
@@ -58,7 +59,7 @@ inline const char *talk_evidence(const TalkEv &e, double tapWindowS, double rang
         return "view";
     if (!e.ixtap)
         return "no_ixtap";
-    if (e.tapAge <= tapWindowS && e.haveActor && e.sameActor && e.distCm <= rangeCm)
+    if (e.tapAge <= tapWindowS && e.haveActor && e.sameActor && e.alive && e.distCm <= rangeCm)
         return "ix";
     return nullptr;
 }
@@ -524,6 +525,13 @@ class Travel
     std::map<std::string, double> cjCauseAt_; // last accepted remote-caused teleport per trigger
     std::string cjScene_;                     // scene the last remote-caused teleport served
     double cjSceneAt_ = -1e9;
+    struct CjStart
+    {
+        double at = 0;   // last start of the scene sid
+        int repeats = 0; // starts suppressed as a loop since the last pull-eligible start
+    };
+    std::map<std::string, CjStart> cjStartAt_; // a repeat inside the window is a loop
+    std::uint64_t cjStartPawn_ = 0;            // local pawn the stamps belong to
     Cine cv_;
     SceneHold hold_;
     MqStamp mq_;

@@ -404,6 +404,7 @@ class XEnv : public s2t::Env
             {
                 ev.haveActor = true;
                 ev.sameActor = name == who;
+                ev.alive = x0::call_b(a, L"IsAlive", false);
                 ev.distCm = std::sqrt((pp.x - ap.x) * (pp.x - ap.x) + (pp.y - ap.y) * (pp.y - ap.y) +
                                       (pp.z - ap.z) * (pp.z - ap.z));
             }
