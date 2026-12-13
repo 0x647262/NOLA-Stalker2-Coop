@@ -64,6 +64,8 @@ On startup (`src/s2x_io.cpp` / `s2x_overlay_logic.h`) and in `tools/refresh_game
 
 ## 3. For Players: Syncing a Whole Modpack (Zero Compiler)
 
+> **Warning: re-run the sync after every change in `~mods`.** After you add, remove or update any mod in `~mods`, run `python tools/sync_modpack.py` again and copy the new `ue4ss\Mods\NolaNative\pack_data\` folder to every PC in the session. Until you do, NOLA uses the vanilla tables and ignores the table changes your mods make to items, weapons, armor and quests. The log shows `io.overlay pak_sig=<sig> pack_hit=0`, and NOLA shows a warning in game that your mods changed but the mod sync was not re-run.
+
 If you use gameplay overhauls, weapon/armor packs, stash/economy mods, or quest mods, run `tools/sync_modpack.py` once after installing or updating your `~mods`:
 
 ```powershell

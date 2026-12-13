@@ -39,7 +39,7 @@ The `ci` workflow runs on every pull request:
 
 Pre-PR local checklist:
 1. `python tools/build.py --check-env` (verify toolchain) and `uv run --no-project python -I tools\check_ci_data.py` (flags, embedded tables, i18n, logfmt lint).
-2. `uv run --no-project python -I tests\run_tests.py --only <affected_suites>` (or the portable offline suites — 42 of the 55 rows in `tests/suites.tsv`, listed in [DEVELOPING.md](DEVELOPING.md)).
+2. `uv run --no-project python -I tests\run_tests.py --only <affected_suites>` (or the portable offline suites — 44 of the 57 rows in `tests/suites.tsv`, listed in [DEVELOPING.md](DEVELOPING.md)).
 3. If your change updates `.expect` or `_spec.txt` log lines without changing behavior, run `uv run --no-project python -I tools\verify_expect_diff.py` to confirm zero non-LOG behavioral diffs.
 4. Keep the working tree free of stray `*.obj`/`*.exe` artifacts (never run ad-hoc `cl.exe` compiles into repo root without `/Fo` and `/Fe`).
 
@@ -60,4 +60,4 @@ Before requesting review, confirm:
 - New log lines follow canonical `<mod>.<event> k=v` logfmt with an explicit `x0::LogLevel` (`Debug`/`Info`/`Warn`/`Error`), and new user-facing UI strings go in `data/nola_texts.tsv`.
 - No commented-out code.
 - Python tools run via `uv run --no-project python -I` (CI runs Python **3.15** via `UV_PYTHON=3.15`; scripts remain stdlib-compatible with Python **3.11+**). Lint and format touched `.py` files with stock Ruff defaults pinned at `ruff==0.17.7` (`uv run --no-project --with ruff==0.17.7 ruff check --isolated --fix` and `uv run --no-project --with ruff==0.17.7 ruff format --isolated`).
-- Text files keep their current line endings (the repo stores them as they are).
+- Text files keep their current line endings (the repo stores them as they are, and `.gitattributes` does not normalize them). In a CRLF file every `\n` is preceded by `\r`; in an LF file there is no `\r`; no file has a lone `\r` or a `\r\r`. Never normalize endings with `perl` or `sed`, and check the bytes (for example with Python binary I/O) before you commit.

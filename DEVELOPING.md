@@ -83,13 +83,15 @@ cmake --build <build_dir> --target nola_refresh_data NolaNative nola_pak nola_di
 
 All players (host and clients) must have matching mods and overlays; NOLA's `#HM` / `#MH` handshake verifies parity across `~mods`, `ue4ss\Mods\` (including `pack_data\` and `mod_data\`), and `ue4ss\mods.txt`.
 
-The DLL embeds 39 runtime tables in `data/` via `src/s2x_data.rc` (including `s2u_vendor.tsv` and `s2u_b164.tsv`). Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and stay pinned across patches unless regenerated from asset exports: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
+The DLL embeds 44 runtime tables in `data/` via `src/s2x_data.rc` (including `s2u_vendor.tsv` and `s2u_b164.tsv`). Four tables are built from cooked `.uasset` / animation exports rather than `.cfg` files and stay pinned across patches unless regenerated from asset exports: `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc`.
 
 How runtime tables are embedded and refreshed for a new game patch is in [docs/RELEASE.md](docs/RELEASE.md) and [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md).
 
 ## Formatting and lint gates
 
 CI runs the Python gates first: `uv run --no-project --with ruff==0.17.7 ruff check --isolated tools tests` (stock Ruff defaults) and `uv run --no-project --with ruff==0.17.7 ruff format --isolated --check tools tests`. A separate `cpp-format` job pinned to `clang-format==23.1.5` runs `uv run --no-project --with clang-format==23.1.5 clang-format --dry-run --Werror --style=file` over every tracked `src/` and `tests/` C++ file. `.clang-format-ignore` covers only the 9 generated table fragments — `src/s2x_buildchk_tab.inc`, `src/s2x_fr_tab.inc`, `src/s2x_order.inc`, `src/s2m_text_tab.inc`, `src/s2m_bodies_pose.inc`, `src/s2m_bodies_tab.inc`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, `src/s2m_census_inv.inc` — plus the build/test output trees; every tracked `.inc` file is generated, so nothing hand-written escapes the style check. Bulk formatting commits are listed in `.git-blame-ignore-revs`.
+
+For a quick local clang-tidy pass over what you changed, run `uv run --no-project --with clang-tidy==22.1.8 python -I tools/run_clang_tidy.py --ci-offline --changed --jobs 8` (CI uses the same tool with the pull request base: `--changed origin/<base>`; `--all` checks every translation unit).
 
 ## Run the tests & diagnostics checks
 
@@ -99,9 +101,9 @@ uv run --no-project python -I tools\check_ci_data.py
 uv run --no-project python -I tools\log_audit.py --self-test
 uv run --no-project python -I tests\text\check.py
 
-# 2. All 42 clean portable offline C++/Python test suites (no game install or CMake build dir needed)
+# 2. All 44 clean portable offline C++/Python test suites (no game install or CMake build dir needed)
 # NOTE: tests/run_tests.py requires --only <comma-separated-list> (no positional suite names; world suite is `m5`)
-uv run --no-project python -I tests\run_tests.py --only strip_unit,steam,savefile_unit,wsplice_unit,net,net_udp_core,x0,modbus,lock,damage,items,istate,quest,save,bodies,m5,menu,m11,pop,travel,ui,pid,lshold,loadscreen,title,pcompass,text,nat,flight,census,fuzz,nbot,buildchk_self,hot,orphans,worn,lockbehind,mod_overlay,mod_patch,log,eos,wshot
+uv run --no-project python -I tests\run_tests.py --only strip_unit,steam,savefile_unit,wsplice_unit,net,net_udp_core,x0,modbus,lock,damage,items,lootsp,istate,quest,gather,save,bodies,m5,menu,m11,pop,travel,ui,pid,lshold,loadscreen,title,pcompass,text,nat,flight,census,fuzz,nbot,buildchk_self,hot,orphans,worn,lockbehind,mod_overlay,mod_patch,log,eos,wshot
 
 # 3. Full runner across suites in tests/suites.tsv (missing local `needs` auto-SKIP; optional trailing skips report PARTIAL)
 powershell -File tools\run_tests.ps1 --all --jobs 4
@@ -110,6 +112,8 @@ powershell -File tools\run_tests.ps1 --all --jobs 4
 #    steam_glue / net_glue need a build output that contains _deps\polyhook2-src; point NOLA_BUILD_DIR at it if
 #    it is not {repo}\cppbuild\Output (for example $env:NOLA_BUILD_DIR = "<cppbuild-dir>\Output")
 uv run --no-project python -I tests\test_build.py --build steam_glue net_glue
+# A suite whose run log hides its compile error: build just that target (no --no-run; that belongs to --run NAME)
+uv run --no-project python -I tests\test_build.py --build <suite>/build_test
 uv run --no-project python -I tests\run_tests.py --only steam_glue,net_glue
 uv run --no-project python -I tests\net\udp_test.py <udp-out-dir> --only-glue --glue-exe <glue_test.exe built by net_glue> --port 28000
 uv run --no-project python -I tests\test_build.py --run wpkg -- <path-to-host-save.sav>
@@ -125,7 +129,7 @@ uv run --no-project python -I tools\log_audit.py --lint path\to\nola.log
 uv run --no-project python -I tools\verify_expect_diff.py
 ```
 
-The test runner (`tests/run_tests.py`) builds C++ test binaries from one declarative Ninja graph in `tests/.build/`, written by the Python-only `tests/test_build.py` (`vswhere` MSVC discovery with `vcvars64.bat` captured into the build environment), so no Visual Studio paths are hard-coded and `tests/` contains no `.bat`/`.cmd` build scripts. `tests/suites.tsv` spans 3 tiers across **55** rows (**54** non-`full` + `strip_full`): **42** clean portable offline suites (including `steam`, `net`, `net_udp_core`, `strip_unit`, `savefile_unit`, `wsplice_unit`, `lock` runtime checks, `save` with `vault_timeline` + `test_migrate_save`, `buildchk_self` with `test_pe_re`, `hot`, `orphans`, `wshot`, `modbus`, `nat`, `mod_patch`, `log`, `eos`, and `lockbehind`, plus `bodies` and `quest`, which report `PARTIAL` when optional PolyHook2/`S2_GD` trailing steps exit `77`), **3** post-CMake suites (`steam_glue`, `net_glue`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`, with `steam_glue`/`net_glue` building into their own targets), and **10** local-fixture/exe suites (`buildchk`, `strip`, `strip_full`, `strip_be`, `savefile`, `savefile_be`, `wsplice`, `wsplice_be`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\.tools\paksrc`, no Steam game-install junction). CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
+The test runner (`tests/run_tests.py`) builds C++ test binaries from one declarative Ninja graph in `tests/.build/`, written by the Python-only `tests/test_build.py` (`vswhere` MSVC discovery with `vcvars64.bat` captured into the build environment), so no Visual Studio paths are hard-coded and `tests/` contains no `.bat`/`.cmd` build scripts. `tests/suites.tsv` spans 3 tiers across **57** rows (**56** non-`full` + `strip_full`): **44** clean portable offline suites (including `lootsp`, `gather`, `steam`, `net`, `net_udp_core`, `strip_unit`, `savefile_unit`, `wsplice_unit`, `lock` runtime checks, `save` with `vault_timeline` + `test_migrate_save`, `buildchk_self` with `test_pe_re`, `hot`, `orphans`, `wshot`, `modbus`, `nat`, `mod_patch`, `log`, `eos`, and `lockbehind`, plus `bodies` and `quest`, which report `PARTIAL` when optional PolyHook2/`S2_GD` trailing steps exit `77`), **3** post-CMake suites (`steam_glue`, `net_glue`, `natlayer`) requiring a configured build directory (`polyhook2`/`Unreal.lib`, with `steam_glue`/`net_glue` building into their own targets), and **10** local-fixture/exe suites (`buildchk`, `strip`, `strip_full`, `strip_be`, `savefile`, `savefile_be`, `wsplice`, `wsplice_be`, `wpkg`, `paknodes`) that auto-`SKIP` offline (`paknodes` needs only `{repo}\.tools\paksrc`, no Steam game-install junction). CI runs `tools/check_ci_data.py` and `tools/run_tests.ps1 --all` on every pull request.
 
 ## Paks and the drop-in release package
 

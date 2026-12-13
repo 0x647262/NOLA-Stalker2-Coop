@@ -47,7 +47,7 @@ There is no separate `S2X_RELEASE` lockout build. All developer and diagnostic t
 - **Optional baked CMake build (`-DNOLA_MODS_DIR`):** To bake a modpack's tables directly into a custom `main.dll` and `zzzzzz_Nola_P.pak` without modifying tracked `data/`:
   - Run `python tools/build.py --mods-dir "<path-to-~mods>"` (or configure CMake with `-DNOLA_MODS_DIR="<path-to-~mods>"` and optional `-DNOLA_MOD_QUESTS=off|<QuestSID1,QuestSID2>`).
   - `tools/mod_overlay.py` unpacks non-NOLA `.pak`s in UE5 `_P` precedence order, overlays `{bpatch}`/`{bskipref}`/`{refkey}`/`removenode`/`[*]` patches onto a build-dir merged `GameData`, and writes regenerated runtime tables (including `s2u_vendor.tsv` and `s2u_b164.tsv`), `s2x_data.rc`, and `mod_build_manifest.txt` into `${CMAKE_BINARY_DIR}/mod_data/`.
-  - `stage_dist.py --data "${CMAKE_BINARY_DIR}/mod_data"` verifies all 39 embedded tables against the modded outputs and copies `mod_build_manifest.txt` alongside `SHA256SUMS.txt`.
+  - `stage_dist.py --data "${CMAKE_BINARY_DIR}/mod_data"` verifies all 44 embedded tables against the modded outputs and copies `mod_build_manifest.txt` alongside `SHA256SUMS.txt`.
 
 - **`.uasset`-only tables (4):** `data/s2u_actions.tsv`, `src/s2m_wsh_tab.inc`, `src/s2m_wrl_tab.inc`, and `src/s2m_bodies_tab.inc` are derived from cooked `.uasset` / animation exports rather than `.cfg` dumps and remain pinned unless regenerated from asset exports.
 
