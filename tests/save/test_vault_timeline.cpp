@@ -93,6 +93,11 @@ struct StubEnv
     std::function<void(std::string_view, const x0::Snap &, int)> vsConsumer;
     std::vector<s2x_modsub::Entry> mockModSubCapture;
     int modCaptureCalls = 0;
+    bool modVerifyActive = false;
+    bool modVerifyReady = false;
+    int modVerifyTicks = 0;
+    s2x_modsub::RestoreVerify::Act modVerifyNext = s2x_modsub::RestoreVerify::Act::none;
+    std::vector<std::string> uiMsgs;
     bool oodleReady = false;
     std::function<bool(const std::string &, const std::string &, std::string &)> sxBuilder;
     int dobjRestoreCalls = 0;
@@ -326,8 +331,9 @@ void io_urgent(const char *why)
 void screen_text_clear(std::string_view)
 {
 }
-void ui_msg(std::string_view, std::string_view, double)
+void ui_msg(std::string_view id, std::string_view, double)
 {
+    G.uiMsgs.emplace_back(id);
 }
 Ref first_of(const wchar_t *cls)
 {
@@ -602,6 +608,20 @@ bool capture_all(std::vector<Entry> &out)
 }
 void restore_all(const std::vector<Entry> &)
 {
+}
+bool verify_active()
+{
+    return G.modVerifyActive;
+}
+RestoreVerify::Act verify_tick(bool ready)
+{
+    ++G.modVerifyTicks;
+    G.modVerifyReady = ready;
+    const auto act = G.modVerifyNext;
+    G.modVerifyNext = RestoreVerify::Act::none;
+    if (act != RestoreVerify::Act::none)
+        G.modVerifyActive = false;
+    return act;
 }
 } // namespace x0::modsub
 
@@ -1291,6 +1311,67 @@ int main()
         }
         std::string vsModPkt = G.vsProducer ? G.vsProducer() : std::string();
         check(vsModPkt.rfind("M|", 0) == 0, "11E-vs-mod: Client emits #VS M| modsub packet matching host_in_vs fields");
+
+        // A forced capture (leave) replaces an unacked #VS M| stream that carries the older blob.
+        {
+            auto mSeq = [](const std::string &pkt) { return std::strtoull(pkt.c_str() + 2, nullptr, 10); };
+            auto mBody = [](const std::string &pkt) {
+                std::vector<std::string> f;
+                size_t at = 0;
+                for (int i = 0; i < 5; ++i)
+                {
+                    const size_t e = pkt.find('|', at);
+                    if (e == std::string::npos)
+                        return std::string();
+                    f.push_back(pkt.substr(at, e - at));
+                    at = e + 1;
+                }
+                std::vector<uint8_t> raw;
+                (void)x0::modsub::b64url_decode(pkt.substr(at), raw);
+                return std::string(raw.begin(), raw.end());
+            };
+            const uint64_t oldSeq = mSeq(vsModPkt);
+            G.mockModSubCapture = {{"/Game/Mods/TestMod.TestMod_C", "bin", "BBBBBBBB"}};
+            G.nowS += 1.0;
+            s2m_vault::client_push_now("leave");
+            std::string leaveMod;
+            for (int i = 0; i < 4 && leaveMod.empty(); ++i)
+            {
+                std::string pkt = G.vsProducer ? G.vsProducer() : std::string();
+                if (pkt.rfind("I|", 0) == 0)
+                {
+                    const size_t p1 = pkt.find('|');
+                    const size_t p2 = pkt.find('|', p1 + 1);
+                    G.vaConsumer("VSA|I|" + pkt.substr(p1 + 1, p2 - p1 - 1) + "|0", sn);
+                }
+                else if (pkt.rfind("M|", 0) == 0)
+                    leaveMod = pkt;
+            }
+            check(!leaveMod.empty() && mSeq(leaveMod) > oldSeq && mBody(leaveMod).find("BBBBBBBB") != std::string::npos,
+                  "11E-vs-mod-leave: a forced capture restarts the in-flight #VS M| stream with the fresher blob");
+        }
+
+        // After a restore the Client ticks the subsystem verify and warns exactly once.
+        {
+            G.uiMsgs.clear();
+            G.modVerifyTicks = 0;
+            G.modVerifyActive = true;
+            G.modVerifyNext = s2x_modsub::RestoreVerify::Act::none;
+            G.mockPawnReady = true;
+            G.nowS += 0.5;
+            G.vaultTick();
+            check(G.modVerifyTicks >= 1 && G.modVerifyReady && G.uiMsgs.empty(),
+                  "11E-verify: an active restore verify is ticked with the pawn ready, no message");
+            G.modVerifyNext = s2x_modsub::RestoreVerify::Act::warn;
+            G.nowS += 0.5;
+            G.vaultTick();
+            G.nowS += 0.5;
+            G.vaultTick();
+            size_t warns = 0;
+            for (const auto &m : G.uiMsgs)
+                warns += m == "vault_mod" ? 1 : 0;
+            check(warns == 1, "11E-verify: a final mismatch tells the player once");
+        }
         G.flagsI["vaultmodsub"] = 0;
         G.mockModSubCapture.clear();
 
@@ -2004,6 +2085,42 @@ int main()
         src.clear();
         check(s2m_vault::host_load_payload(hLoad, ckey, out, src) && out == gear,
               "legacy-v1: the #VS I| keeps the archived V1 loadout instead of serving the Host's gear");
+    }
+
+    // -------------------------------------------------------------------------
+    // A save made after a mod blob changed carries the newest blob: the save-time reply wins per class over an
+    // older #VS M| stream blob, and a later periodic upload cannot take it back
+    // -------------------------------------------------------------------------
+    reset_env(root / "r16mods");
+    {
+        const fs::path rm = root / "r16mods";
+        G.saveApiDir = (rm / "saved").string();
+        const fs::path hostMeta = rm / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta";
+        fs::create_directories(hostMeta, ec);
+        const std::string ckey = "r16modsck";
+        const std::string hLoad = "17320508075688772935274463415059";
+        const std::string pack = ";M|/Mod/BP_Pack.BP_Pack_C|bin|";
+        auto pushMods = [&](uint64_t seq, const std::string &blobs) {
+            std::string b64 = x0::modsub::b64url_encode(reinterpret_cast<const uint8_t *>(blobs.data()), blobs.size());
+            x0::Snap sn;
+            G.vsConsumer("M|" + std::to_string(seq) + "|campQ|" + ckey + "|0/1|" + b64, sn, 0);
+        };
+        s2m_vault::host_on_load(hLoad);
+        s2m_vault::host_set_timeline("campQ", 100, false);
+        send_vb("P|1|" + hLoad + "|" + ckey);
+        pushMods(1, pack + "AAAAAAAA");                     // the stream's blob from before the backpack changed
+        s2m_vault::host_on_enqueue_save(hLoad, nullptr, 0); // the save being written opens its envelope slot
+        s2m_vault::host_save_payload(
+            0, hLoad, ckey, "V1|4242|100;M|/Mod/BP_Pack.BP_Pack_C|bin|BBBBBBBBBB;M|/Mod/Other.Other_C|bin|CCCC");
+        const std::string afterReply = s2m_vault::host_env_player_mods(hLoad, ckey);
+        check(afterReply.find(pack + "BBBBBBBBBB") != std::string::npos &&
+                  afterReply.find("AAAAAAAA") == std::string::npos &&
+                  afterReply.find(";M|/Mod/Other.Other_C|bin|CCCC") != std::string::npos,
+              "mods-bind: a save-time reply replaces the older blob per class and adds new classes");
+        s2m_vault::host_save_payload(0, "latest", ckey, "V1|4242|100;M|/Mod/BP_Pack.BP_Pack_C|bin|AAAAAAAA");
+        check(s2m_vault::host_env_player_mods(hLoad, ckey) == afterReply,
+              "mods-bind: a later periodic upload does not take the newer blob back");
+        s2m_vault::vault_flush_sync();
     }
 
     // -------------------------------------------------------------------------

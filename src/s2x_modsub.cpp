@@ -77,6 +77,8 @@ FBoolProperty *g_shouldSaveProp = nullptr;
 UFunction *g_fnSaveReq = nullptr;
 std::atomic<uint64_t> g_fnLoadKey{0};
 
+RestoreVerify g_verify; // game thread only
+
 std::atomic<bool> g_armed{false};
 std::atomic<DWORD> g_armTid{0};
 std::atomic<int> g_suppressedCount{0};
@@ -429,6 +431,7 @@ void init()
     g_inited = true;
     x0::hot::on_shutdown([] {
         disarm_client_load_guard();
+        g_verify.reset();
         g_cacheValid = false;
         g_cacheSubs.clear();
         g_cacheWorld = nullptr;
@@ -461,6 +464,8 @@ void arm_client_load_guard()
         g_armed.store(false, std::memory_order_release);
         return;
     }
+    // A new host load makes whatever the last restore tracked irrelevant.
+    g_verify.reset();
     g_armedDeny = effective_deny_tokens();
     g_armTid.store(GetCurrentThreadId(), std::memory_order_relaxed);
     g_suppressedCount.store(0, std::memory_order_relaxed);
@@ -475,7 +480,9 @@ void disarm_client_load_guard()
         x0::logf("modsub.guard act=disarm suppressed=%d", g_suppressedCount.load(std::memory_order_relaxed));
 }
 
-bool capture_all(std::vector<Entry> &out)
+namespace
+{
+bool capture_live(std::vector<Entry> &out, bool quiet)
 {
     out.clear();
     if (!x0::on_game_thread())
@@ -542,12 +549,13 @@ bool capture_all(std::vector<Entry> &out)
             ++emptyCount;
             continue;
         }
-        x0::logf(x0::LogLevel::Debug, "modsub.entry cls=%s raw_b=%d b64_b=%zu", lf_q(s.class_path).c_str(), num,
-                 b64.size());
+        if (!quiet)
+            x0::logf(x0::LogLevel::Debug, "modsub.entry cls=%s raw_b=%d b64_b=%zu", lf_q(s.class_path).c_str(), num,
+                     b64.size());
         out.push_back(Entry{s.class_path, "bin", std::move(b64)});
     }
 
-    if (!out.empty() || failCount > 0 || emptyCount > 0)
+    if (!quiet && (!out.empty() || failCount > 0 || emptyCount > 0))
     {
         x0::logf(failCount > 0 ? x0::LogLevel::Warn : x0::LogLevel::Info,
                  "modsub.capture ok=%d live=%zu captured=%zu empty=%d denied=%d fail=%d", failCount == 0 ? 1 : 0,
@@ -556,18 +564,18 @@ bool capture_all(std::vector<Entry> &out)
     return true;
 }
 
-void restore_all(const std::vector<Entry> &saved)
+struct LoadStats
 {
-    disarm_client_load_guard();
-    if (!x0::on_game_thread())
-        return;
-    if (saved.empty())
-        return;
-    if (!g_inited)
-        init();
-    if (!g_binOk || !g_loadBytesFn || !resolve_layout())
-        return;
+    bool ran = false; // at least one valid entry to load
+    size_t live = 0;
+    int matched = 0, restored = 0, skippedMissing = 0, denied = 0, fail = 0;
+};
 
+// Runs each entry through the engine's own per-subsystem loader (LoadSaveDataFromBytes: the routine the world load
+// calls with the stored blob) on the live subsystem of that class. `attempted` receives the entries it was run for.
+LoadStats load_entries(const std::vector<Entry> &saved, std::vector<Entry> &attempted)
+{
+    LoadStats st;
     std::unordered_map<std::string, const Entry *> byClass;
     byClass.reserve(saved.size());
     for (const auto &e : saved)
@@ -576,13 +584,15 @@ void restore_all(const std::vector<Entry> &saved)
             byClass[e.class_path] = &e;
     }
     if (byClass.empty())
-        return;
+        return st;
+    st.ran = true;
 
     const auto denyTokens = effective_deny_tokens();
     int deniedCount = 0;
     const auto live = collect_live_subsystems(denyTokens, deniedCount);
+    st.live = live.size();
+    st.denied = deniedCount;
 
-    int matchedCount = 0, restoredCount = 0, skippedMissing = 0, failCount = 0;
     struct ReentrantGuard
     {
         bool prev;
@@ -601,18 +611,19 @@ void restore_all(const std::vector<Entry> &saved)
         auto it = byClass.find(s.class_path);
         if (it == byClass.end())
         {
-            ++skippedMissing;
+            ++st.skippedMissing;
             continue;
         }
-        ++matchedCount;
+        ++st.matched;
         std::vector<uint8_t> raw;
         if (!b64url_decode(it->second->b64_data, raw) || raw.empty() ||
             raw.size() > static_cast<size_t>(kMaxRawSaveBytes))
         {
-            ++failCount;
+            ++st.fail;
             x0::logf(x0::LogLevel::Warn, "modsub.restore_err why=bad_b64 class=%s", lf_q(s.class_path).c_str());
             continue;
         }
+        attempted.push_back(*it->second);
         UeTArrayU8 view{raw.data(), static_cast<int32_t>(raw.size()), static_cast<int32_t>(raw.size())};
         bool ok = false;
         {
@@ -620,18 +631,96 @@ void restore_all(const std::vector<Entry> &saved)
             ok = seh_call_load_bytes(g_loadBytesFn, s.obj, &view);
         }
         if (ok)
-            ++restoredCount;
+            ++st.restored;
         else
         {
-            ++failCount;
+            ++st.fail;
             x0::logf(x0::LogLevel::Warn, "modsub.restore_err why=load_fault class=%s bytes=%zu",
                      lf_q(s.class_path).c_str(), raw.size());
         }
     }
+    return st;
+}
+} // namespace
 
-    x0::logf(failCount > 0 ? x0::LogLevel::Warn : x0::LogLevel::Info,
+bool capture_all(std::vector<Entry> &out)
+{
+    if (!capture_live(out, false))
+        return false;
+    g_verify.overlay(out);
+    return true;
+}
+
+void restore_all(const std::vector<Entry> &saved)
+{
+    disarm_client_load_guard();
+    if (!x0::on_game_thread())
+        return;
+    if (saved.empty())
+        return;
+    if (!g_inited)
+        init();
+    if (!g_binOk || !g_loadBytesFn || !resolve_layout())
+        return;
+
+    g_verify.reset();
+    std::vector<Entry> attempted;
+    const LoadStats st = load_entries(saved, attempted);
+    if (!st.ran)
+        return;
+    x0::logf(st.fail > 0 ? x0::LogLevel::Warn : x0::LogLevel::Info,
              "modsub.restore ok=%d live=%zu matched=%d restored=%d skipped_missing=%d denied=%d fail=%d",
-             failCount == 0 ? 1 : 0, live.size(), matchedCount, restoredCount, skippedMissing, deniedCount, failCount);
+             st.fail == 0 ? 1 : 0, st.live, st.matched, st.restored, st.skippedMissing, st.denied, st.fail);
+    for (const auto &e : attempted)
+    {
+        const BlobId id = entry_blob_id(e);
+        x0::logf("modsub.restore class=%s want_b=%zu want_h=%016llx", lf_q(e.class_path).c_str(), id.bytes,
+                 static_cast<unsigned long long>(id.hash));
+    }
+    g_verify.begin(attempted, x0::now());
+}
+
+bool verify_active()
+{
+    return g_verify.active();
+}
+
+RestoreVerify::Act verify_tick(bool ready)
+{
+    using Act = RestoreVerify::Act;
+    if (!g_verify.active() || !x0::on_game_thread())
+        return Act::none;
+    const double now = x0::now();
+    if (!g_verify.sample_due(now))
+        return Act::none;
+    std::vector<Entry> live;
+    (void)capture_live(live, true);
+    const int attempt = g_verify.attempt();
+    const Act act = g_verify.step(now, live, ready);
+    if (act == Act::none)
+        return act;
+    if (act == Act::giveup)
+    {
+        x0::log(x0::LogLevel::Warn, "modsub.verify act=giveup");
+        return act;
+    }
+    for (const auto &l : g_verify.lines())
+    {
+        x0::logf(l.ok ? x0::LogLevel::Info : x0::LogLevel::Warn,
+                 "modsub.verify class=%s want_b=%zu got_b=%zu ok=%d attempt=%d want_h=%016llx got_h=%016llx",
+                 lf_q(l.class_path).c_str(), l.want.bytes, l.got.bytes, l.ok ? 1 : 0, attempt,
+                 static_cast<unsigned long long>(l.want.hash), static_cast<unsigned long long>(l.got.hash));
+    }
+    if (act == Act::retry)
+    {
+        std::vector<Entry> attempted;
+        const LoadStats st = load_entries(g_verify.retry_entries(), attempted);
+        x0::logf(st.fail > 0 ? x0::LogLevel::Warn : x0::LogLevel::Info,
+                 "modsub.restore act=retry matched=%d restored=%d fail=%d", st.matched, st.restored, st.fail);
+    }
+    else if (act == Act::warn)
+        x0::log(x0::LogLevel::Warn, "modsub.verify act=warn");
+    return act;
 }
 
 void dispatch_mod_event(int sender_pid, std::string_view mod_id, std::string_view key, std::string_view payload)

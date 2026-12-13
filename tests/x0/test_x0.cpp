@@ -2413,6 +2413,105 @@ static void t_modsub()
     // 4. Vault client_finish_restore(ok) data-loss invariant
     check(should_schedule_archive(true) && !should_schedule_archive(false),
           "modsub vault restore archive only scheduled when apply succeeds");
+
+    // 5. Restore verification: per-class size+hash against a later capture, one retry, then the warning
+    {
+        using Act = RestoreVerify::Act;
+        auto ent = [](const char *cls, std::vector<uint8_t> raw) {
+            return Entry{cls, "bin", b64url_encode(raw.data(), raw.size())};
+        };
+        const Entry packRec = ent("/Mod/Pack.Pack_C", std::vector<uint8_t>(299, 0x11));
+        const Entry packDef = ent("/Mod/Pack.Pack_C", std::vector<uint8_t>(294, 0x22));
+        const Entry mcm = ent("/Mod/Mcm.Mcm_C", std::vector<uint8_t>(304, 0x33));
+        const std::vector<Entry> record = {packRec, mcm};
+
+        {
+            RestoreVerify v;
+            v.begin(record, 100.0);
+            check(v.active() && !v.sample_due(100.5) && v.sample_due(101.0),
+                  "modsub verify: first sample waits for the Blueprint to settle");
+            check(v.step(101.0, {packRec, mcm}, true) == Act::verified && !v.active() && v.lines().size() == 2 &&
+                      v.lines()[0].ok && v.lines()[1].ok,
+                  "modsub verify: matching size+hash per class verifies and releases the gate");
+        }
+        {
+            RestoreVerify v;
+            v.begin(record, 100.0);
+            // The Blueprint answers with nothing first, then with its default state (the logged BackpacksPack case).
+            check(v.step(101.0, {mcm}, true) == Act::none, "modsub verify: an empty class is pending, not a verdict");
+            check(v.step(102.5, {packDef, mcm}, true) == Act::none && v.active(),
+                  "modsub verify: a differing class is not final inside the settle window");
+            int retries = 0, warns = 0, verified = 0;
+            Act a = v.step(104.0, {packDef, mcm}, true);
+            retries += a == Act::retry;
+            check(retries == 1 && v.lines().size() == 2 && !v.lines()[0].ok && v.lines()[0].want.bytes == 299 &&
+                      v.lines()[0].got.bytes == 294 && v.lines()[1].ok,
+                  "modsub verify: a final mismatch retries the load");
+            const auto again = v.retry_entries();
+            check(again.size() == 1 && again[0].class_path == packRec.class_path &&
+                      again[0].b64_data == packRec.b64_data,
+                  "modsub verify: only the class that differs is loaded again");
+            for (double t = 105.0; t < 120.0; t += 0.25)
+            {
+                if (!v.sample_due(t))
+                    continue;
+                a = v.step(t, {packDef, mcm}, true);
+                retries += a == Act::retry;
+                warns += a == Act::warn;
+                verified += a == Act::verified;
+            }
+            check(retries == 1 && warns == 1 && verified == 0 && !v.active(),
+                  "modsub verify: exactly one retry, then exactly one warning");
+        }
+        {
+            RestoreVerify v;
+            v.begin(record, 100.0);
+            check(v.step(104.0, {packDef, mcm}, true) == Act::retry, "modsub verify: retry armed");
+            check(v.step(105.2, {packRec, mcm}, true) == Act::verified && !v.active(),
+                  "modsub verify: a retry that took verifies without a warning");
+        }
+        {
+            RestoreVerify v;
+            v.begin(record, 100.0);
+            check(v.step(104.0, {packDef, mcm}, false) == Act::none && v.active(),
+                  "modsub verify: no retry while the pawn or world is not ready");
+            check(v.step(105.0, {packDef, mcm}, true) == Act::retry,
+                  "modsub verify: the retry runs once the pawn and world are ready");
+        }
+        {
+            RestoreVerify v;
+            v.begin(record, 100.0);
+            check(v.step(100.0 + RestoreVerify::kGateMaxS, {}, false) == Act::giveup && !v.active(),
+                  "modsub verify: the gate cannot stay closed forever");
+        }
+        {
+            RestoreVerify v;
+            v.begin({Entry{"/Mod/Bad.Bad_C", "bin", "A"}}, 100.0);
+            check(!v.active(), "modsub verify: an undecodable record arms nothing");
+        }
+        {
+            // A default-state capture taken right after the restore must not replace the record.
+            RestoreVerify v;
+            v.begin(record, 100.0);
+            const Entry other = ent("/Mod/Other.Other_C", std::vector<uint8_t>(10, 0x44));
+            std::vector<Entry> cap = {packDef, other};
+            v.overlay(cap);
+            auto find = [&](const char *cls) -> const Entry * {
+                for (const auto &e : cap)
+                    if (e.class_path == cls)
+                        return &e;
+                return nullptr;
+            };
+            check(find("/Mod/Pack.Pack_C") && find("/Mod/Pack.Pack_C")->b64_data == packRec.b64_data &&
+                      find("/Mod/Mcm.Mcm_C") && find("/Mod/Other.Other_C"),
+                  "modsub verify: until verified the record stands in for the live capture, other classes pass");
+            (void)v.step(101.0, {packRec, mcm}, true);
+            cap = {packDef};
+            v.overlay(cap);
+            check(cap.size() == 1 && cap[0].b64_data == packDef.b64_data,
+                  "modsub verify: after the verdict captures pass through unchanged");
+        }
+    }
 }
 
 static void t_parse()

@@ -1667,6 +1667,31 @@ void set_cached_load_busy_locked(bool busy)
     H.cachedLoadBusy = busy;
 }
 
+// "<class tail>:<raw bytes>:<hash>" per mod record, comma separated: lets a log line show which blob a record
+// carries (the hash is the one modsub.restore / modsub.verify print).
+std::string mod_blobs_brief(std::string_view blobs)
+{
+    std::string out;
+    for (const auto &r : meta::split_mod_records(blobs))
+    {
+        const size_t b64At = r.rec.find('|', 2 + r.cls.size() + 1);
+        s2x_modsub::Entry e;
+        e.class_path = std::string(r.cls);
+        e.fmt = "bin";
+        if (b64At != std::string_view::npos)
+            e.b64_data = std::string(r.rec.substr(b64At + 1));
+        const s2x_modsub::BlobId id = s2x_modsub::entry_blob_id(e);
+        const size_t tail = r.cls.find_last_of("./");
+        char hash[24];
+        std::snprintf(hash, sizeof hash, "%016llx", static_cast<unsigned long long>(id.hash));
+        if (!out.empty())
+            out += ',';
+        out += std::string(tail == std::string_view::npos ? r.cls : r.cls.substr(tail + 1));
+        out += ':' + std::to_string(id.bytes) + ':' + hash;
+    }
+    return out.empty() ? std::string("-") : out;
+}
+
 void merge_shadow_player_locked(std::map<std::string, meta::EnvPlayer> &pm, const std::string &ckey,
                                 meta::EnvPlayer &&np)
 {
@@ -2318,14 +2343,24 @@ void host_in_vs(int vi, std::string_view val)
     else
     {
         std::string modStr(reinterpret_cast<const char *>(raw.data()), raw.size());
-        std::lock_guard<std::mutex> lk(g_shadowMu);
-        const std::string normCid = (!H.curCid.empty() && (dstCid.empty() || dstCid == "-" || dstCid == "default"))
-                                        ? H.curCid
-                                        : ((dstCid.empty() || dstCid == "-") ? std::string("default") : dstCid);
-        meta::EnvPlayer &dst = H.shadow[normCid][dstKey];
-        if (dst.ckey.empty())
-            dst.ckey = dstKey;
-        dst.player_mod_blobs = std::move(modStr);
+        bool changed = false;
+        std::string briefNow;
+        {
+            std::lock_guard<std::mutex> lk(g_shadowMu);
+            const std::string normCid = (!H.curCid.empty() && (dstCid.empty() || dstCid == "-" || dstCid == "default"))
+                                            ? H.curCid
+                                            : ((dstCid.empty() || dstCid == "-") ? std::string("default") : dstCid);
+            meta::EnvPlayer &dst = H.shadow[normCid][dstKey];
+            if (dst.ckey.empty())
+                dst.ckey = dstKey;
+            changed = dst.player_mod_blobs != modStr;
+            dst.player_mod_blobs = std::move(modStr);
+            if (changed)
+                briefNow = mod_blobs_brief(dst.player_mod_blobs);
+        }
+        if (changed)
+            x0::logf("vault.mods act=bind src=vs_m view=%d ckey=%s seq=%llu mods=%s", vi, dstKey.c_str(),
+                     (unsigned long long)seq, lf_q(briefNow).c_str());
     }
 }
 
@@ -3265,6 +3300,18 @@ bool apply_items_and_mods_common(const x0::Ref &pw, uintptr_t ctr, long long wan
     return true;
 }
 
+// Which record a restore is about to apply: the envelope's enqueue sequence and age (the Host's stamp against this
+// PC's clock), the player's timeline stamps and the mod blobs it carries.
+void log_restore_record(const meta::EnvHeader &h, const meta::EnvPlayer &ep)
+{
+    const double ageS =
+        h.unix_ms != 0 ? std::max(0.0, host_now_unix_sec() - static_cast<double>(h.unix_ms) / 1000.0) : -1.0;
+    x0::logf("vault.record src=cdc_env save=%s seq=%llu age_s=%.0f kh=%d first_kh=%d latest_kh=%d money=%lld "
+             "worn=%zu pack=%zu mods=%s",
+             sub8(h.hguid).c_str(), (unsigned long long)h.enq_seq, ageS, h.kh, ep.first_kh, ep.latest_kh,
+             (long long)ep.money, ep.worn.size(), ep.pack.size(), lf_q(mod_blobs_brief(ep.player_mod_blobs)).c_str());
+}
+
 bool client_apply_env_player(const meta::EnvPlayer &ep)
 {
     x0::Ref pw = local_pawn();
@@ -4063,6 +4110,10 @@ void client_tick_vs(double now)
     if (dueMod && modsub_on())
     {
         C.vsModCheckAt = now;
+        // A forced capture (leave, restore, host save) is the freshest state: it replaces a stream still in flight
+        // with an older blob instead of queueing behind it.
+        if (forceNow && C.vsModTx.on && !ep.player_mod_blobs.empty() && modH != C.vsLastModHash)
+            C.vsModTx.reset();
         if (!C.vsModTx.on && !ep.player_mod_blobs.empty() && (forceNow || modH != C.vsLastModHash))
         {
             std::string b64 = x0::modsub::b64url_encode(reinterpret_cast<const uint8_t *>(ep.player_mod_blobs.data()),
@@ -4080,6 +4131,23 @@ void client_tick_vs(double now)
     }
 }
 
+// After a restore: confirms the subsystem state took, retries the load once, warns when it still differs.
+void client_verify_mods()
+{
+    if (C.rs != RState::none)
+        return;
+    x0::Ref pw = local_pawn();
+    const bool ready =
+        pw && s2x_isn::ready() && s2x_isn::pawnCtr(pw.address()) != 0 && x0::call_b(pw, L"IsAlive", true);
+    const auto act = s2x_modsub::verify_tick(ready);
+    if (act == s2x_modsub::RestoreVerify::Act::none)
+        return;
+    // Captures taken while the record stood in for the live state are stale now.
+    modcap_invalidate();
+    if (act == s2x_modsub::RestoreVerify::Act::warn)
+        x0::ui_msg("vault_mod", nola_text::tx(nola_text::T::vault_mod_state), 8.0);
+}
+
 void client_tick()
 {
     double now = x0::now();
@@ -4091,6 +4159,8 @@ void client_tick()
         return;
     }
     sync_client_peer_session();
+    if (modsub_on() && s2x_modsub::verify_active())
+        client_verify_mods();
 
     if (C.tx.on)
     {
@@ -4121,6 +4191,7 @@ void client_tick()
                 auto pit = C.prefetchedEnv->players.find(ckey);
                 if (pit != C.prefetchedEnv->players.end())
                 {
+                    log_restore_record(C.prefetchedEnv->header, pit->second);
                     const bool ok = client_apply_env_player(pit->second);
                     C.prefetchedEnv.reset();
                     if (ok)
@@ -4741,6 +4812,8 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
         saveReply = sit != CDC.slots.end() && sit->second.open && sit->second.env;
     }
     int firstKh = -1, latestKh = -1;
+    size_t modsBound = 0;
+    std::string modsNow;
     {
         std::lock_guard<std::mutex> lk(g_shadowMu);
         const std::string normCid = (!H.curCid.empty() && (cid.empty() || cid == "-" || cid == "default"))
@@ -4751,7 +4824,12 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
             np.ckey = ckey;
         np.legacy_v1_payload = payload;
         if (saveReply)
+        {
+            // The save-time reply is captured fresh, so its mod records are newer than whatever the #VS M| stream
+            // delivered (up to ~45 s ago): they win per class. Classes only the stream carries stay.
+            modsBound = meta::merge_mod_records(np.player_mod_blobs, meta::v1_mod_records(payload));
             (void)meta::apply_v1_loadout(payload, np);
+        }
         const bool exactSave = tok_ok(hguid, 40) && !ieq_ascii(hguid, "latest") && ieq_ascii(hguid, H.curGuid);
         if (kh >= 0)
         {
@@ -4769,10 +4847,15 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
         }
         firstKh = np.first_kh;
         latestKh = np.latest_kh;
+        if (saveReply)
+            modsNow = np.player_mod_blobs;
         if (exactSave)
             saved_players_put_locked(hguid, ckey, np);
         ++H.savedN;
     }
+    if (saveReply)
+        x0::logf("vault.mods act=bind src=save_reply view=%d ckey=%s save=%s changed=%zu mods=%s", view, ckey.c_str(),
+                 sub8(hguid).c_str(), modsBound, lf_q(mod_blobs_brief(modsNow)).c_str());
     x0::logf("vault.save ok=1 view=%d ckey=%s save=%s bytes=%zu recs=%d store=envelope first_kh=%d latest_kh=%d", view,
              ckey.c_str(), sub8(hguid).c_str(), payload.size(), count_recs(payload), firstKh, latestKh);
     if (saveReply)
@@ -5374,6 +5457,15 @@ bool restore_suppress_active()
     // Covers the whole restore state machine plus a short settle window after vault.restore ok=1: items recreated
     // there are re-materialisations of possessions, not new pickups.
     return C.rs != RState::none || x0::now() < C.restoreQuietUntil;
+}
+
+std::string host_env_player_mods(const std::string &hguid, const std::string &ckey)
+{
+    if (!x0::is_host() || ckey.empty())
+        return {};
+    const meta::EnvEnvelope env = host_snapshot_envelope(hguid, nullptr);
+    auto it = env.players.find(ckey);
+    return it == env.players.end() ? std::string() : it->second.player_mod_blobs;
 }
 
 bool host_env_player_snapshot(const std::string &hguid, const std::string &ckey, int64_t &moneyOut, int &firstKhOut,

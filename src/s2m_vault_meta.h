@@ -337,6 +337,70 @@ inline bool decode_player_blob(std::span<const uint8_t> buf, EnvPlayer &p)
     return r.eof();
 }
 
+// One mod record of a player_mod_blobs / V1 text: ";M|<class>|bin|<b64>".
+struct ModRecordRef
+{
+    std::string_view cls;
+    std::string_view rec; // without the leading ';'
+};
+
+inline std::vector<ModRecordRef> split_mod_records(std::string_view blobs)
+{
+    std::vector<ModRecordRef> out;
+    size_t at = 0;
+    while (at <= blobs.size())
+    {
+        const size_t e = blobs.find(';', at);
+        const std::string_view rec = blobs.substr(at, e == std::string_view::npos ? std::string_view::npos : e - at);
+        at = e == std::string_view::npos ? blobs.size() + 1 : e + 1;
+        if (rec.size() < 4 || rec[0] != 'M' || rec[1] != '|')
+            continue;
+        const size_t c = rec.find('|', 2);
+        if (c == std::string_view::npos || c == 2)
+            continue;
+        out.push_back({rec.substr(2, c - 2), rec});
+    }
+    return out;
+}
+
+// The ";M|..." records of a legacy V1 loadout text, in order.
+inline std::string v1_mod_records(std::string_view payload)
+{
+    std::string out;
+    for (const auto &r : split_mod_records(payload))
+    {
+        out += ';';
+        out += r.rec;
+    }
+    return out;
+}
+
+// Folds `src` records into `dst` per class: a class present in both takes the `src` record, classes only in `dst`
+// stay (the V1 text drops entries over its size cap, the binary blob keeps them), new classes are appended.
+// Returns how many classes changed.
+inline size_t merge_mod_records(std::string &dst, std::string_view src)
+{
+    size_t changed = 0;
+    for (const auto &s : split_mod_records(src))
+    {
+        const auto cur = split_mod_records(dst);
+        const auto hit = std::find_if(cur.begin(), cur.end(), [&](const ModRecordRef &c) { return c.cls == s.cls; });
+        if (hit == cur.end())
+        {
+            dst += ';';
+            dst += s.rec;
+            ++changed;
+            continue;
+        }
+        if (hit->rec == s.rec)
+            continue;
+        const size_t off = static_cast<size_t>(hit->rec.data() - dst.data());
+        dst.replace(off, hit->rec.size(), s.rec);
+        ++changed;
+    }
+    return changed;
+}
+
 // Folds a legacy loadout text ("V1|<money>|<hp>;W|<slot>|<enc>[|<n>];I|<n>|<enc>;M|<class>|bin|<b64>...") into the
 // structured fields a restore reads (money, hp, worn, pack). Other fields (position, vitals, KV, taken lists) are
 // left alone. Mod records fill player_mod_blobs only while it is empty: the loadout text caps the mod bytes lower

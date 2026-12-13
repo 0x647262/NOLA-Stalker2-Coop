@@ -61,7 +61,14 @@ inline std::vector<std::string> resolve_world_deny_tokens(std::string_view flag_
 void init();
 void arm_client_load_guard();
 void disarm_client_load_guard();
+// Live state of the save-enabled subsystems; while a restore is unverified the restored record stands in for the
+// classes it covers.
 bool capture_all(std::vector<Entry> &out);
 void restore_all(const std::vector<Entry> &saved);
+// True while the last restore has not been confirmed or given up.
+bool verify_active();
+// Game-thread tick after restore_all(): captures the live state, compares it with what was restored, retries the
+// load once when `ready` (pawn and world up) and reports a warning when the state still differs.
+RestoreVerify::Act verify_tick(bool ready);
 void dispatch_mod_event(int sender_pid, std::string_view mod_id, std::string_view key, std::string_view payload);
 } // namespace x0::modsub

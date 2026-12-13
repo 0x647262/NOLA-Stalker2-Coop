@@ -331,6 +331,229 @@ inline bool should_schedule_archive(bool apply_ok)
 {
     return apply_ok;
 }
+
+// FNV-1a over the decoded blob. The restore check compares sizes and hashes, never base64 text.
+inline uint64_t blob_hash(const uint8_t *data, size_t n)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; ++i)
+    {
+        h ^= data[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+struct BlobId
+{
+    size_t bytes = 0; // 0 = absent, empty or undecodable
+    uint64_t hash = 0;
+
+    bool operator==(const BlobId &o) const
+    {
+        return bytes == o.bytes && hash == o.hash;
+    }
+};
+
+inline BlobId entry_blob_id(const Entry &e)
+{
+    std::vector<uint8_t> raw;
+    if (!b64url_decode(e.b64_data, raw) || raw.empty())
+        return {};
+    return {raw.size(), blob_hash(raw.data(), raw.size())};
+}
+
+// Tracks one restore of per-player subsystem state until a capture taken afterwards shows the same bytes. A
+// Blueprint may need a moment after its load event (its save event returns nothing meanwhile) and may reset a
+// value the load set, so the restore is only believed once the live capture matches the restored blob per class.
+//
+// While active, the restored record stands in for the live state in every capture (overlay): a default-state blob
+// taken in the first seconds after the restore must never reach the host in place of the record. One mismatch
+// retries the load once (the caller supplies `ready`: pawn and world are up); a second one ends in a warning.
+class RestoreVerify
+{
+  public:
+    static constexpr double kSampleFromS = 1.0; // first capture after a load attempt
+    static constexpr double kSampleToS = 4.0;   // a class still differing here is a mismatch
+    static constexpr double kSampleGapS = 0.25;
+    static constexpr double kGateMaxS = 30.0; // hard stop, e.g. the pawn never becomes ready
+
+    enum class Act : uint8_t
+    {
+        none,
+        verified, // every class matches
+        retry,    // verdict = lines(); reload retry_entries() now
+        warn,     // second mismatch: tell the player
+        giveup,   // gate ran out before a verdict
+    };
+
+    struct Line
+    {
+        std::string class_path;
+        BlobId want;
+        BlobId got;
+        bool ok = false;
+    };
+
+    void reset()
+    {
+        *this = RestoreVerify();
+    }
+
+    // `record` = the entries a load was just attempted for. Replaces any earlier tracking.
+    void begin(const std::vector<Entry> &record, double now)
+    {
+        reset();
+        for (const auto &e : record)
+        {
+            const BlobId id = entry_blob_id(e);
+            if (id.bytes != 0)
+                wants_.push_back({e, id});
+        }
+        if (wants_.empty())
+            return;
+        phase_ = Phase::sampling;
+        attempt_ = 1;
+        beganAt_ = attemptAt_ = now;
+    }
+
+    bool active() const
+    {
+        return phase_ != Phase::idle;
+    }
+
+    int attempt() const
+    {
+        return attempt_;
+    }
+
+    // Capture result presented to uploads: the record wins per class while the restore is unverified.
+    void overlay(std::vector<Entry> &out) const
+    {
+        if (!active())
+            return;
+        for (const auto &w : wants_)
+        {
+            auto it = std::find_if(out.begin(), out.end(),
+                                   [&](const Entry &e) { return e.class_path == w.entry.class_path; });
+            if (it != out.end())
+                *it = w.entry;
+            else
+                out.push_back(w.entry);
+        }
+    }
+
+    bool sample_due(double now) const
+    {
+        return active() && now - attemptAt_ >= kSampleFromS && now - lastSampleAt_ >= kSampleGapS;
+    }
+
+    // `live` = a fresh capture of the live subsystems (not overlaid).
+    Act step(double now, const std::vector<Entry> &live, bool ready)
+    {
+        if (!active())
+            return Act::none;
+        if (now - beganAt_ >= kGateMaxS)
+        {
+            phase_ = Phase::idle;
+            return Act::giveup;
+        }
+        if (phase_ == Phase::retry_wait)
+        {
+            if (!ready)
+                return Act::none;
+            beginAttempt(2, now);
+            return Act::retry;
+        }
+        lastSampleAt_ = now;
+        std::vector<Line> lines;
+        bool all = true;
+        for (const auto &w : wants_)
+        {
+            Line l;
+            l.class_path = w.entry.class_path;
+            l.want = w.id;
+            auto it = std::find_if(live.begin(), live.end(),
+                                   [&](const Entry &e) { return e.class_path == w.entry.class_path; });
+            if (it != live.end())
+                l.got = entry_blob_id(*it);
+            l.ok = l.got == l.want;
+            all = all && l.ok;
+            lines.push_back(std::move(l));
+        }
+        if (all)
+        {
+            verdict_ = std::move(lines);
+            phase_ = Phase::idle;
+            return Act::verified;
+        }
+        if (now - attemptAt_ < kSampleToS)
+            return Act::none; // the Blueprint may still be settling
+        verdict_ = std::move(lines);
+        if (attempt_ >= 2)
+        {
+            phase_ = Phase::idle;
+            return Act::warn;
+        }
+        if (!ready)
+        {
+            phase_ = Phase::retry_wait;
+            return Act::none;
+        }
+        beginAttempt(2, now);
+        return Act::retry;
+    }
+
+    // Per-class verdict behind the last non-none step().
+    const std::vector<Line> &lines() const
+    {
+        return verdict_;
+    }
+
+    // The entries the verdict found wrong; what a retry loads again.
+    std::vector<Entry> retry_entries() const
+    {
+        std::vector<Entry> out;
+        for (const auto &l : verdict_)
+        {
+            if (l.ok)
+                continue;
+            for (const auto &w : wants_)
+                if (w.entry.class_path == l.class_path)
+                    out.push_back(w.entry);
+        }
+        return out;
+    }
+
+  private:
+    enum class Phase : uint8_t
+    {
+        idle,
+        sampling,
+        retry_wait,
+    };
+    struct Want
+    {
+        Entry entry;
+        BlobId id;
+    };
+
+    void beginAttempt(int n, double now)
+    {
+        attempt_ = n;
+        attemptAt_ = now;
+        lastSampleAt_ = -1e9;
+        phase_ = Phase::sampling;
+    }
+
+    Phase phase_ = Phase::idle;
+    int attempt_ = 0;
+    double beganAt_ = 0;
+    double attemptAt_ = 0;
+    double lastSampleAt_ = -1e9;
+    std::vector<Want> wants_;
+    std::vector<Line> verdict_;
+};
 } // namespace x0::modsub
 
 namespace s2x_modsub = x0::modsub;

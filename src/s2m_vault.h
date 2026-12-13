@@ -47,6 +47,8 @@ bool client_restore_pending();
 bool client_hydration_busy();
 // Client vault restore is applying items (or just settled) — quest item events must stay quiet.
 bool restore_suppress_active();
+// The mod blobs (";M|<class>|bin|<b64>" records) the next envelope for `hguid` would carry for `ckey`.
+std::string host_env_player_mods(const std::string &hguid, const std::string &ckey);
 // Timeline-gated snapshot membership (mirrors host_snapshot_envelope) for diagnostics/tests.
 bool host_env_player_snapshot(const std::string &hguid, const std::string &ckey, int64_t &moneyOut, int &firstKhOut,
                               int &latestKhOut);
