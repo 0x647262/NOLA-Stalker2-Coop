@@ -109,6 +109,31 @@ def check_flags_tsv(path):
     return errs
 
 
+def check_flags_doc(tsv_path, md_path):
+    """Every user-scope flag has a row in FLAGS.md (keys in the first table cell)."""
+    missing = [f"missing {p}" for p in (tsv_path, md_path) if not os.path.isfile(p)]
+    if missing:
+        return missing
+    scope_ix = FLAGS_COLS.index("scope")
+    with open(tsv_path, encoding="utf-8") as f:
+        rows = [ln.rstrip("\r\n").split("\t") for ln in f.read().splitlines()[1:]]
+    user = [r[0] for r in rows if len(r) > scope_ix and r[scope_ix] == "user"]
+    documented = set()
+    with open(md_path, encoding="utf-8") as f:
+        for ln in f:
+            if ln.startswith("|"):
+                cell = ln.split("|", 2)[1]
+                documented.update(re.findall(r"`([^`]+)`", cell))
+    errs = [
+        f"{md_path}: undocumented user setting {k!r} (scope=user in flags.tsv)"
+        for k in user
+        if k not in documented
+    ]
+    if not errs:
+        print(f"PASS FLAGS.md: {len(user)} user settings documented")
+    return errs
+
+
 def check_artspawn_tsv(path):
     if not os.path.isfile(path):
         return [f"missing {path}"]
@@ -528,6 +553,9 @@ def check_alternatename_pragmas(src_dir=None):
 def main():
     errs = []
     errs.extend(check_flags_tsv(os.path.join(DATA, "flags.tsv")))
+    errs.extend(
+        check_flags_doc(os.path.join(DATA, "flags.tsv"), os.path.join(ROOT, "FLAGS.md"))
+    )
     errs.extend(check_mc_tags_tsv(os.path.join(DATA, "mc_tags.tsv")))
     errs.extend(check_alternatename_pragmas())
     errs.extend(check_mod_meta_tsv(os.path.join(DATA, "mod_meta.tsv")))
