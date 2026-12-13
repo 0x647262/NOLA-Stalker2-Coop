@@ -1,0 +1,41 @@
+h LOG drop.tbl ok=1 meshes=333 items=612
+h LOG drop.ui_state state=visible
+c1 LOG drop.tbl ok=1 meshes=333 items=612
+c1 LOG drop.ui_state state=hidden
+h LOG drop.seen sid=Vodka n=1 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0
+h LOG drop.reg_add id=0.0.1 pid=0 sid=Vodka n=1 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0 total=1
+c1 STUB spawnitem Vodka 5100 100 30
+c1 LOG drop.bind id=0.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_cns_cossacks_vodka_01_c mesh_match=1 dist_cm=0
+MARK t=rested
+h WHERE drop1 5100 100 0
+c1 WHERE BP_StaticItemContainer_C_s1 5100 100 30
+h LOG drop.pos_update id=0.0.1 seq=1 pid=0 pos=5100,100,-19
+c1 LOG drop.pos_apply id=0.0.1 seq=1 pid=0 pos=5100,100,-19
+h LOG drop.pos_update id=0.0.1 seq=6 pid=0 pos=5100,100,-114
+h LOG drop.pos_update id=0.0.1 seq=11 pid=0 pos=5100,100,-209
+h LOG drop.pos_update id=0.0.1 seq=16 pid=0 pos=5100,100,-304
+h LOG drop.pos_update id=0.0.1 seq=21 pid=0 pos=5100,100,-399
+h LOG drop.pos_update id=0.0.1 seq=26 pid=0 pos=5100,100,-494
+h LOG drop.pos_update id=0.0.1 seq=31 pid=0 pos=5100,100,-589
+h LOG drop.pos_update id=0.0.1 seq=36 pid=0 pos=5100,100,-684
+h LOG drop.pos_update id=0.0.1 seq=41 pid=0 pos=5100,100,-779
+h LOG drop.pos_update id=0.0.1 seq=46 pid=0 pos=5100,100,-874
+h LOG drop.pos_update id=0.0.1 seq=51 pid=0 pos=5100,100,-969
+c1 LOG drop.pos_apply id=0.0.1 seq=51 pid=0 pos=5100,100,-969
+h LOG drop.pos_update id=0.0.1 seq=56 pid=0 pos=5100,100,-1064
+h LOG drop.pos_update id=0.0.1 seq=61 pid=0 pos=5100,100,-1159
+h LOG drop.pos_update id=0.0.1 seq=66 pid=0 pos=5100,100,-1254
+h LOG drop.pos_update id=0.0.1 seq=71 pid=0 pos=5100,100,-1349
+h LOG drop.pos_update id=0.0.1 seq=76 pid=0 pos=5100,100,-1444
+h LOG drop.fall_restore id=0.0.1 from_z=-1501 to_z=0 n=1
+h LOG drop.pos_update id=0.0.1 seq=79 pid=0 pos=5100,100,0
+c1 LOG drop.pos_apply id=0.0.1 seq=79 pid=0 pos=5100,100,0
+MARK t=fell
+h WHERE drop1 5100 100 0
+c1 WHERE BP_StaticItemContainer_C_s1 5100 100 0
+MARK t=quiet
+TX h IDM frames=0 rows=0
+TXMAX h IDM rows<=0 ok
+TXMAX h IDS frames<=2 ok
+h WHERE drop1 5100 100 0
+c1 WHERE BP_StaticItemContainer_C_s1 5100 100 0

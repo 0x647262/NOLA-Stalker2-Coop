@@ -1,0 +1,33 @@
+# A host drop that keeps sliding is rate-capped after 10 s of movement; the client still follows it and gets the
+# final position when it stops. Uncapped it would send a row every tick (50 rows in the measured 5 s).
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@h myinv Vodka 1
+@h vis 1
+run 1
+@h dropitem drop1 Vodka 1 5100 100 0
+run 4
+@h glide drop1 40 0 0
+run 5
+txreset
+run 5
+mark early
+tx h IDM
+txmax h IDM rows 60
+run 5
+txreset
+run 5
+mark capped
+tx h IDM
+txmax h IDM rows 25
+@h glide drop1 0 0 0
+run 4
+mark stopped
+@h where drop1
+@c1 where BP_StaticItemContainer_C_s1

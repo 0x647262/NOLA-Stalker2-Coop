@@ -1,0 +1,97 @@
+# 120 items dropped within three seconds, then all sliding: the registry snapshot stays bounded in bytes per second
+# while they move (moving items travel as #IDM rows; the snapshot only takes a position once the item settles).
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@h myinv Medkit 120
+@h vis 1
+run 1
+txreset
+@h dropmany pk 1 4 Medkit 5100 100 0 25 0
+run 0.1
+@h dropmany pk 5 4 Medkit 5100 115 0 25 0
+run 0.1
+@h dropmany pk 9 4 Medkit 5100 130 0 25 0
+run 0.1
+@h dropmany pk 13 4 Medkit 5100 145 0 25 0
+run 0.1
+@h dropmany pk 17 4 Medkit 5100 160 0 25 0
+run 0.1
+@h dropmany pk 21 4 Medkit 5100 175 0 25 0
+run 0.1
+@h dropmany pk 25 4 Medkit 5100 190 0 25 0
+run 0.1
+@h dropmany pk 29 4 Medkit 5100 205 0 25 0
+run 0.1
+@h dropmany pk 33 4 Medkit 5100 220 0 25 0
+run 0.1
+@h dropmany pk 37 4 Medkit 5100 235 0 25 0
+run 0.1
+@h dropmany pk 41 4 Medkit 5100 250 0 25 0
+run 0.1
+@h dropmany pk 45 4 Medkit 5100 265 0 25 0
+run 0.1
+@h dropmany pk 49 4 Medkit 5100 280 0 25 0
+run 0.1
+@h dropmany pk 53 4 Medkit 5100 295 0 25 0
+run 0.1
+@h dropmany pk 57 4 Medkit 5100 310 0 25 0
+run 0.1
+@h dropmany pk 61 4 Medkit 5100 325 0 25 0
+run 0.1
+@h dropmany pk 65 4 Medkit 5100 340 0 25 0
+run 0.1
+@h dropmany pk 69 4 Medkit 5100 355 0 25 0
+run 0.1
+@h dropmany pk 73 4 Medkit 5100 370 0 25 0
+run 0.1
+@h dropmany pk 77 4 Medkit 5100 385 0 25 0
+run 0.1
+@h dropmany pk 81 4 Medkit 5100 400 0 25 0
+run 0.1
+@h dropmany pk 85 4 Medkit 5100 415 0 25 0
+run 0.1
+@h dropmany pk 89 4 Medkit 5100 430 0 25 0
+run 0.1
+@h dropmany pk 93 4 Medkit 5100 445 0 25 0
+run 0.1
+@h dropmany pk 97 4 Medkit 5100 460 0 25 0
+run 0.1
+@h dropmany pk 101 4 Medkit 5100 475 0 25 0
+run 0.1
+@h dropmany pk 105 4 Medkit 5100 490 0 25 0
+run 0.1
+@h dropmany pk 109 4 Medkit 5100 505 0 25 0
+run 0.1
+@h dropmany pk 113 4 Medkit 5100 520 0 25 0
+run 0.1
+@h dropmany pk 117 4 Medkit 5100 535 0 25 0
+run 0.1
+run 3
+mark dropped
+tx h IDS
+txmax h IDS bytes 8000
+txreset
+run 8
+mark resting
+tx h IDS
+txmax h IDS frames 3
+@h glide pk* 30 0 0
+txreset
+run 6
+mark sliding
+tx h IDS
+tx h IDM
+txmax h IDS bytes 6000
+txmax h IDM bytes 8000
+@h glide pk* 0 0 0
+run 5
+mark stopped
+@h where pk120
+@c1 where BP_StaticItemContainer_C_s120
+@h dstat

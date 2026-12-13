@@ -1,0 +1,63 @@
+h LOG drop.tbl ok=1 meshes=333 items=612
+h LOG drop.ui_state state=visible
+c1 LOG drop.tbl ok=1 meshes=333 items=612
+c1 LOG drop.ui_state state=hidden
+h LOG drop.seen sid=Vodka n=1 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0
+h LOG drop.reg_add id=0.0.1 pid=0 sid=Vodka n=1 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0 total=1
+c1 STUB spawnitem Vodka 5100 100 30
+c1 LOG drop.bind id=0.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_cns_cossacks_vodka_01_c mesh_match=1 dist_cm=0
+h LOG drop.pos_update id=0.0.1 seq=1 pid=0 pos=5104,100,0
+c1 LOG drop.pos_apply id=0.0.1 seq=1 pid=0 pos=5104,100,0
+h LOG drop.pos_update id=0.0.1 seq=6 pid=0 pos=5124,100,0
+h LOG drop.pos_update id=0.0.1 seq=11 pid=0 pos=5144,100,0
+h LOG drop.pos_update id=0.0.1 seq=16 pid=0 pos=5164,100,0
+h LOG drop.pos_update id=0.0.1 seq=21 pid=0 pos=5184,100,0
+h LOG drop.pos_update id=0.0.1 seq=26 pid=0 pos=5204,100,0
+h LOG drop.pos_update id=0.0.1 seq=31 pid=0 pos=5224,100,0
+h LOG drop.pos_update id=0.0.1 seq=36 pid=0 pos=5244,100,0
+h LOG drop.pos_update id=0.0.1 seq=41 pid=0 pos=5264,100,0
+h LOG drop.pos_update id=0.0.1 seq=46 pid=0 pos=5284,100,0
+h LOG drop.pos_update id=0.0.1 seq=51 pid=0 pos=5304,100,0
+c1 LOG drop.pos_apply id=0.0.1 seq=51 pid=0 pos=5304,100,0
+h LOG drop.pos_update id=0.0.1 seq=56 pid=0 pos=5324,100,0
+h LOG drop.pos_update id=0.0.1 seq=61 pid=0 pos=5344,100,0
+h LOG drop.pos_update id=0.0.1 seq=66 pid=0 pos=5364,100,0
+h LOG drop.pos_update id=0.0.1 seq=71 pid=0 pos=5384,100,0
+h LOG drop.pos_update id=0.0.1 seq=76 pid=0 pos=5404,100,0
+h LOG drop.pos_update id=0.0.1 seq=81 pid=0 pos=5424,100,0
+h LOG drop.pos_update id=0.0.1 seq=86 pid=0 pos=5444,100,0
+h LOG drop.pos_update id=0.0.1 seq=91 pid=0 pos=5464,100,0
+h LOG drop.pos_update id=0.0.1 seq=96 pid=0 pos=5484,100,0
+MARK t=early
+TX h IDM frames=50 rows=50
+TXMAX h IDM rows<=60 ok
+h LOG drop.pos_update id=0.0.1 seq=101 pid=0 pos=5504,100,0
+c1 LOG drop.pos_apply id=0.0.1 seq=101 pid=0 pos=5504,100,0
+h LOG drop.pos_update id=0.0.1 seq=102 pid=0 pos=5524,100,0
+h LOG drop.pos_update id=0.0.1 seq=103 pid=0 pos=5544,100,0
+h LOG drop.pos_update id=0.0.1 seq=104 pid=0 pos=5564,100,0
+h LOG drop.pos_update id=0.0.1 seq=105 pid=0 pos=5584,100,0
+h LOG drop.pos_update id=0.0.1 seq=106 pid=0 pos=5604,100,0
+h LOG drop.pos_update id=0.0.1 seq=107 pid=0 pos=5624,100,0
+h LOG drop.pos_update id=0.0.1 seq=108 pid=0 pos=5644,100,0
+h LOG drop.pos_update id=0.0.1 seq=109 pid=0 pos=5664,100,0
+h LOG drop.pos_update id=0.0.1 seq=110 pid=0 pos=5684,100,0
+h LOG drop.pos_update id=0.0.1 seq=111 pid=0 pos=5704,100,0
+c1 LOG drop.pos_apply id=0.0.1 seq=111 pid=0 pos=5704,100,0
+h LOG drop.pos_update id=0.0.1 seq=112 pid=0 pos=5724,100,0
+h LOG drop.pos_update id=0.0.1 seq=113 pid=0 pos=5744,100,0
+h LOG drop.pos_update id=0.0.1 seq=114 pid=0 pos=5764,100,0
+h LOG drop.pos_update id=0.0.1 seq=115 pid=0 pos=5784,100,0
+h LOG drop.pos_update id=0.0.1 seq=116 pid=0 pos=5804,100,0
+h LOG drop.pos_update id=0.0.1 seq=117 pid=0 pos=5824,100,0
+h LOG drop.pos_update id=0.0.1 seq=118 pid=0 pos=5844,100,0
+h LOG drop.pos_update id=0.0.1 seq=119 pid=0 pos=5864,100,0
+h LOG drop.pos_update id=0.0.1 seq=120 pid=0 pos=5884,100,0
+MARK t=capped
+TX h IDM frames=20 rows=20
+TXMAX h IDM rows<=25 ok
+h LOG drop.pos_update id=0.0.1 seq=121 pid=0 pos=5900,100,0
+c1 LOG drop.pos_apply id=0.0.1 seq=121 pid=0 pos=5900,100,0
+MARK t=stopped
+h WHERE drop1 5900 100 0
+c1 WHERE BP_StaticItemContainer_C_s1 5900 100 0

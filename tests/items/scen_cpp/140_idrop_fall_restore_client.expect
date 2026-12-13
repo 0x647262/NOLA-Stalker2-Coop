@@ -1,0 +1,131 @@
+h LOG drop.tbl ok=1 meshes=333 items=612
+h LOG drop.ui_state state=hidden
+c1 LOG drop.tbl ok=1 meshes=333 items=612
+c1 LOG drop.ui_state state=visible
+c1 LOG drop.seen sid=Vodka n=1 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0
+c1 LOG drop.send seq=1 sid=Vodka n=1 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0
+h LOG drop.reg_add id=1.0.1 pid=1 sid=Vodka n=1 mesh=SM_cns_cossacks_vodka_01_c pos=5100,100,0 total=1
+h STUB spawnitem Vodka 5100 100 30
+h LOG drop.bind id=1.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_cns_cossacks_vodka_01_c mesh_match=1 dist_cm=0
+c1 LOG drop.local_id seq=1 id=1.0.1
+c1 LOG drop.pos_send id=1.0.1 seq=1 pos=5100,100,-19
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=1 pos=5100,100,-19
+h LOG drop.pos_apply id=1.0.1 seq=1 pid=1 pos=5100,100,-19
+h LOG drop.pos_apply id=1.0.1 seq=2 pid=1 pos=5100,100,-38
+h LOG drop.pos_apply id=1.0.1 seq=3 pid=1 pos=5100,100,-57
+h LOG drop.pos_apply id=1.0.1 seq=4 pid=1 pos=5100,100,-76
+h LOG drop.pos_apply id=1.0.1 seq=5 pid=1 pos=5100,100,-95
+c1 LOG drop.pos_send id=1.0.1 seq=6 pos=5100,100,-114
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=6 pos=5100,100,-114
+h LOG drop.pos_apply id=1.0.1 seq=6 pid=1 pos=5100,100,-114
+h LOG drop.pos_apply id=1.0.1 seq=7 pid=1 pos=5100,100,-133
+h LOG drop.pos_apply id=1.0.1 seq=8 pid=1 pos=5100,100,-152
+h LOG drop.pos_apply id=1.0.1 seq=9 pid=1 pos=5100,100,-171
+h LOG drop.pos_apply id=1.0.1 seq=10 pid=1 pos=5100,100,-190
+c1 LOG drop.pos_send id=1.0.1 seq=11 pos=5100,100,-209
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=11 pos=5100,100,-209
+h LOG drop.pos_apply id=1.0.1 seq=11 pid=1 pos=5100,100,-209
+h LOG drop.pos_apply id=1.0.1 seq=12 pid=1 pos=5100,100,-228
+h LOG drop.pos_apply id=1.0.1 seq=13 pid=1 pos=5100,100,-247
+h LOG drop.pos_apply id=1.0.1 seq=14 pid=1 pos=5100,100,-266
+h LOG drop.pos_apply id=1.0.1 seq=15 pid=1 pos=5100,100,-285
+c1 LOG drop.pos_send id=1.0.1 seq=16 pos=5100,100,-304
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=16 pos=5100,100,-304
+h LOG drop.pos_apply id=1.0.1 seq=16 pid=1 pos=5100,100,-304
+h LOG drop.pos_apply id=1.0.1 seq=17 pid=1 pos=5100,100,-323
+h LOG drop.pos_apply id=1.0.1 seq=18 pid=1 pos=5100,100,-342
+h LOG drop.pos_apply id=1.0.1 seq=19 pid=1 pos=5100,100,-361
+h LOG drop.pos_apply id=1.0.1 seq=20 pid=1 pos=5100,100,-380
+c1 LOG drop.pos_send id=1.0.1 seq=21 pos=5100,100,-399
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=21 pos=5100,100,-399
+h LOG drop.pos_apply id=1.0.1 seq=21 pid=1 pos=5100,100,-399
+h LOG drop.pos_apply id=1.0.1 seq=22 pid=1 pos=5100,100,-418
+h LOG drop.pos_apply id=1.0.1 seq=23 pid=1 pos=5100,100,-437
+h LOG drop.pos_apply id=1.0.1 seq=24 pid=1 pos=5100,100,-456
+h LOG drop.pos_apply id=1.0.1 seq=25 pid=1 pos=5100,100,-475
+c1 LOG drop.pos_send id=1.0.1 seq=26 pos=5100,100,-494
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=26 pos=5100,100,-494
+h LOG drop.pos_apply id=1.0.1 seq=26 pid=1 pos=5100,100,-494
+h LOG drop.pos_apply id=1.0.1 seq=27 pid=1 pos=5100,100,-513
+h LOG drop.pos_apply id=1.0.1 seq=28 pid=1 pos=5100,100,-532
+h LOG drop.pos_apply id=1.0.1 seq=29 pid=1 pos=5100,100,-551
+h LOG drop.pos_apply id=1.0.1 seq=30 pid=1 pos=5100,100,-570
+c1 LOG drop.pos_send id=1.0.1 seq=31 pos=5100,100,-589
+h LOG drop.pos_apply id=1.0.1 seq=31 pid=1 pos=5100,100,-589
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=32 pos=5100,100,-608
+h LOG drop.pos_apply id=1.0.1 seq=32 pid=1 pos=5100,100,-608
+h LOG drop.pos_apply id=1.0.1 seq=33 pid=1 pos=5100,100,-627
+h LOG drop.pos_apply id=1.0.1 seq=34 pid=1 pos=5100,100,-646
+h LOG drop.pos_apply id=1.0.1 seq=35 pid=1 pos=5100,100,-665
+c1 LOG drop.pos_send id=1.0.1 seq=36 pos=5100,100,-684
+h LOG drop.pos_apply id=1.0.1 seq=36 pid=1 pos=5100,100,-684
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=37 pos=5100,100,-703
+h LOG drop.pos_apply id=1.0.1 seq=37 pid=1 pos=5100,100,-703
+h LOG drop.pos_apply id=1.0.1 seq=38 pid=1 pos=5100,100,-722
+h LOG drop.pos_apply id=1.0.1 seq=39 pid=1 pos=5100,100,-741
+h LOG drop.pos_apply id=1.0.1 seq=40 pid=1 pos=5100,100,-760
+c1 LOG drop.pos_send id=1.0.1 seq=41 pos=5100,100,-779
+h LOG drop.pos_apply id=1.0.1 seq=41 pid=1 pos=5100,100,-779
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=42 pos=5100,100,-798
+h LOG drop.pos_apply id=1.0.1 seq=42 pid=1 pos=5100,100,-798
+h LOG drop.pos_apply id=1.0.1 seq=43 pid=1 pos=5100,100,-817
+h LOG drop.pos_apply id=1.0.1 seq=44 pid=1 pos=5100,100,-836
+h LOG drop.pos_apply id=1.0.1 seq=45 pid=1 pos=5100,100,-855
+c1 LOG drop.pos_send id=1.0.1 seq=46 pos=5100,100,-874
+h LOG drop.pos_apply id=1.0.1 seq=46 pid=1 pos=5100,100,-874
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=47 pos=5100,100,-893
+h LOG drop.pos_apply id=1.0.1 seq=47 pid=1 pos=5100,100,-893
+h LOG drop.pos_apply id=1.0.1 seq=48 pid=1 pos=5100,100,-912
+h LOG drop.pos_apply id=1.0.1 seq=49 pid=1 pos=5100,100,-931
+h LOG drop.pos_apply id=1.0.1 seq=50 pid=1 pos=5100,100,-950
+c1 LOG drop.pos_send id=1.0.1 seq=51 pos=5100,100,-969
+h LOG drop.pos_apply id=1.0.1 seq=51 pid=1 pos=5100,100,-969
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=52 pos=5100,100,-988
+h LOG drop.pos_apply id=1.0.1 seq=52 pid=1 pos=5100,100,-988
+h LOG drop.pos_apply id=1.0.1 seq=53 pid=1 pos=5100,100,-1007
+h LOG drop.pos_apply id=1.0.1 seq=54 pid=1 pos=5100,100,-1026
+h LOG drop.pos_apply id=1.0.1 seq=55 pid=1 pos=5100,100,-1045
+c1 LOG drop.pos_send id=1.0.1 seq=56 pos=5100,100,-1064
+h LOG drop.pos_apply id=1.0.1 seq=56 pid=1 pos=5100,100,-1064
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=57 pos=5100,100,-1083
+h LOG drop.pos_apply id=1.0.1 seq=57 pid=1 pos=5100,100,-1083
+h LOG drop.pos_apply id=1.0.1 seq=58 pid=1 pos=5100,100,-1102
+h LOG drop.pos_apply id=1.0.1 seq=59 pid=1 pos=5100,100,-1121
+h LOG drop.pos_apply id=1.0.1 seq=60 pid=1 pos=5100,100,-1140
+c1 LOG drop.pos_send id=1.0.1 seq=61 pos=5100,100,-1159
+h LOG drop.pos_apply id=1.0.1 seq=61 pid=1 pos=5100,100,-1159
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=62 pos=5100,100,-1178
+h LOG drop.pos_apply id=1.0.1 seq=62 pid=1 pos=5100,100,-1178
+h LOG drop.pos_apply id=1.0.1 seq=63 pid=1 pos=5100,100,-1197
+h LOG drop.pos_apply id=1.0.1 seq=64 pid=1 pos=5100,100,-1216
+h LOG drop.pos_apply id=1.0.1 seq=65 pid=1 pos=5100,100,-1235
+c1 LOG drop.pos_send id=1.0.1 seq=66 pos=5100,100,-1254
+h LOG drop.pos_apply id=1.0.1 seq=66 pid=1 pos=5100,100,-1254
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=67 pos=5100,100,-1273
+h LOG drop.pos_apply id=1.0.1 seq=67 pid=1 pos=5100,100,-1273
+h LOG drop.pos_apply id=1.0.1 seq=68 pid=1 pos=5100,100,-1292
+h LOG drop.pos_apply id=1.0.1 seq=69 pid=1 pos=5100,100,-1311
+h LOG drop.pos_apply id=1.0.1 seq=70 pid=1 pos=5100,100,-1330
+c1 LOG drop.pos_send id=1.0.1 seq=71 pos=5100,100,-1349
+h LOG drop.pos_apply id=1.0.1 seq=71 pid=1 pos=5100,100,-1349
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=72 pos=5100,100,-1368
+h LOG drop.pos_apply id=1.0.1 seq=72 pid=1 pos=5100,100,-1368
+h LOG drop.pos_apply id=1.0.1 seq=73 pid=1 pos=5100,100,-1387
+h LOG drop.pos_apply id=1.0.1 seq=74 pid=1 pos=5100,100,-1406
+h LOG drop.pos_apply id=1.0.1 seq=75 pid=1 pos=5100,100,-1425
+c1 LOG drop.pos_send id=1.0.1 seq=76 pos=5100,100,-1444
+h LOG drop.pos_apply id=1.0.1 seq=76 pid=1 pos=5100,100,-1444
+h LOG drop.pos_recv id=1.0.1 pid=1 seq=77 pos=5100,100,-1463
+h LOG drop.pos_apply id=1.0.1 seq=77 pid=1 pos=5100,100,-1463
+h LOG drop.pos_apply id=1.0.1 seq=78 pid=1 pos=5100,100,-1482
+c1 LOG drop.fall_restore id=1.0.1 from_z=-1501 to_z=0 n=1
+c1 LOG drop.pos_send id=1.0.1 seq=79 pos=5100,100,0
+h LOG drop.pos_apply id=1.0.1 seq=79 pid=1 pos=5100,100,0
+MARK t=fell
+c1 WHERE drop1 5100 100 0
+h WHERE BP_StaticItemContainer_C_s1 5100 100 0
+MARK t=quiet
+TX c1 IDM frames=0 rows=0
+TXMAX c1 IDM rows<=0 ok
+c1 WHERE drop1 5100 100 0
+h WHERE BP_StaticItemContainer_C_s1 5100 100 0

@@ -13,6 +13,7 @@
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
 #include "s2m_items_cl_logic.h"
+#include "s2m_items_drop_logic.h"
 #include "s2m_items_ground_logic.h"
 #include "s2m_quest_pickup.h"
 #include <algorithm>
@@ -988,6 +989,8 @@ struct Drop
     bool rbGsOk = false;
     double lastFrameAt = -1e9;
     double prevFrameAt = -1e9;
+    // Drop motion policy state: per-drop rest points, published snapshot positions, #IDM rows sent.
+    dropmot::State mot;
     std::vector<DClaim> cl;
     std::map<std::string, double> rseen, useen, fail;
     std::map<Obj, double> done;

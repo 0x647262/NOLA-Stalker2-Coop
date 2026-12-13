@@ -291,9 +291,12 @@ const DTake *dTake(const std::string &id)
             return &t;
     return nullptr;
 }
-// Registry size limit. One #IDS entry is about 64 bytes (+ about 15 for a moved item's #P row), so a full registry is
-// ~16 KB, well inside the per-datagram budget the net layer reports (headroom_b). It has to hold a whole inventory
-// dropped at once (117 drops measured live), hence the default well above one pack's worth of stacks.
+// Registry size limit. A bare #IDS entry is about 80 bytes, but entries that carry an item state (weapons with
+// attachments) run to several hundred: a registry of 60-100 live drops measured about 27 KB, so a full one is
+// ~70 KB, sent in fragments. The snapshot is only rebuilt when the registry changes (moved items are published as
+// #IDM rows and folded into the snapshot once they settle), so the size costs a keyframe, not a stream. The limit
+// has to hold a whole inventory dropped at once (117 drops measured live), hence the default well above one pack's
+// worth of stacks.
 static long long dropCap()
 {
     return FI("idropmax", 200);
@@ -401,6 +404,7 @@ void dropClear(const char *why)
         D.lastRaw.clear();
         D.frameIdrRaw.clear();
         D.frameIdmRaw.clear();
+        D.mot.clear();
         return;
     }
     LOG(sf("drop.clear why=%s local=%d reg=%d claims=%d", lf_q(why).c_str(), (int)D.loc.size(), (int)D.ents.size(),
@@ -431,6 +435,7 @@ void dropClear(const char *why)
     D.lastRaw.clear();
     D.frameIdrRaw.clear();
     D.frameIdmRaw.clear();
+    D.mot.clear();
     D.ever = false;
 }
 void dropRegister(DPre &p, double now)
@@ -1591,11 +1596,97 @@ bool dropAdopt(DLoc &L)
     dropIset(L);
     return true;
 }
+// Publishes one position change of a drop this peer simulates: the host writes it into its registry, a client
+// queues it on #IDM for the host.
+static void dropPosCommit(Drop &D, DLoc &L, const V3 &q, bool hasQr, const Rot3 &qr, double now, bool finalLog, int me)
+{
+    L.p = q;
+    L.posBase = q;
+    if (hasQr)
+    {
+        L.rot = qr;
+        L.hasRot = true;
+    }
+    L.posSendAt = now;
+    L.moveSince = 0;
+    L.posSeq += 1;
+    dropmot::noteSend(D.mot.loc[L.id], now);
+    const bool doLog = finalLog || (now - L.posLogAt >= 0.5);
+    if (doLog)
+        L.posLogAt = now;
+    if (HOST())
+    {
+        for (auto &e : D.ents)
+        {
+            if (e.id == L.id)
+            {
+                e.x = q.x;
+                e.y = q.y;
+                e.z = q.z;
+                if (hasQr)
+                {
+                    e.rot = qr;
+                    e.hasRot = true;
+                }
+                e.posSeq += 1;
+                e.movePid = me;
+                L.appliedPosSeq = e.posSeq;
+                L.sentPosSeq = L.posSeq;
+                E().ioUrgent("idrop");
+                if (doLog)
+                    LOG(sf("drop.pos_update id=%s seq=%lld pid=%d pos=%.0f,%.0f,%.0f", L.id.c_str(), e.posSeq, me, q.x,
+                           q.y, q.z));
+                break;
+            }
+        }
+    }
+    else
+    {
+        L.movePos = q;
+        if (hasQr)
+        {
+            L.moveRot = qr;
+            L.hasRot = true;
+        }
+        L.movePending = true;
+        L.moveSendT = now;
+        E().ioUrgent("idrop");
+        if (doLog)
+            LOG(sf("drop.pos_send id=%s seq=%lld pos=%.0f,%.0f,%.0f", L.id.c_str(), L.posSeq, q.x, q.y, q.z));
+    }
+}
+// A drop that dropped through the map goes back to its last rest point with physics off. The guard repeats a few
+// times when the item falls again; after that the drop is left alone and sends nothing more.
+static void dropFallRestore(Drop &D, DLoc &L, dropmot::Motion &M, const V3 &q, bool hasQr, const Rot3 &qr, double now,
+                            int me)
+{
+    constexpr int kMaxRestores = 3;
+    if (M.restores >= kMaxRestores)
+    {
+        if (M.restores == kMaxRestores)
+        {
+            M.restores += 1;
+            LOGW(sf("drop.fall_giveup id=%s z=%.0f rest_z=%.0f", L.id.c_str(), q.z, M.restZ));
+        }
+        return;
+    }
+    M.restores += 1;
+    const V3 to{M.restX, M.restY, M.restZ};
+    LOG(sf("drop.fall_restore id=%s from_z=%.0f to_z=%.0f n=%d", L.id.c_str(), q.z, to.z, M.restores));
+    E().setLoc(L.o, to);
+    E().setPhysSim(L.o, false);
+    L.rolling = false;
+    dropmot::noteMoving(M);
+    dropPosCommit(D, L, to, hasQr, qr, now, true, me);
+}
 void dropPosTx(double now, bool fromFrame)
 {
     Drop &D = S().drop;
     const int me = E().myPid();
     const bool frameActive = (D.lastFrameAt >= 0.0 && now - D.lastFrameAt < 0.5);
+    const double fallCm = F("idropfall", 1500);
+    const double slideAfter = F("idropslide", 10);
+    const double slideGap = F("idropslidegap", 0.5);
     for (auto &L : D.loc)
     {
         if (frameActive && L.rolling != fromFrame && !L.rebaseAfterSuppress)
@@ -1608,6 +1699,13 @@ void dropPosTx(double now, bool fromFrame)
             continue;
         Rot3 qr{};
         const bool hasQr = E().rot(L.o, qr);
+        dropmot::Motion &M = D.mot.loc[L.id];
+        dropmot::bind(M, L.bindAt, q.x, q.y, q.z);
+        if (dropmot::fell(M, q.z, fallCm))
+        {
+            dropFallRestore(D, L, M, q, hasQr, qr, now, me);
+            continue;
+        }
         if (L.rebaseAfterSuppress)
         {
             L.posBase = q;
@@ -1653,9 +1751,15 @@ void dropPosTx(double now, bool fromFrame)
         {
             if (L.rolling && now - L.lastRollAt >= 0.4)
                 L.rolling = false;
+            dropmot::noteStill(M, now, q.x, q.y, q.z);
             continue;
         }
-        if (!settledFinal && now - L.posSendAt < (frameActive ? 0.04 : 0.08))
+        dropmot::noteMoving(M);
+        // A drop that has been moving for a long time is sliding or jittering: every update, the settle one
+        // included, waits for the capped gap.
+        const double baseGap = frameActive ? 0.04 : 0.08;
+        const double gap = dropmot::sendGap(M, now, baseGap, slideAfter, slideGap);
+        if ((!settledFinal || gap > baseGap) && now - L.posSendAt < gap)
             continue;
         const bool finalLog = settledFinal;
         if (settledFinal)
@@ -1665,58 +1769,20 @@ void dropPosTx(double now, bool fromFrame)
             L.rolling = true;
             L.lastRollAt = now;
         }
-        L.p = q;
-        L.posBase = q;
-        if (hasQr)
+        dropPosCommit(D, L, q, hasQr, qr, now, finalLog, me);
+    }
+    if (D.mot.loc.size() > D.loc.size())
+    {
+        for (auto it = D.mot.loc.begin(); it != D.mot.loc.end();)
         {
-            L.rot = qr;
-            L.hasRot = true;
-        }
-        L.posSendAt = now;
-        L.moveSince = 0;
-        L.posSeq += 1;
-        const bool doLog = finalLog || (now - L.posLogAt >= 0.5);
-        if (doLog)
-            L.posLogAt = now;
-        if (HOST())
-        {
-            for (auto &e : D.ents)
-            {
-                if (e.id == L.id)
+            bool live = false;
+            for (auto &L : D.loc)
+                if (L.id == it->first)
                 {
-                    e.x = q.x;
-                    e.y = q.y;
-                    e.z = q.z;
-                    if (hasQr)
-                    {
-                        e.rot = qr;
-                        e.hasRot = true;
-                    }
-                    e.posSeq += 1;
-                    e.movePid = me;
-                    L.appliedPosSeq = e.posSeq;
-                    L.sentPosSeq = L.posSeq;
-                    E().ioUrgent("idrop");
-                    if (doLog)
-                        LOG(sf("drop.pos_update id=%s seq=%lld pid=%d pos=%.0f,%.0f,%.0f", L.id.c_str(), e.posSeq, me,
-                               q.x, q.y, q.z));
+                    live = true;
                     break;
                 }
-            }
-        }
-        else
-        {
-            L.movePos = q;
-            if (hasQr)
-            {
-                L.moveRot = qr;
-                L.hasRot = true;
-            }
-            L.movePending = true;
-            L.moveSendT = now;
-            E().ioUrgent("idrop");
-            if (doLog)
-                LOG(sf("drop.pos_send id=%s seq=%lld pos=%.0f,%.0f,%.0f", L.id.c_str(), L.posSeq, q.x, q.y, q.z));
+            it = live ? std::next(it) : D.mot.loc.erase(it);
         }
     }
 }
@@ -1747,6 +1813,12 @@ void dropApplyPosTargets(double now)
         L.p = tgt;
         L.posBase = tgt;
         L.posBaseSet = true;
+        {
+            auto mit = D.mot.loc.find(L.id);
+            if (mit != D.mot.loc.end() && mit->second.bindAt == L.bindAt &&
+                !dropmot::fell(mit->second, tgt.z, F("idropfall", 1500)))
+                dropmot::setRest(mit->second, tgt.x, tgt.y, tgt.z);
+        }
         L.rebaseAfterSuppress = false;
         if (e->hasRot)
         {
@@ -1819,6 +1891,51 @@ void dropApplyPosTargets(double now)
         }
     }
 }
+// Client: rolling positions the host relays on #IDM (M;id;seq;x;y;z[;pitch;yaw;roll];pid). The registry snapshot
+// carries a moved item's position only once it settles, so these rows are the live path. A row older than the
+// entry's sequence is a repeat or a reordered datagram.
+static void dropHostMovesIn(Drop &D)
+{
+    std::string s;
+    if (F("idroppos", 1) != 1 || E().peerSilent() || !PART("IDM", s) || s.empty())
+        return;
+    for (auto &ent : splitNE(s, '|'))
+    {
+        auto f = splitAll(ent, ';');
+        if ((f.size() != 7 && f.size() != 10) || f[0] != "M" || f[1].empty())
+            continue;
+        double seq = 0, x = 0, y = 0, z = 0, pid = 0;
+        if (!fullInt(f[2], seq) || !fullNum(f[3], x) || !fullNum(f[4], y) || !fullNum(f[5], z) ||
+            !fullInt(f.back(), pid))
+            continue;
+        Rot3 rr{};
+        bool hasRr = false;
+        if (f.size() == 10)
+        {
+            double rp = 0, ry = 0, rrl = 0;
+            if (!fullInt(f[6], rp) || !fullInt(f[7], ry) || !fullInt(f[8], rrl))
+                continue;
+            rr = Rot3{rp * 0.1, ry * 0.1, rrl * 0.1};
+            hasRr = true;
+        }
+        for (auto &e : D.ents)
+        {
+            if (e.id != f[1])
+                continue;
+            if ((long long)seq > e.posSeq)
+            {
+                e.x = x;
+                e.y = y;
+                e.z = z;
+                e.rot = rr;
+                e.hasRot = hasRr;
+                e.posSeq = (long long)seq;
+                e.movePid = (int)pid;
+            }
+            break;
+        }
+    }
+}
 void dropPosRxDrain(double now)
 {
     Drop &D = S().drop;
@@ -1867,6 +1984,7 @@ void dropPosRxDrain(double now)
     else if (D.snap)
     {
         dropSnapIn();
+        dropHostMovesIn(D);
     }
     if (HOST() || D.snap)
         dropApplyPosTargets(now);
@@ -2323,6 +2441,7 @@ void dropTick()
         D.lastRaw.clear();
         D.frameIdrRaw.clear();
         D.frameIdmRaw.clear();
+        D.mot.clear();
         if (!D.wk.empty() && !HOST())
         {
             // The registry is replaced by the next snapshot, which would carry no mark, so the ids
@@ -2487,12 +2606,55 @@ std::string dropOutR()
 // repeated M; entry for the same item queued as a resend (net.rel10 resend_max=948, 302
 // net.rel_resend lines). Positions are latest-wins by nature: send them on #IDM
 // (srelay=0, slane=1, NOT in nr_tag) and keep registration on reliable #IDR.
+// Host: the positions of drops that moved, for every client (latest wins). One repeat of each row covers a lost
+// datagram; the registry snapshot folds the position in once the drop settles.
+static std::string dropOutMHost(Drop &D, double now)
+{
+    if (F("idropdelta", 1) != 1)
+        return "";
+    auto &em = D.mot.em;
+    if (em.size() > D.ents.size())
+    {
+        for (auto it = em.begin(); it != em.end();)
+            it = dEnt(it->first) ? std::next(it) : em.erase(it);
+    }
+    std::vector<std::pair<double, const DEnt *>> due;
+    for (auto &e : D.ents)
+    {
+        auto ins = em.emplace(e.id, dropmot::EmitRow{e.posSeq, now, true});
+        if (ins.second || e.posSeq <= 0)
+            continue;
+        const dropmot::EmitRow &r = ins.first->second;
+        if (e.posSeq != r.seq || (!r.repeated && now - r.at >= dropmot::kEmitRepeatSec))
+            due.push_back({r.at, &e});
+    }
+    std::stable_sort(due.begin(), due.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    if (due.size() > dropmot::kEmitRowMax)
+        due.resize(dropmot::kEmitRowMax);
+    std::vector<std::string> r;
+    for (auto &d : due)
+    {
+        const DEnt &e = *d.second;
+        dropmot::EmitRow &er = em[e.id];
+        er.repeated = e.posSeq == er.seq;
+        er.seq = e.posSeq;
+        er.at = now;
+        if (e.hasRot)
+            r.push_back(sf("M;%s;%lld;%.0f;%.0f;%.0f;%lld;%lld;%lld;%d", e.id.c_str(), e.posSeq, e.x, e.y, e.z,
+                           quantDeg10(e.rot.pitch), quantDeg10(e.rot.yaw), quantDeg10(e.rot.roll), e.movePid));
+        else
+            r.push_back(sf("M;%s;%lld;%.0f;%.0f;%.0f;%d", e.id.c_str(), e.posSeq, e.x, e.y, e.z, e.movePid));
+    }
+    return r.empty() ? std::string() : "#IDM:" + join(r, "|");
+}
 std::string dropOutM()
 {
-    if (!g_env || HOST() || !FON("idrop") || F("idroppos", 1) != 1)
+    if (!g_env || !FON("idrop") || F("idroppos", 1) != 1)
         return "";
     Drop &D = S().drop;
     double now = NOW();
+    if (HOST())
+        return dropOutMHost(D, now);
     std::vector<std::string> r;
     for (auto &L : D.loc)
     {
@@ -2539,20 +2701,70 @@ std::string dropOutS()
     Drop &D = S().drop;
     double now = NOW();
     std::vector<std::string> r;
+    // Entries are published with the position of their last snapshot refresh, not the live one: a drop that is
+    // still moving travels on #IDM, and the snapshot only changes when its position is folded in (it settled, or
+    // the keyframe came round). idropdelta=0 publishes live positions, so every move rebuilds the whole body.
+    const bool delta = F("idropdelta", 1) == 1;
+    dropmot::State &M = D.mot;
+    const bool keyTick = delta && now - M.pubAt >= dropmot::kKeyframeSec;
+    const bool settleTick = delta && now - M.scanAt >= dropmot::kSettleScanSec;
+    if (delta && M.pub.size() > D.ents.size())
+    {
+        for (auto it = M.pub.begin(); it != M.pub.end();)
+            it = dEnt(it->first) ? std::next(it) : M.pub.erase(it);
+    }
     for (auto &e : D.ents)
     {
-        r.push_back(sf("E;%s;%d;%lld;%s;%lld;%.0f;%.0f;%.0f;%s", e.id.c_str(), e.owner, e.seq, e.sid.c_str(), e.n, e.x,
-                       e.y, e.z, e.mesh.c_str()) +
-                    (e.st.empty() ? std::string() : ";" + e.st));
-        if (F("idroppos", 1) == 1 && e.posSeq > 0)
+        double px = e.x, py = e.y, pz = e.z;
+        Rot3 pr = e.rot;
+        bool phasRot = e.hasRot;
+        long long pposSeq = e.posSeq;
+        int pmovePid = e.movePid;
+        if (delta)
         {
-            if (e.hasRot)
-                r.push_back(sf("P;%s;%lld;%d;%lld;%lld;%lld", e.id.c_str(), e.posSeq, e.movePid,
-                               quantDeg10(e.rot.pitch), quantDeg10(e.rot.yaw), quantDeg10(e.rot.roll)));
+            auto ins = M.pub.emplace(e.id, dropmot::PubRow{});
+            dropmot::PubRow &p = ins.first->second;
+            if (ins.second || p.entSeq != e.seq || p.sid != e.sid ||
+                dropmot::pubStale(p, e.posSeq, now, settleTick, keyTick))
+            {
+                p.entSeq = e.seq;
+                p.sid = e.sid;
+                p.x = e.x;
+                p.y = e.y;
+                p.z = e.z;
+                p.pitch = e.rot.pitch;
+                p.yaw = e.rot.yaw;
+                p.roll = e.rot.roll;
+                p.hasRot = e.hasRot;
+                p.posSeq = e.posSeq;
+                p.movePid = e.movePid;
+                p.seenSeq = e.posSeq;
+                p.seenAt = now;
+            }
+            px = p.x;
+            py = p.y;
+            pz = p.z;
+            pr = Rot3{p.pitch, p.yaw, p.roll};
+            phasRot = p.hasRot;
+            pposSeq = p.posSeq;
+            pmovePid = p.movePid;
+        }
+        r.push_back(sf("E;%s;%d;%lld;%s;%lld;%.0f;%.0f;%.0f;%s", e.id.c_str(), e.owner, e.seq, e.sid.c_str(), e.n, px,
+                       py, pz, e.mesh.c_str()) +
+                    (e.st.empty() ? std::string() : ";" + e.st));
+        if (F("idroppos", 1) == 1 && pposSeq > 0)
+        {
+            if (phasRot)
+                r.push_back(sf("P;%s;%lld;%d;%lld;%lld;%lld", e.id.c_str(), pposSeq, pmovePid, quantDeg10(pr.pitch),
+                               quantDeg10(pr.yaw), quantDeg10(pr.roll)));
             else
-                r.push_back(sf("P;%s;%lld;%d", e.id.c_str(), e.posSeq, e.movePid));
+                r.push_back(sf("P;%s;%lld;%d", e.id.c_str(), pposSeq, pmovePid));
         }
     }
+    if (keyTick)
+        M.pubAt = now;
+    if (settleTick)
+        M.scanAt = now;
     for (auto &t : D.takes)
         if (now - t.t < 60)
             r.push_back(sf("T;%s;%d", t.id.c_str(), t.pid));

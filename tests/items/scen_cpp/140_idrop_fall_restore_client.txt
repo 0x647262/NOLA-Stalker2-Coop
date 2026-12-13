@@ -1,0 +1,29 @@
+# A joiner's own drop that falls through the map is put back too, and the host learns the restored position
+# (the fall itself is streamed to the host until the guard fires).
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@c1 myinv Vodka 1
+@c1 vis 1
+run 1
+@c1 dropitem drop1 Vodka 1 5100 100 0
+run 4
+@c1 glide drop1 0 0 -190
+run 12
+@c1 glide drop1 0 0 0
+run 2
+mark fell
+@c1 where drop1
+@h where BP_StaticItemContainer_C_s1
+txreset
+run 6
+mark quiet
+tx c1 IDM
+txmax c1 IDM rows 0
+@c1 where drop1
+@h where BP_StaticItemContainer_C_s1

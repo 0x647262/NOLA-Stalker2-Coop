@@ -1,0 +1,32 @@
+# A host drop that falls through the map is put back at its rest point with physics off and stops streaming.
+# The drop rests, then drops 190 cm/s for 12 s (2280 cm): the guard fires once it is 1500 cm below the rest height.
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@h myinv Vodka 1
+@h vis 1
+run 1
+@h dropitem drop1 Vodka 1 5100 100 0
+run 4
+mark rested
+@h where drop1
+@c1 where BP_StaticItemContainer_C_s1
+@h glide drop1 0 0 -190
+run 12
+mark fell
+@h glide drop1 0 0 0
+@h where drop1
+@c1 where BP_StaticItemContainer_C_s1
+txreset
+run 6
+mark quiet
+tx h IDM
+txmax h IDM rows 0
+txmax h IDS frames 2
+@h where drop1
+@c1 where BP_StaticItemContainer_C_s1

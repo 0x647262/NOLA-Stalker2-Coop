@@ -1,0 +1,2179 @@
+h LOG drop.tbl ok=1 meshes=333 items=612
+h LOG drop.ui_state state=visible
+c1 LOG drop.tbl ok=1 meshes=333 items=612
+c1 LOG drop.ui_state state=hidden
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,100,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,100,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,100,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,100,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,115,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,115,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,115,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,115,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,130,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,130,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,130,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,130,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,145,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,145,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,145,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,145,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,160,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,160,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,160,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,160,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,175,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,175,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,175,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,175,0
+h LOG drop.reg_add id=0.0.1 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,100,0 total=1
+h LOG drop.reg_add id=0.0.2 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,100,0 total=2
+h LOG drop.reg_add id=0.0.3 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,100,0 total=3
+h LOG drop.reg_add id=0.0.4 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,100,0 total=4
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,190,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,190,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,190,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,190,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,205,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,205,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,205,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,205,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,220,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,220,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,220,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,220,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,235,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,235,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,235,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,235,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,250,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,250,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,250,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,250,0
+h LOG drop.reg_add id=0.0.5 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,175,0 total=5
+h LOG drop.reg_add id=0.0.6 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,175,0 total=6
+h LOG drop.reg_add id=0.0.7 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,175,0 total=7
+h LOG drop.reg_add id=0.0.8 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,175,0 total=8
+h LOG drop.reg_add id=0.0.9 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,160,0 total=9
+h LOG drop.reg_add id=0.0.10 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,160,0 total=10
+h LOG drop.reg_add id=0.0.11 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,160,0 total=11
+h LOG drop.reg_add id=0.0.12 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,160,0 total=12
+h LOG drop.reg_add id=0.0.13 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,145,0 total=13
+h LOG drop.reg_add id=0.0.14 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,145,0 total=14
+h LOG drop.reg_add id=0.0.15 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,145,0 total=15
+h LOG drop.reg_add id=0.0.16 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,145,0 total=16
+h LOG drop.reg_add id=0.0.17 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,130,0 total=17
+h LOG drop.reg_add id=0.0.18 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,130,0 total=18
+h LOG drop.reg_add id=0.0.19 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,130,0 total=19
+h LOG drop.reg_add id=0.0.20 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,130,0 total=20
+h LOG drop.reg_add id=0.0.21 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,115,0 total=21
+h LOG drop.reg_add id=0.0.22 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,115,0 total=22
+h LOG drop.reg_add id=0.0.23 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,115,0 total=23
+h LOG drop.reg_add id=0.0.24 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,115,0 total=24
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,265,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,265,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,265,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,265,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,280,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,280,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,280,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,280,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,295,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,295,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,295,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,295,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,310,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,310,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,310,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,310,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,325,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,325,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,325,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,325,0
+c1 STUB spawnitem Medkit 5100 115 30
+c1 LOG drop.bind id=0.0.24 actor=BP_StaticItemContainer_C_s1 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 115 30
+c1 LOG drop.bind id=0.0.23 actor=BP_StaticItemContainer_C_s2 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 115 30
+c1 LOG drop.bind id=0.0.22 actor=BP_StaticItemContainer_C_s3 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 115 30
+c1 LOG drop.bind id=0.0.21 actor=BP_StaticItemContainer_C_s4 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 130 30
+c1 LOG drop.bind id=0.0.20 actor=BP_StaticItemContainer_C_s5 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 130 30
+c1 LOG drop.bind id=0.0.19 actor=BP_StaticItemContainer_C_s6 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 130 30
+c1 LOG drop.bind id=0.0.18 actor=BP_StaticItemContainer_C_s7 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 130 30
+c1 LOG drop.bind id=0.0.17 actor=BP_StaticItemContainer_C_s8 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 145 30
+c1 LOG drop.bind id=0.0.16 actor=BP_StaticItemContainer_C_s9 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 145 30
+c1 LOG drop.bind id=0.0.15 actor=BP_StaticItemContainer_C_s10 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 145 30
+c1 LOG drop.bind id=0.0.14 actor=BP_StaticItemContainer_C_s11 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 145 30
+c1 LOG drop.bind id=0.0.13 actor=BP_StaticItemContainer_C_s12 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 160 30
+c1 LOG drop.bind id=0.0.12 actor=BP_StaticItemContainer_C_s13 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 160 30
+c1 LOG drop.bind id=0.0.11 actor=BP_StaticItemContainer_C_s14 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 160 30
+c1 LOG drop.bind id=0.0.10 actor=BP_StaticItemContainer_C_s15 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 160 30
+c1 LOG drop.bind id=0.0.9 actor=BP_StaticItemContainer_C_s16 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 175 30
+c1 LOG drop.bind id=0.0.8 actor=BP_StaticItemContainer_C_s17 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 175 30
+c1 LOG drop.bind id=0.0.7 actor=BP_StaticItemContainer_C_s18 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 175 30
+c1 LOG drop.bind id=0.0.6 actor=BP_StaticItemContainer_C_s19 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 175 30
+c1 LOG drop.bind id=0.0.5 actor=BP_StaticItemContainer_C_s20 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+h LOG drop.reg_add id=0.0.25 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,250,0 total=25
+h LOG drop.reg_add id=0.0.26 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,250,0 total=26
+h LOG drop.reg_add id=0.0.27 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,250,0 total=27
+h LOG drop.reg_add id=0.0.28 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,250,0 total=28
+h LOG drop.reg_add id=0.0.29 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,235,0 total=29
+h LOG drop.reg_add id=0.0.30 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,235,0 total=30
+h LOG drop.reg_add id=0.0.31 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,235,0 total=31
+h LOG drop.reg_add id=0.0.32 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,235,0 total=32
+h LOG drop.reg_add id=0.0.33 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,220,0 total=33
+h LOG drop.reg_add id=0.0.34 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,220,0 total=34
+h LOG drop.reg_add id=0.0.35 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,220,0 total=35
+h LOG drop.reg_add id=0.0.36 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,220,0 total=36
+h LOG drop.reg_add id=0.0.37 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,205,0 total=37
+h LOG drop.reg_add id=0.0.38 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,205,0 total=38
+h LOG drop.reg_add id=0.0.39 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,205,0 total=39
+h LOG drop.reg_add id=0.0.40 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,205,0 total=40
+h LOG drop.reg_add id=0.0.41 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,190,0 total=41
+h LOG drop.reg_add id=0.0.42 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,190,0 total=42
+h LOG drop.reg_add id=0.0.43 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,190,0 total=43
+h LOG drop.reg_add id=0.0.44 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,190,0 total=44
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,340,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,340,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,340,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,340,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,355,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,355,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,355,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,355,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,370,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,370,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,370,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,370,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,385,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,385,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,385,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,385,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,400,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,400,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,400,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,400,0
+c1 STUB spawnitem Medkit 5100 190 30
+c1 LOG drop.bind id=0.0.44 actor=BP_StaticItemContainer_C_s21 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 190 30
+c1 LOG drop.bind id=0.0.43 actor=BP_StaticItemContainer_C_s22 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 190 30
+c1 LOG drop.bind id=0.0.42 actor=BP_StaticItemContainer_C_s23 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 190 30
+c1 LOG drop.bind id=0.0.41 actor=BP_StaticItemContainer_C_s24 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 205 30
+c1 LOG drop.bind id=0.0.40 actor=BP_StaticItemContainer_C_s25 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 205 30
+c1 LOG drop.bind id=0.0.39 actor=BP_StaticItemContainer_C_s26 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 205 30
+c1 LOG drop.bind id=0.0.38 actor=BP_StaticItemContainer_C_s27 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 205 30
+c1 LOG drop.bind id=0.0.37 actor=BP_StaticItemContainer_C_s28 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 220 30
+c1 LOG drop.bind id=0.0.36 actor=BP_StaticItemContainer_C_s29 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 220 30
+c1 LOG drop.bind id=0.0.35 actor=BP_StaticItemContainer_C_s30 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 220 30
+c1 LOG drop.bind id=0.0.34 actor=BP_StaticItemContainer_C_s31 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 220 30
+c1 LOG drop.bind id=0.0.33 actor=BP_StaticItemContainer_C_s32 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 235 30
+c1 LOG drop.bind id=0.0.32 actor=BP_StaticItemContainer_C_s33 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 235 30
+c1 LOG drop.bind id=0.0.31 actor=BP_StaticItemContainer_C_s34 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 235 30
+c1 LOG drop.bind id=0.0.30 actor=BP_StaticItemContainer_C_s35 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 235 30
+c1 LOG drop.bind id=0.0.29 actor=BP_StaticItemContainer_C_s36 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 250 30
+c1 LOG drop.bind id=0.0.28 actor=BP_StaticItemContainer_C_s37 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 250 30
+c1 LOG drop.bind id=0.0.27 actor=BP_StaticItemContainer_C_s38 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 250 30
+c1 LOG drop.bind id=0.0.26 actor=BP_StaticItemContainer_C_s39 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 250 30
+c1 LOG drop.bind id=0.0.25 actor=BP_StaticItemContainer_C_s40 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+h LOG drop.reg_add id=0.0.45 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,325,0 total=45
+h LOG drop.reg_add id=0.0.46 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,325,0 total=46
+h LOG drop.reg_add id=0.0.47 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,325,0 total=47
+h LOG drop.reg_add id=0.0.48 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,325,0 total=48
+h LOG drop.reg_add id=0.0.49 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,310,0 total=49
+h LOG drop.reg_add id=0.0.50 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,310,0 total=50
+h LOG drop.reg_add id=0.0.51 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,310,0 total=51
+h LOG drop.reg_add id=0.0.52 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,310,0 total=52
+h LOG drop.reg_add id=0.0.53 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,295,0 total=53
+h LOG drop.reg_add id=0.0.54 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,295,0 total=54
+h LOG drop.reg_add id=0.0.55 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,295,0 total=55
+h LOG drop.reg_add id=0.0.56 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,295,0 total=56
+h LOG drop.reg_add id=0.0.57 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,280,0 total=57
+h LOG drop.reg_add id=0.0.58 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,280,0 total=58
+h LOG drop.reg_add id=0.0.59 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,280,0 total=59
+h LOG drop.reg_add id=0.0.60 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,280,0 total=60
+h LOG drop.reg_add id=0.0.61 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,265,0 total=61
+h LOG drop.reg_add id=0.0.62 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,265,0 total=62
+h LOG drop.reg_add id=0.0.63 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,265,0 total=63
+h LOG drop.reg_add id=0.0.64 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,265,0 total=64
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,415,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,415,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,415,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,415,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,430,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,430,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,430,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,430,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,445,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,445,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,445,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,445,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,460,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,460,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,460,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,460,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,475,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,475,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,475,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,475,0
+c1 STUB spawnitem Medkit 5100 265 30
+c1 LOG drop.bind id=0.0.64 actor=BP_StaticItemContainer_C_s41 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 265 30
+c1 LOG drop.bind id=0.0.63 actor=BP_StaticItemContainer_C_s42 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 265 30
+c1 LOG drop.bind id=0.0.62 actor=BP_StaticItemContainer_C_s43 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 265 30
+c1 LOG drop.bind id=0.0.61 actor=BP_StaticItemContainer_C_s44 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 280 30
+c1 LOG drop.bind id=0.0.60 actor=BP_StaticItemContainer_C_s45 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 280 30
+c1 LOG drop.bind id=0.0.59 actor=BP_StaticItemContainer_C_s46 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 280 30
+c1 LOG drop.bind id=0.0.58 actor=BP_StaticItemContainer_C_s47 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 280 30
+c1 LOG drop.bind id=0.0.57 actor=BP_StaticItemContainer_C_s48 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 295 30
+c1 LOG drop.bind id=0.0.56 actor=BP_StaticItemContainer_C_s49 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 295 30
+c1 LOG drop.bind id=0.0.55 actor=BP_StaticItemContainer_C_s50 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 295 30
+c1 LOG drop.bind id=0.0.54 actor=BP_StaticItemContainer_C_s51 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 295 30
+c1 LOG drop.bind id=0.0.53 actor=BP_StaticItemContainer_C_s52 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 310 30
+c1 LOG drop.bind id=0.0.52 actor=BP_StaticItemContainer_C_s53 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 310 30
+c1 LOG drop.bind id=0.0.51 actor=BP_StaticItemContainer_C_s54 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 310 30
+c1 LOG drop.bind id=0.0.50 actor=BP_StaticItemContainer_C_s55 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 310 30
+c1 LOG drop.bind id=0.0.49 actor=BP_StaticItemContainer_C_s56 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 325 30
+c1 LOG drop.bind id=0.0.48 actor=BP_StaticItemContainer_C_s57 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 325 30
+c1 LOG drop.bind id=0.0.47 actor=BP_StaticItemContainer_C_s58 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 325 30
+c1 LOG drop.bind id=0.0.46 actor=BP_StaticItemContainer_C_s59 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 325 30
+c1 LOG drop.bind id=0.0.45 actor=BP_StaticItemContainer_C_s60 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+h LOG drop.reg_add id=0.0.65 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,400,0 total=65
+h LOG drop.reg_add id=0.0.66 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,400,0 total=66
+h LOG drop.reg_add id=0.0.67 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,400,0 total=67
+h LOG drop.reg_add id=0.0.68 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,400,0 total=68
+h LOG drop.reg_add id=0.0.69 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,385,0 total=69
+h LOG drop.reg_add id=0.0.70 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,385,0 total=70
+h LOG drop.reg_add id=0.0.71 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,385,0 total=71
+h LOG drop.reg_add id=0.0.72 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,385,0 total=72
+h LOG drop.reg_add id=0.0.73 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,370,0 total=73
+h LOG drop.reg_add id=0.0.74 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,370,0 total=74
+h LOG drop.reg_add id=0.0.75 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,370,0 total=75
+h LOG drop.reg_add id=0.0.76 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,370,0 total=76
+h LOG drop.reg_add id=0.0.77 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,355,0 total=77
+h LOG drop.reg_add id=0.0.78 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,355,0 total=78
+h LOG drop.reg_add id=0.0.79 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,355,0 total=79
+h LOG drop.reg_add id=0.0.80 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,355,0 total=80
+h LOG drop.reg_add id=0.0.81 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,340,0 total=81
+h LOG drop.reg_add id=0.0.82 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,340,0 total=82
+h LOG drop.reg_add id=0.0.83 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,340,0 total=83
+h LOG drop.reg_add id=0.0.84 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,340,0 total=84
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,490,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,490,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,490,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,490,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,505,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,505,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,505,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,505,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,520,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,520,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,520,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,520,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,535,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,535,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,535,0
+h LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,535,0
+c1 STUB spawnitem Medkit 5100 340 30
+c1 LOG drop.bind id=0.0.84 actor=BP_StaticItemContainer_C_s61 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 340 30
+c1 LOG drop.bind id=0.0.83 actor=BP_StaticItemContainer_C_s62 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 340 30
+c1 LOG drop.bind id=0.0.82 actor=BP_StaticItemContainer_C_s63 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 340 30
+c1 LOG drop.bind id=0.0.81 actor=BP_StaticItemContainer_C_s64 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 355 30
+c1 LOG drop.bind id=0.0.80 actor=BP_StaticItemContainer_C_s65 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 355 30
+c1 LOG drop.bind id=0.0.79 actor=BP_StaticItemContainer_C_s66 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 355 30
+c1 LOG drop.bind id=0.0.78 actor=BP_StaticItemContainer_C_s67 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 355 30
+c1 LOG drop.bind id=0.0.77 actor=BP_StaticItemContainer_C_s68 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 370 30
+c1 LOG drop.bind id=0.0.76 actor=BP_StaticItemContainer_C_s69 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 370 30
+c1 LOG drop.bind id=0.0.75 actor=BP_StaticItemContainer_C_s70 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 370 30
+c1 LOG drop.bind id=0.0.74 actor=BP_StaticItemContainer_C_s71 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 370 30
+c1 LOG drop.bind id=0.0.73 actor=BP_StaticItemContainer_C_s72 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 385 30
+c1 LOG drop.bind id=0.0.72 actor=BP_StaticItemContainer_C_s73 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 385 30
+c1 LOG drop.bind id=0.0.71 actor=BP_StaticItemContainer_C_s74 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 385 30
+c1 LOG drop.bind id=0.0.70 actor=BP_StaticItemContainer_C_s75 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 385 30
+c1 LOG drop.bind id=0.0.69 actor=BP_StaticItemContainer_C_s76 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 400 30
+c1 LOG drop.bind id=0.0.68 actor=BP_StaticItemContainer_C_s77 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 400 30
+c1 LOG drop.bind id=0.0.67 actor=BP_StaticItemContainer_C_s78 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 400 30
+c1 LOG drop.bind id=0.0.66 actor=BP_StaticItemContainer_C_s79 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 400 30
+c1 LOG drop.bind id=0.0.65 actor=BP_StaticItemContainer_C_s80 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+h LOG drop.reg_add id=0.0.85 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,475,0 total=85
+h LOG drop.reg_add id=0.0.86 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,475,0 total=86
+h LOG drop.reg_add id=0.0.87 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,475,0 total=87
+h LOG drop.reg_add id=0.0.88 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,475,0 total=88
+h LOG drop.reg_add id=0.0.89 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,460,0 total=89
+h LOG drop.reg_add id=0.0.90 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,460,0 total=90
+h LOG drop.reg_add id=0.0.91 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,460,0 total=91
+h LOG drop.reg_add id=0.0.92 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,460,0 total=92
+h LOG drop.reg_add id=0.0.93 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,445,0 total=93
+h LOG drop.reg_add id=0.0.94 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,445,0 total=94
+h LOG drop.reg_add id=0.0.95 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,445,0 total=95
+h LOG drop.reg_add id=0.0.96 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,445,0 total=96
+h LOG drop.reg_add id=0.0.97 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,430,0 total=97
+h LOG drop.reg_add id=0.0.98 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,430,0 total=98
+h LOG drop.reg_add id=0.0.99 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,430,0 total=99
+h LOG drop.reg_add id=0.0.100 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,430,0 total=100
+h LOG drop.reg_add id=0.0.101 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,415,0 total=101
+h LOG drop.reg_add id=0.0.102 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,415,0 total=102
+h LOG drop.reg_add id=0.0.103 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,415,0 total=103
+h LOG drop.reg_add id=0.0.104 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,415,0 total=104
+c1 STUB spawnitem Medkit 5100 415 30
+c1 LOG drop.bind id=0.0.104 actor=BP_StaticItemContainer_C_s81 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 415 30
+c1 LOG drop.bind id=0.0.103 actor=BP_StaticItemContainer_C_s82 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 415 30
+c1 LOG drop.bind id=0.0.102 actor=BP_StaticItemContainer_C_s83 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 415 30
+c1 LOG drop.bind id=0.0.101 actor=BP_StaticItemContainer_C_s84 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 430 30
+c1 LOG drop.bind id=0.0.100 actor=BP_StaticItemContainer_C_s85 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 430 30
+c1 LOG drop.bind id=0.0.99 actor=BP_StaticItemContainer_C_s86 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 430 30
+c1 LOG drop.bind id=0.0.98 actor=BP_StaticItemContainer_C_s87 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 430 30
+c1 LOG drop.bind id=0.0.97 actor=BP_StaticItemContainer_C_s88 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 445 30
+c1 LOG drop.bind id=0.0.96 actor=BP_StaticItemContainer_C_s89 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 445 30
+c1 LOG drop.bind id=0.0.95 actor=BP_StaticItemContainer_C_s90 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 445 30
+c1 LOG drop.bind id=0.0.94 actor=BP_StaticItemContainer_C_s91 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 445 30
+c1 LOG drop.bind id=0.0.93 actor=BP_StaticItemContainer_C_s92 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 460 30
+c1 LOG drop.bind id=0.0.92 actor=BP_StaticItemContainer_C_s93 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 460 30
+c1 LOG drop.bind id=0.0.91 actor=BP_StaticItemContainer_C_s94 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 460 30
+c1 LOG drop.bind id=0.0.90 actor=BP_StaticItemContainer_C_s95 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 460 30
+c1 LOG drop.bind id=0.0.89 actor=BP_StaticItemContainer_C_s96 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 475 30
+c1 LOG drop.bind id=0.0.88 actor=BP_StaticItemContainer_C_s97 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 475 30
+c1 LOG drop.bind id=0.0.87 actor=BP_StaticItemContainer_C_s98 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 475 30
+c1 LOG drop.bind id=0.0.86 actor=BP_StaticItemContainer_C_s99 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 475 30
+c1 LOG drop.bind id=0.0.85 actor=BP_StaticItemContainer_C_s100 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+h LOG drop.reg_add id=0.0.105 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,535,0 total=105
+h LOG drop.reg_add id=0.0.106 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,535,0 total=106
+h LOG drop.reg_add id=0.0.107 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,535,0 total=107
+h LOG drop.reg_add id=0.0.108 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,535,0 total=108
+h LOG drop.reg_add id=0.0.109 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,520,0 total=109
+h LOG drop.reg_add id=0.0.110 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,520,0 total=110
+h LOG drop.reg_add id=0.0.111 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,520,0 total=111
+h LOG drop.reg_add id=0.0.112 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,520,0 total=112
+h LOG drop.reg_add id=0.0.113 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,505,0 total=113
+h LOG drop.reg_add id=0.0.114 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,505,0 total=114
+h LOG drop.reg_add id=0.0.115 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,505,0 total=115
+h LOG drop.reg_add id=0.0.116 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,505,0 total=116
+h LOG drop.reg_add id=0.0.117 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5175,490,0 total=117
+h LOG drop.reg_add id=0.0.118 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5150,490,0 total=118
+h LOG drop.reg_add id=0.0.119 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5125,490,0 total=119
+h LOG drop.reg_add id=0.0.120 pid=0 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5100,490,0 total=120
+c1 STUB spawnitem Medkit 5100 100 30
+c1 LOG drop.bind id=0.0.4 actor=BP_StaticItemContainer_C_s101 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 100 30
+c1 LOG drop.bind id=0.0.3 actor=BP_StaticItemContainer_C_s102 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 100 30
+c1 LOG drop.bind id=0.0.2 actor=BP_StaticItemContainer_C_s103 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 100 30
+c1 LOG drop.bind id=0.0.1 actor=BP_StaticItemContainer_C_s104 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 490 30
+c1 LOG drop.bind id=0.0.120 actor=BP_StaticItemContainer_C_s105 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 490 30
+c1 LOG drop.bind id=0.0.119 actor=BP_StaticItemContainer_C_s106 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 490 30
+c1 LOG drop.bind id=0.0.118 actor=BP_StaticItemContainer_C_s107 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 490 30
+c1 LOG drop.bind id=0.0.117 actor=BP_StaticItemContainer_C_s108 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 505 30
+c1 LOG drop.bind id=0.0.116 actor=BP_StaticItemContainer_C_s109 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 505 30
+c1 LOG drop.bind id=0.0.115 actor=BP_StaticItemContainer_C_s110 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 505 30
+c1 LOG drop.bind id=0.0.114 actor=BP_StaticItemContainer_C_s111 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 505 30
+c1 LOG drop.bind id=0.0.113 actor=BP_StaticItemContainer_C_s112 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 520 30
+c1 LOG drop.bind id=0.0.112 actor=BP_StaticItemContainer_C_s113 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 520 30
+c1 LOG drop.bind id=0.0.111 actor=BP_StaticItemContainer_C_s114 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 520 30
+c1 LOG drop.bind id=0.0.110 actor=BP_StaticItemContainer_C_s115 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 520 30
+c1 LOG drop.bind id=0.0.109 actor=BP_StaticItemContainer_C_s116 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5100 535 30
+c1 LOG drop.bind id=0.0.108 actor=BP_StaticItemContainer_C_s117 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5125 535 30
+c1 LOG drop.bind id=0.0.107 actor=BP_StaticItemContainer_C_s118 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5150 535 30
+c1 LOG drop.bind id=0.0.106 actor=BP_StaticItemContainer_C_s119 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 STUB spawnitem Medkit 5175 535 30
+c1 LOG drop.bind id=0.0.105 actor=BP_StaticItemContainer_C_s120 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+MARK t=dropped
+TX h IDS frames=7 rows=451
+TXMAX h IDS bytes<=8000 ok
+MARK t=resting
+TX h IDS frames=2 rows=242
+TXMAX h IDS frames<=3 ok
+h LOG drop.pos_update id=0.0.1 seq=1 pid=0 pos=5181,100,0
+h LOG drop.pos_update id=0.0.2 seq=1 pid=0 pos=5156,100,0
+h LOG drop.pos_update id=0.0.3 seq=1 pid=0 pos=5131,100,0
+h LOG drop.pos_update id=0.0.4 seq=1 pid=0 pos=5106,100,0
+h LOG drop.pos_update id=0.0.5 seq=1 pid=0 pos=5181,175,0
+h LOG drop.pos_update id=0.0.6 seq=1 pid=0 pos=5156,175,0
+h LOG drop.pos_update id=0.0.7 seq=1 pid=0 pos=5131,175,0
+h LOG drop.pos_update id=0.0.8 seq=1 pid=0 pos=5106,175,0
+h LOG drop.pos_update id=0.0.9 seq=1 pid=0 pos=5181,160,0
+h LOG drop.pos_update id=0.0.10 seq=1 pid=0 pos=5156,160,0
+h LOG drop.pos_update id=0.0.11 seq=1 pid=0 pos=5131,160,0
+h LOG drop.pos_update id=0.0.12 seq=1 pid=0 pos=5106,160,0
+h LOG drop.pos_update id=0.0.13 seq=1 pid=0 pos=5181,145,0
+h LOG drop.pos_update id=0.0.14 seq=1 pid=0 pos=5156,145,0
+h LOG drop.pos_update id=0.0.15 seq=1 pid=0 pos=5131,145,0
+h LOG drop.pos_update id=0.0.16 seq=1 pid=0 pos=5106,145,0
+h LOG drop.pos_update id=0.0.17 seq=1 pid=0 pos=5181,130,0
+h LOG drop.pos_update id=0.0.18 seq=1 pid=0 pos=5156,130,0
+h LOG drop.pos_update id=0.0.19 seq=1 pid=0 pos=5131,130,0
+h LOG drop.pos_update id=0.0.20 seq=1 pid=0 pos=5106,130,0
+h LOG drop.pos_update id=0.0.21 seq=1 pid=0 pos=5181,115,0
+h LOG drop.pos_update id=0.0.22 seq=1 pid=0 pos=5156,115,0
+h LOG drop.pos_update id=0.0.23 seq=1 pid=0 pos=5131,115,0
+h LOG drop.pos_update id=0.0.24 seq=1 pid=0 pos=5106,115,0
+h LOG drop.pos_update id=0.0.25 seq=1 pid=0 pos=5181,250,0
+h LOG drop.pos_update id=0.0.26 seq=1 pid=0 pos=5156,250,0
+h LOG drop.pos_update id=0.0.27 seq=1 pid=0 pos=5131,250,0
+h LOG drop.pos_update id=0.0.28 seq=1 pid=0 pos=5106,250,0
+h LOG drop.pos_update id=0.0.29 seq=1 pid=0 pos=5181,235,0
+h LOG drop.pos_update id=0.0.30 seq=1 pid=0 pos=5156,235,0
+h LOG drop.pos_update id=0.0.31 seq=1 pid=0 pos=5131,235,0
+h LOG drop.pos_update id=0.0.32 seq=1 pid=0 pos=5106,235,0
+h LOG drop.pos_update id=0.0.33 seq=1 pid=0 pos=5181,220,0
+h LOG drop.pos_update id=0.0.34 seq=1 pid=0 pos=5156,220,0
+h LOG drop.pos_update id=0.0.35 seq=1 pid=0 pos=5131,220,0
+h LOG drop.pos_update id=0.0.36 seq=1 pid=0 pos=5106,220,0
+h LOG drop.pos_update id=0.0.37 seq=1 pid=0 pos=5181,205,0
+h LOG drop.pos_update id=0.0.38 seq=1 pid=0 pos=5156,205,0
+h LOG drop.pos_update id=0.0.39 seq=1 pid=0 pos=5131,205,0
+h LOG drop.pos_update id=0.0.40 seq=1 pid=0 pos=5106,205,0
+h LOG drop.pos_update id=0.0.41 seq=1 pid=0 pos=5181,190,0
+h LOG drop.pos_update id=0.0.42 seq=1 pid=0 pos=5156,190,0
+h LOG drop.pos_update id=0.0.43 seq=1 pid=0 pos=5131,190,0
+h LOG drop.pos_update id=0.0.44 seq=1 pid=0 pos=5106,190,0
+h LOG drop.pos_update id=0.0.45 seq=1 pid=0 pos=5181,325,0
+h LOG drop.pos_update id=0.0.46 seq=1 pid=0 pos=5156,325,0
+h LOG drop.pos_update id=0.0.47 seq=1 pid=0 pos=5131,325,0
+h LOG drop.pos_update id=0.0.48 seq=1 pid=0 pos=5106,325,0
+h LOG drop.pos_update id=0.0.49 seq=1 pid=0 pos=5181,310,0
+h LOG drop.pos_update id=0.0.50 seq=1 pid=0 pos=5156,310,0
+h LOG drop.pos_update id=0.0.51 seq=1 pid=0 pos=5131,310,0
+h LOG drop.pos_update id=0.0.52 seq=1 pid=0 pos=5106,310,0
+h LOG drop.pos_update id=0.0.53 seq=1 pid=0 pos=5181,295,0
+h LOG drop.pos_update id=0.0.54 seq=1 pid=0 pos=5156,295,0
+h LOG drop.pos_update id=0.0.55 seq=1 pid=0 pos=5131,295,0
+h LOG drop.pos_update id=0.0.56 seq=1 pid=0 pos=5106,295,0
+h LOG drop.pos_update id=0.0.57 seq=1 pid=0 pos=5181,280,0
+h LOG drop.pos_update id=0.0.58 seq=1 pid=0 pos=5156,280,0
+h LOG drop.pos_update id=0.0.59 seq=1 pid=0 pos=5131,280,0
+h LOG drop.pos_update id=0.0.60 seq=1 pid=0 pos=5106,280,0
+h LOG drop.pos_update id=0.0.61 seq=1 pid=0 pos=5181,265,0
+h LOG drop.pos_update id=0.0.62 seq=1 pid=0 pos=5156,265,0
+h LOG drop.pos_update id=0.0.63 seq=1 pid=0 pos=5131,265,0
+h LOG drop.pos_update id=0.0.64 seq=1 pid=0 pos=5106,265,0
+h LOG drop.pos_update id=0.0.65 seq=1 pid=0 pos=5181,400,0
+h LOG drop.pos_update id=0.0.66 seq=1 pid=0 pos=5156,400,0
+h LOG drop.pos_update id=0.0.67 seq=1 pid=0 pos=5131,400,0
+h LOG drop.pos_update id=0.0.68 seq=1 pid=0 pos=5106,400,0
+h LOG drop.pos_update id=0.0.69 seq=1 pid=0 pos=5181,385,0
+h LOG drop.pos_update id=0.0.70 seq=1 pid=0 pos=5156,385,0
+h LOG drop.pos_update id=0.0.71 seq=1 pid=0 pos=5131,385,0
+h LOG drop.pos_update id=0.0.72 seq=1 pid=0 pos=5106,385,0
+h LOG drop.pos_update id=0.0.73 seq=1 pid=0 pos=5181,370,0
+h LOG drop.pos_update id=0.0.74 seq=1 pid=0 pos=5156,370,0
+h LOG drop.pos_update id=0.0.75 seq=1 pid=0 pos=5131,370,0
+h LOG drop.pos_update id=0.0.76 seq=1 pid=0 pos=5106,370,0
+h LOG drop.pos_update id=0.0.77 seq=1 pid=0 pos=5181,355,0
+h LOG drop.pos_update id=0.0.78 seq=1 pid=0 pos=5156,355,0
+h LOG drop.pos_update id=0.0.79 seq=1 pid=0 pos=5131,355,0
+h LOG drop.pos_update id=0.0.80 seq=1 pid=0 pos=5106,355,0
+h LOG drop.pos_update id=0.0.81 seq=1 pid=0 pos=5181,340,0
+h LOG drop.pos_update id=0.0.82 seq=1 pid=0 pos=5156,340,0
+h LOG drop.pos_update id=0.0.83 seq=1 pid=0 pos=5131,340,0
+h LOG drop.pos_update id=0.0.84 seq=1 pid=0 pos=5106,340,0
+h LOG drop.pos_update id=0.0.85 seq=1 pid=0 pos=5181,475,0
+h LOG drop.pos_update id=0.0.86 seq=1 pid=0 pos=5156,475,0
+h LOG drop.pos_update id=0.0.87 seq=1 pid=0 pos=5131,475,0
+h LOG drop.pos_update id=0.0.88 seq=1 pid=0 pos=5106,475,0
+h LOG drop.pos_update id=0.0.89 seq=1 pid=0 pos=5181,460,0
+h LOG drop.pos_update id=0.0.90 seq=1 pid=0 pos=5156,460,0
+h LOG drop.pos_update id=0.0.91 seq=1 pid=0 pos=5131,460,0
+h LOG drop.pos_update id=0.0.92 seq=1 pid=0 pos=5106,460,0
+h LOG drop.pos_update id=0.0.93 seq=1 pid=0 pos=5181,445,0
+h LOG drop.pos_update id=0.0.94 seq=1 pid=0 pos=5156,445,0
+h LOG drop.pos_update id=0.0.95 seq=1 pid=0 pos=5131,445,0
+h LOG drop.pos_update id=0.0.96 seq=1 pid=0 pos=5106,445,0
+h LOG drop.pos_update id=0.0.97 seq=1 pid=0 pos=5181,430,0
+h LOG drop.pos_update id=0.0.98 seq=1 pid=0 pos=5156,430,0
+h LOG drop.pos_update id=0.0.99 seq=1 pid=0 pos=5131,430,0
+h LOG drop.pos_update id=0.0.100 seq=1 pid=0 pos=5106,430,0
+h LOG drop.pos_update id=0.0.101 seq=1 pid=0 pos=5181,415,0
+h LOG drop.pos_update id=0.0.102 seq=1 pid=0 pos=5156,415,0
+h LOG drop.pos_update id=0.0.103 seq=1 pid=0 pos=5131,415,0
+h LOG drop.pos_update id=0.0.104 seq=1 pid=0 pos=5106,415,0
+h LOG drop.pos_update id=0.0.105 seq=1 pid=0 pos=5181,535,0
+h LOG drop.pos_update id=0.0.106 seq=1 pid=0 pos=5156,535,0
+h LOG drop.pos_update id=0.0.107 seq=1 pid=0 pos=5131,535,0
+h LOG drop.pos_update id=0.0.108 seq=1 pid=0 pos=5106,535,0
+h LOG drop.pos_update id=0.0.109 seq=1 pid=0 pos=5181,520,0
+h LOG drop.pos_update id=0.0.110 seq=1 pid=0 pos=5156,520,0
+h LOG drop.pos_update id=0.0.111 seq=1 pid=0 pos=5131,520,0
+h LOG drop.pos_update id=0.0.112 seq=1 pid=0 pos=5106,520,0
+h LOG drop.pos_update id=0.0.113 seq=1 pid=0 pos=5181,505,0
+h LOG drop.pos_update id=0.0.114 seq=1 pid=0 pos=5156,505,0
+h LOG drop.pos_update id=0.0.115 seq=1 pid=0 pos=5131,505,0
+h LOG drop.pos_update id=0.0.116 seq=1 pid=0 pos=5106,505,0
+h LOG drop.pos_update id=0.0.117 seq=1 pid=0 pos=5181,490,0
+h LOG drop.pos_update id=0.0.118 seq=1 pid=0 pos=5156,490,0
+h LOG drop.pos_update id=0.0.119 seq=1 pid=0 pos=5131,490,0
+h LOG drop.pos_update id=0.0.120 seq=1 pid=0 pos=5106,490,0
+h LOG drop.pos_update id=0.0.1 seq=6 pid=0 pos=5196,100,0
+h LOG drop.pos_update id=0.0.2 seq=6 pid=0 pos=5171,100,0
+h LOG drop.pos_update id=0.0.3 seq=6 pid=0 pos=5146,100,0
+h LOG drop.pos_update id=0.0.4 seq=6 pid=0 pos=5121,100,0
+h LOG drop.pos_update id=0.0.5 seq=6 pid=0 pos=5196,175,0
+h LOG drop.pos_update id=0.0.6 seq=6 pid=0 pos=5171,175,0
+h LOG drop.pos_update id=0.0.7 seq=6 pid=0 pos=5146,175,0
+h LOG drop.pos_update id=0.0.8 seq=6 pid=0 pos=5121,175,0
+h LOG drop.pos_update id=0.0.9 seq=6 pid=0 pos=5196,160,0
+h LOG drop.pos_update id=0.0.10 seq=6 pid=0 pos=5171,160,0
+h LOG drop.pos_update id=0.0.11 seq=6 pid=0 pos=5146,160,0
+h LOG drop.pos_update id=0.0.12 seq=6 pid=0 pos=5121,160,0
+h LOG drop.pos_update id=0.0.13 seq=6 pid=0 pos=5196,145,0
+h LOG drop.pos_update id=0.0.14 seq=6 pid=0 pos=5171,145,0
+h LOG drop.pos_update id=0.0.15 seq=6 pid=0 pos=5146,145,0
+h LOG drop.pos_update id=0.0.16 seq=6 pid=0 pos=5121,145,0
+h LOG drop.pos_update id=0.0.17 seq=6 pid=0 pos=5196,130,0
+h LOG drop.pos_update id=0.0.18 seq=6 pid=0 pos=5171,130,0
+h LOG drop.pos_update id=0.0.19 seq=6 pid=0 pos=5146,130,0
+h LOG drop.pos_update id=0.0.20 seq=6 pid=0 pos=5121,130,0
+h LOG drop.pos_update id=0.0.21 seq=6 pid=0 pos=5196,115,0
+h LOG drop.pos_update id=0.0.22 seq=6 pid=0 pos=5171,115,0
+h LOG drop.pos_update id=0.0.23 seq=6 pid=0 pos=5146,115,0
+h LOG drop.pos_update id=0.0.24 seq=6 pid=0 pos=5121,115,0
+h LOG drop.pos_update id=0.0.25 seq=6 pid=0 pos=5196,250,0
+h LOG drop.pos_update id=0.0.26 seq=6 pid=0 pos=5171,250,0
+h LOG drop.pos_update id=0.0.27 seq=6 pid=0 pos=5146,250,0
+h LOG drop.pos_update id=0.0.28 seq=6 pid=0 pos=5121,250,0
+h LOG drop.pos_update id=0.0.29 seq=6 pid=0 pos=5196,235,0
+h LOG drop.pos_update id=0.0.30 seq=6 pid=0 pos=5171,235,0
+h LOG drop.pos_update id=0.0.31 seq=6 pid=0 pos=5146,235,0
+h LOG drop.pos_update id=0.0.32 seq=6 pid=0 pos=5121,235,0
+h LOG drop.pos_update id=0.0.33 seq=6 pid=0 pos=5196,220,0
+h LOG drop.pos_update id=0.0.34 seq=6 pid=0 pos=5171,220,0
+h LOG drop.pos_update id=0.0.35 seq=6 pid=0 pos=5146,220,0
+h LOG drop.pos_update id=0.0.36 seq=6 pid=0 pos=5121,220,0
+h LOG drop.pos_update id=0.0.37 seq=6 pid=0 pos=5196,205,0
+h LOG drop.pos_update id=0.0.38 seq=6 pid=0 pos=5171,205,0
+h LOG drop.pos_update id=0.0.39 seq=6 pid=0 pos=5146,205,0
+h LOG drop.pos_update id=0.0.40 seq=6 pid=0 pos=5121,205,0
+h LOG drop.pos_update id=0.0.41 seq=6 pid=0 pos=5196,190,0
+h LOG drop.pos_update id=0.0.42 seq=6 pid=0 pos=5171,190,0
+h LOG drop.pos_update id=0.0.43 seq=6 pid=0 pos=5146,190,0
+h LOG drop.pos_update id=0.0.44 seq=6 pid=0 pos=5121,190,0
+h LOG drop.pos_update id=0.0.45 seq=6 pid=0 pos=5196,325,0
+h LOG drop.pos_update id=0.0.46 seq=6 pid=0 pos=5171,325,0
+h LOG drop.pos_update id=0.0.47 seq=6 pid=0 pos=5146,325,0
+h LOG drop.pos_update id=0.0.48 seq=6 pid=0 pos=5121,325,0
+h LOG drop.pos_update id=0.0.49 seq=6 pid=0 pos=5196,310,0
+h LOG drop.pos_update id=0.0.50 seq=6 pid=0 pos=5171,310,0
+h LOG drop.pos_update id=0.0.51 seq=6 pid=0 pos=5146,310,0
+h LOG drop.pos_update id=0.0.52 seq=6 pid=0 pos=5121,310,0
+h LOG drop.pos_update id=0.0.53 seq=6 pid=0 pos=5196,295,0
+h LOG drop.pos_update id=0.0.54 seq=6 pid=0 pos=5171,295,0
+h LOG drop.pos_update id=0.0.55 seq=6 pid=0 pos=5146,295,0
+h LOG drop.pos_update id=0.0.56 seq=6 pid=0 pos=5121,295,0
+h LOG drop.pos_update id=0.0.57 seq=6 pid=0 pos=5196,280,0
+h LOG drop.pos_update id=0.0.58 seq=6 pid=0 pos=5171,280,0
+h LOG drop.pos_update id=0.0.59 seq=6 pid=0 pos=5146,280,0
+h LOG drop.pos_update id=0.0.60 seq=6 pid=0 pos=5121,280,0
+h LOG drop.pos_update id=0.0.61 seq=6 pid=0 pos=5196,265,0
+h LOG drop.pos_update id=0.0.62 seq=6 pid=0 pos=5171,265,0
+h LOG drop.pos_update id=0.0.63 seq=6 pid=0 pos=5146,265,0
+h LOG drop.pos_update id=0.0.64 seq=6 pid=0 pos=5121,265,0
+h LOG drop.pos_update id=0.0.65 seq=6 pid=0 pos=5196,400,0
+h LOG drop.pos_update id=0.0.66 seq=6 pid=0 pos=5171,400,0
+h LOG drop.pos_update id=0.0.67 seq=6 pid=0 pos=5146,400,0
+h LOG drop.pos_update id=0.0.68 seq=6 pid=0 pos=5121,400,0
+h LOG drop.pos_update id=0.0.69 seq=6 pid=0 pos=5196,385,0
+h LOG drop.pos_update id=0.0.70 seq=6 pid=0 pos=5171,385,0
+h LOG drop.pos_update id=0.0.71 seq=6 pid=0 pos=5146,385,0
+h LOG drop.pos_update id=0.0.72 seq=6 pid=0 pos=5121,385,0
+h LOG drop.pos_update id=0.0.73 seq=6 pid=0 pos=5196,370,0
+h LOG drop.pos_update id=0.0.74 seq=6 pid=0 pos=5171,370,0
+h LOG drop.pos_update id=0.0.75 seq=6 pid=0 pos=5146,370,0
+h LOG drop.pos_update id=0.0.76 seq=6 pid=0 pos=5121,370,0
+h LOG drop.pos_update id=0.0.77 seq=6 pid=0 pos=5196,355,0
+h LOG drop.pos_update id=0.0.78 seq=6 pid=0 pos=5171,355,0
+h LOG drop.pos_update id=0.0.79 seq=6 pid=0 pos=5146,355,0
+h LOG drop.pos_update id=0.0.80 seq=6 pid=0 pos=5121,355,0
+h LOG drop.pos_update id=0.0.81 seq=6 pid=0 pos=5196,340,0
+h LOG drop.pos_update id=0.0.82 seq=6 pid=0 pos=5171,340,0
+h LOG drop.pos_update id=0.0.83 seq=6 pid=0 pos=5146,340,0
+h LOG drop.pos_update id=0.0.84 seq=6 pid=0 pos=5121,340,0
+h LOG drop.pos_update id=0.0.85 seq=6 pid=0 pos=5196,475,0
+h LOG drop.pos_update id=0.0.86 seq=6 pid=0 pos=5171,475,0
+h LOG drop.pos_update id=0.0.87 seq=6 pid=0 pos=5146,475,0
+h LOG drop.pos_update id=0.0.88 seq=6 pid=0 pos=5121,475,0
+h LOG drop.pos_update id=0.0.89 seq=6 pid=0 pos=5196,460,0
+h LOG drop.pos_update id=0.0.90 seq=6 pid=0 pos=5171,460,0
+h LOG drop.pos_update id=0.0.91 seq=6 pid=0 pos=5146,460,0
+h LOG drop.pos_update id=0.0.92 seq=6 pid=0 pos=5121,460,0
+h LOG drop.pos_update id=0.0.93 seq=6 pid=0 pos=5196,445,0
+h LOG drop.pos_update id=0.0.94 seq=6 pid=0 pos=5171,445,0
+h LOG drop.pos_update id=0.0.95 seq=6 pid=0 pos=5146,445,0
+h LOG drop.pos_update id=0.0.96 seq=6 pid=0 pos=5121,445,0
+h LOG drop.pos_update id=0.0.97 seq=6 pid=0 pos=5196,430,0
+h LOG drop.pos_update id=0.0.98 seq=6 pid=0 pos=5171,430,0
+h LOG drop.pos_update id=0.0.99 seq=6 pid=0 pos=5146,430,0
+h LOG drop.pos_update id=0.0.100 seq=6 pid=0 pos=5121,430,0
+h LOG drop.pos_update id=0.0.101 seq=6 pid=0 pos=5196,415,0
+h LOG drop.pos_update id=0.0.102 seq=6 pid=0 pos=5171,415,0
+h LOG drop.pos_update id=0.0.103 seq=6 pid=0 pos=5146,415,0
+h LOG drop.pos_update id=0.0.104 seq=6 pid=0 pos=5121,415,0
+h LOG drop.pos_update id=0.0.105 seq=6 pid=0 pos=5196,535,0
+h LOG drop.pos_update id=0.0.106 seq=6 pid=0 pos=5171,535,0
+h LOG drop.pos_update id=0.0.107 seq=6 pid=0 pos=5146,535,0
+h LOG drop.pos_update id=0.0.108 seq=6 pid=0 pos=5121,535,0
+h LOG drop.pos_update id=0.0.109 seq=6 pid=0 pos=5196,520,0
+h LOG drop.pos_update id=0.0.110 seq=6 pid=0 pos=5171,520,0
+h LOG drop.pos_update id=0.0.111 seq=6 pid=0 pos=5146,520,0
+h LOG drop.pos_update id=0.0.112 seq=6 pid=0 pos=5121,520,0
+h LOG drop.pos_update id=0.0.113 seq=6 pid=0 pos=5196,505,0
+h LOG drop.pos_update id=0.0.114 seq=6 pid=0 pos=5171,505,0
+h LOG drop.pos_update id=0.0.115 seq=6 pid=0 pos=5146,505,0
+h LOG drop.pos_update id=0.0.116 seq=6 pid=0 pos=5121,505,0
+h LOG drop.pos_update id=0.0.117 seq=6 pid=0 pos=5196,490,0
+h LOG drop.pos_update id=0.0.118 seq=6 pid=0 pos=5171,490,0
+h LOG drop.pos_update id=0.0.119 seq=6 pid=0 pos=5146,490,0
+h LOG drop.pos_update id=0.0.120 seq=6 pid=0 pos=5121,490,0
+h LOG drop.pos_update id=0.0.1 seq=11 pid=0 pos=5211,100,0
+h LOG drop.pos_update id=0.0.2 seq=11 pid=0 pos=5186,100,0
+h LOG drop.pos_update id=0.0.3 seq=11 pid=0 pos=5161,100,0
+h LOG drop.pos_update id=0.0.4 seq=11 pid=0 pos=5136,100,0
+h LOG drop.pos_update id=0.0.5 seq=11 pid=0 pos=5211,175,0
+h LOG drop.pos_update id=0.0.6 seq=11 pid=0 pos=5186,175,0
+h LOG drop.pos_update id=0.0.7 seq=11 pid=0 pos=5161,175,0
+h LOG drop.pos_update id=0.0.8 seq=11 pid=0 pos=5136,175,0
+h LOG drop.pos_update id=0.0.9 seq=11 pid=0 pos=5211,160,0
+h LOG drop.pos_update id=0.0.10 seq=11 pid=0 pos=5186,160,0
+h LOG drop.pos_update id=0.0.11 seq=11 pid=0 pos=5161,160,0
+h LOG drop.pos_update id=0.0.12 seq=11 pid=0 pos=5136,160,0
+h LOG drop.pos_update id=0.0.13 seq=11 pid=0 pos=5211,145,0
+h LOG drop.pos_update id=0.0.14 seq=11 pid=0 pos=5186,145,0
+h LOG drop.pos_update id=0.0.15 seq=11 pid=0 pos=5161,145,0
+h LOG drop.pos_update id=0.0.16 seq=11 pid=0 pos=5136,145,0
+h LOG drop.pos_update id=0.0.17 seq=11 pid=0 pos=5211,130,0
+h LOG drop.pos_update id=0.0.18 seq=11 pid=0 pos=5186,130,0
+h LOG drop.pos_update id=0.0.19 seq=11 pid=0 pos=5161,130,0
+h LOG drop.pos_update id=0.0.20 seq=11 pid=0 pos=5136,130,0
+h LOG drop.pos_update id=0.0.21 seq=11 pid=0 pos=5211,115,0
+h LOG drop.pos_update id=0.0.22 seq=11 pid=0 pos=5186,115,0
+h LOG drop.pos_update id=0.0.23 seq=11 pid=0 pos=5161,115,0
+h LOG drop.pos_update id=0.0.24 seq=11 pid=0 pos=5136,115,0
+h LOG drop.pos_update id=0.0.25 seq=11 pid=0 pos=5211,250,0
+h LOG drop.pos_update id=0.0.26 seq=11 pid=0 pos=5186,250,0
+h LOG drop.pos_update id=0.0.27 seq=11 pid=0 pos=5161,250,0
+h LOG drop.pos_update id=0.0.28 seq=11 pid=0 pos=5136,250,0
+h LOG drop.pos_update id=0.0.29 seq=11 pid=0 pos=5211,235,0
+h LOG drop.pos_update id=0.0.30 seq=11 pid=0 pos=5186,235,0
+h LOG drop.pos_update id=0.0.31 seq=11 pid=0 pos=5161,235,0
+h LOG drop.pos_update id=0.0.32 seq=11 pid=0 pos=5136,235,0
+h LOG drop.pos_update id=0.0.33 seq=11 pid=0 pos=5211,220,0
+h LOG drop.pos_update id=0.0.34 seq=11 pid=0 pos=5186,220,0
+h LOG drop.pos_update id=0.0.35 seq=11 pid=0 pos=5161,220,0
+h LOG drop.pos_update id=0.0.36 seq=11 pid=0 pos=5136,220,0
+h LOG drop.pos_update id=0.0.37 seq=11 pid=0 pos=5211,205,0
+h LOG drop.pos_update id=0.0.38 seq=11 pid=0 pos=5186,205,0
+h LOG drop.pos_update id=0.0.39 seq=11 pid=0 pos=5161,205,0
+h LOG drop.pos_update id=0.0.40 seq=11 pid=0 pos=5136,205,0
+h LOG drop.pos_update id=0.0.41 seq=11 pid=0 pos=5211,190,0
+h LOG drop.pos_update id=0.0.42 seq=11 pid=0 pos=5186,190,0
+h LOG drop.pos_update id=0.0.43 seq=11 pid=0 pos=5161,190,0
+h LOG drop.pos_update id=0.0.44 seq=11 pid=0 pos=5136,190,0
+h LOG drop.pos_update id=0.0.45 seq=11 pid=0 pos=5211,325,0
+h LOG drop.pos_update id=0.0.46 seq=11 pid=0 pos=5186,325,0
+h LOG drop.pos_update id=0.0.47 seq=11 pid=0 pos=5161,325,0
+h LOG drop.pos_update id=0.0.48 seq=11 pid=0 pos=5136,325,0
+h LOG drop.pos_update id=0.0.49 seq=11 pid=0 pos=5211,310,0
+h LOG drop.pos_update id=0.0.50 seq=11 pid=0 pos=5186,310,0
+h LOG drop.pos_update id=0.0.51 seq=11 pid=0 pos=5161,310,0
+h LOG drop.pos_update id=0.0.52 seq=11 pid=0 pos=5136,310,0
+h LOG drop.pos_update id=0.0.53 seq=11 pid=0 pos=5211,295,0
+h LOG drop.pos_update id=0.0.54 seq=11 pid=0 pos=5186,295,0
+h LOG drop.pos_update id=0.0.55 seq=11 pid=0 pos=5161,295,0
+h LOG drop.pos_update id=0.0.56 seq=11 pid=0 pos=5136,295,0
+h LOG drop.pos_update id=0.0.57 seq=11 pid=0 pos=5211,280,0
+h LOG drop.pos_update id=0.0.58 seq=11 pid=0 pos=5186,280,0
+h LOG drop.pos_update id=0.0.59 seq=11 pid=0 pos=5161,280,0
+h LOG drop.pos_update id=0.0.60 seq=11 pid=0 pos=5136,280,0
+h LOG drop.pos_update id=0.0.61 seq=11 pid=0 pos=5211,265,0
+h LOG drop.pos_update id=0.0.62 seq=11 pid=0 pos=5186,265,0
+h LOG drop.pos_update id=0.0.63 seq=11 pid=0 pos=5161,265,0
+h LOG drop.pos_update id=0.0.64 seq=11 pid=0 pos=5136,265,0
+h LOG drop.pos_update id=0.0.65 seq=11 pid=0 pos=5211,400,0
+h LOG drop.pos_update id=0.0.66 seq=11 pid=0 pos=5186,400,0
+h LOG drop.pos_update id=0.0.67 seq=11 pid=0 pos=5161,400,0
+h LOG drop.pos_update id=0.0.68 seq=11 pid=0 pos=5136,400,0
+h LOG drop.pos_update id=0.0.69 seq=11 pid=0 pos=5211,385,0
+h LOG drop.pos_update id=0.0.70 seq=11 pid=0 pos=5186,385,0
+h LOG drop.pos_update id=0.0.71 seq=11 pid=0 pos=5161,385,0
+h LOG drop.pos_update id=0.0.72 seq=11 pid=0 pos=5136,385,0
+h LOG drop.pos_update id=0.0.73 seq=11 pid=0 pos=5211,370,0
+h LOG drop.pos_update id=0.0.74 seq=11 pid=0 pos=5186,370,0
+h LOG drop.pos_update id=0.0.75 seq=11 pid=0 pos=5161,370,0
+h LOG drop.pos_update id=0.0.76 seq=11 pid=0 pos=5136,370,0
+h LOG drop.pos_update id=0.0.77 seq=11 pid=0 pos=5211,355,0
+h LOG drop.pos_update id=0.0.78 seq=11 pid=0 pos=5186,355,0
+h LOG drop.pos_update id=0.0.79 seq=11 pid=0 pos=5161,355,0
+h LOG drop.pos_update id=0.0.80 seq=11 pid=0 pos=5136,355,0
+h LOG drop.pos_update id=0.0.81 seq=11 pid=0 pos=5211,340,0
+h LOG drop.pos_update id=0.0.82 seq=11 pid=0 pos=5186,340,0
+h LOG drop.pos_update id=0.0.83 seq=11 pid=0 pos=5161,340,0
+h LOG drop.pos_update id=0.0.84 seq=11 pid=0 pos=5136,340,0
+h LOG drop.pos_update id=0.0.85 seq=11 pid=0 pos=5211,475,0
+h LOG drop.pos_update id=0.0.86 seq=11 pid=0 pos=5186,475,0
+h LOG drop.pos_update id=0.0.87 seq=11 pid=0 pos=5161,475,0
+h LOG drop.pos_update id=0.0.88 seq=11 pid=0 pos=5136,475,0
+h LOG drop.pos_update id=0.0.89 seq=11 pid=0 pos=5211,460,0
+h LOG drop.pos_update id=0.0.90 seq=11 pid=0 pos=5186,460,0
+h LOG drop.pos_update id=0.0.91 seq=11 pid=0 pos=5161,460,0
+h LOG drop.pos_update id=0.0.92 seq=11 pid=0 pos=5136,460,0
+h LOG drop.pos_update id=0.0.93 seq=11 pid=0 pos=5211,445,0
+h LOG drop.pos_update id=0.0.94 seq=11 pid=0 pos=5186,445,0
+h LOG drop.pos_update id=0.0.95 seq=11 pid=0 pos=5161,445,0
+h LOG drop.pos_update id=0.0.96 seq=11 pid=0 pos=5136,445,0
+h LOG drop.pos_update id=0.0.97 seq=11 pid=0 pos=5211,430,0
+h LOG drop.pos_update id=0.0.98 seq=11 pid=0 pos=5186,430,0
+h LOG drop.pos_update id=0.0.99 seq=11 pid=0 pos=5161,430,0
+h LOG drop.pos_update id=0.0.100 seq=11 pid=0 pos=5136,430,0
+h LOG drop.pos_update id=0.0.101 seq=11 pid=0 pos=5211,415,0
+h LOG drop.pos_update id=0.0.102 seq=11 pid=0 pos=5186,415,0
+h LOG drop.pos_update id=0.0.103 seq=11 pid=0 pos=5161,415,0
+h LOG drop.pos_update id=0.0.104 seq=11 pid=0 pos=5136,415,0
+h LOG drop.pos_update id=0.0.105 seq=11 pid=0 pos=5211,535,0
+h LOG drop.pos_update id=0.0.106 seq=11 pid=0 pos=5186,535,0
+h LOG drop.pos_update id=0.0.107 seq=11 pid=0 pos=5161,535,0
+h LOG drop.pos_update id=0.0.108 seq=11 pid=0 pos=5136,535,0
+h LOG drop.pos_update id=0.0.109 seq=11 pid=0 pos=5211,520,0
+h LOG drop.pos_update id=0.0.110 seq=11 pid=0 pos=5186,520,0
+h LOG drop.pos_update id=0.0.111 seq=11 pid=0 pos=5161,520,0
+h LOG drop.pos_update id=0.0.112 seq=11 pid=0 pos=5136,520,0
+h LOG drop.pos_update id=0.0.113 seq=11 pid=0 pos=5211,505,0
+h LOG drop.pos_update id=0.0.114 seq=11 pid=0 pos=5186,505,0
+h LOG drop.pos_update id=0.0.115 seq=11 pid=0 pos=5161,505,0
+h LOG drop.pos_update id=0.0.116 seq=11 pid=0 pos=5136,505,0
+h LOG drop.pos_update id=0.0.117 seq=11 pid=0 pos=5211,490,0
+h LOG drop.pos_update id=0.0.118 seq=11 pid=0 pos=5186,490,0
+h LOG drop.pos_update id=0.0.119 seq=11 pid=0 pos=5161,490,0
+h LOG drop.pos_update id=0.0.120 seq=11 pid=0 pos=5136,490,0
+h LOG drop.pos_update id=0.0.1 seq=16 pid=0 pos=5226,100,0
+h LOG drop.pos_update id=0.0.2 seq=16 pid=0 pos=5201,100,0
+h LOG drop.pos_update id=0.0.3 seq=16 pid=0 pos=5176,100,0
+h LOG drop.pos_update id=0.0.4 seq=16 pid=0 pos=5151,100,0
+h LOG drop.pos_update id=0.0.5 seq=16 pid=0 pos=5226,175,0
+h LOG drop.pos_update id=0.0.6 seq=16 pid=0 pos=5201,175,0
+h LOG drop.pos_update id=0.0.7 seq=16 pid=0 pos=5176,175,0
+h LOG drop.pos_update id=0.0.8 seq=16 pid=0 pos=5151,175,0
+h LOG drop.pos_update id=0.0.9 seq=16 pid=0 pos=5226,160,0
+h LOG drop.pos_update id=0.0.10 seq=16 pid=0 pos=5201,160,0
+h LOG drop.pos_update id=0.0.11 seq=16 pid=0 pos=5176,160,0
+h LOG drop.pos_update id=0.0.12 seq=16 pid=0 pos=5151,160,0
+h LOG drop.pos_update id=0.0.13 seq=16 pid=0 pos=5226,145,0
+h LOG drop.pos_update id=0.0.14 seq=16 pid=0 pos=5201,145,0
+h LOG drop.pos_update id=0.0.15 seq=16 pid=0 pos=5176,145,0
+h LOG drop.pos_update id=0.0.16 seq=16 pid=0 pos=5151,145,0
+h LOG drop.pos_update id=0.0.17 seq=16 pid=0 pos=5226,130,0
+h LOG drop.pos_update id=0.0.18 seq=16 pid=0 pos=5201,130,0
+h LOG drop.pos_update id=0.0.19 seq=16 pid=0 pos=5176,130,0
+h LOG drop.pos_update id=0.0.20 seq=16 pid=0 pos=5151,130,0
+h LOG drop.pos_update id=0.0.21 seq=16 pid=0 pos=5226,115,0
+h LOG drop.pos_update id=0.0.22 seq=16 pid=0 pos=5201,115,0
+h LOG drop.pos_update id=0.0.23 seq=16 pid=0 pos=5176,115,0
+h LOG drop.pos_update id=0.0.24 seq=16 pid=0 pos=5151,115,0
+h LOG drop.pos_update id=0.0.25 seq=16 pid=0 pos=5226,250,0
+h LOG drop.pos_update id=0.0.26 seq=16 pid=0 pos=5201,250,0
+h LOG drop.pos_update id=0.0.27 seq=16 pid=0 pos=5176,250,0
+h LOG drop.pos_update id=0.0.28 seq=16 pid=0 pos=5151,250,0
+h LOG drop.pos_update id=0.0.29 seq=16 pid=0 pos=5226,235,0
+h LOG drop.pos_update id=0.0.30 seq=16 pid=0 pos=5201,235,0
+h LOG drop.pos_update id=0.0.31 seq=16 pid=0 pos=5176,235,0
+h LOG drop.pos_update id=0.0.32 seq=16 pid=0 pos=5151,235,0
+h LOG drop.pos_update id=0.0.33 seq=16 pid=0 pos=5226,220,0
+h LOG drop.pos_update id=0.0.34 seq=16 pid=0 pos=5201,220,0
+h LOG drop.pos_update id=0.0.35 seq=16 pid=0 pos=5176,220,0
+h LOG drop.pos_update id=0.0.36 seq=16 pid=0 pos=5151,220,0
+h LOG drop.pos_update id=0.0.37 seq=16 pid=0 pos=5226,205,0
+h LOG drop.pos_update id=0.0.38 seq=16 pid=0 pos=5201,205,0
+h LOG drop.pos_update id=0.0.39 seq=16 pid=0 pos=5176,205,0
+h LOG drop.pos_update id=0.0.40 seq=16 pid=0 pos=5151,205,0
+h LOG drop.pos_update id=0.0.41 seq=16 pid=0 pos=5226,190,0
+h LOG drop.pos_update id=0.0.42 seq=16 pid=0 pos=5201,190,0
+h LOG drop.pos_update id=0.0.43 seq=16 pid=0 pos=5176,190,0
+h LOG drop.pos_update id=0.0.44 seq=16 pid=0 pos=5151,190,0
+h LOG drop.pos_update id=0.0.45 seq=16 pid=0 pos=5226,325,0
+h LOG drop.pos_update id=0.0.46 seq=16 pid=0 pos=5201,325,0
+h LOG drop.pos_update id=0.0.47 seq=16 pid=0 pos=5176,325,0
+h LOG drop.pos_update id=0.0.48 seq=16 pid=0 pos=5151,325,0
+h LOG drop.pos_update id=0.0.49 seq=16 pid=0 pos=5226,310,0
+h LOG drop.pos_update id=0.0.50 seq=16 pid=0 pos=5201,310,0
+h LOG drop.pos_update id=0.0.51 seq=16 pid=0 pos=5176,310,0
+h LOG drop.pos_update id=0.0.52 seq=16 pid=0 pos=5151,310,0
+h LOG drop.pos_update id=0.0.53 seq=16 pid=0 pos=5226,295,0
+h LOG drop.pos_update id=0.0.54 seq=16 pid=0 pos=5201,295,0
+h LOG drop.pos_update id=0.0.55 seq=16 pid=0 pos=5176,295,0
+h LOG drop.pos_update id=0.0.56 seq=16 pid=0 pos=5151,295,0
+h LOG drop.pos_update id=0.0.57 seq=16 pid=0 pos=5226,280,0
+h LOG drop.pos_update id=0.0.58 seq=16 pid=0 pos=5201,280,0
+h LOG drop.pos_update id=0.0.59 seq=16 pid=0 pos=5176,280,0
+h LOG drop.pos_update id=0.0.60 seq=16 pid=0 pos=5151,280,0
+h LOG drop.pos_update id=0.0.61 seq=16 pid=0 pos=5226,265,0
+h LOG drop.pos_update id=0.0.62 seq=16 pid=0 pos=5201,265,0
+h LOG drop.pos_update id=0.0.63 seq=16 pid=0 pos=5176,265,0
+h LOG drop.pos_update id=0.0.64 seq=16 pid=0 pos=5151,265,0
+h LOG drop.pos_update id=0.0.65 seq=16 pid=0 pos=5226,400,0
+h LOG drop.pos_update id=0.0.66 seq=16 pid=0 pos=5201,400,0
+h LOG drop.pos_update id=0.0.67 seq=16 pid=0 pos=5176,400,0
+h LOG drop.pos_update id=0.0.68 seq=16 pid=0 pos=5151,400,0
+h LOG drop.pos_update id=0.0.69 seq=16 pid=0 pos=5226,385,0
+h LOG drop.pos_update id=0.0.70 seq=16 pid=0 pos=5201,385,0
+h LOG drop.pos_update id=0.0.71 seq=16 pid=0 pos=5176,385,0
+h LOG drop.pos_update id=0.0.72 seq=16 pid=0 pos=5151,385,0
+h LOG drop.pos_update id=0.0.73 seq=16 pid=0 pos=5226,370,0
+h LOG drop.pos_update id=0.0.74 seq=16 pid=0 pos=5201,370,0
+h LOG drop.pos_update id=0.0.75 seq=16 pid=0 pos=5176,370,0
+h LOG drop.pos_update id=0.0.76 seq=16 pid=0 pos=5151,370,0
+h LOG drop.pos_update id=0.0.77 seq=16 pid=0 pos=5226,355,0
+h LOG drop.pos_update id=0.0.78 seq=16 pid=0 pos=5201,355,0
+h LOG drop.pos_update id=0.0.79 seq=16 pid=0 pos=5176,355,0
+h LOG drop.pos_update id=0.0.80 seq=16 pid=0 pos=5151,355,0
+h LOG drop.pos_update id=0.0.81 seq=16 pid=0 pos=5226,340,0
+h LOG drop.pos_update id=0.0.82 seq=16 pid=0 pos=5201,340,0
+h LOG drop.pos_update id=0.0.83 seq=16 pid=0 pos=5176,340,0
+h LOG drop.pos_update id=0.0.84 seq=16 pid=0 pos=5151,340,0
+h LOG drop.pos_update id=0.0.85 seq=16 pid=0 pos=5226,475,0
+h LOG drop.pos_update id=0.0.86 seq=16 pid=0 pos=5201,475,0
+h LOG drop.pos_update id=0.0.87 seq=16 pid=0 pos=5176,475,0
+h LOG drop.pos_update id=0.0.88 seq=16 pid=0 pos=5151,475,0
+h LOG drop.pos_update id=0.0.89 seq=16 pid=0 pos=5226,460,0
+h LOG drop.pos_update id=0.0.90 seq=16 pid=0 pos=5201,460,0
+h LOG drop.pos_update id=0.0.91 seq=16 pid=0 pos=5176,460,0
+h LOG drop.pos_update id=0.0.92 seq=16 pid=0 pos=5151,460,0
+h LOG drop.pos_update id=0.0.93 seq=16 pid=0 pos=5226,445,0
+h LOG drop.pos_update id=0.0.94 seq=16 pid=0 pos=5201,445,0
+h LOG drop.pos_update id=0.0.95 seq=16 pid=0 pos=5176,445,0
+h LOG drop.pos_update id=0.0.96 seq=16 pid=0 pos=5151,445,0
+h LOG drop.pos_update id=0.0.97 seq=16 pid=0 pos=5226,430,0
+h LOG drop.pos_update id=0.0.98 seq=16 pid=0 pos=5201,430,0
+h LOG drop.pos_update id=0.0.99 seq=16 pid=0 pos=5176,430,0
+h LOG drop.pos_update id=0.0.100 seq=16 pid=0 pos=5151,430,0
+h LOG drop.pos_update id=0.0.101 seq=16 pid=0 pos=5226,415,0
+h LOG drop.pos_update id=0.0.102 seq=16 pid=0 pos=5201,415,0
+h LOG drop.pos_update id=0.0.103 seq=16 pid=0 pos=5176,415,0
+h LOG drop.pos_update id=0.0.104 seq=16 pid=0 pos=5151,415,0
+h LOG drop.pos_update id=0.0.105 seq=16 pid=0 pos=5226,535,0
+h LOG drop.pos_update id=0.0.106 seq=16 pid=0 pos=5201,535,0
+h LOG drop.pos_update id=0.0.107 seq=16 pid=0 pos=5176,535,0
+h LOG drop.pos_update id=0.0.108 seq=16 pid=0 pos=5151,535,0
+h LOG drop.pos_update id=0.0.109 seq=16 pid=0 pos=5226,520,0
+h LOG drop.pos_update id=0.0.110 seq=16 pid=0 pos=5201,520,0
+h LOG drop.pos_update id=0.0.111 seq=16 pid=0 pos=5176,520,0
+h LOG drop.pos_update id=0.0.112 seq=16 pid=0 pos=5151,520,0
+h LOG drop.pos_update id=0.0.113 seq=16 pid=0 pos=5226,505,0
+h LOG drop.pos_update id=0.0.114 seq=16 pid=0 pos=5201,505,0
+h LOG drop.pos_update id=0.0.115 seq=16 pid=0 pos=5176,505,0
+h LOG drop.pos_update id=0.0.116 seq=16 pid=0 pos=5151,505,0
+h LOG drop.pos_update id=0.0.117 seq=16 pid=0 pos=5226,490,0
+h LOG drop.pos_update id=0.0.118 seq=16 pid=0 pos=5201,490,0
+h LOG drop.pos_update id=0.0.119 seq=16 pid=0 pos=5176,490,0
+h LOG drop.pos_update id=0.0.120 seq=16 pid=0 pos=5151,490,0
+h LOG drop.pos_update id=0.0.1 seq=21 pid=0 pos=5241,100,0
+h LOG drop.pos_update id=0.0.2 seq=21 pid=0 pos=5216,100,0
+h LOG drop.pos_update id=0.0.3 seq=21 pid=0 pos=5191,100,0
+h LOG drop.pos_update id=0.0.4 seq=21 pid=0 pos=5166,100,0
+h LOG drop.pos_update id=0.0.5 seq=21 pid=0 pos=5241,175,0
+h LOG drop.pos_update id=0.0.6 seq=21 pid=0 pos=5216,175,0
+h LOG drop.pos_update id=0.0.7 seq=21 pid=0 pos=5191,175,0
+h LOG drop.pos_update id=0.0.8 seq=21 pid=0 pos=5166,175,0
+h LOG drop.pos_update id=0.0.9 seq=21 pid=0 pos=5241,160,0
+h LOG drop.pos_update id=0.0.10 seq=21 pid=0 pos=5216,160,0
+h LOG drop.pos_update id=0.0.11 seq=21 pid=0 pos=5191,160,0
+h LOG drop.pos_update id=0.0.12 seq=21 pid=0 pos=5166,160,0
+h LOG drop.pos_update id=0.0.13 seq=21 pid=0 pos=5241,145,0
+h LOG drop.pos_update id=0.0.14 seq=21 pid=0 pos=5216,145,0
+h LOG drop.pos_update id=0.0.15 seq=21 pid=0 pos=5191,145,0
+h LOG drop.pos_update id=0.0.16 seq=21 pid=0 pos=5166,145,0
+h LOG drop.pos_update id=0.0.17 seq=21 pid=0 pos=5241,130,0
+h LOG drop.pos_update id=0.0.18 seq=21 pid=0 pos=5216,130,0
+h LOG drop.pos_update id=0.0.19 seq=21 pid=0 pos=5191,130,0
+h LOG drop.pos_update id=0.0.20 seq=21 pid=0 pos=5166,130,0
+h LOG drop.pos_update id=0.0.21 seq=21 pid=0 pos=5241,115,0
+h LOG drop.pos_update id=0.0.22 seq=21 pid=0 pos=5216,115,0
+h LOG drop.pos_update id=0.0.23 seq=21 pid=0 pos=5191,115,0
+h LOG drop.pos_update id=0.0.24 seq=21 pid=0 pos=5166,115,0
+h LOG drop.pos_update id=0.0.25 seq=21 pid=0 pos=5241,250,0
+h LOG drop.pos_update id=0.0.26 seq=21 pid=0 pos=5216,250,0
+h LOG drop.pos_update id=0.0.27 seq=21 pid=0 pos=5191,250,0
+h LOG drop.pos_update id=0.0.28 seq=21 pid=0 pos=5166,250,0
+h LOG drop.pos_update id=0.0.29 seq=21 pid=0 pos=5241,235,0
+h LOG drop.pos_update id=0.0.30 seq=21 pid=0 pos=5216,235,0
+h LOG drop.pos_update id=0.0.31 seq=21 pid=0 pos=5191,235,0
+h LOG drop.pos_update id=0.0.32 seq=21 pid=0 pos=5166,235,0
+h LOG drop.pos_update id=0.0.33 seq=21 pid=0 pos=5241,220,0
+h LOG drop.pos_update id=0.0.34 seq=21 pid=0 pos=5216,220,0
+h LOG drop.pos_update id=0.0.35 seq=21 pid=0 pos=5191,220,0
+h LOG drop.pos_update id=0.0.36 seq=21 pid=0 pos=5166,220,0
+h LOG drop.pos_update id=0.0.37 seq=21 pid=0 pos=5241,205,0
+h LOG drop.pos_update id=0.0.38 seq=21 pid=0 pos=5216,205,0
+h LOG drop.pos_update id=0.0.39 seq=21 pid=0 pos=5191,205,0
+h LOG drop.pos_update id=0.0.40 seq=21 pid=0 pos=5166,205,0
+h LOG drop.pos_update id=0.0.41 seq=21 pid=0 pos=5241,190,0
+h LOG drop.pos_update id=0.0.42 seq=21 pid=0 pos=5216,190,0
+h LOG drop.pos_update id=0.0.43 seq=21 pid=0 pos=5191,190,0
+h LOG drop.pos_update id=0.0.44 seq=21 pid=0 pos=5166,190,0
+h LOG drop.pos_update id=0.0.45 seq=21 pid=0 pos=5241,325,0
+h LOG drop.pos_update id=0.0.46 seq=21 pid=0 pos=5216,325,0
+h LOG drop.pos_update id=0.0.47 seq=21 pid=0 pos=5191,325,0
+h LOG drop.pos_update id=0.0.48 seq=21 pid=0 pos=5166,325,0
+h LOG drop.pos_update id=0.0.49 seq=21 pid=0 pos=5241,310,0
+h LOG drop.pos_update id=0.0.50 seq=21 pid=0 pos=5216,310,0
+h LOG drop.pos_update id=0.0.51 seq=21 pid=0 pos=5191,310,0
+h LOG drop.pos_update id=0.0.52 seq=21 pid=0 pos=5166,310,0
+h LOG drop.pos_update id=0.0.53 seq=21 pid=0 pos=5241,295,0
+h LOG drop.pos_update id=0.0.54 seq=21 pid=0 pos=5216,295,0
+h LOG drop.pos_update id=0.0.55 seq=21 pid=0 pos=5191,295,0
+h LOG drop.pos_update id=0.0.56 seq=21 pid=0 pos=5166,295,0
+h LOG drop.pos_update id=0.0.57 seq=21 pid=0 pos=5241,280,0
+h LOG drop.pos_update id=0.0.58 seq=21 pid=0 pos=5216,280,0
+h LOG drop.pos_update id=0.0.59 seq=21 pid=0 pos=5191,280,0
+h LOG drop.pos_update id=0.0.60 seq=21 pid=0 pos=5166,280,0
+h LOG drop.pos_update id=0.0.61 seq=21 pid=0 pos=5241,265,0
+h LOG drop.pos_update id=0.0.62 seq=21 pid=0 pos=5216,265,0
+h LOG drop.pos_update id=0.0.63 seq=21 pid=0 pos=5191,265,0
+h LOG drop.pos_update id=0.0.64 seq=21 pid=0 pos=5166,265,0
+h LOG drop.pos_update id=0.0.65 seq=21 pid=0 pos=5241,400,0
+h LOG drop.pos_update id=0.0.66 seq=21 pid=0 pos=5216,400,0
+h LOG drop.pos_update id=0.0.67 seq=21 pid=0 pos=5191,400,0
+h LOG drop.pos_update id=0.0.68 seq=21 pid=0 pos=5166,400,0
+h LOG drop.pos_update id=0.0.69 seq=21 pid=0 pos=5241,385,0
+h LOG drop.pos_update id=0.0.70 seq=21 pid=0 pos=5216,385,0
+h LOG drop.pos_update id=0.0.71 seq=21 pid=0 pos=5191,385,0
+h LOG drop.pos_update id=0.0.72 seq=21 pid=0 pos=5166,385,0
+h LOG drop.pos_update id=0.0.73 seq=21 pid=0 pos=5241,370,0
+h LOG drop.pos_update id=0.0.74 seq=21 pid=0 pos=5216,370,0
+h LOG drop.pos_update id=0.0.75 seq=21 pid=0 pos=5191,370,0
+h LOG drop.pos_update id=0.0.76 seq=21 pid=0 pos=5166,370,0
+h LOG drop.pos_update id=0.0.77 seq=21 pid=0 pos=5241,355,0
+h LOG drop.pos_update id=0.0.78 seq=21 pid=0 pos=5216,355,0
+h LOG drop.pos_update id=0.0.79 seq=21 pid=0 pos=5191,355,0
+h LOG drop.pos_update id=0.0.80 seq=21 pid=0 pos=5166,355,0
+h LOG drop.pos_update id=0.0.81 seq=21 pid=0 pos=5241,340,0
+h LOG drop.pos_update id=0.0.82 seq=21 pid=0 pos=5216,340,0
+h LOG drop.pos_update id=0.0.83 seq=21 pid=0 pos=5191,340,0
+h LOG drop.pos_update id=0.0.84 seq=21 pid=0 pos=5166,340,0
+h LOG drop.pos_update id=0.0.85 seq=21 pid=0 pos=5241,475,0
+h LOG drop.pos_update id=0.0.86 seq=21 pid=0 pos=5216,475,0
+h LOG drop.pos_update id=0.0.87 seq=21 pid=0 pos=5191,475,0
+h LOG drop.pos_update id=0.0.88 seq=21 pid=0 pos=5166,475,0
+h LOG drop.pos_update id=0.0.89 seq=21 pid=0 pos=5241,460,0
+h LOG drop.pos_update id=0.0.90 seq=21 pid=0 pos=5216,460,0
+h LOG drop.pos_update id=0.0.91 seq=21 pid=0 pos=5191,460,0
+h LOG drop.pos_update id=0.0.92 seq=21 pid=0 pos=5166,460,0
+h LOG drop.pos_update id=0.0.93 seq=21 pid=0 pos=5241,445,0
+h LOG drop.pos_update id=0.0.94 seq=21 pid=0 pos=5216,445,0
+h LOG drop.pos_update id=0.0.95 seq=21 pid=0 pos=5191,445,0
+h LOG drop.pos_update id=0.0.96 seq=21 pid=0 pos=5166,445,0
+h LOG drop.pos_update id=0.0.97 seq=21 pid=0 pos=5241,430,0
+h LOG drop.pos_update id=0.0.98 seq=21 pid=0 pos=5216,430,0
+h LOG drop.pos_update id=0.0.99 seq=21 pid=0 pos=5191,430,0
+h LOG drop.pos_update id=0.0.100 seq=21 pid=0 pos=5166,430,0
+h LOG drop.pos_update id=0.0.101 seq=21 pid=0 pos=5241,415,0
+h LOG drop.pos_update id=0.0.102 seq=21 pid=0 pos=5216,415,0
+h LOG drop.pos_update id=0.0.103 seq=21 pid=0 pos=5191,415,0
+h LOG drop.pos_update id=0.0.104 seq=21 pid=0 pos=5166,415,0
+h LOG drop.pos_update id=0.0.105 seq=21 pid=0 pos=5241,535,0
+h LOG drop.pos_update id=0.0.106 seq=21 pid=0 pos=5216,535,0
+h LOG drop.pos_update id=0.0.107 seq=21 pid=0 pos=5191,535,0
+h LOG drop.pos_update id=0.0.108 seq=21 pid=0 pos=5166,535,0
+h LOG drop.pos_update id=0.0.109 seq=21 pid=0 pos=5241,520,0
+h LOG drop.pos_update id=0.0.110 seq=21 pid=0 pos=5216,520,0
+h LOG drop.pos_update id=0.0.111 seq=21 pid=0 pos=5191,520,0
+h LOG drop.pos_update id=0.0.112 seq=21 pid=0 pos=5166,520,0
+h LOG drop.pos_update id=0.0.113 seq=21 pid=0 pos=5241,505,0
+h LOG drop.pos_update id=0.0.114 seq=21 pid=0 pos=5216,505,0
+h LOG drop.pos_update id=0.0.115 seq=21 pid=0 pos=5191,505,0
+h LOG drop.pos_update id=0.0.116 seq=21 pid=0 pos=5166,505,0
+h LOG drop.pos_update id=0.0.117 seq=21 pid=0 pos=5241,490,0
+h LOG drop.pos_update id=0.0.118 seq=21 pid=0 pos=5216,490,0
+h LOG drop.pos_update id=0.0.119 seq=21 pid=0 pos=5191,490,0
+h LOG drop.pos_update id=0.0.120 seq=21 pid=0 pos=5166,490,0
+h LOG drop.pos_update id=0.0.1 seq=26 pid=0 pos=5256,100,0
+h LOG drop.pos_update id=0.0.2 seq=26 pid=0 pos=5231,100,0
+h LOG drop.pos_update id=0.0.3 seq=26 pid=0 pos=5206,100,0
+h LOG drop.pos_update id=0.0.4 seq=26 pid=0 pos=5181,100,0
+h LOG drop.pos_update id=0.0.5 seq=26 pid=0 pos=5256,175,0
+h LOG drop.pos_update id=0.0.6 seq=26 pid=0 pos=5231,175,0
+h LOG drop.pos_update id=0.0.7 seq=26 pid=0 pos=5206,175,0
+h LOG drop.pos_update id=0.0.8 seq=26 pid=0 pos=5181,175,0
+h LOG drop.pos_update id=0.0.9 seq=26 pid=0 pos=5256,160,0
+h LOG drop.pos_update id=0.0.10 seq=26 pid=0 pos=5231,160,0
+h LOG drop.pos_update id=0.0.11 seq=26 pid=0 pos=5206,160,0
+h LOG drop.pos_update id=0.0.12 seq=26 pid=0 pos=5181,160,0
+h LOG drop.pos_update id=0.0.13 seq=26 pid=0 pos=5256,145,0
+h LOG drop.pos_update id=0.0.14 seq=26 pid=0 pos=5231,145,0
+h LOG drop.pos_update id=0.0.15 seq=26 pid=0 pos=5206,145,0
+h LOG drop.pos_update id=0.0.16 seq=26 pid=0 pos=5181,145,0
+h LOG drop.pos_update id=0.0.17 seq=26 pid=0 pos=5256,130,0
+h LOG drop.pos_update id=0.0.18 seq=26 pid=0 pos=5231,130,0
+h LOG drop.pos_update id=0.0.19 seq=26 pid=0 pos=5206,130,0
+h LOG drop.pos_update id=0.0.20 seq=26 pid=0 pos=5181,130,0
+h LOG drop.pos_update id=0.0.21 seq=26 pid=0 pos=5256,115,0
+h LOG drop.pos_update id=0.0.22 seq=26 pid=0 pos=5231,115,0
+h LOG drop.pos_update id=0.0.23 seq=26 pid=0 pos=5206,115,0
+h LOG drop.pos_update id=0.0.24 seq=26 pid=0 pos=5181,115,0
+h LOG drop.pos_update id=0.0.25 seq=26 pid=0 pos=5256,250,0
+h LOG drop.pos_update id=0.0.26 seq=26 pid=0 pos=5231,250,0
+h LOG drop.pos_update id=0.0.27 seq=26 pid=0 pos=5206,250,0
+h LOG drop.pos_update id=0.0.28 seq=26 pid=0 pos=5181,250,0
+h LOG drop.pos_update id=0.0.29 seq=26 pid=0 pos=5256,235,0
+h LOG drop.pos_update id=0.0.30 seq=26 pid=0 pos=5231,235,0
+h LOG drop.pos_update id=0.0.31 seq=26 pid=0 pos=5206,235,0
+h LOG drop.pos_update id=0.0.32 seq=26 pid=0 pos=5181,235,0
+h LOG drop.pos_update id=0.0.33 seq=26 pid=0 pos=5256,220,0
+h LOG drop.pos_update id=0.0.34 seq=26 pid=0 pos=5231,220,0
+h LOG drop.pos_update id=0.0.35 seq=26 pid=0 pos=5206,220,0
+h LOG drop.pos_update id=0.0.36 seq=26 pid=0 pos=5181,220,0
+h LOG drop.pos_update id=0.0.37 seq=26 pid=0 pos=5256,205,0
+h LOG drop.pos_update id=0.0.38 seq=26 pid=0 pos=5231,205,0
+h LOG drop.pos_update id=0.0.39 seq=26 pid=0 pos=5206,205,0
+h LOG drop.pos_update id=0.0.40 seq=26 pid=0 pos=5181,205,0
+h LOG drop.pos_update id=0.0.41 seq=26 pid=0 pos=5256,190,0
+h LOG drop.pos_update id=0.0.42 seq=26 pid=0 pos=5231,190,0
+h LOG drop.pos_update id=0.0.43 seq=26 pid=0 pos=5206,190,0
+h LOG drop.pos_update id=0.0.44 seq=26 pid=0 pos=5181,190,0
+h LOG drop.pos_update id=0.0.45 seq=26 pid=0 pos=5256,325,0
+h LOG drop.pos_update id=0.0.46 seq=26 pid=0 pos=5231,325,0
+h LOG drop.pos_update id=0.0.47 seq=26 pid=0 pos=5206,325,0
+h LOG drop.pos_update id=0.0.48 seq=26 pid=0 pos=5181,325,0
+h LOG drop.pos_update id=0.0.49 seq=26 pid=0 pos=5256,310,0
+h LOG drop.pos_update id=0.0.50 seq=26 pid=0 pos=5231,310,0
+h LOG drop.pos_update id=0.0.51 seq=26 pid=0 pos=5206,310,0
+h LOG drop.pos_update id=0.0.52 seq=26 pid=0 pos=5181,310,0
+h LOG drop.pos_update id=0.0.53 seq=26 pid=0 pos=5256,295,0
+h LOG drop.pos_update id=0.0.54 seq=26 pid=0 pos=5231,295,0
+h LOG drop.pos_update id=0.0.55 seq=26 pid=0 pos=5206,295,0
+h LOG drop.pos_update id=0.0.56 seq=26 pid=0 pos=5181,295,0
+h LOG drop.pos_update id=0.0.57 seq=26 pid=0 pos=5256,280,0
+h LOG drop.pos_update id=0.0.58 seq=26 pid=0 pos=5231,280,0
+h LOG drop.pos_update id=0.0.59 seq=26 pid=0 pos=5206,280,0
+h LOG drop.pos_update id=0.0.60 seq=26 pid=0 pos=5181,280,0
+h LOG drop.pos_update id=0.0.61 seq=26 pid=0 pos=5256,265,0
+h LOG drop.pos_update id=0.0.62 seq=26 pid=0 pos=5231,265,0
+h LOG drop.pos_update id=0.0.63 seq=26 pid=0 pos=5206,265,0
+h LOG drop.pos_update id=0.0.64 seq=26 pid=0 pos=5181,265,0
+h LOG drop.pos_update id=0.0.65 seq=26 pid=0 pos=5256,400,0
+h LOG drop.pos_update id=0.0.66 seq=26 pid=0 pos=5231,400,0
+h LOG drop.pos_update id=0.0.67 seq=26 pid=0 pos=5206,400,0
+h LOG drop.pos_update id=0.0.68 seq=26 pid=0 pos=5181,400,0
+h LOG drop.pos_update id=0.0.69 seq=26 pid=0 pos=5256,385,0
+h LOG drop.pos_update id=0.0.70 seq=26 pid=0 pos=5231,385,0
+h LOG drop.pos_update id=0.0.71 seq=26 pid=0 pos=5206,385,0
+h LOG drop.pos_update id=0.0.72 seq=26 pid=0 pos=5181,385,0
+h LOG drop.pos_update id=0.0.73 seq=26 pid=0 pos=5256,370,0
+h LOG drop.pos_update id=0.0.74 seq=26 pid=0 pos=5231,370,0
+h LOG drop.pos_update id=0.0.75 seq=26 pid=0 pos=5206,370,0
+h LOG drop.pos_update id=0.0.76 seq=26 pid=0 pos=5181,370,0
+h LOG drop.pos_update id=0.0.77 seq=26 pid=0 pos=5256,355,0
+h LOG drop.pos_update id=0.0.78 seq=26 pid=0 pos=5231,355,0
+h LOG drop.pos_update id=0.0.79 seq=26 pid=0 pos=5206,355,0
+h LOG drop.pos_update id=0.0.80 seq=26 pid=0 pos=5181,355,0
+h LOG drop.pos_update id=0.0.81 seq=26 pid=0 pos=5256,340,0
+h LOG drop.pos_update id=0.0.82 seq=26 pid=0 pos=5231,340,0
+h LOG drop.pos_update id=0.0.83 seq=26 pid=0 pos=5206,340,0
+h LOG drop.pos_update id=0.0.84 seq=26 pid=0 pos=5181,340,0
+h LOG drop.pos_update id=0.0.85 seq=26 pid=0 pos=5256,475,0
+h LOG drop.pos_update id=0.0.86 seq=26 pid=0 pos=5231,475,0
+h LOG drop.pos_update id=0.0.87 seq=26 pid=0 pos=5206,475,0
+h LOG drop.pos_update id=0.0.88 seq=26 pid=0 pos=5181,475,0
+h LOG drop.pos_update id=0.0.89 seq=26 pid=0 pos=5256,460,0
+h LOG drop.pos_update id=0.0.90 seq=26 pid=0 pos=5231,460,0
+h LOG drop.pos_update id=0.0.91 seq=26 pid=0 pos=5206,460,0
+h LOG drop.pos_update id=0.0.92 seq=26 pid=0 pos=5181,460,0
+h LOG drop.pos_update id=0.0.93 seq=26 pid=0 pos=5256,445,0
+h LOG drop.pos_update id=0.0.94 seq=26 pid=0 pos=5231,445,0
+h LOG drop.pos_update id=0.0.95 seq=26 pid=0 pos=5206,445,0
+h LOG drop.pos_update id=0.0.96 seq=26 pid=0 pos=5181,445,0
+h LOG drop.pos_update id=0.0.97 seq=26 pid=0 pos=5256,430,0
+h LOG drop.pos_update id=0.0.98 seq=26 pid=0 pos=5231,430,0
+h LOG drop.pos_update id=0.0.99 seq=26 pid=0 pos=5206,430,0
+h LOG drop.pos_update id=0.0.100 seq=26 pid=0 pos=5181,430,0
+h LOG drop.pos_update id=0.0.101 seq=26 pid=0 pos=5256,415,0
+h LOG drop.pos_update id=0.0.102 seq=26 pid=0 pos=5231,415,0
+h LOG drop.pos_update id=0.0.103 seq=26 pid=0 pos=5206,415,0
+h LOG drop.pos_update id=0.0.104 seq=26 pid=0 pos=5181,415,0
+h LOG drop.pos_update id=0.0.105 seq=26 pid=0 pos=5256,535,0
+h LOG drop.pos_update id=0.0.106 seq=26 pid=0 pos=5231,535,0
+h LOG drop.pos_update id=0.0.107 seq=26 pid=0 pos=5206,535,0
+h LOG drop.pos_update id=0.0.108 seq=26 pid=0 pos=5181,535,0
+h LOG drop.pos_update id=0.0.109 seq=26 pid=0 pos=5256,520,0
+h LOG drop.pos_update id=0.0.110 seq=26 pid=0 pos=5231,520,0
+h LOG drop.pos_update id=0.0.111 seq=26 pid=0 pos=5206,520,0
+h LOG drop.pos_update id=0.0.112 seq=26 pid=0 pos=5181,520,0
+h LOG drop.pos_update id=0.0.113 seq=26 pid=0 pos=5256,505,0
+h LOG drop.pos_update id=0.0.114 seq=26 pid=0 pos=5231,505,0
+h LOG drop.pos_update id=0.0.115 seq=26 pid=0 pos=5206,505,0
+h LOG drop.pos_update id=0.0.116 seq=26 pid=0 pos=5181,505,0
+h LOG drop.pos_update id=0.0.117 seq=26 pid=0 pos=5256,490,0
+h LOG drop.pos_update id=0.0.118 seq=26 pid=0 pos=5231,490,0
+h LOG drop.pos_update id=0.0.119 seq=26 pid=0 pos=5206,490,0
+h LOG drop.pos_update id=0.0.120 seq=26 pid=0 pos=5181,490,0
+h LOG drop.pos_update id=0.0.1 seq=31 pid=0 pos=5271,100,0
+h LOG drop.pos_update id=0.0.2 seq=31 pid=0 pos=5246,100,0
+h LOG drop.pos_update id=0.0.3 seq=31 pid=0 pos=5221,100,0
+h LOG drop.pos_update id=0.0.4 seq=31 pid=0 pos=5196,100,0
+h LOG drop.pos_update id=0.0.5 seq=31 pid=0 pos=5271,175,0
+h LOG drop.pos_update id=0.0.6 seq=31 pid=0 pos=5246,175,0
+h LOG drop.pos_update id=0.0.7 seq=31 pid=0 pos=5221,175,0
+h LOG drop.pos_update id=0.0.8 seq=31 pid=0 pos=5196,175,0
+h LOG drop.pos_update id=0.0.9 seq=31 pid=0 pos=5271,160,0
+h LOG drop.pos_update id=0.0.10 seq=31 pid=0 pos=5246,160,0
+h LOG drop.pos_update id=0.0.11 seq=31 pid=0 pos=5221,160,0
+h LOG drop.pos_update id=0.0.12 seq=31 pid=0 pos=5196,160,0
+h LOG drop.pos_update id=0.0.13 seq=31 pid=0 pos=5271,145,0
+h LOG drop.pos_update id=0.0.14 seq=31 pid=0 pos=5246,145,0
+h LOG drop.pos_update id=0.0.15 seq=31 pid=0 pos=5221,145,0
+h LOG drop.pos_update id=0.0.16 seq=31 pid=0 pos=5196,145,0
+h LOG drop.pos_update id=0.0.17 seq=31 pid=0 pos=5271,130,0
+h LOG drop.pos_update id=0.0.18 seq=31 pid=0 pos=5246,130,0
+h LOG drop.pos_update id=0.0.19 seq=31 pid=0 pos=5221,130,0
+h LOG drop.pos_update id=0.0.20 seq=31 pid=0 pos=5196,130,0
+h LOG drop.pos_update id=0.0.21 seq=31 pid=0 pos=5271,115,0
+h LOG drop.pos_update id=0.0.22 seq=31 pid=0 pos=5246,115,0
+h LOG drop.pos_update id=0.0.23 seq=31 pid=0 pos=5221,115,0
+h LOG drop.pos_update id=0.0.24 seq=31 pid=0 pos=5196,115,0
+h LOG drop.pos_update id=0.0.25 seq=31 pid=0 pos=5271,250,0
+h LOG drop.pos_update id=0.0.26 seq=31 pid=0 pos=5246,250,0
+h LOG drop.pos_update id=0.0.27 seq=31 pid=0 pos=5221,250,0
+h LOG drop.pos_update id=0.0.28 seq=31 pid=0 pos=5196,250,0
+h LOG drop.pos_update id=0.0.29 seq=31 pid=0 pos=5271,235,0
+h LOG drop.pos_update id=0.0.30 seq=31 pid=0 pos=5246,235,0
+h LOG drop.pos_update id=0.0.31 seq=31 pid=0 pos=5221,235,0
+h LOG drop.pos_update id=0.0.32 seq=31 pid=0 pos=5196,235,0
+h LOG drop.pos_update id=0.0.33 seq=31 pid=0 pos=5271,220,0
+h LOG drop.pos_update id=0.0.34 seq=31 pid=0 pos=5246,220,0
+h LOG drop.pos_update id=0.0.35 seq=31 pid=0 pos=5221,220,0
+h LOG drop.pos_update id=0.0.36 seq=31 pid=0 pos=5196,220,0
+h LOG drop.pos_update id=0.0.37 seq=31 pid=0 pos=5271,205,0
+h LOG drop.pos_update id=0.0.38 seq=31 pid=0 pos=5246,205,0
+h LOG drop.pos_update id=0.0.39 seq=31 pid=0 pos=5221,205,0
+h LOG drop.pos_update id=0.0.40 seq=31 pid=0 pos=5196,205,0
+h LOG drop.pos_update id=0.0.41 seq=31 pid=0 pos=5271,190,0
+h LOG drop.pos_update id=0.0.42 seq=31 pid=0 pos=5246,190,0
+h LOG drop.pos_update id=0.0.43 seq=31 pid=0 pos=5221,190,0
+h LOG drop.pos_update id=0.0.44 seq=31 pid=0 pos=5196,190,0
+h LOG drop.pos_update id=0.0.45 seq=31 pid=0 pos=5271,325,0
+h LOG drop.pos_update id=0.0.46 seq=31 pid=0 pos=5246,325,0
+h LOG drop.pos_update id=0.0.47 seq=31 pid=0 pos=5221,325,0
+h LOG drop.pos_update id=0.0.48 seq=31 pid=0 pos=5196,325,0
+h LOG drop.pos_update id=0.0.49 seq=31 pid=0 pos=5271,310,0
+h LOG drop.pos_update id=0.0.50 seq=31 pid=0 pos=5246,310,0
+h LOG drop.pos_update id=0.0.51 seq=31 pid=0 pos=5221,310,0
+h LOG drop.pos_update id=0.0.52 seq=31 pid=0 pos=5196,310,0
+h LOG drop.pos_update id=0.0.53 seq=31 pid=0 pos=5271,295,0
+h LOG drop.pos_update id=0.0.54 seq=31 pid=0 pos=5246,295,0
+h LOG drop.pos_update id=0.0.55 seq=31 pid=0 pos=5221,295,0
+h LOG drop.pos_update id=0.0.56 seq=31 pid=0 pos=5196,295,0
+h LOG drop.pos_update id=0.0.57 seq=31 pid=0 pos=5271,280,0
+h LOG drop.pos_update id=0.0.58 seq=31 pid=0 pos=5246,280,0
+h LOG drop.pos_update id=0.0.59 seq=31 pid=0 pos=5221,280,0
+h LOG drop.pos_update id=0.0.60 seq=31 pid=0 pos=5196,280,0
+h LOG drop.pos_update id=0.0.61 seq=31 pid=0 pos=5271,265,0
+h LOG drop.pos_update id=0.0.62 seq=31 pid=0 pos=5246,265,0
+h LOG drop.pos_update id=0.0.63 seq=31 pid=0 pos=5221,265,0
+h LOG drop.pos_update id=0.0.64 seq=31 pid=0 pos=5196,265,0
+h LOG drop.pos_update id=0.0.65 seq=31 pid=0 pos=5271,400,0
+h LOG drop.pos_update id=0.0.66 seq=31 pid=0 pos=5246,400,0
+h LOG drop.pos_update id=0.0.67 seq=31 pid=0 pos=5221,400,0
+h LOG drop.pos_update id=0.0.68 seq=31 pid=0 pos=5196,400,0
+h LOG drop.pos_update id=0.0.69 seq=31 pid=0 pos=5271,385,0
+h LOG drop.pos_update id=0.0.70 seq=31 pid=0 pos=5246,385,0
+h LOG drop.pos_update id=0.0.71 seq=31 pid=0 pos=5221,385,0
+h LOG drop.pos_update id=0.0.72 seq=31 pid=0 pos=5196,385,0
+h LOG drop.pos_update id=0.0.73 seq=31 pid=0 pos=5271,370,0
+h LOG drop.pos_update id=0.0.74 seq=31 pid=0 pos=5246,370,0
+h LOG drop.pos_update id=0.0.75 seq=31 pid=0 pos=5221,370,0
+h LOG drop.pos_update id=0.0.76 seq=31 pid=0 pos=5196,370,0
+h LOG drop.pos_update id=0.0.77 seq=31 pid=0 pos=5271,355,0
+h LOG drop.pos_update id=0.0.78 seq=31 pid=0 pos=5246,355,0
+h LOG drop.pos_update id=0.0.79 seq=31 pid=0 pos=5221,355,0
+h LOG drop.pos_update id=0.0.80 seq=31 pid=0 pos=5196,355,0
+h LOG drop.pos_update id=0.0.81 seq=31 pid=0 pos=5271,340,0
+h LOG drop.pos_update id=0.0.82 seq=31 pid=0 pos=5246,340,0
+h LOG drop.pos_update id=0.0.83 seq=31 pid=0 pos=5221,340,0
+h LOG drop.pos_update id=0.0.84 seq=31 pid=0 pos=5196,340,0
+h LOG drop.pos_update id=0.0.85 seq=31 pid=0 pos=5271,475,0
+h LOG drop.pos_update id=0.0.86 seq=31 pid=0 pos=5246,475,0
+h LOG drop.pos_update id=0.0.87 seq=31 pid=0 pos=5221,475,0
+h LOG drop.pos_update id=0.0.88 seq=31 pid=0 pos=5196,475,0
+h LOG drop.pos_update id=0.0.89 seq=31 pid=0 pos=5271,460,0
+h LOG drop.pos_update id=0.0.90 seq=31 pid=0 pos=5246,460,0
+h LOG drop.pos_update id=0.0.91 seq=31 pid=0 pos=5221,460,0
+h LOG drop.pos_update id=0.0.92 seq=31 pid=0 pos=5196,460,0
+h LOG drop.pos_update id=0.0.93 seq=31 pid=0 pos=5271,445,0
+h LOG drop.pos_update id=0.0.94 seq=31 pid=0 pos=5246,445,0
+h LOG drop.pos_update id=0.0.95 seq=31 pid=0 pos=5221,445,0
+h LOG drop.pos_update id=0.0.96 seq=31 pid=0 pos=5196,445,0
+h LOG drop.pos_update id=0.0.97 seq=31 pid=0 pos=5271,430,0
+h LOG drop.pos_update id=0.0.98 seq=31 pid=0 pos=5246,430,0
+h LOG drop.pos_update id=0.0.99 seq=31 pid=0 pos=5221,430,0
+h LOG drop.pos_update id=0.0.100 seq=31 pid=0 pos=5196,430,0
+h LOG drop.pos_update id=0.0.101 seq=31 pid=0 pos=5271,415,0
+h LOG drop.pos_update id=0.0.102 seq=31 pid=0 pos=5246,415,0
+h LOG drop.pos_update id=0.0.103 seq=31 pid=0 pos=5221,415,0
+h LOG drop.pos_update id=0.0.104 seq=31 pid=0 pos=5196,415,0
+h LOG drop.pos_update id=0.0.105 seq=31 pid=0 pos=5271,535,0
+h LOG drop.pos_update id=0.0.106 seq=31 pid=0 pos=5246,535,0
+h LOG drop.pos_update id=0.0.107 seq=31 pid=0 pos=5221,535,0
+h LOG drop.pos_update id=0.0.108 seq=31 pid=0 pos=5196,535,0
+h LOG drop.pos_update id=0.0.109 seq=31 pid=0 pos=5271,520,0
+h LOG drop.pos_update id=0.0.110 seq=31 pid=0 pos=5246,520,0
+h LOG drop.pos_update id=0.0.111 seq=31 pid=0 pos=5221,520,0
+h LOG drop.pos_update id=0.0.112 seq=31 pid=0 pos=5196,520,0
+h LOG drop.pos_update id=0.0.113 seq=31 pid=0 pos=5271,505,0
+h LOG drop.pos_update id=0.0.114 seq=31 pid=0 pos=5246,505,0
+h LOG drop.pos_update id=0.0.115 seq=31 pid=0 pos=5221,505,0
+h LOG drop.pos_update id=0.0.116 seq=31 pid=0 pos=5196,505,0
+h LOG drop.pos_update id=0.0.117 seq=31 pid=0 pos=5271,490,0
+h LOG drop.pos_update id=0.0.118 seq=31 pid=0 pos=5246,490,0
+h LOG drop.pos_update id=0.0.119 seq=31 pid=0 pos=5221,490,0
+h LOG drop.pos_update id=0.0.120 seq=31 pid=0 pos=5196,490,0
+h LOG drop.pos_update id=0.0.1 seq=36 pid=0 pos=5286,100,0
+h LOG drop.pos_update id=0.0.2 seq=36 pid=0 pos=5261,100,0
+h LOG drop.pos_update id=0.0.3 seq=36 pid=0 pos=5236,100,0
+h LOG drop.pos_update id=0.0.4 seq=36 pid=0 pos=5211,100,0
+h LOG drop.pos_update id=0.0.5 seq=36 pid=0 pos=5286,175,0
+h LOG drop.pos_update id=0.0.6 seq=36 pid=0 pos=5261,175,0
+h LOG drop.pos_update id=0.0.7 seq=36 pid=0 pos=5236,175,0
+h LOG drop.pos_update id=0.0.8 seq=36 pid=0 pos=5211,175,0
+h LOG drop.pos_update id=0.0.9 seq=36 pid=0 pos=5286,160,0
+h LOG drop.pos_update id=0.0.10 seq=36 pid=0 pos=5261,160,0
+h LOG drop.pos_update id=0.0.11 seq=36 pid=0 pos=5236,160,0
+h LOG drop.pos_update id=0.0.12 seq=36 pid=0 pos=5211,160,0
+h LOG drop.pos_update id=0.0.13 seq=36 pid=0 pos=5286,145,0
+h LOG drop.pos_update id=0.0.14 seq=36 pid=0 pos=5261,145,0
+h LOG drop.pos_update id=0.0.15 seq=36 pid=0 pos=5236,145,0
+h LOG drop.pos_update id=0.0.16 seq=36 pid=0 pos=5211,145,0
+h LOG drop.pos_update id=0.0.17 seq=36 pid=0 pos=5286,130,0
+h LOG drop.pos_update id=0.0.18 seq=36 pid=0 pos=5261,130,0
+h LOG drop.pos_update id=0.0.19 seq=36 pid=0 pos=5236,130,0
+h LOG drop.pos_update id=0.0.20 seq=36 pid=0 pos=5211,130,0
+h LOG drop.pos_update id=0.0.21 seq=36 pid=0 pos=5286,115,0
+h LOG drop.pos_update id=0.0.22 seq=36 pid=0 pos=5261,115,0
+h LOG drop.pos_update id=0.0.23 seq=36 pid=0 pos=5236,115,0
+h LOG drop.pos_update id=0.0.24 seq=36 pid=0 pos=5211,115,0
+h LOG drop.pos_update id=0.0.25 seq=36 pid=0 pos=5286,250,0
+h LOG drop.pos_update id=0.0.26 seq=36 pid=0 pos=5261,250,0
+h LOG drop.pos_update id=0.0.27 seq=36 pid=0 pos=5236,250,0
+h LOG drop.pos_update id=0.0.28 seq=36 pid=0 pos=5211,250,0
+h LOG drop.pos_update id=0.0.29 seq=36 pid=0 pos=5286,235,0
+h LOG drop.pos_update id=0.0.30 seq=36 pid=0 pos=5261,235,0
+h LOG drop.pos_update id=0.0.31 seq=36 pid=0 pos=5236,235,0
+h LOG drop.pos_update id=0.0.32 seq=36 pid=0 pos=5211,235,0
+h LOG drop.pos_update id=0.0.33 seq=36 pid=0 pos=5286,220,0
+h LOG drop.pos_update id=0.0.34 seq=36 pid=0 pos=5261,220,0
+h LOG drop.pos_update id=0.0.35 seq=36 pid=0 pos=5236,220,0
+h LOG drop.pos_update id=0.0.36 seq=36 pid=0 pos=5211,220,0
+h LOG drop.pos_update id=0.0.37 seq=36 pid=0 pos=5286,205,0
+h LOG drop.pos_update id=0.0.38 seq=36 pid=0 pos=5261,205,0
+h LOG drop.pos_update id=0.0.39 seq=36 pid=0 pos=5236,205,0
+h LOG drop.pos_update id=0.0.40 seq=36 pid=0 pos=5211,205,0
+h LOG drop.pos_update id=0.0.41 seq=36 pid=0 pos=5286,190,0
+h LOG drop.pos_update id=0.0.42 seq=36 pid=0 pos=5261,190,0
+h LOG drop.pos_update id=0.0.43 seq=36 pid=0 pos=5236,190,0
+h LOG drop.pos_update id=0.0.44 seq=36 pid=0 pos=5211,190,0
+h LOG drop.pos_update id=0.0.45 seq=36 pid=0 pos=5286,325,0
+h LOG drop.pos_update id=0.0.46 seq=36 pid=0 pos=5261,325,0
+h LOG drop.pos_update id=0.0.47 seq=36 pid=0 pos=5236,325,0
+h LOG drop.pos_update id=0.0.48 seq=36 pid=0 pos=5211,325,0
+h LOG drop.pos_update id=0.0.49 seq=36 pid=0 pos=5286,310,0
+h LOG drop.pos_update id=0.0.50 seq=36 pid=0 pos=5261,310,0
+h LOG drop.pos_update id=0.0.51 seq=36 pid=0 pos=5236,310,0
+h LOG drop.pos_update id=0.0.52 seq=36 pid=0 pos=5211,310,0
+h LOG drop.pos_update id=0.0.53 seq=36 pid=0 pos=5286,295,0
+h LOG drop.pos_update id=0.0.54 seq=36 pid=0 pos=5261,295,0
+h LOG drop.pos_update id=0.0.55 seq=36 pid=0 pos=5236,295,0
+h LOG drop.pos_update id=0.0.56 seq=36 pid=0 pos=5211,295,0
+h LOG drop.pos_update id=0.0.57 seq=36 pid=0 pos=5286,280,0
+h LOG drop.pos_update id=0.0.58 seq=36 pid=0 pos=5261,280,0
+h LOG drop.pos_update id=0.0.59 seq=36 pid=0 pos=5236,280,0
+h LOG drop.pos_update id=0.0.60 seq=36 pid=0 pos=5211,280,0
+h LOG drop.pos_update id=0.0.61 seq=36 pid=0 pos=5286,265,0
+h LOG drop.pos_update id=0.0.62 seq=36 pid=0 pos=5261,265,0
+h LOG drop.pos_update id=0.0.63 seq=36 pid=0 pos=5236,265,0
+h LOG drop.pos_update id=0.0.64 seq=36 pid=0 pos=5211,265,0
+h LOG drop.pos_update id=0.0.65 seq=36 pid=0 pos=5286,400,0
+h LOG drop.pos_update id=0.0.66 seq=36 pid=0 pos=5261,400,0
+h LOG drop.pos_update id=0.0.67 seq=36 pid=0 pos=5236,400,0
+h LOG drop.pos_update id=0.0.68 seq=36 pid=0 pos=5211,400,0
+h LOG drop.pos_update id=0.0.69 seq=36 pid=0 pos=5286,385,0
+h LOG drop.pos_update id=0.0.70 seq=36 pid=0 pos=5261,385,0
+h LOG drop.pos_update id=0.0.71 seq=36 pid=0 pos=5236,385,0
+h LOG drop.pos_update id=0.0.72 seq=36 pid=0 pos=5211,385,0
+h LOG drop.pos_update id=0.0.73 seq=36 pid=0 pos=5286,370,0
+h LOG drop.pos_update id=0.0.74 seq=36 pid=0 pos=5261,370,0
+h LOG drop.pos_update id=0.0.75 seq=36 pid=0 pos=5236,370,0
+h LOG drop.pos_update id=0.0.76 seq=36 pid=0 pos=5211,370,0
+h LOG drop.pos_update id=0.0.77 seq=36 pid=0 pos=5286,355,0
+h LOG drop.pos_update id=0.0.78 seq=36 pid=0 pos=5261,355,0
+h LOG drop.pos_update id=0.0.79 seq=36 pid=0 pos=5236,355,0
+h LOG drop.pos_update id=0.0.80 seq=36 pid=0 pos=5211,355,0
+h LOG drop.pos_update id=0.0.81 seq=36 pid=0 pos=5286,340,0
+h LOG drop.pos_update id=0.0.82 seq=36 pid=0 pos=5261,340,0
+h LOG drop.pos_update id=0.0.83 seq=36 pid=0 pos=5236,340,0
+h LOG drop.pos_update id=0.0.84 seq=36 pid=0 pos=5211,340,0
+h LOG drop.pos_update id=0.0.85 seq=36 pid=0 pos=5286,475,0
+h LOG drop.pos_update id=0.0.86 seq=36 pid=0 pos=5261,475,0
+h LOG drop.pos_update id=0.0.87 seq=36 pid=0 pos=5236,475,0
+h LOG drop.pos_update id=0.0.88 seq=36 pid=0 pos=5211,475,0
+h LOG drop.pos_update id=0.0.89 seq=36 pid=0 pos=5286,460,0
+h LOG drop.pos_update id=0.0.90 seq=36 pid=0 pos=5261,460,0
+h LOG drop.pos_update id=0.0.91 seq=36 pid=0 pos=5236,460,0
+h LOG drop.pos_update id=0.0.92 seq=36 pid=0 pos=5211,460,0
+h LOG drop.pos_update id=0.0.93 seq=36 pid=0 pos=5286,445,0
+h LOG drop.pos_update id=0.0.94 seq=36 pid=0 pos=5261,445,0
+h LOG drop.pos_update id=0.0.95 seq=36 pid=0 pos=5236,445,0
+h LOG drop.pos_update id=0.0.96 seq=36 pid=0 pos=5211,445,0
+h LOG drop.pos_update id=0.0.97 seq=36 pid=0 pos=5286,430,0
+h LOG drop.pos_update id=0.0.98 seq=36 pid=0 pos=5261,430,0
+h LOG drop.pos_update id=0.0.99 seq=36 pid=0 pos=5236,430,0
+h LOG drop.pos_update id=0.0.100 seq=36 pid=0 pos=5211,430,0
+h LOG drop.pos_update id=0.0.101 seq=36 pid=0 pos=5286,415,0
+h LOG drop.pos_update id=0.0.102 seq=36 pid=0 pos=5261,415,0
+h LOG drop.pos_update id=0.0.103 seq=36 pid=0 pos=5236,415,0
+h LOG drop.pos_update id=0.0.104 seq=36 pid=0 pos=5211,415,0
+h LOG drop.pos_update id=0.0.105 seq=36 pid=0 pos=5286,535,0
+h LOG drop.pos_update id=0.0.106 seq=36 pid=0 pos=5261,535,0
+h LOG drop.pos_update id=0.0.107 seq=36 pid=0 pos=5236,535,0
+h LOG drop.pos_update id=0.0.108 seq=36 pid=0 pos=5211,535,0
+h LOG drop.pos_update id=0.0.109 seq=36 pid=0 pos=5286,520,0
+h LOG drop.pos_update id=0.0.110 seq=36 pid=0 pos=5261,520,0
+h LOG drop.pos_update id=0.0.111 seq=36 pid=0 pos=5236,520,0
+h LOG drop.pos_update id=0.0.112 seq=36 pid=0 pos=5211,520,0
+h LOG drop.pos_update id=0.0.113 seq=36 pid=0 pos=5286,505,0
+h LOG drop.pos_update id=0.0.114 seq=36 pid=0 pos=5261,505,0
+h LOG drop.pos_update id=0.0.115 seq=36 pid=0 pos=5236,505,0
+h LOG drop.pos_update id=0.0.116 seq=36 pid=0 pos=5211,505,0
+h LOG drop.pos_update id=0.0.117 seq=36 pid=0 pos=5286,490,0
+h LOG drop.pos_update id=0.0.118 seq=36 pid=0 pos=5261,490,0
+h LOG drop.pos_update id=0.0.119 seq=36 pid=0 pos=5236,490,0
+h LOG drop.pos_update id=0.0.120 seq=36 pid=0 pos=5211,490,0
+h LOG drop.pos_update id=0.0.1 seq=41 pid=0 pos=5301,100,0
+h LOG drop.pos_update id=0.0.2 seq=41 pid=0 pos=5276,100,0
+h LOG drop.pos_update id=0.0.3 seq=41 pid=0 pos=5251,100,0
+h LOG drop.pos_update id=0.0.4 seq=41 pid=0 pos=5226,100,0
+h LOG drop.pos_update id=0.0.5 seq=41 pid=0 pos=5301,175,0
+h LOG drop.pos_update id=0.0.6 seq=41 pid=0 pos=5276,175,0
+h LOG drop.pos_update id=0.0.7 seq=41 pid=0 pos=5251,175,0
+h LOG drop.pos_update id=0.0.8 seq=41 pid=0 pos=5226,175,0
+h LOG drop.pos_update id=0.0.9 seq=41 pid=0 pos=5301,160,0
+h LOG drop.pos_update id=0.0.10 seq=41 pid=0 pos=5276,160,0
+h LOG drop.pos_update id=0.0.11 seq=41 pid=0 pos=5251,160,0
+h LOG drop.pos_update id=0.0.12 seq=41 pid=0 pos=5226,160,0
+h LOG drop.pos_update id=0.0.13 seq=41 pid=0 pos=5301,145,0
+h LOG drop.pos_update id=0.0.14 seq=41 pid=0 pos=5276,145,0
+h LOG drop.pos_update id=0.0.15 seq=41 pid=0 pos=5251,145,0
+h LOG drop.pos_update id=0.0.16 seq=41 pid=0 pos=5226,145,0
+h LOG drop.pos_update id=0.0.17 seq=41 pid=0 pos=5301,130,0
+h LOG drop.pos_update id=0.0.18 seq=41 pid=0 pos=5276,130,0
+h LOG drop.pos_update id=0.0.19 seq=41 pid=0 pos=5251,130,0
+h LOG drop.pos_update id=0.0.20 seq=41 pid=0 pos=5226,130,0
+h LOG drop.pos_update id=0.0.21 seq=41 pid=0 pos=5301,115,0
+h LOG drop.pos_update id=0.0.22 seq=41 pid=0 pos=5276,115,0
+h LOG drop.pos_update id=0.0.23 seq=41 pid=0 pos=5251,115,0
+h LOG drop.pos_update id=0.0.24 seq=41 pid=0 pos=5226,115,0
+h LOG drop.pos_update id=0.0.25 seq=41 pid=0 pos=5301,250,0
+h LOG drop.pos_update id=0.0.26 seq=41 pid=0 pos=5276,250,0
+h LOG drop.pos_update id=0.0.27 seq=41 pid=0 pos=5251,250,0
+h LOG drop.pos_update id=0.0.28 seq=41 pid=0 pos=5226,250,0
+h LOG drop.pos_update id=0.0.29 seq=41 pid=0 pos=5301,235,0
+h LOG drop.pos_update id=0.0.30 seq=41 pid=0 pos=5276,235,0
+h LOG drop.pos_update id=0.0.31 seq=41 pid=0 pos=5251,235,0
+h LOG drop.pos_update id=0.0.32 seq=41 pid=0 pos=5226,235,0
+h LOG drop.pos_update id=0.0.33 seq=41 pid=0 pos=5301,220,0
+h LOG drop.pos_update id=0.0.34 seq=41 pid=0 pos=5276,220,0
+h LOG drop.pos_update id=0.0.35 seq=41 pid=0 pos=5251,220,0
+h LOG drop.pos_update id=0.0.36 seq=41 pid=0 pos=5226,220,0
+h LOG drop.pos_update id=0.0.37 seq=41 pid=0 pos=5301,205,0
+h LOG drop.pos_update id=0.0.38 seq=41 pid=0 pos=5276,205,0
+h LOG drop.pos_update id=0.0.39 seq=41 pid=0 pos=5251,205,0
+h LOG drop.pos_update id=0.0.40 seq=41 pid=0 pos=5226,205,0
+h LOG drop.pos_update id=0.0.41 seq=41 pid=0 pos=5301,190,0
+h LOG drop.pos_update id=0.0.42 seq=41 pid=0 pos=5276,190,0
+h LOG drop.pos_update id=0.0.43 seq=41 pid=0 pos=5251,190,0
+h LOG drop.pos_update id=0.0.44 seq=41 pid=0 pos=5226,190,0
+h LOG drop.pos_update id=0.0.45 seq=41 pid=0 pos=5301,325,0
+h LOG drop.pos_update id=0.0.46 seq=41 pid=0 pos=5276,325,0
+h LOG drop.pos_update id=0.0.47 seq=41 pid=0 pos=5251,325,0
+h LOG drop.pos_update id=0.0.48 seq=41 pid=0 pos=5226,325,0
+h LOG drop.pos_update id=0.0.49 seq=41 pid=0 pos=5301,310,0
+h LOG drop.pos_update id=0.0.50 seq=41 pid=0 pos=5276,310,0
+h LOG drop.pos_update id=0.0.51 seq=41 pid=0 pos=5251,310,0
+h LOG drop.pos_update id=0.0.52 seq=41 pid=0 pos=5226,310,0
+h LOG drop.pos_update id=0.0.53 seq=41 pid=0 pos=5301,295,0
+h LOG drop.pos_update id=0.0.54 seq=41 pid=0 pos=5276,295,0
+h LOG drop.pos_update id=0.0.55 seq=41 pid=0 pos=5251,295,0
+h LOG drop.pos_update id=0.0.56 seq=41 pid=0 pos=5226,295,0
+h LOG drop.pos_update id=0.0.57 seq=41 pid=0 pos=5301,280,0
+h LOG drop.pos_update id=0.0.58 seq=41 pid=0 pos=5276,280,0
+h LOG drop.pos_update id=0.0.59 seq=41 pid=0 pos=5251,280,0
+h LOG drop.pos_update id=0.0.60 seq=41 pid=0 pos=5226,280,0
+h LOG drop.pos_update id=0.0.61 seq=41 pid=0 pos=5301,265,0
+h LOG drop.pos_update id=0.0.62 seq=41 pid=0 pos=5276,265,0
+h LOG drop.pos_update id=0.0.63 seq=41 pid=0 pos=5251,265,0
+h LOG drop.pos_update id=0.0.64 seq=41 pid=0 pos=5226,265,0
+h LOG drop.pos_update id=0.0.65 seq=41 pid=0 pos=5301,400,0
+h LOG drop.pos_update id=0.0.66 seq=41 pid=0 pos=5276,400,0
+h LOG drop.pos_update id=0.0.67 seq=41 pid=0 pos=5251,400,0
+h LOG drop.pos_update id=0.0.68 seq=41 pid=0 pos=5226,400,0
+h LOG drop.pos_update id=0.0.69 seq=41 pid=0 pos=5301,385,0
+h LOG drop.pos_update id=0.0.70 seq=41 pid=0 pos=5276,385,0
+h LOG drop.pos_update id=0.0.71 seq=41 pid=0 pos=5251,385,0
+h LOG drop.pos_update id=0.0.72 seq=41 pid=0 pos=5226,385,0
+h LOG drop.pos_update id=0.0.73 seq=41 pid=0 pos=5301,370,0
+h LOG drop.pos_update id=0.0.74 seq=41 pid=0 pos=5276,370,0
+h LOG drop.pos_update id=0.0.75 seq=41 pid=0 pos=5251,370,0
+h LOG drop.pos_update id=0.0.76 seq=41 pid=0 pos=5226,370,0
+h LOG drop.pos_update id=0.0.77 seq=41 pid=0 pos=5301,355,0
+h LOG drop.pos_update id=0.0.78 seq=41 pid=0 pos=5276,355,0
+h LOG drop.pos_update id=0.0.79 seq=41 pid=0 pos=5251,355,0
+h LOG drop.pos_update id=0.0.80 seq=41 pid=0 pos=5226,355,0
+h LOG drop.pos_update id=0.0.81 seq=41 pid=0 pos=5301,340,0
+h LOG drop.pos_update id=0.0.82 seq=41 pid=0 pos=5276,340,0
+h LOG drop.pos_update id=0.0.83 seq=41 pid=0 pos=5251,340,0
+h LOG drop.pos_update id=0.0.84 seq=41 pid=0 pos=5226,340,0
+h LOG drop.pos_update id=0.0.85 seq=41 pid=0 pos=5301,475,0
+h LOG drop.pos_update id=0.0.86 seq=41 pid=0 pos=5276,475,0
+h LOG drop.pos_update id=0.0.87 seq=41 pid=0 pos=5251,475,0
+h LOG drop.pos_update id=0.0.88 seq=41 pid=0 pos=5226,475,0
+h LOG drop.pos_update id=0.0.89 seq=41 pid=0 pos=5301,460,0
+h LOG drop.pos_update id=0.0.90 seq=41 pid=0 pos=5276,460,0
+h LOG drop.pos_update id=0.0.91 seq=41 pid=0 pos=5251,460,0
+h LOG drop.pos_update id=0.0.92 seq=41 pid=0 pos=5226,460,0
+h LOG drop.pos_update id=0.0.93 seq=41 pid=0 pos=5301,445,0
+h LOG drop.pos_update id=0.0.94 seq=41 pid=0 pos=5276,445,0
+h LOG drop.pos_update id=0.0.95 seq=41 pid=0 pos=5251,445,0
+h LOG drop.pos_update id=0.0.96 seq=41 pid=0 pos=5226,445,0
+h LOG drop.pos_update id=0.0.97 seq=41 pid=0 pos=5301,430,0
+h LOG drop.pos_update id=0.0.98 seq=41 pid=0 pos=5276,430,0
+h LOG drop.pos_update id=0.0.99 seq=41 pid=0 pos=5251,430,0
+h LOG drop.pos_update id=0.0.100 seq=41 pid=0 pos=5226,430,0
+h LOG drop.pos_update id=0.0.101 seq=41 pid=0 pos=5301,415,0
+h LOG drop.pos_update id=0.0.102 seq=41 pid=0 pos=5276,415,0
+h LOG drop.pos_update id=0.0.103 seq=41 pid=0 pos=5251,415,0
+h LOG drop.pos_update id=0.0.104 seq=41 pid=0 pos=5226,415,0
+h LOG drop.pos_update id=0.0.105 seq=41 pid=0 pos=5301,535,0
+h LOG drop.pos_update id=0.0.106 seq=41 pid=0 pos=5276,535,0
+h LOG drop.pos_update id=0.0.107 seq=41 pid=0 pos=5251,535,0
+h LOG drop.pos_update id=0.0.108 seq=41 pid=0 pos=5226,535,0
+h LOG drop.pos_update id=0.0.109 seq=41 pid=0 pos=5301,520,0
+h LOG drop.pos_update id=0.0.110 seq=41 pid=0 pos=5276,520,0
+h LOG drop.pos_update id=0.0.111 seq=41 pid=0 pos=5251,520,0
+h LOG drop.pos_update id=0.0.112 seq=41 pid=0 pos=5226,520,0
+h LOG drop.pos_update id=0.0.113 seq=41 pid=0 pos=5301,505,0
+h LOG drop.pos_update id=0.0.114 seq=41 pid=0 pos=5276,505,0
+h LOG drop.pos_update id=0.0.115 seq=41 pid=0 pos=5251,505,0
+h LOG drop.pos_update id=0.0.116 seq=41 pid=0 pos=5226,505,0
+h LOG drop.pos_update id=0.0.117 seq=41 pid=0 pos=5301,490,0
+h LOG drop.pos_update id=0.0.118 seq=41 pid=0 pos=5276,490,0
+h LOG drop.pos_update id=0.0.119 seq=41 pid=0 pos=5251,490,0
+h LOG drop.pos_update id=0.0.120 seq=41 pid=0 pos=5226,490,0
+h LOG drop.pos_update id=0.0.1 seq=46 pid=0 pos=5316,100,0
+h LOG drop.pos_update id=0.0.2 seq=46 pid=0 pos=5291,100,0
+h LOG drop.pos_update id=0.0.3 seq=46 pid=0 pos=5266,100,0
+h LOG drop.pos_update id=0.0.4 seq=46 pid=0 pos=5241,100,0
+h LOG drop.pos_update id=0.0.5 seq=46 pid=0 pos=5316,175,0
+h LOG drop.pos_update id=0.0.6 seq=46 pid=0 pos=5291,175,0
+h LOG drop.pos_update id=0.0.7 seq=46 pid=0 pos=5266,175,0
+h LOG drop.pos_update id=0.0.8 seq=46 pid=0 pos=5241,175,0
+h LOG drop.pos_update id=0.0.9 seq=46 pid=0 pos=5316,160,0
+h LOG drop.pos_update id=0.0.10 seq=46 pid=0 pos=5291,160,0
+h LOG drop.pos_update id=0.0.11 seq=46 pid=0 pos=5266,160,0
+h LOG drop.pos_update id=0.0.12 seq=46 pid=0 pos=5241,160,0
+h LOG drop.pos_update id=0.0.13 seq=46 pid=0 pos=5316,145,0
+h LOG drop.pos_update id=0.0.14 seq=46 pid=0 pos=5291,145,0
+h LOG drop.pos_update id=0.0.15 seq=46 pid=0 pos=5266,145,0
+h LOG drop.pos_update id=0.0.16 seq=46 pid=0 pos=5241,145,0
+h LOG drop.pos_update id=0.0.17 seq=46 pid=0 pos=5316,130,0
+h LOG drop.pos_update id=0.0.18 seq=46 pid=0 pos=5291,130,0
+h LOG drop.pos_update id=0.0.19 seq=46 pid=0 pos=5266,130,0
+h LOG drop.pos_update id=0.0.20 seq=46 pid=0 pos=5241,130,0
+h LOG drop.pos_update id=0.0.21 seq=46 pid=0 pos=5316,115,0
+h LOG drop.pos_update id=0.0.22 seq=46 pid=0 pos=5291,115,0
+h LOG drop.pos_update id=0.0.23 seq=46 pid=0 pos=5266,115,0
+h LOG drop.pos_update id=0.0.24 seq=46 pid=0 pos=5241,115,0
+h LOG drop.pos_update id=0.0.25 seq=46 pid=0 pos=5316,250,0
+h LOG drop.pos_update id=0.0.26 seq=46 pid=0 pos=5291,250,0
+h LOG drop.pos_update id=0.0.27 seq=46 pid=0 pos=5266,250,0
+h LOG drop.pos_update id=0.0.28 seq=46 pid=0 pos=5241,250,0
+h LOG drop.pos_update id=0.0.29 seq=46 pid=0 pos=5316,235,0
+h LOG drop.pos_update id=0.0.30 seq=46 pid=0 pos=5291,235,0
+h LOG drop.pos_update id=0.0.31 seq=46 pid=0 pos=5266,235,0
+h LOG drop.pos_update id=0.0.32 seq=46 pid=0 pos=5241,235,0
+h LOG drop.pos_update id=0.0.33 seq=46 pid=0 pos=5316,220,0
+h LOG drop.pos_update id=0.0.34 seq=46 pid=0 pos=5291,220,0
+h LOG drop.pos_update id=0.0.35 seq=46 pid=0 pos=5266,220,0
+h LOG drop.pos_update id=0.0.36 seq=46 pid=0 pos=5241,220,0
+h LOG drop.pos_update id=0.0.37 seq=46 pid=0 pos=5316,205,0
+h LOG drop.pos_update id=0.0.38 seq=46 pid=0 pos=5291,205,0
+h LOG drop.pos_update id=0.0.39 seq=46 pid=0 pos=5266,205,0
+h LOG drop.pos_update id=0.0.40 seq=46 pid=0 pos=5241,205,0
+h LOG drop.pos_update id=0.0.41 seq=46 pid=0 pos=5316,190,0
+h LOG drop.pos_update id=0.0.42 seq=46 pid=0 pos=5291,190,0
+h LOG drop.pos_update id=0.0.43 seq=46 pid=0 pos=5266,190,0
+h LOG drop.pos_update id=0.0.44 seq=46 pid=0 pos=5241,190,0
+h LOG drop.pos_update id=0.0.45 seq=46 pid=0 pos=5316,325,0
+h LOG drop.pos_update id=0.0.46 seq=46 pid=0 pos=5291,325,0
+h LOG drop.pos_update id=0.0.47 seq=46 pid=0 pos=5266,325,0
+h LOG drop.pos_update id=0.0.48 seq=46 pid=0 pos=5241,325,0
+h LOG drop.pos_update id=0.0.49 seq=46 pid=0 pos=5316,310,0
+h LOG drop.pos_update id=0.0.50 seq=46 pid=0 pos=5291,310,0
+h LOG drop.pos_update id=0.0.51 seq=46 pid=0 pos=5266,310,0
+h LOG drop.pos_update id=0.0.52 seq=46 pid=0 pos=5241,310,0
+h LOG drop.pos_update id=0.0.53 seq=46 pid=0 pos=5316,295,0
+h LOG drop.pos_update id=0.0.54 seq=46 pid=0 pos=5291,295,0
+h LOG drop.pos_update id=0.0.55 seq=46 pid=0 pos=5266,295,0
+h LOG drop.pos_update id=0.0.56 seq=46 pid=0 pos=5241,295,0
+h LOG drop.pos_update id=0.0.57 seq=46 pid=0 pos=5316,280,0
+h LOG drop.pos_update id=0.0.58 seq=46 pid=0 pos=5291,280,0
+h LOG drop.pos_update id=0.0.59 seq=46 pid=0 pos=5266,280,0
+h LOG drop.pos_update id=0.0.60 seq=46 pid=0 pos=5241,280,0
+h LOG drop.pos_update id=0.0.61 seq=46 pid=0 pos=5316,265,0
+h LOG drop.pos_update id=0.0.62 seq=46 pid=0 pos=5291,265,0
+h LOG drop.pos_update id=0.0.63 seq=46 pid=0 pos=5266,265,0
+h LOG drop.pos_update id=0.0.64 seq=46 pid=0 pos=5241,265,0
+h LOG drop.pos_update id=0.0.65 seq=46 pid=0 pos=5316,400,0
+h LOG drop.pos_update id=0.0.66 seq=46 pid=0 pos=5291,400,0
+h LOG drop.pos_update id=0.0.67 seq=46 pid=0 pos=5266,400,0
+h LOG drop.pos_update id=0.0.68 seq=46 pid=0 pos=5241,400,0
+h LOG drop.pos_update id=0.0.69 seq=46 pid=0 pos=5316,385,0
+h LOG drop.pos_update id=0.0.70 seq=46 pid=0 pos=5291,385,0
+h LOG drop.pos_update id=0.0.71 seq=46 pid=0 pos=5266,385,0
+h LOG drop.pos_update id=0.0.72 seq=46 pid=0 pos=5241,385,0
+h LOG drop.pos_update id=0.0.73 seq=46 pid=0 pos=5316,370,0
+h LOG drop.pos_update id=0.0.74 seq=46 pid=0 pos=5291,370,0
+h LOG drop.pos_update id=0.0.75 seq=46 pid=0 pos=5266,370,0
+h LOG drop.pos_update id=0.0.76 seq=46 pid=0 pos=5241,370,0
+h LOG drop.pos_update id=0.0.77 seq=46 pid=0 pos=5316,355,0
+h LOG drop.pos_update id=0.0.78 seq=46 pid=0 pos=5291,355,0
+h LOG drop.pos_update id=0.0.79 seq=46 pid=0 pos=5266,355,0
+h LOG drop.pos_update id=0.0.80 seq=46 pid=0 pos=5241,355,0
+h LOG drop.pos_update id=0.0.81 seq=46 pid=0 pos=5316,340,0
+h LOG drop.pos_update id=0.0.82 seq=46 pid=0 pos=5291,340,0
+h LOG drop.pos_update id=0.0.83 seq=46 pid=0 pos=5266,340,0
+h LOG drop.pos_update id=0.0.84 seq=46 pid=0 pos=5241,340,0
+h LOG drop.pos_update id=0.0.85 seq=46 pid=0 pos=5316,475,0
+h LOG drop.pos_update id=0.0.86 seq=46 pid=0 pos=5291,475,0
+h LOG drop.pos_update id=0.0.87 seq=46 pid=0 pos=5266,475,0
+h LOG drop.pos_update id=0.0.88 seq=46 pid=0 pos=5241,475,0
+h LOG drop.pos_update id=0.0.89 seq=46 pid=0 pos=5316,460,0
+h LOG drop.pos_update id=0.0.90 seq=46 pid=0 pos=5291,460,0
+h LOG drop.pos_update id=0.0.91 seq=46 pid=0 pos=5266,460,0
+h LOG drop.pos_update id=0.0.92 seq=46 pid=0 pos=5241,460,0
+h LOG drop.pos_update id=0.0.93 seq=46 pid=0 pos=5316,445,0
+h LOG drop.pos_update id=0.0.94 seq=46 pid=0 pos=5291,445,0
+h LOG drop.pos_update id=0.0.95 seq=46 pid=0 pos=5266,445,0
+h LOG drop.pos_update id=0.0.96 seq=46 pid=0 pos=5241,445,0
+h LOG drop.pos_update id=0.0.97 seq=46 pid=0 pos=5316,430,0
+h LOG drop.pos_update id=0.0.98 seq=46 pid=0 pos=5291,430,0
+h LOG drop.pos_update id=0.0.99 seq=46 pid=0 pos=5266,430,0
+h LOG drop.pos_update id=0.0.100 seq=46 pid=0 pos=5241,430,0
+h LOG drop.pos_update id=0.0.101 seq=46 pid=0 pos=5316,415,0
+h LOG drop.pos_update id=0.0.102 seq=46 pid=0 pos=5291,415,0
+h LOG drop.pos_update id=0.0.103 seq=46 pid=0 pos=5266,415,0
+h LOG drop.pos_update id=0.0.104 seq=46 pid=0 pos=5241,415,0
+h LOG drop.pos_update id=0.0.105 seq=46 pid=0 pos=5316,535,0
+h LOG drop.pos_update id=0.0.106 seq=46 pid=0 pos=5291,535,0
+h LOG drop.pos_update id=0.0.107 seq=46 pid=0 pos=5266,535,0
+h LOG drop.pos_update id=0.0.108 seq=46 pid=0 pos=5241,535,0
+h LOG drop.pos_update id=0.0.109 seq=46 pid=0 pos=5316,520,0
+h LOG drop.pos_update id=0.0.110 seq=46 pid=0 pos=5291,520,0
+h LOG drop.pos_update id=0.0.111 seq=46 pid=0 pos=5266,520,0
+h LOG drop.pos_update id=0.0.112 seq=46 pid=0 pos=5241,520,0
+h LOG drop.pos_update id=0.0.113 seq=46 pid=0 pos=5316,505,0
+h LOG drop.pos_update id=0.0.114 seq=46 pid=0 pos=5291,505,0
+h LOG drop.pos_update id=0.0.115 seq=46 pid=0 pos=5266,505,0
+h LOG drop.pos_update id=0.0.116 seq=46 pid=0 pos=5241,505,0
+h LOG drop.pos_update id=0.0.117 seq=46 pid=0 pos=5316,490,0
+h LOG drop.pos_update id=0.0.118 seq=46 pid=0 pos=5291,490,0
+h LOG drop.pos_update id=0.0.119 seq=46 pid=0 pos=5266,490,0
+h LOG drop.pos_update id=0.0.120 seq=46 pid=0 pos=5241,490,0
+h LOG drop.pos_update id=0.0.1 seq=51 pid=0 pos=5331,100,0
+h LOG drop.pos_update id=0.0.2 seq=51 pid=0 pos=5306,100,0
+h LOG drop.pos_update id=0.0.3 seq=51 pid=0 pos=5281,100,0
+h LOG drop.pos_update id=0.0.4 seq=51 pid=0 pos=5256,100,0
+h LOG drop.pos_update id=0.0.5 seq=51 pid=0 pos=5331,175,0
+h LOG drop.pos_update id=0.0.6 seq=51 pid=0 pos=5306,175,0
+h LOG drop.pos_update id=0.0.7 seq=51 pid=0 pos=5281,175,0
+h LOG drop.pos_update id=0.0.8 seq=51 pid=0 pos=5256,175,0
+h LOG drop.pos_update id=0.0.9 seq=51 pid=0 pos=5331,160,0
+h LOG drop.pos_update id=0.0.10 seq=51 pid=0 pos=5306,160,0
+h LOG drop.pos_update id=0.0.11 seq=51 pid=0 pos=5281,160,0
+h LOG drop.pos_update id=0.0.12 seq=51 pid=0 pos=5256,160,0
+h LOG drop.pos_update id=0.0.13 seq=51 pid=0 pos=5331,145,0
+h LOG drop.pos_update id=0.0.14 seq=51 pid=0 pos=5306,145,0
+h LOG drop.pos_update id=0.0.15 seq=51 pid=0 pos=5281,145,0
+h LOG drop.pos_update id=0.0.16 seq=51 pid=0 pos=5256,145,0
+h LOG drop.pos_update id=0.0.17 seq=51 pid=0 pos=5331,130,0
+h LOG drop.pos_update id=0.0.18 seq=51 pid=0 pos=5306,130,0
+h LOG drop.pos_update id=0.0.19 seq=51 pid=0 pos=5281,130,0
+h LOG drop.pos_update id=0.0.20 seq=51 pid=0 pos=5256,130,0
+h LOG drop.pos_update id=0.0.21 seq=51 pid=0 pos=5331,115,0
+h LOG drop.pos_update id=0.0.22 seq=51 pid=0 pos=5306,115,0
+h LOG drop.pos_update id=0.0.23 seq=51 pid=0 pos=5281,115,0
+h LOG drop.pos_update id=0.0.24 seq=51 pid=0 pos=5256,115,0
+h LOG drop.pos_update id=0.0.25 seq=51 pid=0 pos=5331,250,0
+h LOG drop.pos_update id=0.0.26 seq=51 pid=0 pos=5306,250,0
+h LOG drop.pos_update id=0.0.27 seq=51 pid=0 pos=5281,250,0
+h LOG drop.pos_update id=0.0.28 seq=51 pid=0 pos=5256,250,0
+h LOG drop.pos_update id=0.0.29 seq=51 pid=0 pos=5331,235,0
+h LOG drop.pos_update id=0.0.30 seq=51 pid=0 pos=5306,235,0
+h LOG drop.pos_update id=0.0.31 seq=51 pid=0 pos=5281,235,0
+h LOG drop.pos_update id=0.0.32 seq=51 pid=0 pos=5256,235,0
+h LOG drop.pos_update id=0.0.33 seq=51 pid=0 pos=5331,220,0
+h LOG drop.pos_update id=0.0.34 seq=51 pid=0 pos=5306,220,0
+h LOG drop.pos_update id=0.0.35 seq=51 pid=0 pos=5281,220,0
+h LOG drop.pos_update id=0.0.36 seq=51 pid=0 pos=5256,220,0
+h LOG drop.pos_update id=0.0.37 seq=51 pid=0 pos=5331,205,0
+h LOG drop.pos_update id=0.0.38 seq=51 pid=0 pos=5306,205,0
+h LOG drop.pos_update id=0.0.39 seq=51 pid=0 pos=5281,205,0
+h LOG drop.pos_update id=0.0.40 seq=51 pid=0 pos=5256,205,0
+h LOG drop.pos_update id=0.0.41 seq=51 pid=0 pos=5331,190,0
+h LOG drop.pos_update id=0.0.42 seq=51 pid=0 pos=5306,190,0
+h LOG drop.pos_update id=0.0.43 seq=51 pid=0 pos=5281,190,0
+h LOG drop.pos_update id=0.0.44 seq=51 pid=0 pos=5256,190,0
+h LOG drop.pos_update id=0.0.45 seq=51 pid=0 pos=5331,325,0
+h LOG drop.pos_update id=0.0.46 seq=51 pid=0 pos=5306,325,0
+h LOG drop.pos_update id=0.0.47 seq=51 pid=0 pos=5281,325,0
+h LOG drop.pos_update id=0.0.48 seq=51 pid=0 pos=5256,325,0
+h LOG drop.pos_update id=0.0.49 seq=51 pid=0 pos=5331,310,0
+h LOG drop.pos_update id=0.0.50 seq=51 pid=0 pos=5306,310,0
+h LOG drop.pos_update id=0.0.51 seq=51 pid=0 pos=5281,310,0
+h LOG drop.pos_update id=0.0.52 seq=51 pid=0 pos=5256,310,0
+h LOG drop.pos_update id=0.0.53 seq=51 pid=0 pos=5331,295,0
+h LOG drop.pos_update id=0.0.54 seq=51 pid=0 pos=5306,295,0
+h LOG drop.pos_update id=0.0.55 seq=51 pid=0 pos=5281,295,0
+h LOG drop.pos_update id=0.0.56 seq=51 pid=0 pos=5256,295,0
+h LOG drop.pos_update id=0.0.57 seq=51 pid=0 pos=5331,280,0
+h LOG drop.pos_update id=0.0.58 seq=51 pid=0 pos=5306,280,0
+h LOG drop.pos_update id=0.0.59 seq=51 pid=0 pos=5281,280,0
+h LOG drop.pos_update id=0.0.60 seq=51 pid=0 pos=5256,280,0
+h LOG drop.pos_update id=0.0.61 seq=51 pid=0 pos=5331,265,0
+h LOG drop.pos_update id=0.0.62 seq=51 pid=0 pos=5306,265,0
+h LOG drop.pos_update id=0.0.63 seq=51 pid=0 pos=5281,265,0
+h LOG drop.pos_update id=0.0.64 seq=51 pid=0 pos=5256,265,0
+h LOG drop.pos_update id=0.0.65 seq=51 pid=0 pos=5331,400,0
+h LOG drop.pos_update id=0.0.66 seq=51 pid=0 pos=5306,400,0
+h LOG drop.pos_update id=0.0.67 seq=51 pid=0 pos=5281,400,0
+h LOG drop.pos_update id=0.0.68 seq=51 pid=0 pos=5256,400,0
+h LOG drop.pos_update id=0.0.69 seq=51 pid=0 pos=5331,385,0
+h LOG drop.pos_update id=0.0.70 seq=51 pid=0 pos=5306,385,0
+h LOG drop.pos_update id=0.0.71 seq=51 pid=0 pos=5281,385,0
+h LOG drop.pos_update id=0.0.72 seq=51 pid=0 pos=5256,385,0
+h LOG drop.pos_update id=0.0.73 seq=51 pid=0 pos=5331,370,0
+h LOG drop.pos_update id=0.0.74 seq=51 pid=0 pos=5306,370,0
+h LOG drop.pos_update id=0.0.75 seq=51 pid=0 pos=5281,370,0
+h LOG drop.pos_update id=0.0.76 seq=51 pid=0 pos=5256,370,0
+h LOG drop.pos_update id=0.0.77 seq=51 pid=0 pos=5331,355,0
+h LOG drop.pos_update id=0.0.78 seq=51 pid=0 pos=5306,355,0
+h LOG drop.pos_update id=0.0.79 seq=51 pid=0 pos=5281,355,0
+h LOG drop.pos_update id=0.0.80 seq=51 pid=0 pos=5256,355,0
+h LOG drop.pos_update id=0.0.81 seq=51 pid=0 pos=5331,340,0
+h LOG drop.pos_update id=0.0.82 seq=51 pid=0 pos=5306,340,0
+h LOG drop.pos_update id=0.0.83 seq=51 pid=0 pos=5281,340,0
+h LOG drop.pos_update id=0.0.84 seq=51 pid=0 pos=5256,340,0
+h LOG drop.pos_update id=0.0.85 seq=51 pid=0 pos=5331,475,0
+h LOG drop.pos_update id=0.0.86 seq=51 pid=0 pos=5306,475,0
+h LOG drop.pos_update id=0.0.87 seq=51 pid=0 pos=5281,475,0
+h LOG drop.pos_update id=0.0.88 seq=51 pid=0 pos=5256,475,0
+h LOG drop.pos_update id=0.0.89 seq=51 pid=0 pos=5331,460,0
+h LOG drop.pos_update id=0.0.90 seq=51 pid=0 pos=5306,460,0
+h LOG drop.pos_update id=0.0.91 seq=51 pid=0 pos=5281,460,0
+h LOG drop.pos_update id=0.0.92 seq=51 pid=0 pos=5256,460,0
+h LOG drop.pos_update id=0.0.93 seq=51 pid=0 pos=5331,445,0
+h LOG drop.pos_update id=0.0.94 seq=51 pid=0 pos=5306,445,0
+h LOG drop.pos_update id=0.0.95 seq=51 pid=0 pos=5281,445,0
+h LOG drop.pos_update id=0.0.96 seq=51 pid=0 pos=5256,445,0
+h LOG drop.pos_update id=0.0.97 seq=51 pid=0 pos=5331,430,0
+h LOG drop.pos_update id=0.0.98 seq=51 pid=0 pos=5306,430,0
+h LOG drop.pos_update id=0.0.99 seq=51 pid=0 pos=5281,430,0
+h LOG drop.pos_update id=0.0.100 seq=51 pid=0 pos=5256,430,0
+h LOG drop.pos_update id=0.0.101 seq=51 pid=0 pos=5331,415,0
+h LOG drop.pos_update id=0.0.102 seq=51 pid=0 pos=5306,415,0
+h LOG drop.pos_update id=0.0.103 seq=51 pid=0 pos=5281,415,0
+h LOG drop.pos_update id=0.0.104 seq=51 pid=0 pos=5256,415,0
+h LOG drop.pos_update id=0.0.105 seq=51 pid=0 pos=5331,535,0
+h LOG drop.pos_update id=0.0.106 seq=51 pid=0 pos=5306,535,0
+h LOG drop.pos_update id=0.0.107 seq=51 pid=0 pos=5281,535,0
+h LOG drop.pos_update id=0.0.108 seq=51 pid=0 pos=5256,535,0
+h LOG drop.pos_update id=0.0.109 seq=51 pid=0 pos=5331,520,0
+h LOG drop.pos_update id=0.0.110 seq=51 pid=0 pos=5306,520,0
+h LOG drop.pos_update id=0.0.111 seq=51 pid=0 pos=5281,520,0
+h LOG drop.pos_update id=0.0.112 seq=51 pid=0 pos=5256,520,0
+h LOG drop.pos_update id=0.0.113 seq=51 pid=0 pos=5331,505,0
+h LOG drop.pos_update id=0.0.114 seq=51 pid=0 pos=5306,505,0
+h LOG drop.pos_update id=0.0.115 seq=51 pid=0 pos=5281,505,0
+h LOG drop.pos_update id=0.0.116 seq=51 pid=0 pos=5256,505,0
+h LOG drop.pos_update id=0.0.117 seq=51 pid=0 pos=5331,490,0
+h LOG drop.pos_update id=0.0.118 seq=51 pid=0 pos=5306,490,0
+h LOG drop.pos_update id=0.0.119 seq=51 pid=0 pos=5281,490,0
+h LOG drop.pos_update id=0.0.120 seq=51 pid=0 pos=5256,490,0
+c1 LOG drop.pos_apply id=0.0.1 seq=50 pid=0 pos=5328,100,0
+c1 LOG drop.pos_apply id=0.0.2 seq=50 pid=0 pos=5303,100,0
+c1 LOG drop.pos_apply id=0.0.3 seq=50 pid=0 pos=5278,100,0
+c1 LOG drop.pos_apply id=0.0.4 seq=50 pid=0 pos=5253,100,0
+c1 LOG drop.pos_apply id=0.0.5 seq=50 pid=0 pos=5328,175,0
+c1 LOG drop.pos_apply id=0.0.6 seq=50 pid=0 pos=5303,175,0
+c1 LOG drop.pos_apply id=0.0.7 seq=50 pid=0 pos=5278,175,0
+c1 LOG drop.pos_apply id=0.0.8 seq=50 pid=0 pos=5253,175,0
+c1 LOG drop.pos_apply id=0.0.9 seq=50 pid=0 pos=5328,160,0
+c1 LOG drop.pos_apply id=0.0.10 seq=50 pid=0 pos=5303,160,0
+c1 LOG drop.pos_apply id=0.0.11 seq=50 pid=0 pos=5278,160,0
+c1 LOG drop.pos_apply id=0.0.12 seq=50 pid=0 pos=5253,160,0
+c1 LOG drop.pos_apply id=0.0.13 seq=50 pid=0 pos=5328,145,0
+c1 LOG drop.pos_apply id=0.0.14 seq=50 pid=0 pos=5303,145,0
+c1 LOG drop.pos_apply id=0.0.15 seq=50 pid=0 pos=5278,145,0
+c1 LOG drop.pos_apply id=0.0.16 seq=50 pid=0 pos=5253,145,0
+c1 LOG drop.pos_apply id=0.0.17 seq=50 pid=0 pos=5328,130,0
+c1 LOG drop.pos_apply id=0.0.18 seq=50 pid=0 pos=5303,130,0
+c1 LOG drop.pos_apply id=0.0.19 seq=50 pid=0 pos=5278,130,0
+c1 LOG drop.pos_apply id=0.0.20 seq=50 pid=0 pos=5253,130,0
+c1 LOG drop.pos_apply id=0.0.21 seq=50 pid=0 pos=5328,115,0
+c1 LOG drop.pos_apply id=0.0.22 seq=50 pid=0 pos=5303,115,0
+c1 LOG drop.pos_apply id=0.0.23 seq=50 pid=0 pos=5278,115,0
+c1 LOG drop.pos_apply id=0.0.24 seq=50 pid=0 pos=5253,115,0
+c1 LOG drop.pos_apply id=0.0.25 seq=50 pid=0 pos=5328,250,0
+c1 LOG drop.pos_apply id=0.0.26 seq=50 pid=0 pos=5303,250,0
+c1 LOG drop.pos_apply id=0.0.27 seq=50 pid=0 pos=5278,250,0
+c1 LOG drop.pos_apply id=0.0.28 seq=50 pid=0 pos=5253,250,0
+c1 LOG drop.pos_apply id=0.0.29 seq=50 pid=0 pos=5328,235,0
+c1 LOG drop.pos_apply id=0.0.30 seq=50 pid=0 pos=5303,235,0
+c1 LOG drop.pos_apply id=0.0.31 seq=50 pid=0 pos=5278,235,0
+c1 LOG drop.pos_apply id=0.0.32 seq=50 pid=0 pos=5253,235,0
+c1 LOG drop.pos_apply id=0.0.33 seq=50 pid=0 pos=5328,220,0
+c1 LOG drop.pos_apply id=0.0.34 seq=50 pid=0 pos=5303,220,0
+c1 LOG drop.pos_apply id=0.0.35 seq=50 pid=0 pos=5278,220,0
+c1 LOG drop.pos_apply id=0.0.36 seq=50 pid=0 pos=5253,220,0
+c1 LOG drop.pos_apply id=0.0.37 seq=50 pid=0 pos=5328,205,0
+c1 LOG drop.pos_apply id=0.0.38 seq=50 pid=0 pos=5303,205,0
+c1 LOG drop.pos_apply id=0.0.39 seq=50 pid=0 pos=5278,205,0
+c1 LOG drop.pos_apply id=0.0.40 seq=50 pid=0 pos=5253,205,0
+c1 LOG drop.pos_apply id=0.0.41 seq=50 pid=0 pos=5328,190,0
+c1 LOG drop.pos_apply id=0.0.42 seq=50 pid=0 pos=5303,190,0
+c1 LOG drop.pos_apply id=0.0.43 seq=50 pid=0 pos=5278,190,0
+c1 LOG drop.pos_apply id=0.0.44 seq=50 pid=0 pos=5253,190,0
+c1 LOG drop.pos_apply id=0.0.45 seq=50 pid=0 pos=5328,325,0
+c1 LOG drop.pos_apply id=0.0.46 seq=50 pid=0 pos=5303,325,0
+c1 LOG drop.pos_apply id=0.0.47 seq=50 pid=0 pos=5278,325,0
+c1 LOG drop.pos_apply id=0.0.48 seq=50 pid=0 pos=5253,325,0
+c1 LOG drop.pos_apply id=0.0.49 seq=50 pid=0 pos=5328,310,0
+c1 LOG drop.pos_apply id=0.0.50 seq=50 pid=0 pos=5303,310,0
+c1 LOG drop.pos_apply id=0.0.51 seq=50 pid=0 pos=5278,310,0
+c1 LOG drop.pos_apply id=0.0.52 seq=50 pid=0 pos=5253,310,0
+c1 LOG drop.pos_apply id=0.0.53 seq=50 pid=0 pos=5328,295,0
+c1 LOG drop.pos_apply id=0.0.54 seq=50 pid=0 pos=5303,295,0
+c1 LOG drop.pos_apply id=0.0.55 seq=50 pid=0 pos=5278,295,0
+c1 LOG drop.pos_apply id=0.0.56 seq=50 pid=0 pos=5253,295,0
+c1 LOG drop.pos_apply id=0.0.57 seq=50 pid=0 pos=5328,280,0
+c1 LOG drop.pos_apply id=0.0.58 seq=50 pid=0 pos=5303,280,0
+c1 LOG drop.pos_apply id=0.0.59 seq=50 pid=0 pos=5278,280,0
+c1 LOG drop.pos_apply id=0.0.60 seq=50 pid=0 pos=5253,280,0
+c1 LOG drop.pos_apply id=0.0.61 seq=50 pid=0 pos=5328,265,0
+c1 LOG drop.pos_apply id=0.0.62 seq=50 pid=0 pos=5303,265,0
+c1 LOG drop.pos_apply id=0.0.63 seq=50 pid=0 pos=5278,265,0
+c1 LOG drop.pos_apply id=0.0.64 seq=50 pid=0 pos=5253,265,0
+c1 LOG drop.pos_apply id=0.0.65 seq=50 pid=0 pos=5328,400,0
+c1 LOG drop.pos_apply id=0.0.66 seq=50 pid=0 pos=5303,400,0
+c1 LOG drop.pos_apply id=0.0.67 seq=50 pid=0 pos=5278,400,0
+c1 LOG drop.pos_apply id=0.0.68 seq=50 pid=0 pos=5253,400,0
+c1 LOG drop.pos_apply id=0.0.69 seq=50 pid=0 pos=5328,385,0
+c1 LOG drop.pos_apply id=0.0.70 seq=50 pid=0 pos=5303,385,0
+c1 LOG drop.pos_apply id=0.0.71 seq=50 pid=0 pos=5278,385,0
+c1 LOG drop.pos_apply id=0.0.72 seq=50 pid=0 pos=5253,385,0
+c1 LOG drop.pos_apply id=0.0.73 seq=50 pid=0 pos=5328,370,0
+c1 LOG drop.pos_apply id=0.0.74 seq=50 pid=0 pos=5303,370,0
+c1 LOG drop.pos_apply id=0.0.75 seq=50 pid=0 pos=5278,370,0
+c1 LOG drop.pos_apply id=0.0.76 seq=50 pid=0 pos=5253,370,0
+c1 LOG drop.pos_apply id=0.0.77 seq=50 pid=0 pos=5328,355,0
+c1 LOG drop.pos_apply id=0.0.78 seq=50 pid=0 pos=5303,355,0
+c1 LOG drop.pos_apply id=0.0.79 seq=50 pid=0 pos=5278,355,0
+c1 LOG drop.pos_apply id=0.0.80 seq=50 pid=0 pos=5253,355,0
+c1 LOG drop.pos_apply id=0.0.81 seq=50 pid=0 pos=5328,340,0
+c1 LOG drop.pos_apply id=0.0.82 seq=50 pid=0 pos=5303,340,0
+c1 LOG drop.pos_apply id=0.0.83 seq=50 pid=0 pos=5278,340,0
+c1 LOG drop.pos_apply id=0.0.84 seq=50 pid=0 pos=5253,340,0
+c1 LOG drop.pos_apply id=0.0.85 seq=50 pid=0 pos=5328,475,0
+c1 LOG drop.pos_apply id=0.0.86 seq=50 pid=0 pos=5303,475,0
+c1 LOG drop.pos_apply id=0.0.87 seq=50 pid=0 pos=5278,475,0
+c1 LOG drop.pos_apply id=0.0.88 seq=50 pid=0 pos=5253,475,0
+c1 LOG drop.pos_apply id=0.0.89 seq=50 pid=0 pos=5328,460,0
+c1 LOG drop.pos_apply id=0.0.90 seq=50 pid=0 pos=5303,460,0
+c1 LOG drop.pos_apply id=0.0.91 seq=50 pid=0 pos=5278,460,0
+c1 LOG drop.pos_apply id=0.0.92 seq=50 pid=0 pos=5253,460,0
+c1 LOG drop.pos_apply id=0.0.93 seq=50 pid=0 pos=5328,445,0
+c1 LOG drop.pos_apply id=0.0.94 seq=50 pid=0 pos=5303,445,0
+c1 LOG drop.pos_apply id=0.0.95 seq=50 pid=0 pos=5278,445,0
+c1 LOG drop.pos_apply id=0.0.96 seq=50 pid=0 pos=5253,445,0
+c1 LOG drop.pos_apply id=0.0.97 seq=50 pid=0 pos=5328,430,0
+c1 LOG drop.pos_apply id=0.0.98 seq=50 pid=0 pos=5303,430,0
+c1 LOG drop.pos_apply id=0.0.99 seq=50 pid=0 pos=5278,430,0
+c1 LOG drop.pos_apply id=0.0.100 seq=50 pid=0 pos=5253,430,0
+c1 LOG drop.pos_apply id=0.0.101 seq=50 pid=0 pos=5328,415,0
+c1 LOG drop.pos_apply id=0.0.102 seq=50 pid=0 pos=5303,415,0
+c1 LOG drop.pos_apply id=0.0.103 seq=50 pid=0 pos=5278,415,0
+c1 LOG drop.pos_apply id=0.0.104 seq=50 pid=0 pos=5253,415,0
+c1 LOG drop.pos_apply id=0.0.105 seq=50 pid=0 pos=5328,535,0
+c1 LOG drop.pos_apply id=0.0.106 seq=50 pid=0 pos=5303,535,0
+c1 LOG drop.pos_apply id=0.0.107 seq=50 pid=0 pos=5278,535,0
+c1 LOG drop.pos_apply id=0.0.108 seq=50 pid=0 pos=5253,535,0
+c1 LOG drop.pos_apply id=0.0.109 seq=50 pid=0 pos=5328,520,0
+c1 LOG drop.pos_apply id=0.0.110 seq=50 pid=0 pos=5303,520,0
+c1 LOG drop.pos_apply id=0.0.111 seq=50 pid=0 pos=5278,520,0
+c1 LOG drop.pos_apply id=0.0.112 seq=50 pid=0 pos=5253,520,0
+c1 LOG drop.pos_apply id=0.0.113 seq=50 pid=0 pos=5328,505,0
+c1 LOG drop.pos_apply id=0.0.114 seq=50 pid=0 pos=5303,505,0
+c1 LOG drop.pos_apply id=0.0.115 seq=50 pid=0 pos=5278,505,0
+c1 LOG drop.pos_apply id=0.0.116 seq=50 pid=0 pos=5253,505,0
+c1 LOG drop.pos_apply id=0.0.117 seq=50 pid=0 pos=5328,490,0
+c1 LOG drop.pos_apply id=0.0.118 seq=50 pid=0 pos=5303,490,0
+c1 LOG drop.pos_apply id=0.0.119 seq=50 pid=0 pos=5278,490,0
+c1 LOG drop.pos_apply id=0.0.120 seq=50 pid=0 pos=5253,490,0
+h LOG drop.pos_update id=0.0.1 seq=56 pid=0 pos=5346,100,0
+h LOG drop.pos_update id=0.0.2 seq=56 pid=0 pos=5321,100,0
+h LOG drop.pos_update id=0.0.3 seq=56 pid=0 pos=5296,100,0
+h LOG drop.pos_update id=0.0.4 seq=56 pid=0 pos=5271,100,0
+h LOG drop.pos_update id=0.0.5 seq=56 pid=0 pos=5346,175,0
+h LOG drop.pos_update id=0.0.6 seq=56 pid=0 pos=5321,175,0
+h LOG drop.pos_update id=0.0.7 seq=56 pid=0 pos=5296,175,0
+h LOG drop.pos_update id=0.0.8 seq=56 pid=0 pos=5271,175,0
+h LOG drop.pos_update id=0.0.9 seq=56 pid=0 pos=5346,160,0
+h LOG drop.pos_update id=0.0.10 seq=56 pid=0 pos=5321,160,0
+h LOG drop.pos_update id=0.0.11 seq=56 pid=0 pos=5296,160,0
+h LOG drop.pos_update id=0.0.12 seq=56 pid=0 pos=5271,160,0
+h LOG drop.pos_update id=0.0.13 seq=56 pid=0 pos=5346,145,0
+h LOG drop.pos_update id=0.0.14 seq=56 pid=0 pos=5321,145,0
+h LOG drop.pos_update id=0.0.15 seq=56 pid=0 pos=5296,145,0
+h LOG drop.pos_update id=0.0.16 seq=56 pid=0 pos=5271,145,0
+h LOG drop.pos_update id=0.0.17 seq=56 pid=0 pos=5346,130,0
+h LOG drop.pos_update id=0.0.18 seq=56 pid=0 pos=5321,130,0
+h LOG drop.pos_update id=0.0.19 seq=56 pid=0 pos=5296,130,0
+h LOG drop.pos_update id=0.0.20 seq=56 pid=0 pos=5271,130,0
+h LOG drop.pos_update id=0.0.21 seq=56 pid=0 pos=5346,115,0
+h LOG drop.pos_update id=0.0.22 seq=56 pid=0 pos=5321,115,0
+h LOG drop.pos_update id=0.0.23 seq=56 pid=0 pos=5296,115,0
+h LOG drop.pos_update id=0.0.24 seq=56 pid=0 pos=5271,115,0
+h LOG drop.pos_update id=0.0.25 seq=56 pid=0 pos=5346,250,0
+h LOG drop.pos_update id=0.0.26 seq=56 pid=0 pos=5321,250,0
+h LOG drop.pos_update id=0.0.27 seq=56 pid=0 pos=5296,250,0
+h LOG drop.pos_update id=0.0.28 seq=56 pid=0 pos=5271,250,0
+h LOG drop.pos_update id=0.0.29 seq=56 pid=0 pos=5346,235,0
+h LOG drop.pos_update id=0.0.30 seq=56 pid=0 pos=5321,235,0
+h LOG drop.pos_update id=0.0.31 seq=56 pid=0 pos=5296,235,0
+h LOG drop.pos_update id=0.0.32 seq=56 pid=0 pos=5271,235,0
+h LOG drop.pos_update id=0.0.33 seq=56 pid=0 pos=5346,220,0
+h LOG drop.pos_update id=0.0.34 seq=56 pid=0 pos=5321,220,0
+h LOG drop.pos_update id=0.0.35 seq=56 pid=0 pos=5296,220,0
+h LOG drop.pos_update id=0.0.36 seq=56 pid=0 pos=5271,220,0
+h LOG drop.pos_update id=0.0.37 seq=56 pid=0 pos=5346,205,0
+h LOG drop.pos_update id=0.0.38 seq=56 pid=0 pos=5321,205,0
+h LOG drop.pos_update id=0.0.39 seq=56 pid=0 pos=5296,205,0
+h LOG drop.pos_update id=0.0.40 seq=56 pid=0 pos=5271,205,0
+h LOG drop.pos_update id=0.0.41 seq=56 pid=0 pos=5346,190,0
+h LOG drop.pos_update id=0.0.42 seq=56 pid=0 pos=5321,190,0
+h LOG drop.pos_update id=0.0.43 seq=56 pid=0 pos=5296,190,0
+h LOG drop.pos_update id=0.0.44 seq=56 pid=0 pos=5271,190,0
+h LOG drop.pos_update id=0.0.45 seq=56 pid=0 pos=5346,325,0
+h LOG drop.pos_update id=0.0.46 seq=56 pid=0 pos=5321,325,0
+h LOG drop.pos_update id=0.0.47 seq=56 pid=0 pos=5296,325,0
+h LOG drop.pos_update id=0.0.48 seq=56 pid=0 pos=5271,325,0
+h LOG drop.pos_update id=0.0.49 seq=56 pid=0 pos=5346,310,0
+h LOG drop.pos_update id=0.0.50 seq=56 pid=0 pos=5321,310,0
+h LOG drop.pos_update id=0.0.51 seq=56 pid=0 pos=5296,310,0
+h LOG drop.pos_update id=0.0.52 seq=56 pid=0 pos=5271,310,0
+h LOG drop.pos_update id=0.0.53 seq=56 pid=0 pos=5346,295,0
+h LOG drop.pos_update id=0.0.54 seq=56 pid=0 pos=5321,295,0
+h LOG drop.pos_update id=0.0.55 seq=56 pid=0 pos=5296,295,0
+h LOG drop.pos_update id=0.0.56 seq=56 pid=0 pos=5271,295,0
+h LOG drop.pos_update id=0.0.57 seq=56 pid=0 pos=5346,280,0
+h LOG drop.pos_update id=0.0.58 seq=56 pid=0 pos=5321,280,0
+h LOG drop.pos_update id=0.0.59 seq=56 pid=0 pos=5296,280,0
+h LOG drop.pos_update id=0.0.60 seq=56 pid=0 pos=5271,280,0
+h LOG drop.pos_update id=0.0.61 seq=56 pid=0 pos=5346,265,0
+h LOG drop.pos_update id=0.0.62 seq=56 pid=0 pos=5321,265,0
+h LOG drop.pos_update id=0.0.63 seq=56 pid=0 pos=5296,265,0
+h LOG drop.pos_update id=0.0.64 seq=56 pid=0 pos=5271,265,0
+h LOG drop.pos_update id=0.0.65 seq=56 pid=0 pos=5346,400,0
+h LOG drop.pos_update id=0.0.66 seq=56 pid=0 pos=5321,400,0
+h LOG drop.pos_update id=0.0.67 seq=56 pid=0 pos=5296,400,0
+h LOG drop.pos_update id=0.0.68 seq=56 pid=0 pos=5271,400,0
+h LOG drop.pos_update id=0.0.69 seq=56 pid=0 pos=5346,385,0
+h LOG drop.pos_update id=0.0.70 seq=56 pid=0 pos=5321,385,0
+h LOG drop.pos_update id=0.0.71 seq=56 pid=0 pos=5296,385,0
+h LOG drop.pos_update id=0.0.72 seq=56 pid=0 pos=5271,385,0
+h LOG drop.pos_update id=0.0.73 seq=56 pid=0 pos=5346,370,0
+h LOG drop.pos_update id=0.0.74 seq=56 pid=0 pos=5321,370,0
+h LOG drop.pos_update id=0.0.75 seq=56 pid=0 pos=5296,370,0
+h LOG drop.pos_update id=0.0.76 seq=56 pid=0 pos=5271,370,0
+h LOG drop.pos_update id=0.0.77 seq=56 pid=0 pos=5346,355,0
+h LOG drop.pos_update id=0.0.78 seq=56 pid=0 pos=5321,355,0
+h LOG drop.pos_update id=0.0.79 seq=56 pid=0 pos=5296,355,0
+h LOG drop.pos_update id=0.0.80 seq=56 pid=0 pos=5271,355,0
+h LOG drop.pos_update id=0.0.81 seq=56 pid=0 pos=5346,340,0
+h LOG drop.pos_update id=0.0.82 seq=56 pid=0 pos=5321,340,0
+h LOG drop.pos_update id=0.0.83 seq=56 pid=0 pos=5296,340,0
+h LOG drop.pos_update id=0.0.84 seq=56 pid=0 pos=5271,340,0
+h LOG drop.pos_update id=0.0.85 seq=56 pid=0 pos=5346,475,0
+h LOG drop.pos_update id=0.0.86 seq=56 pid=0 pos=5321,475,0
+h LOG drop.pos_update id=0.0.87 seq=56 pid=0 pos=5296,475,0
+h LOG drop.pos_update id=0.0.88 seq=56 pid=0 pos=5271,475,0
+h LOG drop.pos_update id=0.0.89 seq=56 pid=0 pos=5346,460,0
+h LOG drop.pos_update id=0.0.90 seq=56 pid=0 pos=5321,460,0
+h LOG drop.pos_update id=0.0.91 seq=56 pid=0 pos=5296,460,0
+h LOG drop.pos_update id=0.0.92 seq=56 pid=0 pos=5271,460,0
+h LOG drop.pos_update id=0.0.93 seq=56 pid=0 pos=5346,445,0
+h LOG drop.pos_update id=0.0.94 seq=56 pid=0 pos=5321,445,0
+h LOG drop.pos_update id=0.0.95 seq=56 pid=0 pos=5296,445,0
+h LOG drop.pos_update id=0.0.96 seq=56 pid=0 pos=5271,445,0
+h LOG drop.pos_update id=0.0.97 seq=56 pid=0 pos=5346,430,0
+h LOG drop.pos_update id=0.0.98 seq=56 pid=0 pos=5321,430,0
+h LOG drop.pos_update id=0.0.99 seq=56 pid=0 pos=5296,430,0
+h LOG drop.pos_update id=0.0.100 seq=56 pid=0 pos=5271,430,0
+h LOG drop.pos_update id=0.0.101 seq=56 pid=0 pos=5346,415,0
+h LOG drop.pos_update id=0.0.102 seq=56 pid=0 pos=5321,415,0
+h LOG drop.pos_update id=0.0.103 seq=56 pid=0 pos=5296,415,0
+h LOG drop.pos_update id=0.0.104 seq=56 pid=0 pos=5271,415,0
+h LOG drop.pos_update id=0.0.105 seq=56 pid=0 pos=5346,535,0
+h LOG drop.pos_update id=0.0.106 seq=56 pid=0 pos=5321,535,0
+h LOG drop.pos_update id=0.0.107 seq=56 pid=0 pos=5296,535,0
+h LOG drop.pos_update id=0.0.108 seq=56 pid=0 pos=5271,535,0
+h LOG drop.pos_update id=0.0.109 seq=56 pid=0 pos=5346,520,0
+h LOG drop.pos_update id=0.0.110 seq=56 pid=0 pos=5321,520,0
+h LOG drop.pos_update id=0.0.111 seq=56 pid=0 pos=5296,520,0
+h LOG drop.pos_update id=0.0.112 seq=56 pid=0 pos=5271,520,0
+h LOG drop.pos_update id=0.0.113 seq=56 pid=0 pos=5346,505,0
+h LOG drop.pos_update id=0.0.114 seq=56 pid=0 pos=5321,505,0
+h LOG drop.pos_update id=0.0.115 seq=56 pid=0 pos=5296,505,0
+h LOG drop.pos_update id=0.0.116 seq=56 pid=0 pos=5271,505,0
+h LOG drop.pos_update id=0.0.117 seq=56 pid=0 pos=5346,490,0
+h LOG drop.pos_update id=0.0.118 seq=56 pid=0 pos=5321,490,0
+h LOG drop.pos_update id=0.0.119 seq=56 pid=0 pos=5296,490,0
+h LOG drop.pos_update id=0.0.120 seq=56 pid=0 pos=5271,490,0
+MARK t=sliding
+TX h IDS frames=2 rows=362
+TX h IDM frames=59 rows=1416
+TXMAX h IDS bytes<=6000 ok
+TXMAX h IDM bytes<=8000 ok
+c1 LOG drop.pos_apply id=0.0.1 seq=59 pid=0 pos=5355,100,0
+c1 LOG drop.pos_apply id=0.0.2 seq=59 pid=0 pos=5330,100,0
+c1 LOG drop.pos_apply id=0.0.3 seq=59 pid=0 pos=5305,100,0
+c1 LOG drop.pos_apply id=0.0.4 seq=59 pid=0 pos=5280,100,0
+c1 LOG drop.pos_apply id=0.0.5 seq=59 pid=0 pos=5355,175,0
+c1 LOG drop.pos_apply id=0.0.6 seq=59 pid=0 pos=5330,175,0
+c1 LOG drop.pos_apply id=0.0.7 seq=59 pid=0 pos=5305,175,0
+c1 LOG drop.pos_apply id=0.0.8 seq=59 pid=0 pos=5280,175,0
+c1 LOG drop.pos_apply id=0.0.9 seq=59 pid=0 pos=5355,160,0
+c1 LOG drop.pos_apply id=0.0.10 seq=59 pid=0 pos=5330,160,0
+c1 LOG drop.pos_apply id=0.0.11 seq=59 pid=0 pos=5305,160,0
+c1 LOG drop.pos_apply id=0.0.12 seq=59 pid=0 pos=5280,160,0
+c1 LOG drop.pos_apply id=0.0.13 seq=59 pid=0 pos=5355,145,0
+c1 LOG drop.pos_apply id=0.0.14 seq=59 pid=0 pos=5330,145,0
+c1 LOG drop.pos_apply id=0.0.15 seq=59 pid=0 pos=5305,145,0
+c1 LOG drop.pos_apply id=0.0.16 seq=59 pid=0 pos=5280,145,0
+c1 LOG drop.pos_apply id=0.0.17 seq=59 pid=0 pos=5355,130,0
+c1 LOG drop.pos_apply id=0.0.18 seq=59 pid=0 pos=5330,130,0
+c1 LOG drop.pos_apply id=0.0.19 seq=59 pid=0 pos=5305,130,0
+c1 LOG drop.pos_apply id=0.0.20 seq=59 pid=0 pos=5280,130,0
+c1 LOG drop.pos_apply id=0.0.21 seq=59 pid=0 pos=5355,115,0
+c1 LOG drop.pos_apply id=0.0.22 seq=59 pid=0 pos=5330,115,0
+c1 LOG drop.pos_apply id=0.0.23 seq=59 pid=0 pos=5305,115,0
+c1 LOG drop.pos_apply id=0.0.24 seq=59 pid=0 pos=5280,115,0
+c1 LOG drop.pos_apply id=0.0.25 seq=59 pid=0 pos=5355,250,0
+c1 LOG drop.pos_apply id=0.0.26 seq=59 pid=0 pos=5330,250,0
+c1 LOG drop.pos_apply id=0.0.27 seq=59 pid=0 pos=5305,250,0
+c1 LOG drop.pos_apply id=0.0.28 seq=59 pid=0 pos=5280,250,0
+c1 LOG drop.pos_apply id=0.0.29 seq=59 pid=0 pos=5355,235,0
+c1 LOG drop.pos_apply id=0.0.30 seq=59 pid=0 pos=5330,235,0
+c1 LOG drop.pos_apply id=0.0.31 seq=59 pid=0 pos=5305,235,0
+c1 LOG drop.pos_apply id=0.0.32 seq=59 pid=0 pos=5280,235,0
+c1 LOG drop.pos_apply id=0.0.33 seq=59 pid=0 pos=5355,220,0
+c1 LOG drop.pos_apply id=0.0.34 seq=59 pid=0 pos=5330,220,0
+c1 LOG drop.pos_apply id=0.0.35 seq=59 pid=0 pos=5305,220,0
+c1 LOG drop.pos_apply id=0.0.36 seq=59 pid=0 pos=5280,220,0
+c1 LOG drop.pos_apply id=0.0.37 seq=59 pid=0 pos=5355,205,0
+c1 LOG drop.pos_apply id=0.0.38 seq=59 pid=0 pos=5330,205,0
+c1 LOG drop.pos_apply id=0.0.39 seq=59 pid=0 pos=5305,205,0
+c1 LOG drop.pos_apply id=0.0.40 seq=59 pid=0 pos=5280,205,0
+c1 LOG drop.pos_apply id=0.0.41 seq=59 pid=0 pos=5355,190,0
+c1 LOG drop.pos_apply id=0.0.42 seq=59 pid=0 pos=5330,190,0
+c1 LOG drop.pos_apply id=0.0.43 seq=59 pid=0 pos=5305,190,0
+c1 LOG drop.pos_apply id=0.0.44 seq=59 pid=0 pos=5280,190,0
+c1 LOG drop.pos_apply id=0.0.45 seq=59 pid=0 pos=5355,325,0
+c1 LOG drop.pos_apply id=0.0.46 seq=59 pid=0 pos=5330,325,0
+c1 LOG drop.pos_apply id=0.0.47 seq=59 pid=0 pos=5305,325,0
+c1 LOG drop.pos_apply id=0.0.48 seq=59 pid=0 pos=5280,325,0
+c1 LOG drop.pos_apply id=0.0.49 seq=59 pid=0 pos=5355,310,0
+c1 LOG drop.pos_apply id=0.0.50 seq=59 pid=0 pos=5330,310,0
+c1 LOG drop.pos_apply id=0.0.51 seq=59 pid=0 pos=5305,310,0
+c1 LOG drop.pos_apply id=0.0.52 seq=59 pid=0 pos=5280,310,0
+c1 LOG drop.pos_apply id=0.0.53 seq=59 pid=0 pos=5355,295,0
+c1 LOG drop.pos_apply id=0.0.54 seq=59 pid=0 pos=5330,295,0
+c1 LOG drop.pos_apply id=0.0.55 seq=59 pid=0 pos=5305,295,0
+c1 LOG drop.pos_apply id=0.0.56 seq=59 pid=0 pos=5280,295,0
+c1 LOG drop.pos_apply id=0.0.57 seq=59 pid=0 pos=5355,280,0
+c1 LOG drop.pos_apply id=0.0.58 seq=59 pid=0 pos=5330,280,0
+c1 LOG drop.pos_apply id=0.0.59 seq=59 pid=0 pos=5305,280,0
+c1 LOG drop.pos_apply id=0.0.60 seq=59 pid=0 pos=5280,280,0
+c1 LOG drop.pos_apply id=0.0.61 seq=59 pid=0 pos=5355,265,0
+c1 LOG drop.pos_apply id=0.0.62 seq=59 pid=0 pos=5330,265,0
+c1 LOG drop.pos_apply id=0.0.63 seq=59 pid=0 pos=5305,265,0
+c1 LOG drop.pos_apply id=0.0.64 seq=59 pid=0 pos=5280,265,0
+c1 LOG drop.pos_apply id=0.0.65 seq=59 pid=0 pos=5355,400,0
+c1 LOG drop.pos_apply id=0.0.66 seq=59 pid=0 pos=5330,400,0
+c1 LOG drop.pos_apply id=0.0.67 seq=59 pid=0 pos=5305,400,0
+c1 LOG drop.pos_apply id=0.0.68 seq=59 pid=0 pos=5280,400,0
+c1 LOG drop.pos_apply id=0.0.69 seq=59 pid=0 pos=5355,385,0
+c1 LOG drop.pos_apply id=0.0.70 seq=59 pid=0 pos=5330,385,0
+c1 LOG drop.pos_apply id=0.0.71 seq=59 pid=0 pos=5305,385,0
+c1 LOG drop.pos_apply id=0.0.72 seq=59 pid=0 pos=5280,385,0
+c1 LOG drop.pos_apply id=0.0.73 seq=59 pid=0 pos=5355,370,0
+c1 LOG drop.pos_apply id=0.0.74 seq=59 pid=0 pos=5330,370,0
+c1 LOG drop.pos_apply id=0.0.75 seq=59 pid=0 pos=5305,370,0
+c1 LOG drop.pos_apply id=0.0.76 seq=59 pid=0 pos=5280,370,0
+c1 LOG drop.pos_apply id=0.0.77 seq=59 pid=0 pos=5355,355,0
+c1 LOG drop.pos_apply id=0.0.78 seq=59 pid=0 pos=5330,355,0
+c1 LOG drop.pos_apply id=0.0.79 seq=59 pid=0 pos=5305,355,0
+c1 LOG drop.pos_apply id=0.0.80 seq=59 pid=0 pos=5280,355,0
+c1 LOG drop.pos_apply id=0.0.81 seq=59 pid=0 pos=5355,340,0
+c1 LOG drop.pos_apply id=0.0.82 seq=59 pid=0 pos=5330,340,0
+c1 LOG drop.pos_apply id=0.0.83 seq=59 pid=0 pos=5305,340,0
+c1 LOG drop.pos_apply id=0.0.84 seq=59 pid=0 pos=5280,340,0
+c1 LOG drop.pos_apply id=0.0.85 seq=59 pid=0 pos=5355,475,0
+c1 LOG drop.pos_apply id=0.0.86 seq=59 pid=0 pos=5330,475,0
+c1 LOG drop.pos_apply id=0.0.87 seq=59 pid=0 pos=5305,475,0
+c1 LOG drop.pos_apply id=0.0.88 seq=59 pid=0 pos=5280,475,0
+c1 LOG drop.pos_apply id=0.0.89 seq=59 pid=0 pos=5355,460,0
+c1 LOG drop.pos_apply id=0.0.90 seq=59 pid=0 pos=5330,460,0
+c1 LOG drop.pos_apply id=0.0.91 seq=59 pid=0 pos=5305,460,0
+c1 LOG drop.pos_apply id=0.0.92 seq=59 pid=0 pos=5280,460,0
+c1 LOG drop.pos_apply id=0.0.93 seq=59 pid=0 pos=5355,445,0
+c1 LOG drop.pos_apply id=0.0.94 seq=59 pid=0 pos=5330,445,0
+c1 LOG drop.pos_apply id=0.0.95 seq=59 pid=0 pos=5305,445,0
+c1 LOG drop.pos_apply id=0.0.96 seq=59 pid=0 pos=5280,445,0
+c1 LOG drop.pos_apply id=0.0.97 seq=59 pid=0 pos=5355,430,0
+c1 LOG drop.pos_apply id=0.0.98 seq=59 pid=0 pos=5330,430,0
+c1 LOG drop.pos_apply id=0.0.99 seq=59 pid=0 pos=5305,430,0
+c1 LOG drop.pos_apply id=0.0.100 seq=59 pid=0 pos=5280,430,0
+c1 LOG drop.pos_apply id=0.0.101 seq=59 pid=0 pos=5355,415,0
+c1 LOG drop.pos_apply id=0.0.102 seq=59 pid=0 pos=5330,415,0
+c1 LOG drop.pos_apply id=0.0.103 seq=59 pid=0 pos=5305,415,0
+c1 LOG drop.pos_apply id=0.0.104 seq=59 pid=0 pos=5280,415,0
+c1 LOG drop.pos_apply id=0.0.105 seq=59 pid=0 pos=5355,535,0
+c1 LOG drop.pos_apply id=0.0.106 seq=59 pid=0 pos=5330,535,0
+c1 LOG drop.pos_apply id=0.0.107 seq=59 pid=0 pos=5305,535,0
+c1 LOG drop.pos_apply id=0.0.108 seq=59 pid=0 pos=5280,535,0
+c1 LOG drop.pos_apply id=0.0.109 seq=59 pid=0 pos=5355,520,0
+c1 LOG drop.pos_apply id=0.0.110 seq=59 pid=0 pos=5330,520,0
+c1 LOG drop.pos_apply id=0.0.111 seq=59 pid=0 pos=5305,520,0
+c1 LOG drop.pos_apply id=0.0.112 seq=59 pid=0 pos=5280,520,0
+c1 LOG drop.pos_apply id=0.0.113 seq=59 pid=0 pos=5355,505,0
+c1 LOG drop.pos_apply id=0.0.114 seq=59 pid=0 pos=5330,505,0
+c1 LOG drop.pos_apply id=0.0.115 seq=59 pid=0 pos=5305,505,0
+c1 LOG drop.pos_apply id=0.0.116 seq=59 pid=0 pos=5280,505,0
+c1 LOG drop.pos_apply id=0.0.117 seq=59 pid=0 pos=5355,490,0
+c1 LOG drop.pos_apply id=0.0.118 seq=59 pid=0 pos=5330,490,0
+c1 LOG drop.pos_apply id=0.0.119 seq=59 pid=0 pos=5305,490,0
+c1 LOG drop.pos_apply id=0.0.120 seq=59 pid=0 pos=5280,490,0
+MARK t=stopped
+h WHERE pk120 5355 535 0
+c1 WHERE BP_StaticItemContainer_C_s120 5355 535 0
+h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= idrop: reg=120 loc=120 claims=0 pre=0 registered=120 spawned=0 took=0 lost=0 fixed=0 mc: pid=0 views=1 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0

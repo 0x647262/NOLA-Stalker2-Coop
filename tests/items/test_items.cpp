@@ -45,6 +45,9 @@ struct Act
     std::vector<s2x_is::Inst> st;
     long long money = 0;
     std::vector<std::pair<std::string, bool>> ic;
+    V3 vel;
+    bool glide = false;
+    bool phys = true;
 };
 
 std::string g_root;
@@ -356,6 +359,14 @@ class Fake : public Env
         if (!a)
             return false;
         a->pos = v;
+        return true;
+    }
+    bool setArtifactPhysics(Obj o, bool on) override
+    {
+        Act *a = act(o);
+        if (!a)
+            return false;
+        a->phys = on;
         return true;
     }
     bool alive(Obj o, bool &out) override
@@ -1487,6 +1498,46 @@ void cmd(Fake &F, const std::string &l, const std::vector<std::string> &w, const
     }
     else if (c == "dstat")
         emit("DSTAT " + status());
+    else if (c == "mv" || c == "glide" || c == "where")
+    {
+        // mv/glide/where take an actor name, or a prefix ending in '*'.
+        const std::string &nm = w[1];
+        const bool pre = !nm.empty() && nm.back() == '*';
+        for (auto &a : F.acts)
+        {
+            if (pre ? a.name.compare(0, nm.size() - 1, nm, 0, nm.size() - 1) != 0 : a.name != nm)
+                continue;
+            if (c == "mv")
+                a.pos = {num(w[2]), num(w[3]), num(w[4])};
+            else if (c == "glide")
+            {
+                a.vel = {num(w[2]), num(w[3]), num(w[4])};
+                a.glide = a.vel.x != 0 || a.vel.y != 0 || a.vel.z != 0;
+            }
+            else
+                emit("WHERE " + a.name + " " + std::to_string((long long)std::llround(a.pos.x)) + " " +
+                     std::to_string((long long)std::llround(a.pos.y)) + " " +
+                     std::to_string((long long)std::llround(a.pos.z)));
+        }
+    }
+    else if (c == "dropmany")
+    {
+        // dropmany <prefix> <first> <count> <sid> <x> <y> <z> <dx> <dy>: drops <count> items one after another
+        F.loadMeshes();
+        const int first = (int)num(w[2]), n = (int)num(w[3]);
+        for (int k = 0; k < n; ++k)
+        {
+            F.acts[0].inv[w[4]] -= 1;
+            Act a;
+            a.name = w[1] + std::to_string(first + k);
+            a.cls = "BP_StaticItemContainer_C";
+            a.mesh = F.sid2mesh[w[4]];
+            a.pos = {num(w[5]) + num(w[8]) * k, num(w[6]) + num(w[9]) * k, num(w[7])};
+            a.cont = true;
+            F.acts.push_back(a);
+            F.byName[a.name] = (int)F.acts.size() - 1;
+        }
+    }
     else if (c == "pick")
     {
         auto f = F.byName.find(w[1]);
@@ -1535,6 +1586,12 @@ void cmd(Fake &F, const std::string &l, const std::vector<std::string> &w, const
         emit("BAD " + l);
 }
 
+struct TxStat
+{
+    size_t bytes = 0, frames = 0, rows = 0;
+    std::string last;
+    double lastAt = -1e9;
+};
 struct Node
 {
     std::string nm;
@@ -1542,6 +1599,7 @@ struct Node
     void *st = nullptr;
     std::string x1, inject;
     bool up = true, drop = false;
+    std::map<std::string, TxStat> tx;
 };
 
 std::string x1Of()
@@ -1627,7 +1685,7 @@ int runMc(std::ifstream &in, int n, const std::string &root, const std::string &
                 return &d;
         return nullptr;
     };
-    double T = 0;
+    double T = 0, txT0 = 0;
     std::string l;
     while (std::getline(in, l))
     {
@@ -1668,10 +1726,30 @@ int runMc(std::ifstream &in, int n, const std::string &root, const std::string &
                     if (!d.up)
                         continue;
                     d.F.t = T;
+                    for (auto &a : d.F.acts)
+                        if (a.glide && a.phys)
+                            a.pos = {a.pos.x + a.vel.x * 0.1, a.pos.y + a.vel.y * 0.1, a.pos.z + a.vel.z * 0.1};
                     enter(d);
                     tick100();
                     d.x1 = x1Of() + d.inject;
                     leaveNode(d);
+                    // Wire accounting: #IDS counts when its payload changed or the 5 s keyframe is due (the slow
+                    // tag path does not resend an unchanged body in between), #IDM counts every non-empty tick.
+                    const auto tg = tagsOf(d.x1);
+                    for (const char *tag : {"IDS", "IDM"})
+                    {
+                        auto it = tg.find(tag);
+                        if (it == tg.end() || it->second.empty())
+                            continue;
+                        TxStat &s = d.tx[tag];
+                        if (tag[2] == 'S' && it->second == s.last && T - s.lastAt < 5.0)
+                            continue;
+                        s.last = it->second;
+                        s.lastAt = T;
+                        s.bytes += it->second.size() + 5;
+                        s.frames += 1;
+                        s.rows += (size_t)std::count(it->second.begin(), it->second.end(), '|') + 1;
+                    }
                 }
                 Node &h = N[0];
                 for (int k = 1; k < n; ++k)
@@ -1691,6 +1769,33 @@ int runMc(std::ifstream &in, int n, const std::string &root, const std::string &
         }
         else if (c == "mark")
             emit("MARK t=" + w[1]);
+        else if (c == "txreset")
+        {
+            for (auto &d : N)
+                d.tx.clear();
+            txT0 = T;
+        }
+        else if (c == "tx" || c == "txmax")
+        {
+            // tx <node> <TAG>: sent frames/rows/bytes since txreset.
+            // txmax <node> <TAG> <frames|rows|bytes> <max>: bytes is per second.
+            Node *d = byName(w[1]);
+            if (!d)
+            {
+                emit("BAD " + l);
+                continue;
+            }
+            const TxStat s = d->tx[w[2]];
+            if (c == "tx")
+                emit("TX " + w[1] + " " + w[2] + " frames=" + std::to_string(s.frames) +
+                     " rows=" + std::to_string(s.rows));
+            else
+            {
+                const double v = w[3] == "bytes" ? (double)s.bytes / std::max(0.1, T - txT0)
+                                                 : (w[3] == "rows" ? (double)s.rows : (double)s.frames);
+                emit("TXMAX " + w[1] + " " + w[2] + " " + w[3] + "<=" + w[4] + " " + (v <= num(w[4]) ? "ok" : "OVER"));
+            }
+        }
         else if (c == "leave" || c == "join")
         {
             Node *d = byName(w[1]);
@@ -4261,6 +4366,8 @@ static int track9AFixes()
         h.acts[hArt].pos = {5220, 300, 130};
         h.step(3.0);
         h.step(3.4);
+        outIDS(); // notes the move; the snapshot carries the new position once the drop has been still for a second
+        h.step(4.6);
         std::string idsPos = outIDS();
         check(idsPos.find("E;1.0.1;1;1;EArtifactChocolate;1;5220;300;130;") != std::string::npos &&
                   idsPos.find("P;1.0.1;1;0") != std::string::npos,
