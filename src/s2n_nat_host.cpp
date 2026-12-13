@@ -419,13 +419,13 @@ auto host_phantom_mark(HSel &s, const std::string &why) -> void
 }
 
 // Called once when a row first appears: classes and prototypes that are
-// phantoms by definition, then the clones a nearby summon cast has just made.
+// phantoms by definition (any class, human or mutant: Faust's clones share
+// Faust's class), then the clones a nearby summon cast has just made. Only that
+// second step, the summon-cast window, is limited to mutants.
 auto host_phantom_first(HSel &s, UObject *o, double now) -> void
 {
-    if (cls_phantom(s.ci))
-        host_phantom_mark(s, "class");
-    else if (s2nat::summon_proto_sid(s.nsid))
-        host_phantom_mark(s, "proto");
+    if (const char *why = s2nat::phantom_first_why(cls_phantom(s.ci), s.nsid))
+        host_phantom_mark(s, why);
     if (s.phantom || !s.mut || H.summons.empty())
         return;
     H.summons.erase(std::remove_if(H.summons.begin(), H.summons.end(),
@@ -465,7 +465,7 @@ auto host_keep(UObject *o, int ci, bool alive, double d2, double now, std::unord
         host_phantom_first(s, o, now);
         ws_host_reenter(s.uid);
     }
-    if (s.mut && !s.phantom && s.nsid.empty() && s.nsidTries < 8 && now - s.nsidAt >= 0.5)
+    if (!s.phantom && s.nsid.empty() && s.nsidTries < 8 && now - s.nsidAt >= 0.5)
     {
         // The prototype of a freshly summoned actor may not be written yet at
         // first sight; look again a few times before giving up.
@@ -1079,6 +1079,74 @@ auto inv_comp(UObject *a) -> uint8_t *
 }
 int g_hmMon = 0, g_hmSent = 0, g_hmDyn = 0, g_hmInv[3] = {}, g_hmLog = 0, g_hmCur = 0, g_hmRe = 0, g_abLog = 0,
     g_eqHeldLog = 0;
+int g_abTx = 0, g_abTxLog = 0, g_abTxRate = 0, g_abTxSkip = 0, g_abTxDmgSkip = 0;
+// The remote player whose stand-in the caster is aimed at (its AI focus).
+auto host_focus_peer(UObject *o, UObject *me, const std::vector<HPl> *pl, UObject *pup, UObject *tgt, int &view,
+                     int &pid) -> bool
+{
+    UObject *f = focus_of(o);
+    if (!f || f == me)
+        return false;
+    if (!pl)
+    {
+        view = 0;
+        pid = -1;
+        return f == pup || f == tgt;
+    }
+    for (const HPl &p : *pl)
+        if (f == p.pup || f == p.tgt)
+        {
+            view = p.view;
+            pid = p.pid;
+            return true;
+        }
+    return false;
+}
+// A montage start that maps to an ability with a cast-time effect, aimed at a
+// remote player's stand-in: queue one "NA" cast for that peer. The joiner
+// applies the effects from the same table.
+auto host_ability_tx(HSel &s, UObject *o, double now, UObject *me, const std::vector<HPl> *pl, UObject *pup,
+                     UObject *tgt) -> void
+{
+    const std::string &path = s.mon[0].path;
+    const int mask = s2nat::g_abilMask;
+    if (mask == 0 || path.empty())
+        return;
+    const s2n_abil::Resolved r = s2n_abil::resolve(s2n_abil::table(), path, mask);
+    // Only a cast aimed at a joiner is counted or sent.
+    if (r.why != s2n_abil::Why::ok && r.why != s2n_abil::Why::damage_only)
+    {
+        if (r.why != s2n_abil::Why::no_montage)
+            ++g_abTxSkip;
+        return;
+    }
+    int view = 0, pid = -1;
+    double x = 0, y = 0, z = 0;
+    const bool aimed = host_focus_peer(o, me, pl, pup, tgt, view, pid);
+    if (aimed && r.dmgSkipped > 0)
+        ++g_abTxDmgSkip;
+    if (s2n_abil::host_gate(mask != 0, r, aimed) != s2n_abil::Why::ok || view < 0 || view >= s2nmc::kViews ||
+        !loc_of(o, x, y, z))
+        return;
+    if (!H.abRate.allow(s.uid, path, now, r.gapS))
+    {
+        ++g_abTxRate;
+        return;
+    }
+    if (!H.abOut[view].push(now, s.uid, path, x, y, z))
+        return;
+    ++g_abTx;
+    if (g_abTxLog < 200 || g_abTx % 25 == 0)
+    {
+        ++g_abTxLog;
+        char b[360];
+        snprintf(
+            b, sizeof b,
+            "npc.ability_tx uid=%d nm=%s ab=%s cand=%zu fx=%zu dmg_skip=%zu gap_s=%.0f tgt=peer view=%d pid=%d n=%d",
+            s.uid, s.nm.c_str(), r.ab.c_str(), r.cand, r.fx.size(), r.dmgSkipped, r.gapS, view, pid, g_abTx);
+        logl(b);
+    }
+}
 // One line per mutant montage start: what it is, who it is aimed at (the AI's
 // focused enemy), and how far that is. Rate limited per mutant and in total.
 auto host_ability_log(HSel &s, UObject *o, double now, UObject *me, const std::vector<HPl> *pl, UObject *pup,
@@ -1128,6 +1196,7 @@ auto host_mab(HSel &s, UObject *o, double now, uint32_t &fl, int &bs, std::strin
               bool emit_ascii = true) -> void
 {
     int inv = -1;
+    s.abMont = false;
     if (C.natmab & 2)
     {
         bool has =
@@ -1153,10 +1222,12 @@ auto host_mab(HSel &s, UObject *o, double now, uint32_t &fl, int &bs, std::strin
         return;
     HSel::HMon &hm = s.mon[0];
     int sq0 = hm.seq;
+    const void *mont0 = hm.m;
     UObject *mMesh = obj_at(o, STR("Mesh"));
     if (!mMesh)
         mMesh = prop_obj(o, STR("Mesh"));
     bs = host_mon(hm, anim_fast(mMesh), now);
+    s.abMont = bs != 0 && s2n_abil::montage_started(mont0, hm.m);
     // A clone playing the summon montage itself opens no window: only a real caster makes clones.
     if (bs != 0 && bs != sq0 && !s.phantom && s2nat::summon_montage(hm.path))
     {
@@ -1465,11 +1536,11 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
         float mh = s.maxHp > 0.f ? s.maxHp : 1.f;
         int hpp = s2nmc::hp_wire(hp, mh, g_cpHp == 1);
         bool zFakeNow = false;
+        if (s.phantom)
+            fl |= s2nat::kHostPhantom;
         if (s.mut)
         {
             fl |= 1024;
-            if (s.phantom)
-                fl |= s2nat::kHostPhantom;
             ++H.nMutSent;
         }
         else if (is_zombie_seh(o))
@@ -1587,6 +1658,8 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
         if (C.natmab && al && s.mut)
         {
             host_mab(s, o, now, fl, bs, mm, mre, ascii_out != nullptr);
+            if (s.abMont)
+                host_ability_tx(s, o, now, me, pl, pup, tgt);
             if (s.abNew)
                 host_ability_log(s, o, now, me, pl, pup, tgt);
             if (bin_out && bin_out->snap && bs != 0 && !s.mon[0].path.empty())
@@ -1685,7 +1758,10 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
             cb |= (s.hitN & 255) << 8;
             if (cb & 1)
                 ++H.combat;
+            const void *monPrev = s.mon[0].m;
             bs = host_mon(s.mon[0], ai, now, true);
+            if (bs != 0 && s2n_abil::montage_started(monPrev, s.mon[0].m))
+                host_ability_tx(s, o, now, me, pl, pup, tgt);
             ws = host_mon(s.mon[1], anim_fast(wpnComp), now);
             if (foc && foc != me && (pl || (foc != pup && foc != tgt)))
             {
@@ -2342,7 +2418,9 @@ auto host_clear_sel() -> void
         H.nuDueV[v] = false;
         H.vs[v] = s2nmc::ViewSt{};
         H.viewPid[v] = -1;
+        H.abOut[v].clear();
     }
+    H.abRate.clear();
     H.nu.clear();
     H.nuDue = false;
     H.fd.reset();
@@ -2356,6 +2434,7 @@ auto host_view_reset(int v) -> void
     if (v < 0 || v >= s2nmc::kViews)
         return;
     dmg_reset_view(v);
+    H.abOut[v].clear();
     H.perPrev[v].clear();
     H.vs[v] = s2nmc::ViewSt{};
     for (auto &[o, s] : H.sel)
@@ -2936,8 +3015,11 @@ auto host_stats(double now, double t0, size_t bytes) -> void
             char bq[160];
             snprintf(bq, sizeof bq, " natqg=%d qg_rows=%d qg_nu=%d qg_calls=%d qg_fail=%d", C.natqg, H.nQgRows, H.nQgNu,
                      g_qgCalls, g_qgFail);
+            char bab[120];
+            snprintf(bab, sizeof bab, " nabil=%d ab_tx=%d ab_rate=%d ab_skip=%d ab_dmg_skip=%d", s2nat::g_abilMask,
+                     g_abTx, g_abTxRate, g_abTxSkip, g_abTxDmgSkip);
             logl(std::string(b) + " cov_sent=" + std::to_string(g_covSent) + " gen_sent=" + std::to_string(g_genSent) +
-                 " wp_reread=" + std::to_string(g_wpReread) + bb6 + bm + bg + ba + bq + " natrhost=" +
+                 " wp_reread=" + std::to_string(g_wpReread) + bb6 + bm + bg + ba + bq + bab + " natrhost=" +
                  std::to_string(C.natrhost) + " rad_cm=" + std::to_string(std::lround(H.nr)) + " rad_src=" +
                  (H.rSrc == 1   ? "alife"
                   : H.rSrc == 2 ? "natr_fail"
@@ -3004,6 +3086,7 @@ auto host_stats(double now, double t0, size_t bytes) -> void
         g_lgUs = g_lgUsMax = 0;
         g_lgCalls = 0;
         g_hmMon = g_hmSent = g_hmDyn = g_hmCur = g_hmRe = 0;
+        g_abTx = g_abTxRate = g_abTxSkip = g_abTxDmgSkip = 0;
         std::fill(std::begin(g_hmInv), std::end(g_hmInv), 0);
         H.combat = H.monts = H.montDyn = H.hits = H.mRe = 0;
         H.mBytes = 0;

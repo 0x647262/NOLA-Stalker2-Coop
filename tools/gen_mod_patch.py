@@ -51,6 +51,7 @@ D1_EAV_TABLES = frozenset(
         "revive_heal.tsv",
         "s2u_choice.tsv",
         "nat_classes.tsv",
+        "nat_abilities.tsv",
         "s2u_cine.tsv",
         "s2u_actions.tsv",
         "s2u_anomaly.tsv",
@@ -663,7 +664,7 @@ def _load_vanilla_nat_classes(data_dir: str) -> set[str]:
 def _infer_ai_kind(cls_name: str) -> str:
     low = cls_name.lower()
     if "phantom" in low:
-        return "mutant_phantom"
+        return "human_phantom" if "human" in low else "mutant_phantom"
     if "human" in low or "stalker" in low or "bandit" in low or "npc" in low:
         return "human"
     return "mutant"
@@ -829,11 +830,11 @@ def validate_patch_dir(patch_dir: str) -> list[str]:
             for idx, ln in enumerate(lines[1:], 2):
                 if len(ln.split("\t")) < 2:
                     errs.append(f"pup_wshot_anim.tsv:{idx}: expected >=2 cols")
-        elif low == "nat_classes.tsv" and (
+        elif low in ("nat_classes.tsv", "nat_abilities.tsv") and (
             not lines
             or not (lines[0].startswith("k1\t") and lines[0].endswith("\tt\tv"))
         ):
-            errs.append("nat_classes.tsv: invalid D1 EAV header")
+            errs.append(f"{low}: invalid D1 EAV header")
     return errs
 
 

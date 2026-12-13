@@ -420,6 +420,88 @@ def check_mc_tags_tsv(d1_path, src_dir=None):
     return errs
 
 
+def check_nat_abilities_tsv(path):
+    """Shape of nat_abilities.tsv (k1 k2 k3 t v): montage/ability rows and summon template rows."""
+    if not os.path.isfile(path):
+        return [f"missing {path}"]
+    with open(path, encoding="utf-8", newline="") as f:
+        raw = f.read()
+    if "\r" in raw:
+        return [f"{path} must use LF line endings"]
+    lines = raw.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    if not lines or lines[0] != "k1\tk2\tk3\tt\tv":
+        return [f"{path} header {lines[:1]}, expected k1 k2 k3 t v"]
+    fields = {
+        "stype": "s",
+        "sfx": "s",
+        "sft": "s",
+        "sfc": "s",
+        "sdmax": "f",
+        "scd": "f",
+        "slos": "i",
+    }
+    errs = []
+    seen = set()
+    pairs = {}
+    templates = 0
+    for lineno, line in enumerate(lines[1:], 2):
+        cols = line.split("\t")
+        if len(cols) != 5:
+            errs.append(f"{path}:{lineno} expected 5 columns, got {len(cols)}")
+            continue
+        k1, k2, k3, typ, val = cols
+        if tuple(cols[:3]) in seen:
+            errs.append(f"{path}:{lineno} duplicate key {cols[:3]}")
+        seen.add(tuple(cols[:3]))
+        if not (k1.startswith("s") and k2.startswith("s") and len(k2) > 1):
+            errs.append(f"{path}:{lineno} key cells need an s type letter")
+            continue
+        if k1 == "ssummon":
+            templates += 1
+            if k3 != "sab" or typ != "s" or not val:
+                errs.append(f"{path}:{lineno} summon row must be sab/s/<abilities>")
+            continue
+        if not k1.startswith("s/Game/"):
+            errs.append(f"{path}:{lineno} montage path must start with /Game/: {k1!r}")
+        if k3 not in fields or typ != fields[k3]:
+            errs.append(f"{path}:{lineno} unexpected field {k3!r} type {typ!r}")
+            continue
+        pairs.setdefault((k1, k2), {})[k3] = val
+        if k3 == "sfx":
+            sids = val.split(",")
+            bad = [x for x in sids if not x or x.lower() == "empty" or x != x.strip()]
+            if bad:
+                errs.append(f"{path}:{lineno} sentinel or blank effect sid in {val!r}")
+        elif k3 == "sdmax":
+            try:
+                if not float(val) > 0:
+                    raise ValueError
+            except ValueError:
+                errs.append(f"{path}:{lineno} bad sdmax {val!r}")
+    for (k1, k2), f in sorted(pairs.items()):
+        if "stype" not in f:
+            errs.append(f"{path}: {k1[1:]!r} / {k2[1:]!r} has no stype row")
+        n = len(f.get("sfx", "").split(",")) if "sfx" in f else 0
+        for k in ("sft", "sfc"):
+            if k in f and len(f[k].split(",")) != n:
+                errs.append(f"{path}: {k2[1:]!r} {k} does not match sfx in length")
+        if n and "sft" not in f:
+            errs.append(f"{path}: {k2[1:]!r} has effects without types")
+        for c in f.get("sfc", "").split(",") if "sfc" in f else ():
+            try:
+                if not 0 < float(c) <= 1:
+                    raise ValueError
+            except ValueError:
+                errs.append(f"{path}: {k2[1:]!r} bad effect chance {c!r}")
+    if not errs:
+        print(
+            f"PASS nat_abilities.tsv: {len(pairs)} montage/ability pairs, {templates} summon templates"
+        )
+    return errs
+
+
 def check_gen_x0_data():
     script = os.path.join(TOOLS, "gen_x0_data.py")
     r = subprocess.run(
@@ -561,6 +643,7 @@ def main():
     errs.extend(check_mod_meta_tsv(os.path.join(DATA, "mod_meta.tsv")))
     errs.extend(check_artspawn_tsv(os.path.join(DATA, "s2u_artspawn.tsv")))
     errs.extend(check_detector_tsv(os.path.join(DATA, "s2u_detector.tsv")))
+    errs.extend(check_nat_abilities_tsv(os.path.join(DATA, "nat_abilities.tsv")))
     errs.extend(check_gen_x0_data())
     errs.extend(check_gen_texts())
     errs.extend(check_logfmt_lint())

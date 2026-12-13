@@ -1319,6 +1319,7 @@ def nat_build(ctx: Ctx) -> list[Step]:
         "mc",
         "gait",
         "mab",
+        "abil",
         "dsdrop",
         "look",
         "qobj",

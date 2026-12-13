@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 void s2n_nat_install();
@@ -42,12 +45,38 @@ constexpr uint32_t kHostPhantom = 1u << 30;
 // natphantom=0 turns phantom handling off on both roles: the host stops
 // marking clones and the client reads every row as an ordinary mutant.
 inline bool g_phantomOn = true;
-// Prototype sids the summon abilities spawn their clones from (pseudodog
-// combat/retreat clones, the cat collar clone). The clone shares the class of
-// its summoner, so the prototype is the only static marker.
+// nabil: 0 turns the ability relay off on both roles, bit 1 relays non-damage
+// effects, bit 2 also damage effects.
+inline int g_abilMask = 1;
+// Summon templates loaded from data/nat_abilities.tsv: prototypes that only a
+// summon ability spawns (Faust's clones, the pseudodog and cat clones), never a
+// real species. Empty until the table is read.
+inline std::unordered_set<std::string> g_summonTemplates;
+inline void set_summon_templates(std::unordered_set<std::string> t)
+{
+    g_summonTemplates = std::move(t);
+}
+// Prototype sids the summon abilities spawn their clones from. The clone
+// shares the class of its summoner, so the prototype is the only static marker.
+// Any class qualifies, human or mutant. Without the table the three clones the
+// first release knew are used.
 inline bool summon_proto_sid(const std::string &sid)
 {
+    if (!g_summonTemplates.empty())
+        return g_summonTemplates.count(sid) > 0;
     return sid == "PseudoDogCombatSummon" || sid == "PseudoDogRetreatSummon" || sid == "Bayun_Collar_Clone";
+}
+// Why a host row is a phantom when it first appears: its class is a phantom
+// class, or its prototype is a summon template. The class kind (human or
+// mutant) does not matter: Faust's clones are human-class rows. nullptr when it
+// is neither.
+inline const char *phantom_first_why(bool clsPhantom, const std::string &nsid)
+{
+    if (!g_phantomOn)
+        return nullptr;
+    if (clsPhantom)
+        return "class";
+    return summon_proto_sid(nsid) ? "proto" : nullptr;
 }
 // Montage name of a summon cast that spawns same-class clones (the deer summon
 // spawns other species and is excluded by the same-class rule on the host).
@@ -303,6 +332,7 @@ struct Config
     int natdeadkeep = 1;
     int natdeadpos = 1;
     int natphantom = 1;
+    int nabil = 1;
     int nateqhold = 1;
     int natwide = 1;
     int natfar = 1;
@@ -396,6 +426,15 @@ struct ClsRow
     double hpmax = 0, walk = 0, run = 0, sprint = 0, invis = 0;
 };
 void classes(const std::vector<ClsRow> &rows);
+// One row of data/nat_abilities.tsv (keys without their type prefix).
+struct AbilRow
+{
+    std::string montage, ability, field, v;
+};
+void abilities(const std::vector<AbilRow> &rows);
+// Wire tag "NA": ability casts for one view (host), and a received value (joiner).
+std::string host_ab(int view);
+void client_ab(std::string_view s);
 std::string lk_hold(const std::string &slot, const std::string &key, double age, double lease, double hmax);
 int lk_off(uint64_t a, int on, double lease);
 bool cl_swap(const std::string &hid, uint64_t loot, uint64_t src, int &mism);

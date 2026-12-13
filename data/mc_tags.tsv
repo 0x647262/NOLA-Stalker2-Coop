@@ -353,6 +353,12 @@ sND	sscope	s	personal
 sND	srelay	i	0
 sND	srule	s	per_client_target_view
 sND	slane	i	0
+sNA	smodule	s	nat
+sNA	sfrom	s	host
+sNA	sscope	s	personal
+sNA	srelay	i	0
+sNA	srule	s	per_client_target_view
+sNA	slane	i	0
 sWS	smodule	s	wshot
 sWS	sfrom	s	host
 sWS	sscope	s	host

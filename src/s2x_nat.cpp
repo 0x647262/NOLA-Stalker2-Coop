@@ -70,6 +70,8 @@ std::string host_bin(int mode, uint64_t me, double rx, double ry, double rz, uin
 std::string host_views_bin(uint64_t me, const std::vector<Player> &pl, std::string &bin_out);
 std::string host_nd(int view);
 void client_nd(std::string_view s);
+std::string host_ab(int view);
+void client_ab(std::string_view s);
 bool take_dirty_on_pawn();
 } // namespace s2nat
 
@@ -206,6 +208,21 @@ std::string host_nd_out(int v)
     catch (...)
     {
         err("host_nd");
+        return std::string();
+    }
+}
+
+std::string host_ab_out(int v)
+{
+    if (f_natnpc().i() != 1 || !is_host())
+        return std::string();
+    try
+    {
+        return s2nat::host_ab(v);
+    }
+    catch (...)
+    {
+        err("host_ab");
         return std::string();
     }
 }
@@ -393,6 +410,7 @@ void tick100()
         cfg.natdeadkeep = NAT_FI("natdeadkeep", 1) == 1 ? 1 : 0;
         cfg.natdeadpos = NAT_FI("natdeadpos", 1) == 1 ? 1 : 0;
         cfg.natphantom = NAT_FI("natphantom", 1) == 1 ? 1 : 0;
+        cfg.nabil = (int)std::clamp<int64_t>(NAT_FI("nabil", 1), 0, 3);
         cfg.nateqhold = NAT_FI("nateqhold", 1) == 1 ? 1 : 0;
         cfg.natwide = NAT_FI("natwide", 1) == 1 ? 1 : 0;
         cfg.natfar = NAT_FI("natfar", 1) == 1 ? 1 : 0;
@@ -515,24 +533,53 @@ void load_classes()
     for (auto &[k, c] : by)
     {
         v.push_back(c);
-        mut += c.kind != "human";
-        spd += c.kind != "human" && c.walk > 0 && c.run > 0;
+        const bool human = c.kind == "human" || c.kind == "human_phantom";
+        mut += !human;
+        spd += !human && c.walk > 0 && c.run > 0;
         inv += c.invis > 0;
     }
     s2nat::classes(v);
     logf("npc.classes ok=1 count=%d mutants=%d with_speed=%d with_invis=%d", (int)v.size(), mut, spd, inv);
 }
 
+void load_abilities()
+{
+    std::vector<TsvRow> rows;
+    std::string e;
+    if (!data_tsv("nat_abilities.tsv", rows, &e))
+    {
+        logf(LogLevel::Warn, "npc.abilities ok=0 file=nat_abilities.tsv err=%s", lf_q(e).c_str());
+        return;
+    }
+    std::vector<s2nat::AbilRow> v;
+    int summons = 0;
+    for (const TsvRow &r : rows)
+    {
+        if (r.key.size() < 3)
+            continue;
+        v.push_back({r.key[0], r.key[1], r.key[2], r.v});
+        summons += r.key[0] == "summon";
+    }
+    s2nat::abilities(v);
+    logf("npc.abilities ok=1 rows=%d summon_templates=%d", (int)v.size(), summons);
+}
+
 void init()
 {
     s2n_nat_install();
     load_classes();
+    load_abilities();
     own_tag(Mod::x0, "NN", [] { return host_out(); });
     own_tag_view(Mod::x0, "NNV", [](int v) { return host_view_out(v); });
     own_tag_view(Mod::x0, "ND", [](int v) { return host_nd_out(v); });
     on_tag(Mod::x0, "ND", [](std::string_view v, const Snap &) {
         if (!is_host() && f_natnpc().i() == 1 && !s2nat::poll_fresh() && !v.empty())
             s2nat::client_nd(v);
+    });
+    own_tag_view(Mod::x0, "NA", [](int v) { return host_ab_out(v); });
+    on_tag(Mod::x0, "NA", [](std::string_view v, const Snap &) {
+        if (!is_host() && f_natnpc().i() == 1 && !s2nat::poll_fresh() && !v.empty())
+            s2nat::client_ab(v);
     });
     own_tag(Mod::x0, "NB", []() -> std::string {
         if (is_host())

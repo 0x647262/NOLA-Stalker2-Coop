@@ -23,6 +23,7 @@ file	s2u_trade.tsv	a	s2m_pop.cpp readFile			trader places; without it the A-Life
 file	s2u_questitems.txt	a	s2n_join.cpp quest_set			quest item SIDs carried in the join snapshot; without it the join hands no quest items
 file	s2u_vendor.tsv	a	s2m_pop.cpp readFile			vendor table (per-player vendors)
 file	nat_classes.tsv	a	s2x_nat.cpp data_tsv			natnpc class table; without it only the natcls class is synced
+file	nat_abilities.tsv	a	s2x_nat.cpp data_tsv			montage to ability effects and summon templates; without it clones of other species than the built-in three are not marked and mutant ability effects (nabil) are not relayed
 file	mc_tags.tsv	a	s2r_x0.cpp data			relay hub x1 tags for 3+ players
 file	qmute_client.txt	a	s2m_solo.cpp data			client quest mute list
 file	s2u_cine.tsv	a	s2m_travel_x0.cpp data			cinematic table

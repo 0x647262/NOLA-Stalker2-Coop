@@ -538,9 +538,9 @@ inline Schema schema_for(std::string_view name)
 
     // Mode 1: D1 EAV tables (header k1 [k2 ...] t v).
     if (low == "weapons_main.tsv" || low == "diff_weapon_mult_main.tsv" || low == "revive_heal.tsv" ||
-        low == "s2u_choice.tsv" || low == "nat_classes.tsv" || low == "s2u_cine.tsv" || low == "s2u_actions.tsv" ||
-        low == "s2u_anomaly.tsv" || low == "s2u_destruct.tsv" || low == "s2u_wshot.tsv" || low == "s2u_qevent.tsv" ||
-        low == "s2u_qdrop.tsv")
+        low == "s2u_choice.tsv" || low == "nat_classes.tsv" || low == "nat_abilities.tsv" || low == "s2u_cine.tsv" ||
+        low == "s2u_actions.tsv" || low == "s2u_anomaly.tsv" || low == "s2u_destruct.tsv" || low == "s2u_wshot.tsv" ||
+        low == "s2u_qevent.tsv" || low == "s2u_qdrop.tsv")
         return {Mode::D1Eav, 0, true};
 
     // Mode 2a: Keyed TSV (1 key col, headerless).

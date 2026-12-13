@@ -1999,6 +1999,23 @@ static void t_overlay(const std::wstring &dir)
         check(apply_overlay("weapons_main.tsv", base, "#replace\nk1\tk2\tt\tv\nsOnly\ti1\tf\t9.0\n", replOut) &&
                   replOut == "k1\tk2\tt\tv\nsOnly\ti1\tf\t9.0\n",
               "overlay #replace overrides d1_eav");
+        // nat_abilities.tsv: a regenerated table replaces the built-in one (rows a modpack invalidated go),
+        // a partial mod table still upserts.
+        const std::string abBase = "k1\tk2\tk3\tt\tv\n"
+                                   "ssummon\tsFaustSummon\tsab\ts\tFaust_CombatSummonAbility\n"
+                                   "ssummon\tsPseudoDogCombatSummon\tsab\ts\tCombatSummonAbility_PseudoDog\n";
+        std::string abOut;
+        check(apply_overlay("nat_abilities.tsv", abBase,
+                            "#replace\nk1\tk2\tk3\tt\tv\nssummon\tsFaustSummon\tsab\ts\tFaust_CombatSummonAbility\n",
+                            abOut) &&
+                  abOut == "k1\tk2\tk3\tt\tv\nssummon\tsFaustSummon\tsab\ts\tFaust_CombatSummonAbility\n",
+              "regenerated nat_abilities.tsv replaces the built-in rows");
+        check(apply_overlay("nat_abilities.tsv", abBase, "k1\tk2\tk3\tt\tv\nssummon\tsModClone\tsab\ts\tModSummon\n",
+                            abOut) &&
+                  abOut.find("sFaustSummon") != std::string::npos &&
+                  abOut.find("sPseudoDogCombatSummon") != std::string::npos &&
+                  abOut.find("sModClone") != std::string::npos,
+              "partial nat_abilities.tsv upserts and keeps the built-in rows");
     }
 
     // 4. Mode 2: keyed_tsv (1-col headerless, 1-col with header, 2-col headerless)

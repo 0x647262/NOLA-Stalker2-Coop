@@ -8,7 +8,7 @@ See also: [MOD_SUPPORT.md](MOD_SUPPORT.md) (zero-rebuild 5-layer runtime TSV ove
 
 ## 1. Why Embedded Plain TSVs Instead of In-DLL SQLite
 
-Every runtime table is compiled directly into `main.dll` as a raw UTF-8 `RCDATA` resource via `src/s2x_data.rc` (**39** resources totaling ~4 MB raw across `data/`, including `s2u_vendor.tsv`, `s2u_b164.tsv`, and the consolidated single `data/flags.tsv`). Replacing these TSVs with an embedded SQLite database was explicitly evaluated and rejected:
+Every runtime table is compiled directly into `main.dll` as a raw UTF-8 `RCDATA` resource via `src/s2x_data.rc` (**45** resources totaling ~4 MB raw across `data/`, including `s2u_vendor.tsv`, `s2u_b164.tsv`, and the consolidated single `data/flags.tsv`). Replacing these TSVs with an embedded SQLite database was explicitly evaluated and rejected:
 
 - **Hot-path execution still needs in-memory containers**: 60 Hz frame ticks (`worldFrame`, `bodies`, `nat`) and 10 Hz sync ticks (`itemsT100`, `worldT100`) require O(1) hash lookups and tight vector scans. Even with SQLite, every module would still deserialize its tables into `std::unordered_map` / `std::vector` at startup; querying SQLite on hot ticks would regress frame times.
 - **Binary size & storage overhead**: Linking the SQLite amalgamation adds ~700 KB of code to `main.dll`, and SQLite B-tree pages + indexes are larger on disk than compact TSVs for small-to-medium read-only key/value tables.
@@ -66,6 +66,7 @@ Do not attempt to replace the following tables with live runtime reflection with
 | `s2u_destruct.tsv` | Maps `OriginalMesh` short names to `DestructibleObjectPrototypes` metadata (`kind`, `phases`, `nm`, `fx`, `au`, `sx`). Individual `StaticMeshActor` instances do not expose their multi-phase destruction table via UProperty reflection before destruction; crucially, `phases > 1` is how `src/s2m_world.cpp:1125` distinguishes loot crates (`dobj_hide` + VFX/SFX replay, suppressing duplicate loot). |
 | `s2u_equip.tsv`, `pup_armor_gen.tsv` | Equipment slot/kind/ammo classification and puppet armor `MeshGenerator` SIDs live in `ItemPrototypes`/`ObjPrototypes`/`MeshGeneratorPrototypes` `.cfg` data, not on remote puppet actors. |
 | `nat_classes.tsv` | Maps `BP_AI_*` class names, agent prototypes, and montage capabilities needed by `s2n_nat_host.cpp` before an NPC spawns or when host/client spawn streams diverge. |
+| `nat_abilities.tsv` | Ability montage to ability, type, effect SIDs and range (one row per montage and ability pair), plus the summon templates whose clones are never real species. The DLL cannot read ability config at run time; the host marks clones from the template rows and the ability relay applies effects from the montage rows. |
 | `s2u_wshot.tsv`, `weapons_main.tsv`, `diff_weapon_mult_main.tsv` | Ballistic damage parity (`BaseDamage`, `ArmorPiercing`, range dropoff, bleeding, difficulty multipliers) and remote weapon shot VFX/audio mappings. Remote pawns have no locally firing weapon component to introspect. |
 | `revive_items.tsv`, `revive_heal.tsv` | Items carrying gameplay tag `Item.WoundedHeal` and their heal values from `EffectPrototypes`. Tiny static tables (4 and 14 lines); runtime reflection has no direct lookup from SID to healed HP. |
 | `s2u_vendor.tsv`, `s2u_trade.tsv` | Placed hub vendor coordinates, vendor prototype SIDs, and trader A-Life keep-zone coordinates (loaded at runtime from embedded/overlaid TSVs; compiled `s2n_vend.inc` retired). Required across the entire map even when hubs are streamed out. |
@@ -99,7 +100,7 @@ All 22 `.cfg` generators import `tools/s2cfg.py`, which resolves GameData in ord
 | `tools/gen_equip.py` | `data/s2u_equip.tsv`, `data/pup_armor_gen.tsv` |
 | `tools/gen_lockbehind.py` | `data/s2u_lockbehind.tsv` |
 | `tools/gen_loot_sids.py` | `data/loot_sids.tsv` |
-| `tools/gen_nat_classes.py` | `data/nat_classes.tsv` |
+| `tools/gen_nat_classes.py` | `data/nat_classes.tsv`, `data/nat_abilities.tsv` |
 | `tools/gen_qbranch.py` | `data/s2u_qbranch.tsv`, `data/s2u_qbranch_cov.tsv` |
 | `tools/gen_qcatch.py` | `data/s2u_qcatch.tsv` |
 | `tools/gen_qdist.py` | Appends `_CondDist` rows into `data/s2u_triggers.tsv` |

@@ -29,12 +29,6 @@ sBP_AI_Korshunov_C	shpmax	f	3000
 sBP_AI_Korshunov_C	swalk	f	115
 sBP_AI_Korshunov_C	srun	f	300
 sBP_AI_Korshunov_C	ssprint	f	300
-sBP_AI_PsyPhantomHuman_C	skind	s	human
-sBP_AI_PsyPhantomHuman_C	ssid	s	PhantomNPC_Neutral_CloseCombat
-sBP_AI_PsyPhantomHuman_C	shpmax	f	100
-sBP_AI_PsyPhantomHuman_C	swalk	f	115
-sBP_AI_PsyPhantomHuman_C	srun	f	300
-sBP_AI_PsyPhantomHuman_C	ssprint	f	300
 sBP_AI_Scar_C	skind	s	human
 sBP_AI_Scar_C	ssid	s	ScarBoss
 sBP_AI_Scar_C	shpmax	f	5500
@@ -53,6 +47,12 @@ sBP_AI_Supersoldier_C	shpmax	f	300
 sBP_AI_Supersoldier_C	swalk	f	140
 sBP_AI_Supersoldier_C	srun	f	300
 sBP_AI_Supersoldier_C	ssprint	f	470
+sBP_AI_PsyPhantomHuman_C	skind	s	human_phantom
+sBP_AI_PsyPhantomHuman_C	ssid	s	PhantomNPC_Neutral_CloseCombat
+sBP_AI_PsyPhantomHuman_C	shpmax	f	100
+sBP_AI_PsyPhantomHuman_C	swalk	f	115
+sBP_AI_PsyPhantomHuman_C	srun	f	300
+sBP_AI_PsyPhantomHuman_C	ssprint	f	300
 sBP_AI_AshyBloodsucker_C	skind	s	mutant
 sBP_AI_AshyBloodsucker_C	ssid	s	AshyBloodsucker
 sBP_AI_AshyBloodsucker_C	shpmax	f	500

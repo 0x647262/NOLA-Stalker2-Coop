@@ -1631,8 +1631,8 @@ bool is_lane0_tag(std::string_view tag)
         }
         if (!hasLane)
         {
-            static const char *const kDef[] = {"H",  "CK", "CR", "@time", "@W", "MV",  "FH", "@shots", "MD", "D",
-                                               "Dv", "ND", "FF", "L",     "RV", "RVA", "GO", "WS",     "TH", "AN"};
+            static const char *const kDef[] = {"H",  "CK", "CR", "@time", "@W",  "MV", "FH", "@shots", "MD", "D", "Dv",
+                                               "ND", "FF", "L",  "RV",    "RVA", "GO", "WS", "TH",     "AN", "NA"};
             for (const char *t : kDef)
                 s.insert(t);
         }

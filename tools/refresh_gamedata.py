@@ -196,6 +196,13 @@ def _read_norm_lf(path):
         return fh.read().replace(b"\r\n", b"\n")
 
 
+# Regenerated d1_eav tables whose rows can become invalid when a modpack changes the game data
+# (a summon template a mod places in a lair, a class whose kind changes). The overlay merge for
+# d1_eav only upserts, so the whole regenerated table is written with "#replace" on its first
+# line: it then replaces the built-in table, while a partial mod_data table still upserts.
+REPLACE_TABLES = frozenset(("nat_abilities.tsv", "nat_classes.tsv"))
+
+
 def write_overlay_diff(
     staged_dir, vanilla_dir, overlay_out, diff_only=True, denylist=OVERLAY_DENYLIST
 ):
@@ -227,6 +234,10 @@ def write_overlay_diff(
         ):
             unchanged.append(fn)
             continue
+        if _ascii_lower(fn) in REPLACE_TABLES and not staged_bytes.startswith(
+            b"#replace\n"
+        ):
+            staged_bytes = b"#replace\n" + staged_bytes
         dst = os.path.join(overlay_out, fn)
         with open(dst, "wb") as fh:
             fh.write(staged_bytes)

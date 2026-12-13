@@ -36,6 +36,10 @@ extern "C" bool s2x_nd_apply_ok()
 {
     return true;
 }
+extern "C" bool s2m_trace_line(double, double, double, double, double, double, bool *, double *)
+{
+    return false;
+}
 extern "C" void s2x_nd_sent(double)
 {
     ++g_ndSent;

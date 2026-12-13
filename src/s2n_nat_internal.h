@@ -3,6 +3,7 @@
 // only see these declarations.
 #pragma once
 
+#include "s2n_ability_logic.h"
 #include "s2n_ai.h"
 #include "s2n_dsdrop.h"
 #include "s2n_ag.h"
@@ -2109,6 +2110,8 @@ struct HSel
     int nsidTries = 0;
     double nsidAt = -100;
     bool abNew = false;
+    // The montage object changed to a new one this tick (a cast, not a section or rate bump).
+    bool abMont = false;
     double abLogAt = -100;
     s2nwpn::HostEqFilter eqf;
     int eqHeldN = 0;
@@ -2155,6 +2158,9 @@ struct HostSt
         int32_t casterUid = 0;
     };
     std::vector<SummonEv> summons;
+    // Ability casts aimed at a remote player's stand-in, queued per view for the "NA" tag.
+    s2n_abil::Outbox abOut[s2nmc::kViews];
+    s2n_abil::RateGate abRate;
     int phantomN = 0;
     int vendRows = 0, nFixed = 0, nRand = 0, nVend = 0;
     int combat = 0, monts = 0, montDyn = 0, hits = 0, mRe = 0;

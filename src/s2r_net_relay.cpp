@@ -2187,7 +2187,7 @@ static uint8_t default_tag_lane(std::string_view tag)
 {
     if (tag == "H" || tag == "CK" || tag == "CR" || tag == "@W" || tag == "MV" || tag == "FH" || tag == "D" ||
         tag == "Dv" || tag == "ND" || tag == "L" || tag == "RV" || tag == "RVA" || tag == "GO" || tag == "WS" ||
-        tag == "FF" || tag == "MD" || tag == "TH" || tag == "AN")
+        tag == "FF" || tag == "MD" || tag == "TH" || tag == "AN" || tag == "NA")
         return 0;
     if (tag == "C" || tag == "R" || tag == "Q" || tag == "YL" || tag == "X" || tag == "CL" || tag == "CO" ||
         tag == "CLT" || tag == "CLX" || tag == "S" || tag == "B" || tag == "NN" || tag == "NL" || tag == "IDS" ||

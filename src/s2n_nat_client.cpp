@@ -12,6 +12,7 @@
 #include "s2n_nat.h"
 #include "s2n_wpn_logic.h"
 #include "s2x_extern.h"
+#include <random>
 
 extern "C" bool s2n_nat_false_lock()
 {
@@ -1664,6 +1665,82 @@ auto client_bullet(const std::string &e, double recv) -> void
         ++g_bStale;
     }
     E.bq.push_back(b);
+}
+int g_abRx = 0, g_abApply = 0, g_abSkip = 0, g_abFx = 0, g_abFxFail = 0, g_abDup = 0, g_abRxLog = 0, g_abGate = 0,
+    g_abDmgSkip = 0, g_abRollMiss = 0;
+s2n_abil::Seen g_abSeen;
+auto player_fx(const std::string &sid) -> bool
+{
+    UObject *m = single(g_rk, STR("CustomConsoleManagerRK"));
+    if (!m)
+        return false;
+    Call c(m, STR("XApplyEffectOnPlayer"));
+    c.str(STR("EffectPrototypeSID"), u2w(sid));
+    return c.run();
+}
+// Visibility-channel line from the caster to the player. Both ends are pulled out of the two bodies (a trace that
+// starts inside a capsule hits it), and a close caster is visible without tracing. A trace that cannot run counts
+// as visible: the cast then falls back to its range.
+auto los_blocked(double cx, double cy, double cz, double px, double py, double pz) -> bool
+{
+    constexpr double kClearCm = 150.0, kShortCm = 350.0, kEndCm = 50.0;
+    const double dx = px - cx, dy = py - cy, dz = pz - cz;
+    const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < kShortCm)
+        return false;
+    const double ux = dx / len, uy = dy / len, uz = dz / len;
+    bool hit = false;
+    double iz = 0;
+    return s2m_trace_line(cx + ux * kClearCm, cy + uy * kClearCm, cz + uz * kClearCm, px - ux * kEndCm,
+                          py - uy * kEndCm, pz - uz * kEndCm, &hit, &iz) &&
+           hit;
+}
+// A cast the host aimed at this player's stand-in: apply the effects every
+// candidate ability of the montage shares, if the damage relay would let a hit
+// land, the player is in range and, when the cast needs one, in sight of the caster.
+auto ability_rx(const s2n_abil::Cast &c) -> void
+{
+    ++g_abRx;
+    static std::mt19937 rng{std::random_device{}()};
+    std::uniform_real_distribution<double> roll(0.0, 1.0);
+    UObject *me = K.me.real ? K.me.r.get() : nullptr;
+    s2n_abil::Ports ports;
+    ports.applyOk = [] { return s2x_nd_apply_ok(); };
+    ports.casterKnown = [](int32_t uid) { return K.E.count(uid) > 0; };
+    ports.player = [me](double &x, double &y, double &z) { return me && loc_of(me, x, y, z); };
+    ports.blocked = [](const s2n_abil::Cast &k, double mx, double my, double mz) {
+        return los_blocked(k.x, k.y, k.z + 60.0, mx, my, mz + 60.0);
+    };
+    ports.applyFx = player_fx;
+    ports.roll = [&] { return roll(rng); };
+    const s2n_abil::Outcome o = s2n_abil::process(s2n_abil::table(), ports, c, s2nat::g_abilMask);
+    const s2n_abil::Resolved &r = o.r;
+    if (o.why == s2n_abil::Why::ok)
+    {
+        ++g_abApply;
+        g_abFx += o.applied;
+        g_abFxFail += o.failed;
+        g_abRollMiss += o.missed;
+    }
+    else
+    {
+        ++g_abSkip;
+        g_abGate += o.why == s2n_abil::Why::gate;
+    }
+    g_abDmgSkip += r.dmgSkipped > 0;
+    if (g_abRxLog < 200 || g_abRx % 25 == 0)
+    {
+        ++g_abRxLog;
+        char b[420];
+        snprintf(b, sizeof b,
+                 "npc.ability_rx uid=%d ab=%s act=%s why=%s cand=%zu fx=%d fail=%d miss=%d dmg_skip=%zu dist_cm=%.0f "
+                 "max_cm=%.0f los=%d n=%d",
+                 c.uid, r.ab.empty() ? "-" : r.ab.c_str(),
+                 o.why != s2n_abil::Why::ok ? "skip" : (r.cand > 1 ? "apply_common" : "apply"),
+                 s2n_abil::why_name(o.why), r.cand, o.applied, o.failed, o.missed, r.dmgSkipped, o.dist, r.dmaxCm,
+                 o.occluded, g_abRx);
+        logl(b);
+    }
 }
 auto dmg_client(std::string_view s, double now) -> void
 {
@@ -8726,8 +8803,16 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
             char b24[200];
             snprintf(b24, sizeof b24, " natfloor=%d fl_ok=%d fl_miss=%d fl_rej=%d fl_max_dz=%.0f pk_sp=%d", C.natfloor,
                      K.flOk, K.flMiss, K.flRej, K.flMaxDz, K.pkSpW);
+            char b25[220];
+            snprintf(b25, sizeof b25,
+                     " nabil=%d ab_rx=%d ab_apply=%d ab_skip=%d ab_gate=%d ab_dup=%d ab_fx=%d ab_fxfail=%d "
+                     "ab_miss=%d ab_dmg_skip=%d",
+                     s2nat::g_abilMask, g_abRx, g_abApply, g_abSkip, g_abGate, g_abDup, g_abFx, g_abFxFail,
+                     g_abRollMiss, g_abDmgSkip);
             logl(std::string(b) + hb + b2 + b3 + b4 + b5 + b6 + b7 + b8 + b9 + b10 + b11 + b12 + b13 + b15 + b14 + b16 +
-                 b17 + b18 + b19 + b20 + b20c + b21 + b22 + b23 + b24);
+                 b17 + b18 + b19 + b20 + b20c + b21 + b22 + b23 + b24 + b25);
+            g_abRx = g_abApply = g_abSkip = g_abGate = g_abDup = g_abFx = g_abFxFail = 0;
+            g_abRollMiss = g_abDmgSkip = 0;
             g_wpnWinHide = g_wpnWinShow = g_wpnWinSweeps = 0;
             g_wpnWinUs = g_wpnWinUsMax = 0;
             K.rmModeSet = K.rmModeRest = K.rmEscKick = K.rmEscCopy = 0;
@@ -9862,6 +9947,35 @@ void client_nd(std::string_view s)
 {
     dmg_client(s, now_s());
 }
+std::string host_ab(int view)
+{
+    if (s2nat::g_abilMask == 0 || view < 0 || view >= s2nmc::kViews)
+        return {};
+    return H.abOut[view].emit(now_s());
+}
+void client_ab(std::string_view s)
+{
+    if (s2nat::g_abilMask == 0 || s.empty())
+        return;
+    const double now = now_s();
+    for (const s2n_abil::Cast &c : s2n_abil::parse(s))
+    {
+        if (!g_abSeen.fresh(c.seq, now))
+        {
+            ++g_abDup;
+            continue;
+        }
+        ability_rx(c);
+    }
+}
+void abilities(const std::vector<AbilRow> &rows)
+{
+    s2n_abil::Table &t = s2n_abil::table();
+    t.clear();
+    for (const AbilRow &r : rows)
+        t.add(r.montage, r.ability, r.field, r.v);
+    set_summon_templates(t.templates());
+}
 void bodies(int mypid, const std::vector<Body> &others)
 {
     K.myPid = mypid;
@@ -9949,6 +10063,7 @@ void apply_config(const Config &cfg)
     C.natdeadkeep = cfg.natdeadkeep ? 1 : 0;
     C.natdeadpos = cfg.natdeadpos ? 1 : 0;
     s2nat::g_phantomOn = cfg.natphantom != 0;
+    s2nat::g_abilMask = std::clamp(cfg.nabil, 0, 3);
     C.nateqhold = cfg.nateqhold ? 1 : 0;
     C.natmax = cfg.natwide ? (std::numeric_limits<int>::max)() : 8;
     C.natfar = cfg.natfar ? 1 : 0;
@@ -10449,15 +10564,16 @@ void classes(const std::vector<ClsRow> &rows)
 {
     std::vector<NCls> v;
     for (const ClsRow &r : rows)
-        if (!r.cls.empty() && (r.kind == "human" || r.kind == "mutant" || r.kind == "mutant_phantom"))
+        if (!r.cls.empty() &&
+            (r.kind == "human" || r.kind == "human_phantom" || r.kind == "mutant" || r.kind == "mutant_phantom"))
             v.push_back({u2w(r.cls),
-                         r.kind != "human",
+                         r.kind != "human" && r.kind != "human_phantom",
                          u2w(r.sid),
                          r.hpmax,
                          {r.walk, r.run, r.sprint},
                          r.invis > 0,
                          false,
-                         r.kind == "mutant_phantom"});
+                         r.kind == "mutant_phantom" || r.kind == "human_phantom"});
     if (v.empty())
         return;
     g_cls = std::move(v);

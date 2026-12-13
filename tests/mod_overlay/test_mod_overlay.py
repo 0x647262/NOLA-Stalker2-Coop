@@ -606,6 +606,33 @@ class TestZeroCompilerModpackTooling(unittest.TestCase):
             with open(os.path.join(overlay, "changed.tsv"), "rb") as fh:
                 self.assertEqual(fh.read(), b"k\tv\na\t2\n")
 
+    def test_overlay_diff_replaces_regenerated_ability_tables(self):
+        with tempfile.TemporaryDirectory() as td:
+            staged = os.path.join(td, "staged")
+            vanilla = os.path.join(td, "vanilla")
+            overlay = os.path.join(td, "overlay")
+            os.makedirs(staged)
+            os.makedirs(vanilla)
+            table = "k1\tk2\tk3\tt\tv\nssummon\tsFaustSummon\tsab\ts\tA\n"
+            for name in ("nat_abilities.tsv", "nat_classes.tsv", "other.tsv"):
+                with open(os.path.join(staged, name), "wb") as fh:
+                    fh.write(table.encode().replace(b"A\n", b"B\n"))
+                with open(os.path.join(vanilla, name), "wb") as fh:
+                    fh.write(table.encode())
+            res = rg.write_overlay_diff(staged, vanilla, overlay, diff_only=True)
+            self.assertEqual(
+                sorted(res["written"]),
+                ["nat_abilities.tsv", "nat_classes.tsv", "other.tsv"],
+            )
+            for name in ("nat_abilities.tsv", "nat_classes.tsv"):
+                with open(os.path.join(overlay, name), "rb") as fh:
+                    self.assertEqual(
+                        fh.read(),
+                        b"#replace\n" + table.encode().replace(b"A\n", b"B\n"),
+                    )
+            with open(os.path.join(overlay, "other.tsv"), "rb") as fh:
+                self.assertFalse(fh.read().startswith(b"#replace"))
+
     def test_gen_b164_tsv_format(self):
         tsv = gen_b164.render_tsv(
             ["NodeAddA", "NodeAddB"],
