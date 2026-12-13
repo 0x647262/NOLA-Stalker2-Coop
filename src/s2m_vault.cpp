@@ -1164,6 +1164,8 @@ void cdc_commit_pending_for(const std::string &key)
 // Test support: while set, the worker thread holds each batch it has taken from the queues without committing it.
 std::atomic<bool> g_cdcWorkerPause{false};
 std::atomic<int> g_cdcCallbacks{0};
+std::atomic<bool> g_cloudWorkerPause{false};
+std::atomic<int> g_cloudCallbacks{0};
 std::atomic<int> g_gcRuns{0};
 std::atomic<int> g_gcUnlockedRuns{0};
 
@@ -1320,6 +1322,10 @@ size_t cloud_drain_pending(bool fromWorker = false)
             batch.swap(CM.pending);
             nola::threads::stats().vault_q.store(0, std::memory_order_relaxed);
         }
+#ifdef S2M_VAULT_TEST
+        while (fromWorker && g_cloudWorkerPause.load(std::memory_order_acquire))
+            Sleep(1);
+#endif
         const std::wstring &bdir = x0::bridge_dir();
         const std::wstring mdir = resolve_mirror_dir();
         if (bdir.empty())
@@ -1370,6 +1376,9 @@ size_t cloud_drain_pending(bool fromWorker = false)
 
 VOID CALLBACK cloud_work_cb(PTP_CALLBACK_INSTANCE, PVOID, PTP_WORK)
 {
+#ifdef S2M_VAULT_TEST
+    g_cloudCallbacks.fetch_add(1);
+#endif
     cloud_drain_pending(true);
 }
 
@@ -1378,16 +1387,21 @@ void cloud_init_worker()
     {
         std::lock_guard<std::mutex> lk(CM.mu);
         CM.accepting.store(true, std::memory_order_release);
-        CM.gate.reset();
+        // The gate belongs to the pool object: a live one may have a callback queued or running that still owns it.
         if (!CM.work)
+        {
+            CM.gate.reset();
             CM.work = CreateThreadpoolWork(&cloud_work_cb, nullptr, nullptr);
+        }
     }
     {
         std::lock_guard<std::mutex> lk(CDC.mu);
         CDC.accepting.store(true, std::memory_order_release);
-        CDC.gate.reset();
         if (!CDC.work)
+        {
+            CDC.gate.reset();
             CDC.work = CreateThreadpoolWork(&cdc_work_cb, nullptr, nullptr);
+        }
     }
 }
 
@@ -5496,6 +5510,21 @@ void vault_test_pause_cdc_worker(bool pause)
 int vault_test_cdc_worker_callbacks()
 {
     return g_cdcCallbacks.load();
+}
+
+void vault_test_pause_cloud_worker(bool pause)
+{
+    g_cloudWorkerPause.store(pause, std::memory_order_release);
+}
+
+int vault_test_cloud_worker_callbacks()
+{
+    return g_cloudCallbacks.load();
+}
+
+void vault_test_restart_workers()
+{
+    cloud_init_worker();
 }
 
 void vault_test_gc_runs(int &runs, int &unlocked)

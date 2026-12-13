@@ -4065,6 +4065,8 @@ int main()
             // The worker callback has started and holds the first batch (it is the one callback counted).
             const bool started =
                 wait_until([&] { return s2m_vault::vault_test_cdc_worker_callbacks() > baseCallbacks; });
+            // Starting the workers again (module init does) must not clear the gate a live callback still owns.
+            s2m_vault::vault_test_restart_workers();
             s2m_vault::host_on_enqueue_save(gw2, nullptr, 0); // submits a second callback unless the first is live
             s2m_vault::vault_test_pause_cdc_worker(false);
             const bool landed = wait_until([&] { return fs::exists(metaPathOf(gw1)) && fs::exists(metaPathOf(gw2)); });
@@ -4073,6 +4075,35 @@ int main()
             check(started && landed && callbacks == 1,
                   "meta-worker: two enqueues run on one worker callback, and the second still lands without a flush");
             flush();
+        }
+
+        // 3c2. The bridge-ledger mirror worker follows the same rule: one callback at a time, also across a worker
+        // restart while the first is held, and the second ledger still lands once it is released.
+        {
+            raw_write_atomic(bridge / "taken.txt", "loot_M1\r\n");
+            raw_write_atomic(bridge / "art_taken.txt", "art_M1\r\n");
+            std::error_code mec;
+            fs::remove(metaDir / "taken.sav", mec);
+            fs::remove(metaDir / "art_taken.sav", mec);
+            const int baseCallbacks = s2m_vault::vault_test_cloud_worker_callbacks();
+            auto wait_until = [](const std::function<bool()> &done) {
+                for (int ms = 0; ms < 10000 && !done(); ms += 5)
+                    Sleep(5);
+                return done();
+            };
+            s2m_vault::vault_test_pause_cloud_worker(true);
+            s2m_vault::cloud_mirror_file_async(L"taken.txt");
+            const bool started =
+                wait_until([&] { return s2m_vault::vault_test_cloud_worker_callbacks() > baseCallbacks; });
+            s2m_vault::vault_test_restart_workers();
+            s2m_vault::cloud_mirror_file_async(L"art_taken.txt"); // submits a second callback unless the first is live
+            s2m_vault::vault_test_pause_cloud_worker(false);
+            const bool landed =
+                wait_until([&] { return fs::exists(metaDir / "taken.sav") && fs::exists(metaDir / "art_taken.sav"); });
+            flush(); // waits for every submitted callback, so the count below is final
+            const int callbacks = s2m_vault::vault_test_cloud_worker_callbacks() - baseCallbacks;
+            check(started && landed && callbacks == 1,
+                  "mirror-worker: two ledger enqueues run on one worker callback, and the second still lands");
         }
 
         // 3d. The directory GC never interleaves with an envelope write or delete (it runs with the file lock held),

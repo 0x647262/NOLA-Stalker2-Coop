@@ -1,0 +1,21 @@
+role client
+flag doors 1
+flag doorfix 1
+flag keyfix 1
+flag keytol 1
+pawn 0 0 0
+pawnid 7
+obj G DoorView - door 1100 0 0
+yaw G 10
+obj H DoorView - door 1100 0 0
+yaw H 10
+time 1
+tick
+time 2
+remote O 110,0,0;1
+reset_keyfix_reads
+tick
+expect_new CALL G.ForceOpenDoor()
+expect_keyfix_reads 0
+time 3
+tick

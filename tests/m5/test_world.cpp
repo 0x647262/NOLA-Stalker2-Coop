@@ -14,6 +14,7 @@ bool is_hub_autodoor_node_sid(std::string_view sid);
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -129,6 +130,8 @@ class FakeEnv : public Env
     int loc_calls = 0;
     int pawn_calls = 0;
     int leaf_reads = 0;
+    int keyfix_reads = 0;
+    std::map<std::string, std::string> kill_on_call; // object id -> object id that dies when the first one is called
     std::vector<std::string> quiets;
 
     void rec(const std::string &s)
@@ -179,6 +182,8 @@ class FakeEnv : public Env
     }
     double flag(const char *name, double def) override
     {
+        if (std::strcmp(name, "keyfix") == 0)
+            ++keyfix_reads;
         auto it = flags.find(name);
         return it == flags.end() ? def : it->second;
     }
@@ -573,6 +578,13 @@ class FakeEnv : public Env
             a += argtext(*this, args[i]);
         }
         rec("CALL " + o->id + "." + f + "(" + a + ")");
+        auto kc = kill_on_call.find(o->id);
+        if (kc != kill_on_call.end())
+        {
+            const int vi = find(kc->second);
+            if (vi >= 0)
+                objs[(size_t)vi].dead = true;
+        }
         auto fi = o->fns.find(f);
         if (fi != o->fns.end())
         {
@@ -1111,6 +1123,18 @@ struct Runner
         }
         else if (c == "reset_lists")
             e.list_calls = 0;
+        else if (c == "kill_on_call")
+            e.kill_on_call[t[1]] = t[2];
+        else if (c == "reset_keyfix_reads")
+            e.keyfix_reads = 0;
+        else if (c == "expect_keyfix_reads")
+        {
+            if (e.keyfix_reads != (int)num(1))
+            {
+                ++fails;
+                std::printf("EXPECT FAIL keyfix reads=%d want %d\n", e.keyfix_reads, (int)num(1));
+            }
+        }
         else if (c == "reset_locs")
             e.loc_calls = 0;
         else if (c == "expect_locs_max")

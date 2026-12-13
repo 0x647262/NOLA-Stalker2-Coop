@@ -1036,10 +1036,6 @@ Ref World::key_find(const std::vector<Ref> &objs, const std::string &k, KeyIndex
                 idx->ents.push_back(std::move(e));
             }
         }
-        std::string kp;
-        long kx = 0, ky = 0, kz = 0;
-        const bool kok = key_parts(k, kp, kx, ky, kz);
-        const bool keyfix = env_.flag("keyfix", 0) == 1;
         auto it = idx->first.find(k);
         if (it != idx->first.end())
             for (size_t i = it->second; i < idx->ents.size(); ++i)
@@ -1048,7 +1044,11 @@ Ref World::key_find(const std::vector<Ref> &objs, const std::string &k, KeyIndex
                 if (e.key == k && env_.valid(e.o))
                     return e.o;
             }
-        if (!keyfix || !kok)
+        if (env_.flag("keyfix", 0) != 1)
+            return Ref();
+        std::string kp;
+        long kx = 0, ky = 0, kz = 0;
+        if (!key_parts(k, kp, kx, ky, kz))
             return Ref();
         if (!idx->parts_done)
         {
@@ -1078,10 +1078,10 @@ Ref World::key_find(const std::vector<Ref> &objs, const std::string &k, KeyIndex
     }
     Ref best, exact;
     long bd = -1;
-    std::string kp;
+    // The close-match setup is only needed once an object's key differs from `k`.
+    bool prepared = false;
+    bool close_ok = false;
     long kx = 0, ky = 0, kz = 0;
-    bool kok = key_parts(k, kp, kx, ky, kz);
-    bool keyfix = env_.flag("keyfix", 0) == 1;
     for (Ref o : objs)
     {
         if (exact)
@@ -1096,7 +1096,13 @@ Ref World::key_find(const std::vector<Ref> &objs, const std::string &k, KeyIndex
             exact = o;
             break;
         }
-        if (keyfix && kok && key_close(ok2, k))
+        if (!prepared)
+        {
+            prepared = true;
+            std::string kp;
+            close_ok = env_.flag("keyfix", 0) == 1 && key_parts(k, kp, kx, ky, kz);
+        }
+        if (close_ok && key_close(ok2, k))
         {
             std::string op;
             long ox, oy, oz;

@@ -35,6 +35,11 @@ void vault_flush_sync();
 void vault_test_pause_cdc_worker(bool pause);
 // Number of CDC worker callbacks that have started so far.
 int vault_test_cdc_worker_callbacks();
+// The same two controls for the bridge-ledger mirror worker.
+void vault_test_pause_cloud_worker(bool pause);
+int vault_test_cloud_worker_callbacks();
+// Runs the worker start-up again, as module init does, while a worker callback may be live.
+void vault_test_restart_workers();
 // Counts NolaMeta directory GC runs since the last call (then resets), and how many of them ran without the NolaMeta
 // file lock held.
 void vault_test_gc_runs(int &runs, int &unlocked);

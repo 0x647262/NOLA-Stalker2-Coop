@@ -1,0 +1,6 @@
+TICK 1
+TICK 2
+CALL G.ForceOpenDoor()
+LOG world.door_apply ok=1 act=open key=110,0,0
+TICK 3
+END fails=0 flushes=0
