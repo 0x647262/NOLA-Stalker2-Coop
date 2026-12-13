@@ -399,6 +399,7 @@ leashown	i	1			internal	0	0
 leashpullwin	i	20			internal	0	0
 lifegod	i	1			internal	1	0
 lifeguard	i	1			user	1	0
+loadswap	i	1			internal	0	0
 lockbehind	i	1			internal	0	0
 lockbehindmax	f	75			internal	0	0
 lockbrk	i	1			internal	1	0

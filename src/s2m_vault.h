@@ -1,6 +1,7 @@
 #pragma once
 #include "nola_fs.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cwctype>
@@ -20,6 +21,21 @@ void host_on_load(const std::string &hguid);
 // True when <hguid> has a usable NolaMeta envelope: loading it would replace the host's quest log, ledgers and
 // timeline wholesale, so nothing later in the load settle can change what the load carries.
 bool host_meta_ready(const std::string &hguid);
+namespace meta
+{
+struct EnvWorld;
+}
+// The world section stored in the NolaMeta envelope of <hguid>. False without a usable envelope.
+bool host_saved_world(const std::string &hguid, meta::EnvWorld &out);
+// The host's game just began loading <hguid>. host_on_load runs only after the new world is up and the load has
+// settled, so until then every tick that acts on a world list (the ground sweep on the looted-container list, the
+// artifact hider on the artifact list, the destructible breaker, the mod key-value store) would act on the list of
+// the save being left. This puts the stored lists of <hguid> in place at once, except the broken-object list, which
+// waits for the new level (host_load_swap_tick) so it never meets the old world. host_on_load later confirms them.
+// A load the save module reports as ended without settling, a load of a save with no envelope, and the end of the
+// session hand the previous lists back; elapsed time never does.
+void host_on_load_begin(const std::string &hguid);
+void host_load_swap_tick(double now);
 // `fileWriteTime` is the unix write time of the .sav this tick named (0 = unknown, probe the file). A candidate
 // written before the load that is now current is a pre-existing file, not a new save, and is rejected.
 void host_on_save(const std::string &hguid, double fileWriteTime = 0.0);
@@ -43,9 +59,14 @@ void vault_test_restart_workers();
 // Counts NolaMeta directory GC runs since the last call (then resets), and how many of them ran without the NolaMeta
 // file lock held.
 void vault_test_gc_runs(int &runs, int &unlocked);
+// Replaces the quickslot parse of a client's own save (nullptr restores the real one).
+void vault_test_set_quick_reader(bool (*fn)(const std::string &raw, std::array<std::string, 4> &out));
 #endif
 // Per-player legacy V1 loadout text, served from the save envelope's shadow record (no sidecar files).
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src);
+// SIDs of the items in the worn slots of the remote player on `view`, from the Host's record of that player. False
+// when the view has no known player or no record yet; `sids` is then empty.
+bool host_peer_worn_sids(int view, std::vector<std::string> &sids);
 void host_save_payload(int view, const std::string &hguid, const std::string &ckey, const std::string &payload);
 void client_on_host_save_loaded(const std::string &hguid, int hs, int kh);
 // Records only the client's loaded-save kh (and bumps its load generation for kh >= 0) without touching vault/stash.
@@ -76,6 +97,10 @@ void host_on_slm_enqueue(const uint8_t *saveDesc, const void *completionDelegate
 std::string client_cdc_base_hguid();
 bool client_prefetched_spawn_input(const std::string &hguid, bool &sameCampaignOut, bool &hasClientPosOut,
                                    double clientPosOut[3]);
+// The local player's four quickslot SIDs (an empty string is an empty slot) from the newest record this client
+// holds for the current host: its own capture of this host session when it has one, else the record that came with
+// the host's world package. False when there is none. Safe to call from any thread.
+bool own_quick_for_load(std::array<std::string, 4> &out);
 bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::string &cidOut, int &hsOut, int &khOut,
                            std::string &apOut, bool &hasPosOut, double hostPosOut[3], std::string &outRaw,
                            std::string &err);

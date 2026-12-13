@@ -2,6 +2,7 @@
 #include "s2m_damage.h"
 #include "s2m_loadscreen_logic.h"
 #include "s2m_vault.h"
+#include "s2m_vault_backup.h"
 #include "s2m_vault_meta.h"
 #include "s2m_oodle.h"
 #include "s2m_quest.h"
@@ -69,6 +70,8 @@ struct StubEnv
     std::unordered_map<std::string, int64_t> flagsI{{"hostinvsave", 1}, {"sharedstash", 0}, {"vaultmodsub", 0}};
     std::unordered_map<std::string, std::string> flagsS{{"coopsavedir", "SaveGamesNOLA"}};
     int loadBeginsN = 0;
+    std::string loadGuid = "none";
+    std::vector<std::string> dobjLive; // what the destructible tracker reports as broken
 
     std::function<void()> modInit;
     std::function<std::string(int)> vaProducer;
@@ -99,6 +102,17 @@ struct StubEnv
     std::function<std::string()> vsProducer;
     std::function<void(std::string_view, const x0::Snap &, int)> vsConsumer;
     std::vector<s2x_modsub::Entry> mockModSubCapture;
+    std::unordered_set<std::string> profileClasses;           // classes is_profile_scope accepts
+    std::unordered_map<std::string, std::string> profiles;    // "<ckey>|<class>" -> raw blob
+    int profileStores = 0;                                    // profile_store calls
+    std::unordered_map<std::string, uint64_t> hostCopyHashes; // class -> the host's own hash
+    std::wstring saveFolder = L"SaveGamesNOLA\\Host";         // folder the game currently saves into
+    int worldGen = 1;                                         // identity of the running world (0 = none)
+    std::unordered_map<std::string, uint64_t> gameLoaded;     // class -> hash the game's own load set
+    std::unordered_set<std::string> hostKnown;                // classes the host has reported hashes for
+    uint64_t steamId = 0;                                     // local Steam account (0 = Steam layer not up)
+    std::string eosPuid;                                      // local EOS product user id (empty = not up)
+    std::vector<s2x_modsub::Entry> lastRestored;              // what restore_all received
     int modCaptureCalls = 0;
     bool modVerifyActive = false;
     bool modVerifyReady = false;
@@ -170,6 +184,49 @@ bool raw_write_atomic(const fs::path &p, std::string_view text)
         return false;
     }
     return true;
+}
+
+// A client save file as the vault reads it: little-endian raw size, the (passthrough-coded) stream, a trailing CRC.
+std::string make_sav(const std::string &raw)
+{
+    std::string f;
+    const uint32_t n = static_cast<uint32_t>(raw.size());
+    f.append(reinterpret_cast<const char *>(&n), 4);
+    f += raw;
+    f.append(4, '\0');
+    return f;
+}
+
+// Stand-in for the save parser: "QUICK|a|b|c|d" holds the four quickslot SIDs.
+bool test_quick_reader(const std::string &raw, std::array<std::string, 4> &out)
+{
+    if (raw.rfind("QUICK|", 0) != 0)
+        return false;
+    out = {};
+    size_t at = 6;
+    for (size_t i = 0; i < out.size() && at <= raw.size(); ++i)
+    {
+        const size_t e = raw.find('|', at);
+        out[i] = raw.substr(at, e == std::string::npos ? std::string::npos : e - at);
+        if (e == std::string::npos)
+            break;
+        at = e + 1;
+    }
+    return true;
+}
+
+bool set_file_mtime_unix_ms(const fs::path &p, uint64_t unixMs)
+{
+    constexpr uint64_t kFtEpoch = 116444736000000000ULL;
+    HANDLE h = CreateFileW(p.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    const uint64_t ft = unixMs * 10000ULL + kFtEpoch;
+    const FILETIME f{static_cast<DWORD>(ft & 0xFFFFFFFFULL), static_cast<DWORD>(ft >> 32)};
+    const BOOL ok = SetFileTime(h, nullptr, nullptr, &f);
+    CloseHandle(h);
+    return ok != 0;
 }
 
 // Unix (1970) seconds of "now", the timebase the vault load stamp and .sav write times use. Save-watcher tests
@@ -350,6 +407,12 @@ void ui_msg(std::string_view id, std::string_view, double)
 }
 Ref first_of(const wchar_t *cls)
 {
+    if (cls && std::wstring_view(cls) == L"World" && G.worldGen > 0)
+    {
+        Ref r;
+        r.raw = reinterpret_cast<void *>(0x3000 + 16 * static_cast<uintptr_t>(G.worldGen));
+        return r;
+    }
     if (G.mockPawnReady && cls && std::wstring_view(cls) == L"BP_Stalker2Character_C")
     {
         Ref r;
@@ -539,7 +602,7 @@ std::string encSid(const IState &st)
 {
     return st.sid;
 }
-bool decSid(const std::string &s, IState &out)
+bool decSid(const std::string &s, IState &out, size_t)
 {
     out = IState{};
     out.sid = s;
@@ -640,8 +703,40 @@ bool capture_all(std::vector<Entry> &out)
     out = G.mockModSubCapture;
     return !out.empty();
 }
-void restore_all(const std::vector<Entry> &)
+void restore_all(const std::vector<Entry> &saved)
 {
+    G.lastRestored = saved;
+}
+bool is_profile_scope(std::string_view cls)
+{
+    return G.profileClasses.count(std::string(cls)) != 0;
+}
+bool profile_blob(std::string_view ckey, std::string_view cls, std::string &out)
+{
+    auto it = G.profiles.find(std::string(ckey) + "|" + std::string(cls));
+    if (it == G.profiles.end())
+        return false;
+    out = it->second;
+    return true;
+}
+void profile_store(std::string_view ckey, std::string_view cls, std::string_view bytes)
+{
+    ++G.profileStores;
+    G.profiles[std::string(ckey) + "|" + std::string(cls)] = std::string(bytes);
+}
+bool changed_by_game_load(std::string_view cls, uint64_t hash)
+{
+    auto it = G.gameLoaded.find(std::string(cls));
+    return it != G.gameLoaded.end() && it->second == hash;
+}
+bool host_hashes_known(std::string_view cls)
+{
+    return G.hostKnown.count(std::string(cls)) != 0;
+}
+bool is_host_copy(std::string_view cls, uint64_t hash)
+{
+    auto it = G.hostCopyHashes.find(std::string(cls));
+    return it != G.hostCopyHashes.end() && it->second == hash;
 }
 bool verify_active()
 {
@@ -706,7 +801,7 @@ namespace s2m
 {
 std::vector<std::string> world_export_dobj_broken()
 {
-    return {};
+    return G.dobjLive;
 }
 void world_restore_dobj_broken(const std::vector<std::string> &v)
 {
@@ -746,6 +841,14 @@ auto codec() -> s2m_wsplice::Codec
 
 namespace s2r
 {
+uint64_t steam_self_id()
+{
+    return G.steamId;
+}
+std::string eos_puid()
+{
+    return G.eosPuid;
+}
 using SxBuildFn = std::function<bool(const std::string &wid, const std::string &base_hguid, std::string &out_buf)>;
 void x0_set_sx_ram_builder(SxBuildFn fn)
 {
@@ -758,7 +861,7 @@ extern "C"
     bool s2n_save_api_folder(std::wstring *out)
     {
         if (out)
-            *out = L"SaveGamesNOLA\\Host";
+            *out = G.saveFolder;
         return true;
     }
     bool s2n_hand_sid(char *out, int)
@@ -810,7 +913,7 @@ extern "C"
     int s2m_load_begins(char *guid33)
     {
         if (guid33)
-            std::snprintf(guid33, 33, "none");
+            std::snprintf(guid33, 33, "%s", G.loadGuid.c_str());
         return G.loadBeginsN;
     }
 }
@@ -1673,6 +1776,7 @@ int main()
         raw_write_atomic(root / "bridge" / "stash_ledger.txt", "1.0\t+gunA\r\n");
         raw_write_atomic(root / "bridge" / "s2_blk_ledger.txt", "N\tnpcA\t100\r\n");
         G.worldKv = std::string("NKV\x01", 4) + "W_A";
+        G.dobjLive = {"brk_A"};
         G.mockPawnReady = true;
         G.playerKv[1] = std::string("NKV\x01", 4) + "P_HOST_A";
 
@@ -1724,7 +1828,149 @@ int main()
         raw_write_atomic(root / "bridge" / "stash_ledger.txt", "9.0\t+gunB\r\n");
         raw_write_atomic(root / "bridge" / "s2_blk_ledger.txt", "N\tnpcB\t200\r\n");
         G.worldKv = std::string("NKV\x01", 4) + "W_B";
+        G.dobjLive = {"brk_A", "brk_B"};
         G.playerKv[1] = std::string("NKV\x01", 4) + "P_HOST_B";
+
+        auto clearLogs = [&] {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            G.logs.clear();
+        };
+        auto sawLog = [&](const std::string &needle) {
+            std::lock_guard<std::mutex> lk(G.logMu);
+            for (const auto &l : G.logs)
+                if (l.find(needle) != std::string::npos)
+                    return true;
+            return false;
+        };
+
+        // The game begins loading save A: the lists a tick acts on are A's at once, before host_on_load runs, except
+        // the broken-object list, which waits for the new level. Only evidence that the load was abandoned hands the
+        // later lists back; time does not.
+        {
+            auto rdBr = [&](const char *f) {
+                std::string t;
+                x0::read_text((root / "bridge" / f).wstring(), t);
+                return t;
+            };
+            G.flagsI["loadswap"] = 1;
+            G.loadGuid = gA;
+            G.worldGen = 5;
+            G.vaultTick(); // seeds the load counter
+            const int iBase = G.itemsReloadCalls;
+            const int dBase = G.dobjRestoreCalls;
+            G.loadBeginsN += 1;
+            G.nowS += 1.0;
+            clearLogs();
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n" && rdBr("art_taken.txt") == "art_A\n",
+                  "12-load-swap: a load start puts the stored looted and artifact lists of that save in place");
+            check(G.itemsReloadCalls == iBase + 1 && G.worldKv == std::string("NKV\x01", 4) + "W_A",
+                  "12-load-swap: a load start puts the mod key-value list in place and reloads items");
+            check(G.dobjRestoreCalls == dBase && sawLog("vault.load_swap act=swap"),
+                  "12-load-swap: the broken-object list is not applied while the old world still runs");
+
+            // A slow load: far past any fixed limit, still in the old world and then in flight.
+            G.nowS += 400.0;
+            clearLogs();
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n" && rdBr("art_taken.txt") == "art_A\n" &&
+                      G.worldKv == std::string("NKV\x01", 4) + "W_A" && G.dobjRestoreCalls == dBase &&
+                      !sawLog("vault.load_swap act=undo"),
+                  "12-load-swap: a slow load keeps the new lists, nothing is handed back on elapsed time");
+            s2m_vault::host_set_timeline("campB", 5, true);
+            G.nowS += 400.0;
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n" && !sawLog("vault.load_swap act=undo"),
+                  "12-load-swap: a load the save module still reports in flight is not undone");
+
+            // The level changes: only now does the broken-object list go in, and the swap is final.
+            G.worldGen = 6;
+            G.nowS += 1.0;
+            G.vaultTick();
+            check(G.dobjRestoreCalls == dBase + 1 && G.lastDobjRestored == std::vector<std::string>{"brk_A"} &&
+                      sawLog("vault.load_swap act=level_changed"),
+                  "12-load-swap: the broken-object list goes in once the level has changed");
+            s2m_vault::host_set_timeline("campB", 5, false);
+            G.nowS += 400.0;
+            clearLogs();
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n" && G.dobjRestoreCalls == dBase + 1 &&
+                      !sawLog("vault.load_swap act=undo"),
+                  "12-load-swap: after the level change nothing is handed back");
+
+            // A load that ends without settling while the old world runs: the lists of that world return and the
+            // broken-object list was never touched.
+            raw_write_atomic(root / "bridge" / "taken.txt", "loot_B\r\n");
+            raw_write_atomic(root / "bridge" / "art_taken.txt", "art_B\r\n");
+            G.worldKv = std::string("NKV\x01", 4) + "W_B";
+            G.dobjLive = {"brk_A", "brk_B"};
+            s2m_vault::host_set_timeline("campB", 5, false);
+            const int dBase2 = G.dobjRestoreCalls;
+            G.loadBeginsN += 1;
+            G.nowS += 1.0;
+            clearLogs();
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n" && sawLog("vault.load_swap act=swap"),
+                  "12-load-swap: a second load start swaps again");
+            s2m_vault::host_set_timeline("campB", 5, true);
+            clearLogs();
+            s2m_vault::host_set_timeline("campB", 5, false);
+            check(rdBr("taken.txt") == "loot_B\n" && rdBr("art_taken.txt") == "art_B\n" &&
+                      G.worldKv == std::string("NKV\x01", 4) + "W_B" && G.dobjRestoreCalls == dBase2 &&
+                      sawLog("vault.load_swap act=undo why=load_ended_unsettled"),
+                  "12-load-swap: a load that ends without settling gives the old world's lists back");
+
+            // A load that starts for a save with no envelope abandons the swap of the load before it.
+            G.loadBeginsN += 1;
+            G.nowS += 1.0;
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n", "12-load-swap: setup swaps for save A again");
+            G.loadGuid = "DEADBEEFDEADBEEFDEADBEEFDEADBEEF";
+            G.loadBeginsN += 1;
+            G.nowS += 1.0;
+            clearLogs();
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_B\n" && sawLog("vault.load_swap act=undo why=superseded_no_envelope"),
+                  "12-load-swap: a load of a save with no envelope hands the earlier swap back");
+
+            // The end of the session is evidence too.
+            G.loadGuid = gA;
+            G.loadBeginsN += 1;
+            G.nowS += 1.0;
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n", "12-load-swap: setup swaps for save A once more");
+            clearLogs();
+            s2m_vault::host_set_timeline("", -1, false);
+            check(rdBr("taken.txt") == "loot_B\n" && sawLog("vault.load_swap act=undo why=session_end"),
+                  "12-load-swap: the end of the session hands the lists back");
+
+            // A save the game writes while the swap is armed and the old world still runs is the old world's: the
+            // lists it reads are handed back first. Once the new world is up the swap stands.
+            const std::string gSave = "7C7C7C7C7C7C7C7C7C7C7C7C7C7C7C7C";
+            G.loadBeginsN += 1;
+            G.nowS += 1.0;
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n", "12-load-swap: setup swaps for save A before a save");
+            clearLogs();
+            s2m_vault::host_on_enqueue_save(gSave, nullptr, 0);
+            check(rdBr("taken.txt") == "loot_B\n" && sawLog("vault.load_swap act=undo why=save_while_pending"),
+                  "12-load-swap: a save written while the old world still runs gets the old world's lists");
+            G.loadBeginsN += 1;
+            G.nowS += 1.0;
+            G.vaultTick();
+            G.worldGen += 1; // the new level is up, the tick has not seen it yet
+            clearLogs();
+            s2m_vault::host_on_enqueue_save(gSave, nullptr, 0);
+            check(rdBr("taken.txt") == "loot_A\n" && !sawLog("vault.load_swap act=undo"),
+                  "12-load-swap: a save written once the new world is up keeps the swapped lists");
+            G.nowS += 1.0;
+            G.vaultTick();
+
+            G.loadBeginsN += 1;
+            G.nowS += 1.0;
+            G.vaultTick();
+            check(rdBr("taken.txt") == "loot_A\n", "12-load-swap: a later load start swaps again");
+        }
 
         // Rollback load to Save A!
         const int qBefore = G.questReloadCalls;
@@ -1747,6 +1993,12 @@ int main()
               "12-rollback: host_on_load reloads quest, items & lock modules");
         check(G.worldKv == std::string("NKV\x01", 4) + "W_A" && G.playerKv[1] == std::string("NKV\x01", 4) + "P_HOST_A",
               "12-kv: host_on_load restores world_mod_kv and host player_mod_kv");
+        G.nowS += 200.0;
+        clearLogs();
+        G.vaultTick();
+        check(rdNorm("taken.txt") == "loot_A\n" && !sawLog("vault.load_swap act=undo"),
+              "12-load-swap: host_on_load confirms the swap, nothing is handed back afterwards");
+        G.dobjLive.clear();
 
         // Next F5 (save C) must persist A's ledgers + W_A (with 4096B raw so CDC indexes C for client test below)
         std::vector<uint8_t> rawC(4096, 0x33);
@@ -3967,6 +4219,14 @@ int main()
                       e3.players[ckey].pack.size() == 1 && e3.players[ckey].pack[0].count == 3 &&
                       e3.players[ckey].pack[0].enc_sid == "MedkitSid",
                   "meta-rewrite: the save-time reply refreshes the structured fields a restore reads");
+            {
+                std::vector<std::string> wornSids;
+                const bool known = s2m_vault::host_peer_worn_sids(0, wornSids);
+                const bool gotArmor = wornSids == std::vector<std::string>{"ArmorSid"};
+                const bool unknown = !s2m_vault::host_peer_worn_sids(5, wornSids) && wornSids.empty();
+                check(known && gotArmor && unknown,
+                      "peer-worn: the Host's record of a view yields its worn SIDs; an unknown view yields none");
+            }
             check(sawLog("vault.meta_rewrite save=5B5B5B5B") && readMeta(g, e3) && e3.players.count(ckey) &&
                       e3.players[ckey].legacy_v1_payload == gear && e3.header.unix_ms == e1.header.unix_ms &&
                       e3.header.enq_seq == e1.header.enq_seq && e3.header.stamped() &&
@@ -4437,6 +4697,850 @@ int main()
                   "meta-invalidate: a failed rewrite of the same save's envelope keeps the file");
             SetFileAttributesW(metaPathOf(gr).c_str(), FILE_ATTRIBUTE_NORMAL);
         }
+
+        // 8. Rolling copies of the co-op data file: rotation, local-only extension, damaged files never kept.
+        auto envMoney = [&](const fs::path &p) -> int64_t {
+            std::string bin;
+            mt::EnvEnvelope e;
+            if (!raw_read_all(p, bin) ||
+                !mt::decode_envelope(
+                    std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(bin.data()), bin.size()), e) ||
+                !e.players.count(ckey))
+                return -1;
+            return e.players[ckey].money;
+        };
+        // A save as the game writes it: the envelope at enqueue, then the .sav, then the stamp that proves the two
+        // belong together.
+        auto saveStamped = [&](const std::string &g, int64_t m) {
+            enqueueFresh(g, m);
+            putSav(g, "SAV_" + std::to_string(m));
+            s2m_vault::host_on_save(g);
+            flush();
+        };
+        {
+            const std::string g = "91919191919191919191919191919191";
+            auto copyOf = [&](size_t n) { return metaDir / ("nola_" + g + ".bak" + std::to_string(n)); };
+            for (int64_t m : {100, 200, 300, 400, 500})
+                saveStamped(g, m);
+            check(envMoney(metaPathOf(g)) == 500 && envMoney(copyOf(1)) == 400 && envMoney(copyOf(2)) == 300 &&
+                      envMoney(copyOf(3)) == 200 && !fs::exists(copyOf(4)),
+                  "meta-backup: the last three versions are kept, newest first, the fourth is dropped");
+            size_t savNamed = 0;
+            for (const auto &de : fs::directory_iterator(metaDir, ec))
+            {
+                const std::string fn = de.path().filename().string();
+                if (fn.rfind("nola_" + g, 0) == 0 && de.path().extension() == ".sav")
+                    ++savNamed;
+            }
+            check(savNamed == 1, "meta-backup: copies use a non-.sav extension, so only the live file is a .sav");
+
+            // A damaged live file must not push a good copy out.
+            raw_write_atomic(metaPathOf(g), "damaged envelope bytes");
+            enqueueFresh(g, 600);
+            check(envMoney(metaPathOf(g)) == 600 && envMoney(copyOf(1)) == 400 && envMoney(copyOf(2)) == 300 &&
+                      envMoney(copyOf(3)) == 200,
+                  "meta-backup: an undecodable live file is not rotated into the copies");
+
+            // The envelope written at enqueue has no stamp yet: it is replaced without taking a slot.
+            enqueueFresh(g, 700);
+            check(envMoney(metaPathOf(g)) == 700 && envMoney(copyOf(1)) == 400 && envMoney(copyOf(2)) == 300,
+                  "meta-backup: an unstamped envelope is not kept when it is replaced");
+            putSav(g, "SAV_700");
+            s2m_vault::host_on_save(g);
+            flush();
+            enqueueFresh(g, 800);
+            check(envMoney(metaPathOf(g)) == 800 && envMoney(copyOf(1)) == 700 && envMoney(copyOf(2)) == 400,
+                  "meta-backup: once stamped, the envelope is kept when the next save replaces it");
+
+            // Rewriting the same bytes adds nothing.
+            std::string same;
+            raw_read_all(metaPathOf(g), same);
+            const int64_t before1 = envMoney(copyOf(1));
+            mt::EnvEnvelope again;
+            check(mt::decode_envelope(
+                      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(same.data()), same.size()), again),
+                  "meta-backup: setup decodes the live file");
+            check(s2m_vault::meta_backup::rotate_before_write(
+                      metaPathOf(g),
+                      std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(same.data()), same.size())) == false &&
+                      envMoney(copyOf(1)) == before1,
+                  "meta-backup: a write that repeats the live file's bytes makes no copy");
+        }
+
+        // 8b. Which copy is used: newest first, only one proven to belong to the .sav on disk.
+        {
+            const std::string g = "92929292929292929292929292929292";
+            const std::string savBytes = "FALLBACK_SAV_BYTES_01";
+            struct Stamp
+            {
+                uint64_t size, mtime, hash;
+            };
+            auto resetFiles = [&] {
+                for (const auto &de : fs::directory_iterator(metaDir, ec))
+                    if (de.path().filename().string().rfind("nola_" + g, 0) == 0)
+                        fs::remove(de.path(), ec);
+                putSav(g, savBytes);
+            };
+            auto goodStamp = [&] {
+                return Stamp{savBytes.size(), mtimeOf(dataDir / (g + ".sav")),
+                             nola::hash::xxh64(savBytes.data(), savBytes.size())};
+            };
+            auto copyOf = [&](size_t n) { return metaDir / ("nola_" + g + ".bak" + std::to_string(n)); };
+            // A copy at `p` holding `money`; `st` null = unstamped with the enqueue time `enqAt`.
+            auto putEnvFile = [&](const fs::path &p, int64_t money, const Stamp *st, uint64_t enqAt = 0) {
+                mt::EnvEnvelope e;
+                e.header.hguid = g;
+                e.header.unix_ms = enqAt ? enqAt : nowMs();
+                e.header.enq_seq = 1;
+                if (st)
+                {
+                    e.header.sav_size = st->size;
+                    e.header.sav_mtime_ms = st->mtime;
+                    e.header.sav_hash = st->hash;
+                }
+                mt::EnvPlayer ep;
+                ep.ckey = ckey;
+                ep.money = money;
+                e.players[ckey] = ep;
+                auto b = mt::encode_envelope(e);
+                raw_write_atomic(p, std::string_view(reinterpret_cast<const char *>(b.data()), b.size()));
+            };
+            auto loadsMoney = [&](int64_t want) {
+                loadChecked(g);
+                int64_t money = 0;
+                int fk = 0, lk = 0;
+                return sawLog("vault.meta_load ok=1") && s2m_vault::host_env_player_snapshot(g, ckey, money, fk, lk) &&
+                       money == want;
+            };
+            auto wrongSize = [&](Stamp s) {
+                s.size += 1;
+                return s;
+            };
+
+            resetFiles();
+            Stamp ok = goodStamp();
+            raw_write_atomic(metaPathOf(g), "not an envelope");
+            putEnvFile(copyOf(1), 11, nullptr); // unstamped (written at enqueue): never proof enough
+            putEnvFile(copyOf(2), 22, &ok);
+            putEnvFile(copyOf(3), 33, &ok);
+            check(loadsMoney(22) && sawLog("vault.meta_backup act=used save=92929292 slot=2 why=undecodable"),
+                  "meta-backup: an undecodable file falls back to the newest copy whose stamp matches the .sav");
+
+            resetFiles();
+            // The live file is stamped for another version of the slot: stale.
+            const Stamp bad = wrongSize(ok);
+            putEnvFile(metaPathOf(g), 1, &bad);
+            raw_write_atomic(copyOf(1), "damaged copy");
+            putEnvFile(copyOf(2), 22, &ok);
+            putEnvFile(copyOf(3), 33, &ok);
+            check(loadsMoney(22) && sawLog("vault.meta_stale save=92929292") &&
+                      sawLog("vault.meta_backup act=used save=92929292 slot=2 why=stale"),
+                  "meta-backup: a stale live file falls back too, skipping an undecodable copy");
+
+            resetFiles();
+            putEnvFile(copyOf(1), 11, &ok);
+            putEnvFile(copyOf(2), 22, &ok);
+            raw_write_atomic(metaPathOf(g), "not an envelope");
+            check(loadsMoney(11) && sawLog("slot=1 "), "meta-backup: the newest matching copy wins over an older one");
+
+            resetFiles();
+            putEnvFile(metaPathOf(g), 1, &bad);
+            putEnvFile(copyOf(1), 11, &bad);
+            putEnvFile(copyOf(3), 33, &bad);
+            Stamp moved = ok;
+            moved.mtime += 5000; // same size and bytes, written at another time: the hash proves it
+            putEnvFile(copyOf(2), 22, &moved);
+            check(loadsMoney(22) && sawLog("vault.meta_backup act=used save=92929292 slot=2 why=stale"),
+                  "meta-backup: a copy with the right size and hash is accepted although its write time differs");
+
+            resetFiles();
+            putEnvFile(metaPathOf(g), 1, &bad);
+            putEnvFile(copyOf(1), 11, &bad);
+            putEnvFile(copyOf(2), 22, &bad);
+            putEnvFile(copyOf(3), 33, &bad);
+            clearLogs();
+            s2m_vault::host_on_load(g);
+            check(sawLog("vault.meta_backup act=none save=92929292 why=stale") && !sawLog("vault.meta_load ok=1") &&
+                      !sawLog("vault.meta_backup act=used"),
+                  "meta-backup: when no copy matches the .sav the load goes on without an envelope");
+
+            resetFiles();
+            putEnvFile(copyOf(1), 11, &ok);
+            clearLogs();
+            s2m_vault::host_on_load(g);
+            check(!sawLog("vault.meta_backup") && !sawLog("vault.meta_load ok=1"),
+                  "meta-backup: a missing live file is not a failure: copies are not brought back");
+
+            resetFiles();
+            putEnvFile(copyOf(1), 11, &ok);
+            putEnvFile(copyOf(2), 22, &ok);
+            raw_write_atomic(metaPathOf(g), "not an envelope");
+            clearLogs();
+            check(s2m_vault::host_meta_ready(g) && !sawLog("vault.meta_backup"),
+                  "meta-backup: a quiet readiness probe sees the copy without logging it");
+        }
+
+        // 8c. The store-aware GC keeps the copies bounded and drops those of saves that are gone.
+        {
+            const std::string gKeep = "93939393939393939393939393939393";
+            const std::string gGone = "94949494949494949494949494949494";
+            const std::string gOnlySav = "95959595959595959595959595959595";
+            const std::string gTrig = "96969696969696969696969696969696";
+            auto copyOf = [&](const std::string &g, size_t n) {
+                return metaDir / ("nola_" + g + ".bak" + std::to_string(n));
+            };
+            putSav(gKeep, "KEEP_SAV");
+            putSav(gOnlySav, "ONLY_SAV");
+            mt::EnvEnvelope e;
+            e.header.hguid = gKeep;
+            e.header.unix_ms = nowMs();
+            auto b = mt::encode_envelope(e);
+            const std::string_view bv(reinterpret_cast<const char *>(b.data()), b.size());
+            raw_write_atomic(metaPathOf(gKeep), bv);
+            for (size_t n = 1; n <= 5; ++n)
+                raw_write_atomic(copyOf(gKeep, n), bv);
+            raw_write_atomic(copyOf(gGone, 1), bv);
+            raw_write_atomic(copyOf(gOnlySav, 1), bv);
+            clearLogs();
+            enqueueFresh(gTrig, 1); // any envelope write runs the directory GC
+            check(fs::exists(copyOf(gKeep, 1)) && fs::exists(copyOf(gKeep, 3)) && !fs::exists(copyOf(gKeep, 4)) &&
+                      !fs::exists(copyOf(gKeep, 5)),
+                  "meta-backup-gc: more than three copies of one save are trimmed");
+            check(!fs::exists(copyOf(gGone, 1)) && sawLog("vault.meta_gc ") && sawLog("copies="),
+                  "meta-backup-gc: copies of a save with neither a .sav nor an envelope are deleted");
+            check(fs::exists(copyOf(gOnlySav, 1)), "meta-backup-gc: copies stay while the save's .sav exists");
+        }
+
+        // 8d. Turning the feature off removes the envelope and with it the copies.
+        {
+            const std::string g = "97979797979797979797979797979797";
+            for (int64_t m : {1, 2})
+                saveStamped(g, m);
+            check(fs::exists(metaDir / ("nola_" + g + ".bak1")), "meta-backup-off: setup has a copy");
+            G.flagsI["hostinvsave"] = 0;
+            s2m_vault::host_on_enqueue_save(g, nullptr, 0);
+            flush();
+            G.flagsI["hostinvsave"] = 1;
+            check(!fs::exists(metaPathOf(g)) && !fs::exists(metaDir / ("nola_" + g + ".bak1")),
+                  "meta-backup-off: a deliberate removal leaves no copy a later load could bring back");
+        }
+
+        // 9. A later #VS record without quickslots keeps the ones the host holds; a new set replaces them.
+        {
+            const std::string g = "98989898989898989898989898989898";
+            auto pushQuick = [&](int64_t money, bool known, std::array<std::string, 4> q) {
+                mt::EnvPlayer ep;
+                ep.ckey = ckey;
+                ep.money = money;
+                ep.quick_known = known;
+                ep.quick = q;
+                std::vector<uint8_t> bin = mt::encode_player_blob(ep);
+                std::string b64 = x0::modsub::b64url_encode(bin.data(), bin.size());
+                x0::Snap sn;
+                G.vsConsumer("I|" + std::to_string(++seqCtr) + "|campN|" + ckey + "|0/1|" + b64, sn, 0);
+            };
+            auto envQuick = [&](mt::EnvPlayer &out) {
+                mt::EnvEnvelope e;
+                if (!readMeta(g, e) || !e.players.count(ckey))
+                    return false;
+                out = e.players[ckey];
+                return true;
+            };
+            freshTimeline();
+            pushQuick(10, true, {"MedkitSid", "BandageSid", "", ""});
+            pushQuick(20, false, {});
+            writeTaken("loot_SAVE");
+            s2m_vault::host_on_enqueue_save(g, nullptr, 0);
+            flush();
+            mt::EnvPlayer got;
+            check(envQuick(got) && got.money == 20 && got.quick_known &&
+                      got.quick == std::array<std::string, 4>({"MedkitSid", "BandageSid", "", ""}),
+                  "quick-merge: a #VS record that carries no quickslots keeps the earlier ones");
+            freshTimeline();
+            pushQuick(30, true, {"", "", "", "GrenadeSid"});
+            s2m_vault::host_on_enqueue_save(g, nullptr, 0);
+            flush();
+            check(envQuick(got) && got.money == 30 && got.quick_known &&
+                      got.quick == std::array<std::string, 4>({"", "", "", "GrenadeSid"}),
+                  "quick-merge: a record with quickslots replaces them, empty slots included");
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Quickslots in the player record: encoding and older readers
+    // -------------------------------------------------------------------------
+    {
+        namespace mt = s2m_vault::meta;
+        mt::EnvPlayer p;
+        p.ckey = "quickKey";
+        p.money = 321;
+        p.x = 1.5;
+        p.worn.push_back({3, 1, "ArmorSid"});
+        p.pack.push_back({2, "MedkitSid"});
+        p.quick_known = true;
+        p.quick = {"MedkitSid", "", "GrenadeSid", "BandageSid"};
+        const std::vector<uint8_t> withQuick = mt::encode_player_blob(p);
+        mt::EnvPlayer back;
+        check(mt::decode_player_blob(withQuick, back) && back.quick_known && back.quick == p.quick &&
+                  back.money == 321 && back.worn.size() == 1 && back.pack.size() == 1,
+              "quick-meta: the four quickslots round-trip, an empty slot stays in its place");
+
+        mt::EnvPlayer none = p;
+        none.quick = {};
+        mt::EnvPlayer noneBack;
+        check(mt::decode_player_blob(mt::encode_player_blob(none), noneBack) && noneBack.quick_known &&
+                  noneBack.quick == std::array<std::string, 4>{},
+              "quick-meta: four empty slots stay known, which is not the same as not captured");
+
+        mt::EnvPlayer plain = p;
+        plain.quick_known = false;
+        plain.quick = {};
+        const std::vector<uint8_t> withoutQuick = mt::encode_player_blob(plain);
+        mt::EnvPlayer plainBack;
+        check(mt::decode_player_blob(withoutQuick, plainBack) && !plainBack.quick_known &&
+                  plainBack.quick == std::array<std::string, 4>{} && plainBack.money == 321,
+              "quick-meta: a record written without the tag decodes with empty, unknown quickslots");
+
+        // A reader built before the tag existed: it skips tags it does not know and must see the same record.
+        struct OldRead
+        {
+            std::string ckey;
+            int64_t money = 0;
+            double x = 0;
+            size_t worn = 0, pack = 0;
+            bool eof = false;
+            std::vector<uint16_t> tags;
+        };
+        auto oldDecode = [](std::span<const uint8_t> buf) {
+            OldRead o;
+            nola::tlv::Reader r(buf);
+            uint16_t tag = 0;
+            std::span<const uint8_t> val;
+            while (r.next(tag, val))
+            {
+                o.tags.push_back(tag);
+                switch (tag)
+                {
+                case mt::kPlrCkey:
+                    o.ckey.assign(nola::tlv::Reader::as_str(val));
+                    break;
+                case mt::kPlrMoney:
+                    (void)nola::tlv::Reader::as_i64(val, o.money);
+                    break;
+                case mt::kPlrX:
+                    (void)nola::tlv::Reader::as_f64(val, o.x);
+                    break;
+                case mt::kPlrWornItem:
+                    ++o.worn;
+                    break;
+                case mt::kPlrPackItem:
+                    ++o.pack;
+                    break;
+                default:
+                    break; // an unknown tag is skipped
+                }
+            }
+            o.eof = r.eof();
+            return o;
+        };
+        const OldRead oNew = oldDecode(withQuick);
+        const OldRead oOld = oldDecode(withoutQuick);
+        check(std::count(oNew.tags.begin(), oNew.tags.end(), mt::kPlrQuick) == 1 &&
+                  std::count(oOld.tags.begin(), oOld.tags.end(), mt::kPlrQuick) == 0 && oNew.eof && oOld.eof &&
+                  oNew.ckey == oOld.ckey && oNew.money == oOld.money && oNew.x == oOld.x && oNew.worn == oOld.worn &&
+                  oNew.pack == oOld.pack && oNew.money == 321 && oNew.worn == 1 && oNew.pack == 1,
+              "quick-meta: a reader that does not know the tag skips it and reads every other field unchanged");
+        check(mt::kPlrQuick > mt::kPlrSeq, "quick-meta: the tag is new (above every tag an older build writes)");
+
+        // Whole envelope: the tag rides inside the player section and the envelope still decodes.
+        mt::EnvEnvelope env;
+        env.header.hguid = "AAAA";
+        env.players["quickKey"] = p;
+        mt::EnvEnvelope envBack;
+        check(mt::decode_envelope(mt::encode_envelope(env), envBack) && envBack.players.count("quickKey") &&
+                  envBack.players["quickKey"].quick == p.quick,
+              "quick-meta: an envelope carries the quickslots of each player");
+    }
+
+    // -------------------------------------------------------------------------
+    // Client: own quickslots, profile classes, host copies of player data
+    // -------------------------------------------------------------------------
+    reset_env(root / "clientquick");
+    {
+        namespace mt = s2m_vault::meta;
+        const fs::path rq = root / "clientquick";
+        const fs::path cliData = rq / "saved" / "STEAM" / "SaveGamesNOLA" / "Client" / "Data";
+        G.saveApiDir = (rq / "saved").string();
+        fs::create_directories(cliData, ec);
+        fs::create_directories(rq / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "Data", ec);
+        fs::create_directories(rq / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "NolaMeta", ec);
+        G.saveFolder = L"SaveGamesNOLA\\Client";
+        G.oodleReady = true;
+        G.peers[0].id = "peerA";
+        s2m_vault::vault_test_set_quick_reader(&test_quick_reader);
+        G.isHost = false;
+        G.isClient = true;
+        G.roleCb("host", "client");
+        G.mockPawnReady = true;
+        G.mockEqIds.assign(17, 0);
+        s2x_is::Inst bag{};
+        bag.uid = 801;
+        bag.n = 2;
+        bag.st.sid = "Bandage";
+        G.mockPawnItems = {bag};
+        G.profileClasses.clear();
+        G.profiles.clear();
+        G.hostCopyHashes.clear();
+        G.profileStores = 0;
+        G.mockModSubCapture.clear();
+        x0::Snap sn;
+        auto nowUnixMs = [] { return static_cast<uint64_t>(unix_now_s() * 1000.0); };
+        auto putSavFile = [&](const char *name, const std::string &raw, uint64_t ageMs) {
+            raw_write_atomic(cliData / name, make_sav(raw));
+            if (ageMs)
+                set_file_mtime_unix_ms(cliData / name, nowUnixMs() - ageMs);
+        };
+        auto tickFlush = [&](double dt) {
+            G.nowS += dt;
+            G.vaultTick();
+            s2m_vault::vault_flush_sync();
+        };
+        // Drains the client's #VS stream, acking every packet: the last player record and mod blob it carried.
+        struct Vs
+        {
+            std::optional<mt::EnvPlayer> inv;
+            std::string mods;
+            bool haveMods = false;
+            std::string invPkt;
+        };
+        auto drainVs = [&] {
+            Vs out;
+            for (int i = 0; i < 8; ++i)
+            {
+                const std::string pkt = G.vsProducer ? G.vsProducer() : std::string();
+                if (pkt.empty())
+                    break;
+                std::vector<std::string> f;
+                size_t at = 0;
+                for (int k = 0; k < 5; ++k)
+                {
+                    const size_t e = pkt.find('|', at);
+                    if (e == std::string::npos)
+                        return out;
+                    f.push_back(pkt.substr(at, e - at));
+                    at = e + 1;
+                }
+                std::vector<uint8_t> raw;
+                (void)x0::modsub::b64url_decode(pkt.substr(at), raw);
+                if (f[0] == "I")
+                {
+                    mt::EnvPlayer ep;
+                    if (mt::decode_player_blob(raw, ep))
+                        out.inv = ep;
+                    out.invPkt = pkt;
+                }
+                else
+                {
+                    out.mods.assign(raw.begin(), raw.end());
+                    out.haveMods = true;
+                }
+                G.vaConsumer("VSA|" + f[0] + "|" + f[1] + "|0", sn);
+            }
+            return out;
+        };
+
+        // 10. A save the client wrote after joining supplies its quickslots; an older one is not this session's.
+        G.nowS = 1000.0;
+        putSavFile("old.sav", "QUICK|OldA|OldB|OldC|OldD", 60000);
+        tickFlush(0.0);
+        std::array<std::string, 4> got;
+        check(!vault_log_has("vault.quick act=capture") && !s2m_vault::own_quick_for_load(got),
+              "quick-capture: a save written before the join is not read");
+        const Vs v0 = drainVs();
+        check(v0.inv && !v0.inv->quick_known,
+              "quick-record: before the client has a save of its own the record carries no quickslots");
+        const std::string ckeyC = v0.inv ? v0.inv->ckey : std::string();
+
+        Sleep(20);
+        putSavFile("a.sav", "QUICK|SidA||SidC|SidD", 0);
+        tickFlush(5.0);
+        const std::array<std::string, 4> wantA = {"SidA", "", "SidC", "SidD"};
+        check(vault_log_has("vault.quick act=capture src=save") && vault_log_has("set=3") &&
+                  s2m_vault::own_quick_for_load(got) && got == wantA && vault_log_has("vault.quick act=serve src=own"),
+              "quick-capture: the newest save written since the join is read; slots keep their place");
+        G.nowS += 2.0;
+        G.vaultTick();
+        const Vs v1 = drainVs();
+        check(v1.inv && v1.inv->quick_known && v1.inv->quick == wantA,
+              "quick-record: the next #VS record carries the quickslots");
+
+        // A save that does not parse is retried a few times, then left; the last good result stands.
+        vault_clear_logs();
+        Sleep(20);
+        putSavFile("b.sav", "GARBAGE-GARBAGE-GARBAGE", 0);
+        for (int i = 0; i < 6; ++i)
+            tickFlush(5.0);
+        check(vault_log_count("vault.quick act=capture ok=0 why=parse") == 3 && s2m_vault::own_quick_for_load(got) &&
+                  got == wantA,
+              "quick-capture: an unreadable save is tried three times and the previous quickslots stay");
+
+        Sleep(20);
+        putSavFile("c.sav", "QUICK|SidA|SidB|SidC|SidD", 0);
+        tickFlush(5.0);
+        const std::array<std::string, 4> wantC = {"SidA", "SidB", "SidC", "SidD"};
+        check(s2m_vault::own_quick_for_load(got) && got == wantC,
+              "quick-capture: a newer save replaces the quickslots");
+        G.peers[0].id = "peerB";
+        check(!s2m_vault::own_quick_for_load(got),
+              "quick-serve: what this client read belongs to the host session it was read in");
+        G.peers[0].id = "peerA";
+
+        // 11. Profile classes are stored when their hash changes and never from a host copy.
+        G.flagsI["vaultmodsub"] = 1;
+        const std::string clsP = "/Game/Mods/Profiled.Profiled_C";
+        const std::string clsW = "/Game/Mods/Plain.Plain_C";
+        G.profileClasses = {clsP};
+        auto b64of = [](const std::string &raw) {
+            return x0::modsub::b64url_encode(reinterpret_cast<const uint8_t *>(raw.data()), raw.size());
+        };
+        auto idOf = [&](const std::string &cls, const std::string &raw) {
+            s2x_modsub::Entry e;
+            e.class_path = cls;
+            e.fmt = "bin";
+            e.b64_data = b64of(raw);
+            return s2x_modsub::entry_blob_id(e).hash;
+        };
+        const std::string rawP1 = "profile-one-bytes", rawP2 = "profile-two-bytes!", rawPH = "profile-host-bytes";
+        const std::string rawW1 = "world-one-bytes", rawWH = "host-own-copy-bytes";
+        const std::string clsX = "/Game/Mods/Filler.Filler_C";
+        auto setLive = [&](std::vector<std::pair<std::string, std::string>> cls) {
+            G.mockModSubCapture.clear();
+            for (const auto &c : cls)
+                G.mockModSubCapture.push_back({c.first, "bin", b64of(c.second)});
+        };
+        vault_clear_logs();
+        setLive({{clsP, rawP1}, {clsW, rawW1}, {clsX, "filler-1"}});
+        G.hostKnown.clear();
+        tickFlush(31.0);
+        check(G.profileStores == 0 && vault_log_has("vault.profile act=wait cls=" + clsP),
+              "profile-store: nothing is stored while the host's hashes for the class are not known");
+        G.hostKnown = {clsP};
+        tickFlush(31.0);
+        check(G.profileStores == 1 && G.profiles[ckeyC + "|" + clsP] == rawP1 &&
+                  !G.profiles.count(ckeyC + "|" + clsW) && vault_log_has("vault.profile act=store cls=" + clsP),
+              "profile-store: a profile class is handed to the profile store, a plain one is not");
+        tickFlush(31.0);
+        check(G.profileStores == 1, "profile-store: an unchanged capture stores nothing again");
+        setLive({{clsP, rawP2}, {clsW, rawW1}, {clsX, "filler-1"}});
+        tickFlush(31.0);
+        check(G.profileStores == 2 && G.profiles[ckeyC + "|" + clsP] == rawP2,
+              "profile-store: a changed profile blob is stored again");
+        const Vs v2 = drainVs();
+        check(v2.haveMods && v2.mods.find(b64of(rawW1)) != std::string::npos &&
+                  v2.mods.find(b64of(rawP2)) != std::string::npos,
+              "profile-store: the upload still carries every class");
+
+        // 12. A capture equal to the host's own copy is not uploaded; the previous blob of the class is.
+        vault_clear_logs();
+        G.hostCopyHashes[clsW] = idOf(clsW, rawWH);
+        G.hostCopyHashes[clsP] = idOf(clsP, rawPH);
+        G.gameLoaded[clsW] = idOf(clsW, rawWH); // both were put there by the game's own load
+        G.gameLoaded[clsP] = idOf(clsP, rawPH);
+        setLive({{clsP, rawPH}, {clsW, rawWH}, {clsX, "filler-2"}});
+        tickFlush(31.0);
+        const Vs v3 = drainVs();
+        check(v3.haveMods && v3.mods.find(b64of(rawW1)) != std::string::npos &&
+                  v3.mods.find(b64of(rawP2)) != std::string::npos && v3.mods.find(b64of(rawWH)) == std::string::npos &&
+                  v3.mods.find(b64of(rawPH)) == std::string::npos &&
+                  v3.mods.find(b64of("filler-2")) != std::string::npos &&
+                  vault_log_has("vault.mod_upload act=refuse_host_copy cls=" + clsW) &&
+                  vault_log_has("vault.mod_upload act=refuse_host_copy cls=" + clsP) && vault_log_has("kept=1"),
+              "host-copy: a blob equal to the host's copy is replaced by the class's previous blob in the upload");
+        check(G.profileStores == 2 && G.profiles[ckeyC + "|" + clsP] == rawP2,
+              "host-copy: a refused profile blob does not replace the stored profile");
+
+        // A class with nothing sent before is left out instead.
+        vault_clear_logs();
+        const std::string clsN = "/Game/Mods/Fresh.Fresh_C";
+        G.hostCopyHashes[clsN] = idOf(clsN, rawWH);
+        G.gameLoaded[clsN] = idOf(clsN, rawWH);
+        setLive({{clsP, rawP2}, {clsW, rawW1}, {clsN, rawWH}, {clsX, "filler-3"}});
+        tickFlush(31.0);
+        const Vs v4 = drainVs();
+        check(v4.haveMods && v4.mods.find(clsN) == std::string::npos && v4.mods.find(clsW) != std::string::npos &&
+                  vault_log_has("vault.mod_upload act=refuse_host_copy cls=" + clsN) && vault_log_has("kept=0"),
+              "host-copy: a host copy of a class this client never uploaded leaves that class out");
+
+        // A blob equal to a host hash that the player's own edit produced (the game's load did not) goes up; it still
+        // never reaches the profile.
+        vault_clear_logs();
+        G.gameLoaded.clear();
+        const std::string clsE = "/Game/Mods/Own.Own_C";
+        G.hostCopyHashes[clsE] = idOf(clsE, rawWH);
+        setLive({{clsP, rawPH}, {clsE, rawWH}, {clsX, "filler-3b"}});
+        tickFlush(31.0);
+        const Vs v4b = drainVs();
+        check(!vault_log_has("refuse_host_copy") && v4b.haveMods && v4b.mods.find(b64of(rawWH)) != std::string::npos &&
+                  v4b.mods.find(b64of(rawPH)) != std::string::npos,
+              "host-copy: a blob equal to a host hash that the player's own edit made is uploaded");
+        check(G.profileStores == 3 && G.profiles[ckeyC + "|" + clsP] == rawPH,
+              "profile-store: the player's own edit that equals a host hash is stored as the profile");
+
+        // The record already had this exact blob: it goes up.
+        vault_clear_logs();
+        G.gameLoaded[clsW] = idOf(clsW, rawW1);
+        G.hostCopyHashes.clear();
+        G.hostCopyHashes[clsW] = idOf(clsW, rawW1);
+        setLive({{clsP, rawP2}, {clsW, rawW1}, {clsX, "filler-4"}});
+        tickFlush(31.0);
+        const Vs v5 = drainVs();
+        check(!vault_log_has("refuse_host_copy") && v5.haveMods && v5.mods.find(b64of(rawW1)) != std::string::npos,
+              "host-copy: a blob the previous upload already carried is not refused when it equals the host's");
+        G.hostCopyHashes.clear();
+
+        // 13. A restore seeds the profile classes the record lacks, and only those.
+        auto restoreWith = [&](const std::string &payload) {
+            G.mockPawnReady = false;
+            s2m_vault::client_on_host_save_loaded("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", 0, 1);
+            G.mockPawnReady = true;
+            G.nowS += 1.0;
+            G.vaultTick();
+            G.nowS += 1.0;
+            G.vaultTick();
+            const std::string req = G.vbProducer();
+            const size_t a = req.find('|');
+            const size_t b = a == std::string::npos ? a : req.find('|', a + 1);
+            const std::string seq =
+                (a != std::string::npos && b != std::string::npos) ? req.substr(a + 1, b - a - 1) : "";
+            G.lastRestored.clear();
+            G.vaConsumer("R|" + seq + "|latest|exact|0/1|" + payload, sn);
+        };
+        const int storesBeforeSeed = G.profileStores;
+        const std::string seeded = "seeded-profile-bytes";
+        G.profiles[ckeyC + "|" + clsP] = seeded;
+        vault_clear_logs();
+        setLive({{clsP, rawW1}, {clsW, rawW1}}); // the live state is the host's copy
+        restoreWith("V1|500|100;I|4|Bandage");
+        check(G.lastRestored.size() == 1 && G.lastRestored[0].class_path == clsP &&
+                  G.lastRestored[0].b64_data == b64of(seeded) && vault_log_has("vault.profile act=seed cls=" + clsP),
+              "profile-seed: a record without the profile class gets this player's profile, nothing else is added");
+        check(G.profileStores == storesBeforeSeed, "profile-seed: seeding does not write the profile back");
+
+        vault_clear_logs();
+        restoreWith("V1|500|100;I|4|Bandage;M|" + clsP + "|bin|" + b64of("record-own-bytes"));
+        check(G.lastRestored.size() == 1 && G.lastRestored[0].b64_data == b64of(seeded) &&
+                  vault_log_has("vault.profile act=seed cls=" + clsP) && vault_log_has("replaced=1"),
+              "profile-seed: the profile file wins over the blob a record holds for the class");
+
+        // A record that holds the host's copy: the profile replaces it; with no profile the class is left out.
+        vault_clear_logs();
+        G.hostCopyHashes[clsP] = idOf(clsP, rawPH);
+        restoreWith("V1|500|100;I|4|Bandage;M|" + clsP + "|bin|" + b64of(rawPH));
+        check(G.lastRestored.size() == 1 && G.lastRestored[0].b64_data == b64of(seeded) &&
+                  vault_log_has("vault.profile act=skip_host_copy cls=" + clsP),
+              "profile-seed: a record blob equal to a host hash is replaced by the profile");
+        vault_clear_logs();
+        const std::string keptProfile = G.profiles[ckeyC + "|" + clsP];
+        G.profiles.erase(ckeyC + "|" + clsP);
+        restoreWith("V1|500|100;I|4|Bandage;M|" + clsP + "|bin|" + b64of(rawPH));
+        check(G.lastRestored.empty() && vault_log_has("vault.profile act=skip_host_copy cls=" + clsP),
+              "profile-seed: with no profile a host copy in the record is not restored");
+        vault_clear_logs();
+        restoreWith("V1|500|100;I|4|Bandage;M|" + clsP + "|bin|" + b64of("record-own-bytes"));
+        check(G.lastRestored.size() == 1 && G.lastRestored[0].b64_data == b64of("record-own-bytes") &&
+                  !vault_log_has("vault.profile act=skip_host_copy"),
+              "profile-seed: with no profile a record's own blob is restored as before");
+        G.hostCopyHashes.clear();
+        G.profiles[ckeyC + "|" + clsP] = keptProfile;
+
+        // The player's own edit that equals a host hash was stored (above); the next restore puts it back over the
+        // record's blob.
+        G.profiles[ckeyC + "|" + clsP] = rawPH;
+        G.hostCopyHashes[clsP] = idOf(clsP, rawPH);
+        vault_clear_logs();
+        restoreWith("V1|500|100;I|4|Bandage;M|" + clsP + "|bin|" + b64of(rawP2));
+        check(G.lastRestored.size() == 1 && G.lastRestored[0].b64_data == b64of(rawPH),
+              "profile-seed: a stored own edit that equals a host hash wins on the next restore");
+        G.hostCopyHashes.clear();
+        G.profiles[ckeyC + "|" + clsP] = keptProfile;
+
+        // An older host never sends hashes: the profile may be frozen, so a record that has the class keeps its
+        // blob, and the profile only fills a class the record lacks.
+        G.hostKnown.erase(clsP);
+        vault_clear_logs();
+        restoreWith("V1|500|100;I|4|Bandage;M|" + clsP + "|bin|" + b64of("record-newer-bytes"));
+        check(G.lastRestored.size() == 1 && G.lastRestored[0].b64_data == b64of("record-newer-bytes") &&
+                  !vault_log_has("vault.profile act=seed"),
+              "profile-seed: with the host's hashes unknown a record's blob is kept over the profile");
+        vault_clear_logs();
+        restoreWith("V1|500|100;I|4|Bandage");
+        check(G.lastRestored.size() == 1 && G.lastRestored[0].b64_data == b64of(keptProfile) &&
+                  vault_log_has("vault.profile act=seed cls=" + clsP),
+              "profile-seed: with the host's hashes unknown the profile still fills a class the record lacks");
+        G.hostKnown.insert(clsP);
+
+        // A blob the game's own load put there, equal to a host hash, that the record already held: it uploads, and
+        // it never reaches the profile.
+        const std::string clsQ = "/Game/Mods/Profiled2.Profiled2_C";
+        G.profileClasses.insert(clsQ);
+        G.profiles.erase(ckeyC + "|" + clsQ);
+        G.hostKnown.erase(clsQ); // restore while the class's hashes are unknown: the record's blob is restored
+        setLive({{clsP, G.profiles[ckeyC + "|" + clsP]}, {clsQ, "q-host-bytes"}});
+        restoreWith("V1|500|100;I|4|Bandage;M|" + clsQ + "|bin|" + b64of("q-host-bytes"));
+        G.hostKnown.insert(clsQ);
+        G.hostCopyHashes[clsQ] = idOf(clsQ, "q-host-bytes");
+        G.gameLoaded[clsQ] = idOf(clsQ, "q-host-bytes");
+        const int storesBeforeQ = G.profileStores;
+        vault_clear_logs();
+        tickFlush(31.0);
+        check(
+            G.profileStores == storesBeforeQ && !G.profiles.count(ckeyC + "|" + clsQ) &&
+                !vault_log_has("refuse_host_copy cls=" + clsQ),
+            "profile-store: a game-loaded host copy the record already held uploads but is not stored as the profile");
+        G.hostCopyHashes.clear();
+        G.gameLoaded.clear();
+
+        vault_clear_logs();
+        G.profiles.erase(ckeyC + "|" + clsP);
+        restoreWith("V1|500|100;I|4|Bandage");
+        check(G.lastRestored.empty() && !vault_log_has("vault.profile act=seed"),
+              "profile-seed: without a stored profile nothing is seeded");
+
+        // 13b. The profile is kept under the platform account: Steam, else EOS, else the install key. The install
+        // key's profile is copied to the account key class by class, once, and kept.
+        {
+            const std::string eosId = "0123456789abcdef0123456789abcdef";
+            const std::string steamStr = "76561198012345678";
+            auto newSession = [&] {
+                G.roleCb("host", "client");
+                vault_clear_logs();
+            };
+            auto storeUnder = [&](const std::string &raw) {
+                setLive({{clsP, raw}});
+                tickFlush(31.0);
+            };
+            G.profiles.clear();
+            G.steamId = 0;
+            G.eosPuid.clear();
+            newSession();
+            storeUnder("by-install");
+            check(G.profiles.count(ckeyC + "|" + clsP) == 1 && G.profiles[ckeyC + "|" + clsP] == "by-install" &&
+                      vault_log_has("vault.profile act=owner kind=install key=" + ckeyC.substr(0, 6)) &&
+                      vault_log_has("why=no_platform"),
+                  "profile-owner: with no platform up the install key owns the profile, and the log says so");
+
+            G.eosPuid = "bad puid!";
+            newSession();
+            storeUnder("by-install-2");
+            check(G.profiles[ckeyC + "|" + clsP] == "by-install-2" && G.profiles.size() == 1,
+                  "profile-owner: an EOS id that is not a valid key is not used");
+
+            G.eosPuid = eosId;
+            newSession();
+            storeUnder("by-eos");
+            check(G.profiles[eosId + "|" + clsP] == "by-eos" && G.profiles[ckeyC + "|" + clsP] == "by-install-2" &&
+                      vault_log_has("vault.profile act=owner kind=eos key=012345..."),
+                  "profile-owner: without Steam the EOS product user id owns the profile");
+
+            // Steam wins over EOS. The account has no profile yet: the install key's is copied on first use.
+            G.steamId = std::stoull(steamStr);
+            G.profiles.erase(eosId + "|" + clsP);
+            G.profiles[ckeyC + "|" + clsP] = "install-profile";
+            newSession();
+            restoreWith("V1|500|100;I|4|Bandage");
+            check(
+                vault_log_has("vault.profile act=owner kind=steam key=765611...") &&
+                    G.profiles[steamStr + "|" + clsP] == "install-profile" &&
+                    G.profiles[ckeyC + "|" + clsP] == "install-profile" && G.lastRestored.size() == 1 &&
+                    G.lastRestored[0].b64_data == b64of("install-profile") &&
+                    vault_log_has("vault.profile act=migrate cls=" + clsP),
+                "profile-owner: Steam wins, and the install key's profile is copied to the account, the old one kept");
+
+            // Once the account has the class the install key is never consulted again.
+            G.profiles[steamStr + "|" + clsP] = "account-profile";
+            G.profiles[ckeyC + "|" + clsP] = "stale-install-profile";
+            newSession();
+            restoreWith("V1|500|100;I|4|Bandage");
+            check(G.lastRestored.size() == 1 && G.lastRestored[0].b64_data == b64of("account-profile") &&
+                      !vault_log_has("vault.profile act=migrate") &&
+                      G.profiles[steamStr + "|" + clsP] == "account-profile",
+                  "profile-owner: an account that has the class keeps it, the install key does not override it");
+
+            // A platform that comes up mid-session takes over from the next call.
+            G.steamId = 0;
+            G.eosPuid.clear();
+            newSession();
+            storeUnder("early");
+            G.steamId = std::stoull(steamStr);
+            vault_clear_logs();
+            storeUnder("late");
+            check(G.profiles[ckeyC + "|" + clsP] == "early" && G.profiles[steamStr + "|" + clsP] == "late" &&
+                      vault_log_has("vault.profile act=owner kind=steam"),
+                  "profile-owner: a platform that comes up later takes over, and the changed owner is stored to");
+            G.steamId = 0;
+            G.profiles.clear();
+        }
+        G.flagsI["vaultmodsub"] = 0;
+        G.mockModSubCapture.clear();
+
+        // 14. The record the host built (world package) serves the quickslots when this session has none of its own.
+        G.mockPawnReady = false;
+        G.mockEqIds.clear();
+        G.mockPawnItems.clear();
+        const std::string invPkt = v1.invPkt;
+        check(!invPkt.empty(), "quick-serve: setup holds a client #VS record with quickslots");
+        G.isHost = true;
+        G.isClient = false;
+        G.saveFolder = L"SaveGamesNOLA\\Host";
+        G.roleCb("client", "host");
+        s2m_vault::host_set_timeline("campQ", 0, false); // no quest events yet: the package needs none
+        G.vsConsumer(invPkt, sn, 0);
+        const std::string hGuid = "ABCDEF1234567890ABCDEF1234567890";
+        raw_write_atomic(rq / "saved" / "STEAM" / "SaveGamesNOLA" / "Host" / "Data" / (hGuid + ".sav"), "SAVEDATA");
+        std::vector<uint8_t> rawWorld(64 * 1024);
+        uint32_t rs = 777u;
+        for (auto &bt : rawWorld)
+        {
+            rs = rs * 1664525u + 1013904223u;
+            bt = static_cast<uint8_t>(rs >> 24);
+        }
+        s2m_vault::host_on_enqueue_save(hGuid, rawWorld.data(), rawWorld.size());
+        s2m_vault::vault_flush_sync();
+        std::string pkg;
+        bool built = false;
+        for (int ms = 0; ms < 1000; ms += 5)
+        {
+            if (G.sxBuilder && G.sxBuilder("w", "", pkg))
+            {
+                built = true;
+                break;
+            }
+            if (pkg != "WAIT")
+                break;
+            Sleep(5);
+        }
+        check(built && pkg.rfind("NOLA_CDC1", 0) == 0, "quick-serve: setup builds the host's world package");
+        G.isHost = false;
+        G.isClient = true;
+        G.roleCb("host", "client");
+        check(!s2m_vault::own_quick_for_load(got), "quick-serve: a new session starts with no quickslots to serve");
+        std::string hg, cid, ap, rw, err;
+        int hs = 0, kh = 0;
+        bool hasPos = false;
+        double hpos[3] = {};
+        check(s2m_vault::client_take_raw_world(pkg, hg, cid, hs, kh, ap, hasPos, hpos, rw, err),
+              "quick-serve: setup takes the world package");
+        vault_clear_logs();
+        check(s2m_vault::own_quick_for_load(got) && got == wantA && vault_log_has("vault.quick act=serve src=record"),
+              "quick-serve: the record that came with the world package serves the quickslots");
+
+        s2m_vault::vault_test_set_quick_reader(nullptr);
+        G.saveFolder = L"SaveGamesNOLA\\Host";
+        G.oodleReady = false;
+        G.peers[0].id.clear();
+        G.isHost = true;
+        G.isClient = false;
+        G.roleCb("client", "host");
     }
 
     std::cout << (g_fails ? "FAIL" : "PASS") << " test_vault_timeline: " << g_fails << " failures\n";

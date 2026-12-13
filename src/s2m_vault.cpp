@@ -9,10 +9,14 @@
 #include "s2m_quest.h"
 #include "s2m_quest_kit_logic.h"
 #include "s2m_save.h"
+#include "s2m_savefile.h"
 #include "s2m_text.h"
+#include "s2m_vault_backup.h"
 #include "s2m_vault_meta.h"
 #include "s2m_wpkg.h"
 #include "s2n_save_api.h"
+#include "s2r_eos.h"
+#include "s2r_steam.h"
 #include "s2r_x0.h"
 #ifndef S2M_VAULT_TEST
 #include "s2r_net.h"
@@ -100,6 +104,7 @@ constexpr double kPeriodicGap = 30.0;
 x0::Flag F_on("hostinvsave");
 x0::Flag F_stash("sharedstash");
 x0::Flag F_modsub("vaultmodsub");
+x0::Flag F_loadswap("loadswap");
 
 bool enabled()
 {
@@ -112,6 +117,10 @@ bool stash_on()
 bool modsub_on()
 {
     return F_modsub.i() == 1;
+}
+bool loadswap_on()
+{
+    return F_loadswap.i() == 1;
 }
 
 std::wstring wide(std::string_view s)
@@ -823,10 +832,25 @@ size_t run_nola_meta_gc(const std::wstring &hostRoot, bool isHostStore)
             ++bakDeleted;
         return true;
     });
-    if (deleted > 0 || bakDeleted > 0)
-        x0::logf("vault.meta_gc deleted=%zu stash_bak=%zu data_sav=%zu meta_sav=%zu", deleted, bakDeleted,
-                 dataHguids.size(), entries.size());
-    return deleted + bakDeleted;
+    // Rolling copies of an envelope stay while its save (.sav) or its envelope does, and never more than kKeep.
+    size_t copiesDeleted = 0;
+    s2m_savescan::for_each_file(metaDir + L"nola_*.bak*", [&](const WIN32_FIND_DATAW &fd) {
+        std::wstring guid;
+        size_t n = 0;
+        if (!meta_backup::parse_backup_name(fd.cFileName, guid, n))
+            return true;
+        const std::string stem = nola::utf::w2u(guid);
+        const std::string key = upper_hex32(stem);
+        const bool keep =
+            n <= meta_backup::kKeep && tok_ok(stem, 40) && (dataHguids.count(key) != 0 || kept.count(key) != 0);
+        if (!keep && delete_meta_file(metaDir + fd.cFileName))
+            ++copiesDeleted;
+        return true;
+    });
+    if (deleted > 0 || bakDeleted > 0 || copiesDeleted > 0)
+        x0::logf("vault.meta_gc deleted=%zu stash_bak=%zu data_sav=%zu meta_sav=%zu copies=%zu", deleted, bakDeleted,
+                 dataHguids.size(), entries.size(), copiesDeleted);
+    return deleted + bakDeleted + copiesDeleted;
 }
 
 struct CdcState
@@ -1017,11 +1041,16 @@ void cdc_commit_meta(const CdcState::PendingMetaWrite &w, meta::GcOwed *gc = nul
     if (w.delWhy)
     {
         removed = delete_meta_file(w.path);
+        // A deliberate removal must not leave copies a later load could bring back.
+        meta_backup::remove_all(w.path);
     }
     else
     {
         const std::vector<uint8_t> bytes = meta::encode_envelope_with_header(*w.env, hdr);
         bytesOut = bytes.size();
+        if (meta_backup::rotate_before_write(w.path, bytes))
+            NOLA_LOG_DEBUG("vault.meta_backup act=rotate save=%s seq=%llu ver=%llu", sub8(w.key).c_str(),
+                           (unsigned long long)w.enqSeq, (unsigned long long)w.ver);
         ok = write_binary_atomic(w.path, bytes);
         // A failed first write for this save leaves the previous save's envelope on disk, which would be trusted as
         // exact for the slot on the next load: remove it. A failed rewrite of an envelope that already landed keeps
@@ -1405,9 +1434,12 @@ void cloud_init_worker()
     }
 }
 
+void quick_shutdown();
+
 void cloud_shutdown_worker()
 {
     s2r::x0_set_sx_ram_builder(nullptr);
+    quick_shutdown();
     const auto t0 = std::chrono::steady_clock::now();
     PTP_WORK w = nullptr;
     {
@@ -2171,6 +2203,11 @@ void merge_shadow_player_locked(std::map<std::string, meta::EnvPlayer> &pm, cons
             np.taken_mine = std::move(it->second.taken_mine);
         if (np.qshare_mine.empty())
             np.qshare_mine = std::move(it->second.qshare_mine);
+        if (!np.quick_known && it->second.quick_known)
+        {
+            np.quick = std::move(it->second.quick);
+            np.quick_known = true;
+        }
     }
     pm[ckey] = std::move(np);
 }
@@ -2210,6 +2247,11 @@ void migrate_shadow_key_locked(const std::string &fromCid, const std::string &to
                 dit->second.taken_mine = std::move(v.taken_mine);
             if (dit->second.qshare_mine.empty())
                 dit->second.qshare_mine = std::move(v.qshare_mine);
+            if (!dit->second.quick_known && v.quick_known)
+            {
+                dit->second.quick = std::move(v.quick);
+                dit->second.quick_known = true;
+            }
         }
     }
     H.shadow.erase(fit);
@@ -3255,6 +3297,9 @@ void stash_fill_world(meta::EnvWorld &w, bool handoff)
 }
 
 const std::string &client_key();
+void swap_abandon(const char *why);
+void swap_note_timeline(const std::string &cid, int kh, bool busy);
+void swap_note_save();
 std::pair<std::string, std::string> extract_mod_sig_and_manifest();
 bool capture_env_player(const std::string &ckey, bool includeMods, meta::EnvPlayer &pOut, std::string &v1PayloadOut,
                         int &wornNOut, int &packNOut, long long &moneyOut, uint64_t &invHashOut, uint64_t &modHashOut,
@@ -3267,7 +3312,8 @@ void host_tick()
 
     if (enabled())
     {
-        const int curLb = s2m_load_begins(nullptr);
+        char lbGuid[40] = {};
+        const int curLb = s2m_load_begins(lbGuid);
         if (H.lastLoadBegins < 0)
             H.lastLoadBegins = curLb;
         else if (curLb > H.lastLoadBegins)
@@ -3275,7 +3321,9 @@ void host_tick()
             H.lastLoadBegins = curLb;
             H.loadBeginsBusy = true;
             rtl_begin();
+            host_on_load_begin(lbGuid);
         }
+        host_load_swap_tick(now);
 #ifndef S2M_VAULT_TEST
         if (rtl_wants_busy_poll())
         {
@@ -3501,6 +3549,16 @@ struct ClientState
     std::string txPayload;
     std::string ownRecord;
     std::string ownRecordPeerId;
+    // The mod blob of each class in the newest record this client sent or restored, with its hash: what an upload
+    // falls back to when a fresh capture turns out to be the host's own copy of that class.
+    struct ModUp
+    {
+        s2x_modsub::Entry e;
+        uint64_t hash = 0;
+    };
+    std::unordered_map<std::string, ModUp> modUp;
+    // Hash of each profile-scoped class last handed to the profile store (or seeded from it).
+    std::unordered_map<std::string, uint64_t> profHash;
     uint64_t noopSeq = 0;
     double noopUntil = 0;
     int lastPeerSessions = -1;
@@ -3612,6 +3670,442 @@ void modcap_invalidate()
     g_modCap.entries.clear();
     g_modCap.lastCapSig.clear();
     g_modCap.at = -1e9;
+}
+
+// Key the player's profile file is stored under: the platform account (SteamID64, else the EOS product user id), so
+// it follows the player to another install; the install key while no platform is up. Settled once a platform is up;
+// until then each call looks again, and a change of owner starts the profile bookkeeping over.
+struct ProfileOwner
+{
+    std::string key;
+    const char *kind = "";
+    bool settled = false;
+} g_profileOwner;
+
+const std::string &profile_owner()
+{
+    if (g_profileOwner.settled)
+        return g_profileOwner.key;
+    std::string key;
+    const char *kind = "install";
+    if (const uint64_t sid = s2r::steam_self_id(); sid != 0)
+    {
+        key = std::to_string(sid);
+        kind = "steam";
+    }
+    else if (std::string puid = s2r::eos_puid(); tok_ok(puid, 32))
+    {
+        key = std::move(puid);
+        kind = "eos";
+    }
+    const bool platform = kind[0] != 'i';
+    if (!platform)
+        key = client_key();
+    if (key != g_profileOwner.key)
+    {
+        C.profHash.clear();
+        x0::logf("vault.profile act=owner kind=%s key=%.6s...%s", kind, key.c_str(),
+                 platform ? "" : " why=no_platform");
+    }
+    g_profileOwner.key = std::move(key);
+    g_profileOwner.kind = kind;
+    g_profileOwner.settled = platform;
+    return g_profileOwner.key;
+}
+
+// The stored profile blob of `cls`. A class the account has no blob for yet is copied once from the install key's
+// profile (the old one stays): profiles written before the account key existed live there.
+bool profile_read(const std::string &owner, const std::string &cls, std::string &out)
+{
+    if (s2x_modsub::profile_blob(owner, cls, out) && !out.empty())
+        return true;
+    const std::string &install = client_key();
+    std::string old;
+    if (owner == install || !s2x_modsub::profile_blob(install, cls, old) || old.empty())
+        return false;
+    s2x_modsub::profile_store(owner, cls, old);
+    x0::logf("vault.profile act=migrate cls=%s bytes=%zu from=install", lf_q(cls).c_str(), old.size());
+    out = std::move(old);
+    return true;
+}
+
+// Per-class rules for the mod blobs a client is about to upload (record and #VS), applied to a fresh capture:
+//  * a blob equal to the host's own copy of that class that the game itself put there (a save load, not the player's
+//    own edit) is not uploaded unless the record this client holds already had that exact blob; the previous blob
+//    of the class is sent instead (none: the class is left out);
+//  * a profile-scoped blob whose hash changed is handed to the profile store, unless it equals a hash the host
+//    reported or the host's hashes for the class are not known yet (it is looked at again at the next capture).
+// Returns true when `out` replaces `live` as the list to upload.
+bool client_filter_mod_capture(const std::vector<s2x_modsub::Entry> &live, std::vector<s2x_modsub::Entry> &out)
+{
+    bool changed = false;
+    out.reserve(live.size());
+    for (const auto &e : live)
+    {
+        const s2x_modsub::BlobId id = s2x_modsub::entry_blob_id(e);
+        auto up = C.modUp.find(e.class_path);
+        const bool hostCopy = s2x_modsub::is_host_copy(e.class_path, id.hash);
+        if (hostCopy && s2x_modsub::changed_by_game_load(e.class_path, id.hash) &&
+            (up == C.modUp.end() || up->second.hash != id.hash))
+        {
+            changed = true;
+            x0::log_everyf(x0::LogLevel::Warn, "vault.mod_upload.refuse." + e.class_path, 60.0,
+                           "vault.mod_upload act=refuse_host_copy cls=%s hash=%016llx bytes=%zu kept=%d",
+                           lf_q(e.class_path).c_str(), static_cast<unsigned long long>(id.hash), id.bytes,
+                           up != C.modUp.end() ? 1 : 0);
+            if (up != C.modUp.end())
+                out.push_back(up->second.e);
+            continue;
+        }
+        if (up == C.modUp.end())
+            up = C.modUp.emplace(e.class_path, ClientState::ModUp{}).first;
+        if (up->second.hash != id.hash || up->second.e.b64_data.empty())
+        {
+            up->second.e = e;
+            up->second.hash = id.hash;
+        }
+        out.push_back(e);
+        if (!s2x_modsub::is_profile_scope(e.class_path))
+            continue;
+        auto ph = C.profHash.find(e.class_path);
+        if (ph != C.profHash.end() && ph->second == id.hash)
+            continue;
+        // A blob the game's own load put there and the host reported is the host's, whoever it came from; one the
+        // player made equal to it is theirs.
+        if (hostCopy && s2x_modsub::changed_by_game_load(e.class_path, id.hash))
+            continue;
+        if (!s2x_modsub::host_hashes_known(e.class_path))
+        {
+            x0::log_everyf(x0::LogLevel::Info, "vault.profile.wait." + e.class_path, 120.0,
+                           "vault.profile act=wait cls=%s why=host_hashes_unknown", lf_q(e.class_path).c_str());
+            continue;
+        }
+        std::vector<uint8_t> raw;
+        if (x0::modsub::b64url_decode(e.b64_data, raw) && !raw.empty())
+        {
+            s2x_modsub::profile_store(profile_owner(), e.class_path,
+                                      std::string_view(reinterpret_cast<const char *>(raw.data()), raw.size()));
+            x0::logf("vault.profile act=store cls=%s bytes=%zu hash=%016llx", lf_q(e.class_path).c_str(), raw.size(),
+                     static_cast<unsigned long long>(id.hash));
+        }
+        C.profHash[e.class_path] = id.hash;
+    }
+    return changed;
+}
+
+// For every profile-scoped class the live subsystems hold, the player's profile file wins over the record's blob: it
+// is the player's own newest settings, where a record only holds what that campaign last saw. A record blob that
+// equals a hash the host reported is the host's copy (it leaked into the record earlier): the profile replaces it,
+// and with no profile the class is left out of the restore (the live state already is that copy). While the host's
+// hashes for the class are unknown (an older host never sends them) the profile may be frozen and nothing is
+// stored into it, so a record that has the class keeps its blob and the profile only fills a class it lacks.
+void seed_profile_mods(std::vector<s2x_modsub::Entry> &mods)
+{
+    std::vector<s2x_modsub::Entry> live;
+    if (!s2x_modsub::capture_all(live))
+        return;
+    const std::string &owner = profile_owner();
+    for (const auto &e : live)
+    {
+        if (!s2x_modsub::is_profile_scope(e.class_path))
+            continue;
+        auto rec = std::find_if(mods.begin(), mods.end(),
+                                [&](const s2x_modsub::Entry &m) { return m.class_path == e.class_path; });
+        if (rec != mods.end() && !s2x_modsub::host_hashes_known(e.class_path))
+            continue;
+        const bool recHost =
+            rec != mods.end() && s2x_modsub::is_host_copy(e.class_path, s2x_modsub::entry_blob_id(*rec).hash);
+        std::string blob;
+        if (!profile_read(owner, e.class_path, blob))
+        {
+            if (recHost)
+            {
+                x0::logf("vault.profile act=skip_host_copy cls=%s why=no_profile", lf_q(e.class_path).c_str());
+                mods.erase(rec);
+            }
+            continue;
+        }
+        s2x_modsub::Entry s;
+        s.class_path = e.class_path;
+        s.fmt = "bin";
+        s.b64_data = x0::modsub::b64url_encode(reinterpret_cast<const uint8_t *>(blob.data()), blob.size());
+        const s2x_modsub::BlobId id = s2x_modsub::entry_blob_id(s);
+        const bool replaced = rec != mods.end();
+        if (replaced)
+        {
+            if (s2x_modsub::entry_blob_id(*rec).hash == id.hash)
+            {
+                C.profHash[s.class_path] = id.hash;
+                continue;
+            }
+            if (recHost)
+                x0::logf("vault.profile act=skip_host_copy cls=%s why=profile", lf_q(e.class_path).c_str());
+            *rec = std::move(s);
+        }
+        else
+        {
+            if (mods.size() >= s2x_modsub::kMaxEntries)
+                break;
+            mods.push_back(std::move(s));
+        }
+        C.profHash[e.class_path] = id.hash;
+        x0::logf("vault.profile act=seed cls=%s bytes=%zu hash=%016llx replaced=%d", lf_q(e.class_path).c_str(),
+                 blob.size(), static_cast<unsigned long long>(id.hash), replaced ? 1 : 0);
+    }
+}
+
+// ---- The client's own quickslots -------------------------------------------------------------------------------
+// The game does not expose the quickslots to anything NOLA reads live, so they come from the newest save this client
+// itself wrote after joining: a worker reads that file and parses the character block. The newest result is kept for
+// the record the client uploads and for patching the save it loads when it joins again.
+struct QuickWatch
+{
+    std::mutex mu;
+    bool known = false; // read from a save written this session
+    std::array<std::string, 4> quick;
+    std::string peerId; // host session `quick` belongs to
+    bool envKnown = false;
+    std::array<std::string, 4> envQuick; // from the record that came with the host's world package
+    uint64_t epoch = 1;                  // bumped on every role change: a read started earlier is dropped
+    // The scan job (set under mu before it is submitted) and the worker's per-save bookkeeping.
+    std::wstring jobDir;
+    uint64_t jobBaseMs = 0;
+    uint64_t jobEpoch = 0;
+    std::string jobPeer;
+    std::string seenKey; // newest save version already read
+    std::string tryKey;  // newest save version being tried, and how often
+    int tries = 0;
+    PTP_WORK work = nullptr;
+    std::atomic<bool> busy{false};
+    // Game thread only.
+    uint64_t baseMs = 0; // saves older than the join are not this session's
+    double nextAt = 0;
+    std::wstring dirCache;
+    std::wstring dirFolder;
+    double dirAt = -1e9;
+} g_qw;
+
+constexpr double kQuickPollGap = 4.0;
+constexpr double kQuickDirRecheckS = 30.0; // resolving the save folder walks the platform directories
+constexpr uint64_t kQuickJoinSlackMs = 2000;
+constexpr int kQuickMaxTries = 3;
+
+#ifdef S2M_VAULT_TEST
+bool (*g_quickReaderHook)(const std::string &raw, std::array<std::string, 4> &out) = nullptr;
+#endif
+
+bool read_quick_raw(const std::string &raw, std::array<std::string, 4> &out)
+{
+#ifdef S2M_VAULT_TEST
+    if (g_quickReaderHook)
+        return g_quickReaderHook(raw, out);
+#endif
+    return s2m_savefile::read_quick(raw, out);
+}
+
+size_t quick_set_count(const std::array<std::string, 4> &q)
+{
+    return static_cast<size_t>(std::count_if(q.begin(), q.end(), [](const std::string &s) { return !s.empty(); }));
+}
+
+bool quick_read_save(const std::wstring &path, std::array<std::string, 4> &q, const char *&why)
+{
+    uint64_t size = 0, mtimeMs = 0, hash = 0;
+    std::vector<uint8_t> bytes;
+    if (!compute_sav_stamp(path, size, mtimeMs, hash, &bytes))
+    {
+        why = "unreadable";
+        return false;
+    }
+    const std::string file(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    uint32_t rawSize = 0;
+    std::string stream, raw, err;
+    if (!sav_split_raw(file, rawSize, stream) || rawSize < 16 || rawSize > 256u * 1024u * 1024u)
+    {
+        why = "container";
+        return false;
+    }
+    if (!s2m_oodle::ready(err) || !s2m_oodle::codec().dec(stream, rawSize, raw, err) || raw.size() != rawSize)
+    {
+        why = "decode";
+        return false;
+    }
+    if (!read_quick_raw(raw, q))
+    {
+        why = "parse";
+        return false;
+    }
+    return true;
+}
+
+// Worker: finds the newest save of the client's save folder, and reads it when it is a version not read yet.
+VOID CALLBACK quick_work_cb(PTP_CALLBACK_INSTANCE, PVOID, PTP_WORK)
+{
+    struct BusyGuard
+    {
+        ~BusyGuard()
+        {
+            g_qw.busy.store(false, std::memory_order_release);
+        }
+    } busyGuard;
+    std::wstring dir;
+    uint64_t baseMs = 0, epoch = 0;
+    std::string peer;
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        dir = g_qw.jobDir;
+        baseMs = g_qw.jobBaseMs;
+        epoch = g_qw.jobEpoch;
+        peer = g_qw.jobPeer;
+    }
+    std::wstring bestPath;
+    uint64_t bestMt = 0;
+    s2m_savescan::for_each_file(dir + L"*.sav", [&](const WIN32_FIND_DATAW &fd) {
+        const uint64_t mt = s2m_savescan::mtime_of(fd);
+        if (bestPath.empty() || mt > bestMt)
+        {
+            bestPath = dir + fd.cFileName;
+            bestMt = mt;
+        }
+        return true;
+    });
+    if (bestPath.empty())
+        return;
+    uint64_t size = 0, mtimeMs = 0;
+    if (!stat_file_unix_ms(bestPath, size, mtimeMs) || mtimeMs + kQuickJoinSlackMs < baseMs)
+        return;
+    const std::string key = nola::utf::w2u(bestPath) + "|" + std::to_string(size) + "|" + std::to_string(mtimeMs);
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        if (epoch != g_qw.epoch || key == g_qw.seenKey)
+            return;
+        if (key != g_qw.tryKey)
+        {
+            g_qw.tryKey = key;
+            g_qw.tries = 0;
+        }
+        if (g_qw.tries >= kQuickMaxTries)
+            return;
+        ++g_qw.tries;
+    }
+    std::array<std::string, 4> q;
+    const char *why = "";
+    const bool ok = quick_read_save(bestPath, q, why);
+    bool stale = false;
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        stale = epoch != g_qw.epoch;
+        if (ok && !stale)
+        {
+            g_qw.quick = q;
+            g_qw.known = true;
+            g_qw.peerId = peer;
+            g_qw.seenKey = key;
+        }
+    }
+    if (stale)
+        return;
+    if (ok)
+        x0::logf("vault.quick act=capture src=save file=%s set=%zu",
+                 lf_q(nola::utf::w2u(std::filesystem::path(bestPath).filename().wstring())).c_str(),
+                 quick_set_count(q));
+    else
+        x0::logf(x0::LogLevel::Warn, "vault.quick act=capture ok=0 why=%s", why);
+}
+
+// Data directory of the save folder the game writes this client's saves to.
+bool client_data_dir(std::wstring &out)
+{
+    std::wstring platDir, wcd;
+    if (!resolve_save_plat_dir(platDir, wcd))
+        return false;
+    std::wstring folder;
+    if (!s2n_save_api_folder(&folder) || folder.empty())
+        return false;
+    while (!folder.empty() && csx::is_sep(folder.back()))
+        folder.pop_back();
+    if (folder.empty())
+        return false;
+    out = platDir + L"\\" + folder + L"\\Data\\";
+    return true;
+}
+
+// Hands the scan to the worker every few seconds. Only the cheap parts run on the game thread: the save folder is
+// resolved at most every 30 s (or when the game switches folder), the directory listing, the file reads and the
+// parse all run on the worker.
+void client_quick_tick(double now)
+{
+    if (now < g_qw.nextAt)
+        return;
+    g_qw.nextAt = now + kQuickPollGap;
+    if (g_qw.busy.load(std::memory_order_acquire))
+        return;
+    if (g_qw.baseMs == 0)
+        g_qw.baseMs = static_cast<uint64_t>(host_now_unix_sec() * 1000.0);
+    std::wstring folder;
+    if (!s2n_save_api_folder(&folder) || folder.empty())
+        return;
+    if (g_qw.dirCache.empty() || folder != g_qw.dirFolder || now < g_qw.dirAt || now - g_qw.dirAt >= kQuickDirRecheckS)
+    {
+        g_qw.dirAt = now;
+        g_qw.dirFolder = folder;
+        if (!client_data_dir(g_qw.dirCache))
+            g_qw.dirCache.clear();
+    }
+    if (g_qw.dirCache.empty())
+        return;
+    PTP_WORK work = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        if (!g_qw.work)
+            g_qw.work = CreateThreadpoolWork(&quick_work_cb, nullptr, nullptr);
+        work = g_qw.work;
+        g_qw.jobDir = g_qw.dirCache;
+        g_qw.jobBaseMs = g_qw.baseMs;
+        g_qw.jobEpoch = g_qw.epoch;
+        g_qw.jobPeer = x0::peer().id;
+    }
+    if (!work)
+        return;
+    g_qw.busy.store(true, std::memory_order_release);
+    SubmitThreadpoolWork(work);
+}
+
+// A role change starts a new session: nothing read before it describes the next host's save.
+void quick_reset()
+{
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        g_qw.known = false;
+        g_qw.quick = {};
+        g_qw.peerId.clear();
+        g_qw.envKnown = false;
+        g_qw.envQuick = {};
+        g_qw.seenKey.clear();
+        g_qw.tryKey.clear();
+        g_qw.tries = 0;
+        ++g_qw.epoch;
+    }
+    g_qw.baseMs = 0;
+    g_qw.nextAt = 0;
+    g_qw.dirCache.clear();
+}
+
+// Waits for a read in flight and releases the pool object (module shutdown).
+void quick_shutdown()
+{
+    PTP_WORK w = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        w = g_qw.work;
+        g_qw.work = nullptr;
+    }
+    if (w)
+    {
+        WaitForThreadpoolWorkCallbacks(w, FALSE);
+        CloseThreadpoolWork(w);
+    }
+    g_qw.busy.store(false);
 }
 
 bool capture_env_player(const std::string &ckey, bool includeMods, meta::EnvPlayer &pOut, std::string &v1PayloadOut,
@@ -3731,6 +4225,16 @@ bool capture_env_player(const std::string &ckey, bool includeMods, meta::EnvPlay
 
     pOut.player_mod_kv = s2x_modbus::export_player_kv(-1);
 
+    if (x0::is_client())
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        if (g_qw.known)
+        {
+            pOut.quick = g_qw.quick;
+            pOut.quick_known = true;
+        }
+    }
+
     // Compute inv+vitals hash BEFORE appending player_mod_blobs so #VS stays <1 KB decoupled.
     {
         std::vector<uint8_t> invBlob = meta::encode_player_blob(pOut);
@@ -3749,7 +4253,11 @@ bool capture_env_player(const std::string &ckey, bool includeMods, meta::EnvPlay
             g_modCap.entries = std::move(fresh);
             g_modCap.at = nowT;
         }
-        const auto &modCache = g_modCap.entries;
+        const auto &liveCache = g_modCap.entries;
+        std::vector<s2x_modsub::Entry> filtered;
+        const bool useFiltered =
+            x0::is_client() && !liveCache.empty() && client_filter_mod_capture(liveCache, filtered);
+        const auto &modCache = useFiltered ? filtered : liveCache;
         if (!modCache.empty())
         {
             // Binary envelope blob: generous caps. Legacy V1 text payload keeps the 24 KB / 100 KB caps.
@@ -4046,9 +4554,21 @@ bool apply_items_and_mods_common(const x0::Ref &pw, uintptr_t ctr, long long wan
     if (get_money(pw, curMoney) && curMoney != wantMoney)
         mod_money(pw, wantMoney - curMoney);
 
+    std::vector<s2x_modsub::Entry> seededMods;
     if (modsub_on())
     {
-        s2x_modsub::restore_all(mods);
+        // A profile class the record lacks comes from this player's profile; every class restored here is what the
+        // next upload may fall back to.
+        seededMods = mods;
+        seed_profile_mods(seededMods);
+        C.modUp.clear();
+        for (const auto &m : seededMods)
+        {
+            ClientState::ModUp &u = C.modUp[m.class_path];
+            u.e = m;
+            u.hash = s2x_modsub::entry_blob_id(m).hash;
+        }
+        s2x_modsub::restore_all(seededMods);
         modcap_invalidate();
     }
     else
@@ -4061,7 +4581,7 @@ bool apply_items_and_mods_common(const x0::Ref &pw, uintptr_t ctr, long long wan
     x0::logf("vault.restore ok=1 src=%s save=%s worn=%d/%zu created=%d fail=%d wiped=%d wipe_fail=%d unreq=%d "
              "kept_q=%d mods=%zu money_from=%lld money_to=%lld",
              logSrc ? logSrc : C.rSrc.c_str(), sub8(C.rGuid).c_str(), eqOk, worn.size(), created, createFail, wiped,
-             wipeFail, unequipped, keptProtected, mods.size(), curMoney, wantMoney);
+             wipeFail, unequipped, keptProtected, modsub_on() ? seededMods.size() : mods.size(), curMoney, wantMoney);
     return true;
 }
 
@@ -4943,6 +5463,7 @@ void client_tick()
         return;
     }
     sync_client_peer_session();
+    client_quick_tick(now);
     if (modsub_on() && s2x_modsub::verify_active())
         client_verify_mods();
 
@@ -5415,6 +5936,9 @@ void init()
     x0::on_role(x0::Mod::save, [](const std::string &, const std::string &) {
         s2x_modsub::disarm_client_load_guard();
         modcap_invalidate();
+        quick_reset();
+        swap_abandon("role_change");
+        g_profileOwner = ProfileOwner{};
         const uint64_t hSeq = H.nextSeq;
         const uint64_t cSeq = C.nextSeq;
         std::string ckey = std::move(C.ckey);
@@ -5485,6 +6009,13 @@ void vault_flush_sync()
 {
     PTP_WORK w = nullptr;
     PTP_WORK cw = nullptr;
+    PTP_WORK qw = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        qw = g_qw.work;
+    }
+    if (qw)
+        WaitForThreadpoolWorkCallbacks(qw, FALSE);
     {
         std::lock_guard<std::mutex> lk(CM.mu);
         w = CM.work;
@@ -5538,6 +6069,7 @@ void host_set_timeline(const std::string &cid, int kh, bool loadBusy)
 {
     if (!x0::is_host())
         return;
+    swap_note_timeline(cid, kh, loadBusy);
     const bool prevBusy = H.hostLoadBusy;
     const std::string prevCid = H.curCid;
     const int prevKh = H.curKh;
@@ -5719,6 +6251,26 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
         host_rewrite_meta_after_save_reply(hguid);
 }
 
+bool host_peer_worn_sids(int view, std::vector<std::string> &sids)
+{
+    sids.clear();
+    if (view < 0 || view >= x0::kMaxClients)
+        return false;
+    std::lock_guard<std::mutex> lk(g_shadowMu);
+    const std::string &ckey = H.v[view].ckey;
+    if (ckey.empty())
+        return false;
+    auto cit = H.shadow.find(active_shadow_cid_locked());
+    if (cit == H.shadow.end())
+        return false;
+    auto pit = cit->second.find(ckey);
+    if (pit == cit->second.end())
+        return false;
+    for (const meta::EnvWornItem &w : pit->second.worn)
+        sids.push_back(w.enc_sid.substr(0, w.enc_sid.find('=')));
+    return true;
+}
+
 bool host_load_payload(const std::string &hguid, const std::string &ckey, std::string &out, std::string &src)
 {
     out.clear();
@@ -5799,23 +6351,59 @@ double host_now_unix_sec()
     return t <= kUnixEpochFiletime ? 0.0 : static_cast<double>(t - kUnixEpochFiletime) / 1e7;
 }
 
-// Reads and judges the NolaMeta envelope stored for <hguid>. Absent, undecodable and stale envelopes all come back
-// as "no usable meta". `quiet` is for probes that must not repeat the stale/verdict log of the real load.
+// The newest rolling copy of a save's NolaMeta file that its own stamp proves was written for the .sav now on disk.
+// Used when the current file does not decode or is stale. `why` names that failure for the log.
+std::optional<meta::EnvEnvelope> meta_backup_fallback(const std::string &hguid, const std::wstring &metaPath,
+                                                      const std::wstring &savPath, const char *why, bool quiet)
+{
+    meta::SavFileId sf;
+    sf.present = stat_file_unix_ms(savPath, sf.size, sf.mtime_ms);
+    std::lock_guard<std::mutex> io(CDC.ioMu);
+    auto pick = meta_backup::pick_usable(
+        std::filesystem::path(metaPath), [&](const meta::EnvHeader &h, const std::filesystem::path &copy) {
+            uint64_t copySize = 0, copyAt = 0;
+            (void)stat_file_unix_ms(copy.wstring(), copySize, copyAt);
+            return meta::judge_meta(h, sf, copyAt, [&] { return hash_file_xxh64(savPath); });
+        });
+    if (!pick)
+    {
+        if (!quiet)
+            x0::logf(x0::LogLevel::Warn, "vault.meta_backup act=none save=%s why=%s", sub8(hguid).c_str(), why);
+        return std::nullopt;
+    }
+    if (!quiet)
+        x0::logf(x0::LogLevel::Warn, "vault.meta_backup act=used save=%s slot=%zu why=%s seq=%llu kh=%d",
+                 sub8(hguid).c_str(), pick->slot, why, (unsigned long long)pick->env.header.enq_seq,
+                 pick->env.header.kh);
+    return std::move(pick->env);
+}
+
+// Reads and judges the NolaMeta envelope stored for <hguid>. Absent envelopes, and undecodable or stale ones with no
+// proven rolling copy, all come back as "no usable meta". `quiet` is for probes that must not repeat the log of the
+// real load.
 std::expected<meta::EnvEnvelope, meta::MetaErr> host_read_meta(const std::string &hguid, const std::wstring &hostRoot,
                                                                bool quiet)
 {
     const std::wstring metaPath = hostRoot + L"NolaMeta\\nola_" + wide(hguid) + L".sav";
+    const std::wstring judgeSavPath = hostRoot + L"Data\\" + wide(hguid) + L".sav";
     std::vector<uint8_t> rawMeta;
     std::expected<meta::EnvEnvelope, meta::MetaErr> dec = std::unexpected(meta::MetaErr{});
     // A save made just before this load may still be queued: read the envelope it wrote.
     cdc_commit_pending_for(slot_key(hguid));
-    if (read_binary_all(metaPath, rawMeta))
+    const bool haveFile = read_binary_all(metaPath, rawMeta);
+    if (haveFile)
         dec = meta::decode_envelope_expected(rawMeta);
     if (!dec)
+    {
+        // A file that is there but does not decode: its earlier versions may still be good. A missing file is
+        // not a failure (a save made before this feature, or one that was removed on purpose).
+        if (haveFile)
+            if (auto b = meta_backup_fallback(hguid, metaPath, judgeSavPath, "undecodable", quiet))
+                return std::move(*b);
         return dec;
+    }
     // The game reuses a slot GUID when it overwrites a save, so a same-named envelope may belong to an
     // older version of the slot. Stale ones take the no_nola_meta path of host_on_load.
-    const std::wstring judgeSavPath = hostRoot + L"Data\\" + wide(hguid) + L".sav";
     meta::SavFileId sf;
     sf.present = stat_file_unix_ms(judgeSavPath, sf.size, sf.mtime_ms);
     uint64_t metaSize = 0, metaFileAt = 0;
@@ -5842,6 +6430,8 @@ std::expected<meta::EnvEnvelope, meta::MetaErr> host_read_meta(const std::string
                      "hashed=%d ms=%lld",
                      sub8(hguid).c_str(), why, dec->header.stamped() ? 1 : 0, (unsigned long long)dec->header.enq_seq,
                      (unsigned long long)metaFileAt, (unsigned long long)sf.mtime_ms, hashed ? 1 : 0, judgeMs);
+        if (auto b = meta_backup_fallback(hguid, metaPath, judgeSavPath, "stale", quiet))
+            return std::move(*b);
         return std::unexpected(meta::MetaErr{});
     }
     if (quiet)
@@ -5861,10 +6451,202 @@ bool host_meta_ready(const std::string &hguid)
     return !hostRoot.empty() && host_read_meta(hguid, hostRoot, true).has_value();
 }
 
+bool host_saved_world(const std::string &hguid, meta::EnvWorld &out)
+{
+    out = meta::EnvWorld{};
+    if (!x0::is_host() || !enabled() || !tok_ok(hguid, 40))
+        return false;
+    const std::wstring hostRoot = active_host_root();
+    if (hostRoot.empty())
+        return false;
+    std::expected<meta::EnvEnvelope, meta::MetaErr> dec = host_read_meta(hguid, hostRoot, true);
+    if (!dec)
+        return false;
+    out = std::move(dec->world);
+    return true;
+}
+
+// Load-start swap of the world lists a tick acts on before host_on_load. A list is in the swap when a tick of
+// another module changes the loaded world from it:
+//   loot_taken, art_taken  the ground sweep hides containers and the artifact hider parks artifacts (the hide is
+//                          not undone by a later list swap)
+//   dobj_broken            the destructible breaker destroys the actors of every key it holds
+//   world_mod_kv           mods read and act on their world state
+// Not in it, each acted on only by an interaction, an event or a peer message, never by a sweep of the world:
+//   quest_log, rw_ledger   the quest module (its own rollback check, reset in host_on_load) and quest rewards
+//   world_stash_ops, shared_stash   the stash book, read when the stash box is opened (rolled back by game time)
+//   blk_ledger             a history of the NPCs the lock module switched off (a recovery list for a scan)
+namespace
+{
+struct LoadSwap
+{
+    bool armed = false;
+    bool sawBusy = false; // the save module has reported the load as in flight since the swap
+    std::string guid;
+    std::string taken, art, kv; // the lists of the world that was running, kept for an abandoned load
+    bool kvSwapped = false;
+    // The world running when the swap began: the load has reached its new level once this one is gone.
+    x0::Ref world0;
+    // dobj_broken goes in only then. The breaker destroys the actors of every key it holds, so the new save's list
+    // must not meet the old world still running.
+    bool dobjPending = false;
+    std::vector<std::string> dobjNew;
+};
+LoadSwap g_swap;
+
+std::string strip_cr(std::string s)
+{
+    s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+    return s;
+}
+
+// Writes a bridge ledger when its text differs. `prev` gets the text it replaced.
+bool swap_ledger(const wchar_t *name, const std::string &text, std::string &prev)
+{
+    const std::wstring &bdir = x0::bridge_dir();
+    prev.clear();
+    if (bdir.empty())
+        return false;
+    (void)x0::read_text(bdir + name, prev);
+    if (strip_cr(prev) == strip_cr(text))
+        return false;
+    (void)x0::write_text(bdir + name, text, true);
+    cloud_mirror_file_async(name);
+    return true;
+}
+
+std::vector<std::string> sorted_keys(std::vector<std::string> v)
+{
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+    return v;
+}
+
+// An empty key-value map exports as its 4-byte header.
+bool kv_same(const std::string &cur, const std::string &stored)
+{
+    return cur == stored || (stored.empty() && cur.size() <= 4);
+}
+
+// Hands the lists of the world that was running back: the load was abandoned before it reached its new level.
+// `why` is the evidence: a timeline report that the load ended without settling, a new load that has no envelope,
+// the end of the session. Nothing is undone on elapsed time alone: a slow load (a big modpack, a slow disk) is
+// still a load.
+void swap_abandon(const char *why)
+{
+    if (!g_swap.armed)
+        return;
+    g_swap.armed = false;
+    std::string ignored;
+    const bool tk = swap_ledger(L"taken.txt", g_swap.taken, ignored);
+    const bool ar = swap_ledger(L"art_taken.txt", g_swap.art, ignored);
+    if (g_swap.kvSwapped)
+        (void)s2x_modbus::import_world_kv(g_swap.kv);
+    if (tk || ar)
+        s2m_items::roleChanged();
+    x0::logf("vault.load_swap act=undo why=%s save=%s", why, sub8(g_swap.guid).c_str());
+}
+
+// A save the game starts writing while a swap is armed and the old world is still the running one: the load did not
+// happen (or has not reached its level), and the envelope written now is the old world's. The ledgers it reads must
+// be the old world's, not the lists of the load that never arrived.
+void swap_note_save()
+{
+    if (!g_swap.armed)
+        return;
+    const x0::Ref w = x0::first_of(L"World");
+    if (w.valid() && g_swap.world0.valid() && w.same(g_swap.world0))
+        swap_abandon("save_while_pending");
+}
+
+// The save module's report of the load state (host_set_timeline): busy marks a load in flight, and busy going
+// false with no host_on_load in between is a load that ended without settling. Its session-end report (no cid, no
+// kh) is the end of the session.
+void swap_note_timeline(const std::string &cid, int kh, bool busy)
+{
+    if (!g_swap.armed)
+        return;
+    if (busy)
+        g_swap.sawBusy = true;
+    else if (g_swap.sawBusy)
+        swap_abandon("load_ended_unsettled");
+    else if (cid.empty() && kh < 0)
+        swap_abandon("session_end");
+}
+} // namespace
+
+void host_on_load_begin(const std::string &hguid)
+{
+    if (!x0::is_host() || !enabled() || !loadswap_on() || hguid.size() != 32 || !tok_ok(hguid, 40))
+        return;
+    // This is a read of the stored envelope on the game thread, once per load start. A load travels to a new level
+    // for seconds after this point, and the read is the one host_on_load repeats; the .sav is hashed only when its
+    // size matches the stamp but its write time does not.
+    meta::EnvWorld w;
+    if (!host_saved_world(hguid, w))
+    {
+        x0::logf("vault.load_swap act=keep why=no_envelope save=%s", sub8(hguid).c_str());
+        // The lists a swap for an earlier load put in place belong to another save.
+        swap_abandon("superseded_no_envelope");
+        return;
+    }
+    std::string pTaken, pArt;
+    const bool tk = swap_ledger(L"taken.txt", w.loot_taken, pTaken);
+    const bool ar = swap_ledger(L"art_taken.txt", w.art_taken, pArt);
+    const std::vector<std::string> pDobj = s2m::world_export_dobj_broken();
+    const std::vector<std::string> wantDobj = sorted_keys(w.dobj_broken);
+    const bool dj = sorted_keys(pDobj) != wantDobj;
+    const std::string pKv = s2x_modbus::export_world_kv();
+    const bool kv = !kv_same(pKv, w.world_mod_kv);
+    if (!tk && !ar && !dj && !kv)
+    {
+        x0::logf("vault.load_swap act=keep why=same_world save=%s", sub8(hguid).c_str());
+        return;
+    }
+    // A swap that no load has confirmed yet keeps the lists of the world that was really running.
+    if (!g_swap.armed)
+    {
+        g_swap.taken = std::move(pTaken);
+        g_swap.art = std::move(pArt);
+        g_swap.kv = pKv;
+        g_swap.kvSwapped = false;
+        g_swap.sawBusy = false;
+        g_swap.world0 = x0::first_of(L"World");
+    }
+    g_swap.armed = true;
+    g_swap.kvSwapped = g_swap.kvSwapped || kv;
+    g_swap.guid = hguid;
+    g_swap.dobjPending = dj;
+    g_swap.dobjNew = dj ? w.dobj_broken : std::vector<std::string>{};
+    if (kv)
+        (void)s2x_modbus::import_world_kv(w.world_mod_kv);
+    if (tk || ar)
+        s2m_items::roleChanged();
+    x0::logf("vault.load_swap act=swap save=%s taken=%d art=%d dobj=%d kv=%d", sub8(hguid).c_str(), tk ? 1 : 0,
+             ar ? 1 : 0, dj ? 1 : 0, kv ? 1 : 0);
+}
+
+// Once the world running at the swap is gone the load has reached its new level: the broken-object list goes in
+// and the swap is final (host_on_load rewrites every list when the load settles).
+void host_load_swap_tick(double)
+{
+    if (!g_swap.armed)
+        return;
+    const x0::Ref w = x0::first_of(L"World");
+    if (!w.valid() || (g_swap.world0.valid() && w.same(g_swap.world0)))
+        return;
+    g_swap.armed = false;
+    if (g_swap.dobjPending)
+        s2m::world_restore_dobj_broken(g_swap.dobjNew);
+    x0::logf("vault.load_swap act=level_changed save=%s dobj=%zu", sub8(g_swap.guid).c_str(),
+             g_swap.dobjPending ? g_swap.dobjNew.size() : size_t(0));
+}
+
 void host_on_load(const std::string &hguid)
 {
     if (!x0::is_host())
         return;
+    g_swap.armed = false; // the lists of this load are applied below
     {
         const std::wstring dgRoot = active_host_root();
         s2m_damage_on_world_load(hguid.c_str(), dgRoot.empty() ? nullptr : (dgRoot + L"NolaMeta\\").c_str());
@@ -6413,6 +7195,7 @@ void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t
         x0::log_everyf(x0::LogLevel::Debug, "vault.enqueue_skip.not_host", 60.0, "vault.enqueue_skip why=not_host");
         return;
     }
+    swap_note_save();
     if (!tok_ok(hguid, 40))
     {
         x0::log_everyf(x0::LogLevel::Warn, "vault.enqueue_skip.bad_token", 30.0,
@@ -6561,6 +7344,36 @@ bool client_prefetched_spawn_input(const std::string &hguid, bool &sameCampaignO
     return true;
 }
 
+bool own_quick_for_load(std::array<std::string, 4> &out)
+{
+    const std::string peer = x0::peer().id;
+    const char *src = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_qw.mu);
+        if (g_qw.known && g_qw.peerId == peer)
+        {
+            out = g_qw.quick;
+            src = "own";
+        }
+        else if (g_qw.envKnown)
+        {
+            out = g_qw.envQuick;
+            src = "record";
+        }
+    }
+    if (!src)
+        return false;
+    x0::logf("vault.quick act=serve src=%s set=%zu", src, quick_set_count(out));
+    return true;
+}
+
+#ifdef S2M_VAULT_TEST
+void vault_test_set_quick_reader(bool (*fn)(const std::string &raw, std::array<std::string, 4> &out))
+{
+    g_quickReaderHook = fn;
+}
+#endif
+
 bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::string &cidOut, int &hsOut, int &khOut,
                            std::string &apOut, bool &hasPosOut, double hostPosOut[3], std::string &outRaw,
                            std::string &err)
@@ -6697,6 +7510,11 @@ bool client_take_raw_world(std::string_view pkg, std::string &hguidOut, std::str
             auto pit = env.players.find(client_key());
             (void)s2x_modbus::import_player_kv(-1, pit != env.players.end() ? pit->second.player_mod_kv
                                                                             : std::string_view{});
+            {
+                std::lock_guard<std::mutex> lk(g_qw.mu);
+                g_qw.envKnown = pit != env.players.end() && pit->second.quick_known;
+                g_qw.envQuick = g_qw.envKnown ? pit->second.quick : std::array<std::string, 4>{};
+            }
             C.prefetchedEnv = std::move(env);
             envImported = true;
         }
