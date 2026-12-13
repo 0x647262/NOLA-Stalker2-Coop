@@ -61,6 +61,29 @@ class LintViolation:
     line: str = ""
 
 
+_SIMPLE_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}
+_LOWER_HEX = "0123456789abcdef"
+
+
+def decode_escape(rest: str, i: int, strict: bool = False) -> tuple[str, int] | None:
+    """Decode the backslash escape at ``rest[i]`` as ``nola::lf_q`` writes it.
+
+    ``lf_q`` emits ``\\"``, ``\\\\``, ``\\n``, ``\\r``, ``\\t`` and ``\\xHH`` (two lowercase hex
+    digits) for every other control byte and 0x7F. Returns ``(text, next_index)``. A
+    malformed or unknown escape returns ``None`` when ``strict``; otherwise it decodes
+    to the escaped character alone, as hand-written lines may carry any ``\\c``.
+    """
+    nxt = rest[i + 1]
+    if nxt == "x":
+        hh = rest[i + 2 : i + 4]
+        if len(hh) == 2 and hh[0] in _LOWER_HEX and hh[1] in _LOWER_HEX:
+            return chr(int(hh, 16)), i + 4
+        return None if strict else (nxt, i + 2)
+    if nxt in _SIMPLE_ESCAPES:
+        return _SIMPLE_ESCAPES[nxt], i + 2
+    return None if strict else (nxt, i + 2)
+
+
 def parse_logfmt_strict(rest: str) -> tuple[dict[str, str], list[str], str | None]:
     """Parse logfmt k=v pairs strictly, returning (kv, dup_keys, syntax_err)."""
     out: dict[str, str] = {}
@@ -90,16 +113,11 @@ def parse_logfmt_strict(rest: str) -> tuple[dict[str, str], list[str], str | Non
             while i < n:
                 ch = rest[i]
                 if ch == "\\" and i + 1 < n:
-                    nxt = rest[i + 1]
-                    if nxt == "n":
-                        buf.append("\n")
-                    elif nxt == "r":
-                        buf.append("\r")
-                    elif nxt == "t":
-                        buf.append("\t")
-                    else:
-                        buf.append(nxt)
-                    i += 2
+                    dec = decode_escape(rest, i, strict=True)
+                    if dec is None:
+                        return out, dups, f"bad_escape={key}"
+                    buf.append(dec[0])
+                    i = dec[1]
                     continue
                 if ch == '"':
                     i += 1
@@ -220,16 +238,9 @@ def tokenize_logfmt(rest: str) -> dict[str, str]:
             while i < n:
                 ch = rest[i]
                 if ch == "\\" and i + 1 < n:
-                    nxt = rest[i + 1]
-                    if nxt == "n":
-                        buf.append("\n")
-                    elif nxt == "r":
-                        buf.append("\r")
-                    elif nxt == "t":
-                        buf.append("\t")
-                    else:
-                        buf.append(nxt)
-                    i += 2
+                    dec = decode_escape(rest, i)
+                    buf.append(dec[0])
+                    i = dec[1]
                     continue
                 if ch == '"':
                     i += 1
@@ -1245,6 +1256,43 @@ def self_test() -> int:
         d_bad.lint_non_logfmt,
         d_bad.lint_dup_keys,
     )
+
+    # Quoted values round-trip the encoding of nola::lf_q for every ASCII byte.
+    def lf_q_ref(s: str) -> str:
+        out = ['"']
+        for ch in s:
+            c = ord(ch)
+            if ch in '"\\':
+                out.append("\\" + ch)
+            elif ch in "\n\r\t":
+                out.append({"\n": "\\n", "\r": "\\r", "\t": "\\t"}[ch])
+            elif c < 0x20 or c == 0x7F:
+                out.append(f"\\x{c:02x}")
+            else:
+                out.append(ch)
+        out.append('"')
+        return "".join(out)
+
+    for c in range(0x80):
+        val = "a" + chr(c) + "b\\" + chr(c) + "\u00e9"
+        enc = lf_q_ref(val)
+        kv, dups, err = parse_logfmt_strict(f"k={enc} z=1")
+        assert err is None and not dups and kv == {"k": val, "z": "1"}, (
+            c,
+            enc,
+            kv,
+            err,
+        )
+        assert tokenize_logfmt(f"k={enc} z=1") == {"k": val, "z": "1"}, (c, enc)
+        v = lint_body(f"x.y k={enc}", "rt.log", 1, enc)
+        assert v is None, (c, v)
+    assert tokenize_logfmt(r'k="\x01\x7f\x00a"') == {"k": "\x01\x7f\x00a"}
+    for bad in (r'"\x1"', r'"\xzz"', r'"\x1g"', r'"\x0A"', r'"\X01"', r'"\q"', r'"\x"'):
+        _, _, err = parse_logfmt_strict(f"k={bad}")
+        assert err == "bad_escape=k", (bad, err)
+        bv = lint_body(f"x.y k={bad}", "bad.log", 1, bad)
+        assert bv is not None and bv.kind == "non_logfmt", (bad, bv)
+    assert tokenize_logfmt(r'k="\xzz"') == {"k": "xzz"}
 
     print_digest(d, top_n=5)
     print("SELF-TEST PASS")

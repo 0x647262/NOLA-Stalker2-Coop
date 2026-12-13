@@ -727,43 +727,131 @@ EXTERN_C_RE = re.compile(r'\bextern\s+"C"\s*')
 CALL_NAME_RE = re.compile(r"([A-Za-z_]\w*)\s*\(")
 
 
-def _blank_comments(src):
-    """``src`` with ``//`` and ``/* */`` comments and ``#`` lines replaced by spaces, newlines kept."""
-    out = []
+IDENT_RE = re.compile(r"[A-Za-z_]\w*")
+RAW_OPEN_RE = re.compile(r'"([^()\\\s]{0,16})\(')
+LITERAL_PREFIXES = frozenset(
+    ("u8", "u", "U", "L", "R", "u8R", "uR", "UR", "LR"),
+)
+
+
+def _line_end(src, i):
+    """Index of the newline ending the line at ``i``; a backslash-newline continues it."""
+    n = len(src)
+    while i < n and src[i] != "\n":
+        if src[i] == "\\" and src.startswith(("\n", "\r\n"), i + 1):
+            i += 1 if src[i + 1] == "\n" else 2
+        i += 1
+    return i
+
+
+def _blank_code_noise(src):
+    """``src`` with comments, string and character literals and ``#`` lines replaced by spaces.
+
+    Newlines and offsets are kept. One pass lexes raw strings, escapes, ``\\`` line
+    continuations and C++14 digit separators (``1'000``), so a brace or quote inside a
+    literal, comment or macro body can never reach the scanner. A literal ``"C"`` that
+    follows ``extern`` is kept, since that is what the scanner looks for.
+    """
+    out = list(src)
     i, n = 0, len(src)
+    bol = True
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+
+    def end_quoted(j, q):
+        # Exclusive end of the literal opened at j: past its closing quote, or the end of its line.
+        j += 1
+        while j < n and src[j] != q and src[j] != "\n":
+            j += 2 if src[j] == "\\" else 1
+        return j + 1 if j < n and src[j] == q else min(j, n)
+
     while i < n:
         c = src[i]
-        raw = re.compile(r'R"([^()\\\s]{0,16})\(').match(src, i) if c == "R" else None
-        if raw:
-            end = src.find(")" + raw.group(1) + '"', raw.end())
-            j = n if end < 0 else end + len(raw.group(1)) + 2
-            out.append(re.sub(r"[^\n]", " ", src[i:j]))
+        if c == "\n":
+            bol = True
+            i += 1
+        elif c in " \t\r\f\v":
+            i += 1
+        elif c == "#" and bol:
+            j = i
+            while j < n and src[j] != "\n":
+                if src[j] == "\\" and src.startswith(("\n", "\r\n"), j + 1):
+                    j += 2 if src[j + 1] == "\n" else 3
+                elif src.startswith("/*", j):
+                    k = src.find("*/", j + 2)
+                    j = n if k < 0 else k + 2
+                elif src.startswith("//", j):
+                    j = _line_end(src, j)
+                elif src[j] == '"':
+                    j = end_quoted(j, '"')
+                else:
+                    j += 1
+            blank(i, j)
             i = j
-        elif c == '"' or c == "'":
-            j = i + 1
-            while j < n and src[j] != c:
-                j += 2 if src[j] == "\\" else 1
-            out.append(src[i : j + 1])
-            i = j + 1
         elif src.startswith("//", i):
-            j = src.find("\n", i)
-            j = n if j < 0 else j
-            out.append(" " * (j - i))
+            j = _line_end(src, i)
+            blank(i, j)
             i = j
         elif src.startswith("/*", i):
-            j = src.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out.append(re.sub(r"[^\n]", " ", src[i:j]))
+            k = src.find("*/", i + 2)
+            j = n if k < 0 else k + 2
+            blank(i, j)
             i = j
-        else:
-            out.append(c)
+        elif c.isdigit():
             i += 1
-    text = "".join(out)
-    return re.sub(r"(?m)^[ \t]*#.*$", lambda m: " " * len(m.group(0)), text)
+            while i < n:
+                d = src[i]
+                sep = (
+                    d == "'"
+                    and i + 1 < n
+                    and (src[i + 1].isalnum() or src[i + 1] == "_")
+                )
+                if (
+                    sep
+                    or d.isalnum()
+                    or d in "_."
+                    or (d in "+-" and src[i - 1] in "eEpP")
+                ):
+                    i += 2 if sep else 1
+                else:
+                    break
+            bol = False
+        else:
+            bol = False
+            q = i
+            prefix = ""
+            if c.isalpha() or c == "_":
+                prefix = IDENT_RE.match(src, i).group(0)
+                q = i + len(prefix)
+            if (
+                q >= n
+                or src[q] not in "\"'"
+                or (prefix and prefix not in LITERAL_PREFIXES)
+            ):
+                i = max(q, i + 1)
+                continue
+            raw = (
+                RAW_OPEN_RE.match(src, q)
+                if prefix.endswith("R") and src[q] == '"'
+                else None
+            )
+            if raw:
+                end = src.find(")" + raw.group(1) + '"', raw.end())
+                j = n if end < 0 else end + len(raw.group(1)) + 2
+            else:
+                j = end_quoted(q, src[q])
+            lead = "".join(out[max(0, q - 32) : q])
+            if src[q:j] != '"C"' or not re.search(r"\bextern\s*$", lead):
+                blank(q, j)
+            i = j
+    return "".join(out)
 
 
 def _extern_c_decls(text):
-    """``(offset, name)`` of every ``extern "C"`` function declaration in comment-blanked ``text``."""
+    """``(offset, name)`` of every ``extern "C"`` function declaration in blanked ``text``."""
     found = []
     pos = 0
     while True:
@@ -810,7 +898,7 @@ def check_extern_c_decls(src_dir=None):
             continue
         with open(os.path.join(src_dir, fn), encoding="utf-8", errors="replace") as f:
             raw = f.read()
-        text = _blank_comments(raw)
+        text = _blank_code_noise(raw)
         for off, name in _extern_c_decls(text):
             line = raw.count("\n", 0, off) + 1
             errs.append(
@@ -883,7 +971,9 @@ def check_buildchk_tsv(hooks_text, buildchk_text, inc_text):
                 )
     inc = [
         m.groups()
-        for m in (BUILDCHK_INC_ROW.match(ln) for ln in inc_text.split("\n"))
+        for m in (
+            BUILDCHK_INC_ROW.match(ln.rstrip("\r")) for ln in inc_text.split("\n")
+        )
         if m
     ]
     if [(n, int(a, 16), p, t == "true") for n, a, p, t in inc] != [
@@ -892,8 +982,12 @@ def check_buildchk_tsv(hooks_text, buildchk_text, inc_text):
         errs.append(
             "s2x_buildchk_tab.inc differs from buildchk.tsv; rerun tools/gen_buildchk.py"
         )
-    for const, key in (("kBcTs", "ts"), ("kBcBuild", "build")):
-        m = re.search(rf"\b{const}(?:\[\])? = (?:0x)?\"?([0-9a-f]+)\"?;", inc_text)
+    # kBcTs is a hex literal; kBcBuild is whatever build tag the manifest carries.
+    for const, key, rx in (
+        ("kBcTs", "ts", r"\bkBcTs = 0x([0-9a-f]+);"),
+        ("kBcBuild", "build", r'\bkBcBuild\[\] = "([^"]*)";'),
+    ):
+        m = re.search(rx, inc_text)
         if bc_head.get(key) and (m is None or m.group(1) != bc_head[key]):
             errs.append(f"s2x_buildchk_tab.inc {const} differs from buildchk.tsv {key}")
     return errs

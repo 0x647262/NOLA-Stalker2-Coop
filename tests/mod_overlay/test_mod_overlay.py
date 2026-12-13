@@ -2420,6 +2420,16 @@ class TestCheckCiDataPragmasAndTags(unittest.TestCase):
             'extern "C"\n{\n    void s2x_foo();\n}\n',
             'extern "C" void s2x_foo(bool (*fn)(int, double *),\n                        int tail);\n',
             'extern "C"\n{\n    void s2x_bar()\n    {\n    }\n    int s2x_foo(int);\n}\n',
+            'extern "C"\n{\n    const char *k = "}";\n    int s2x_foo(int);\n}\n',
+            'extern "C"\n{\n    const char *k = "{";\n    int s2x_foo(int);\n}\n',
+            "extern \"C\"\n{\n    char a = '}';\n    char b = '{';\n    int s2x_foo(int);\n}\n",
+            'extern "C"\n{\n    const char *k = R"x(} { ")x";\n    int s2x_foo(int);\n}\n',
+            'extern "C"\n{\n    const char *k = "a\\"}";\n    int s2x_foo(int);\n}\n',
+            'extern "C"\n{\n    /* } */ int a = 1\'000;\n    int s2x_foo(int);\n}\n',
+            "constexpr int n = 1'000'000;\n// it's fine\n"
+            '#define KEEP(x) x\nextern "C" void s2x_foo(int);\n',
+            '#define A \\\n    1\nextern "C" void s2x_foo(int);\n',
+            'extern "C" /* c */ void s2x_foo(int);\n',
         ):
             errs = cci.check_extern_c_decls(self._src_dir({"a.cpp": text}))
             self.assertTrue(
@@ -2439,6 +2449,43 @@ class TestCheckCiDataPragmasAndTags(unittest.TestCase):
             }
         )
         self.assertEqual(cci.check_extern_c_decls(src), [])
+
+    def test_extern_c_scanner_ignores_literals_comments_and_macros(self):
+        for text in (
+            # a digit separator is not a character literal, so the comment stays a comment
+            "constexpr int n = 1'000;\n// don't: extern \"C\" void s2x_c();\n",
+            "constexpr int n = 0x1'F;\n// extern \"C\" void s2x_c();\n/* ' */\n",
+            # a continued macro body is one preprocessor line
+            '#define DECL \\\n    extern "C" void s2x_m(int)\n',
+            '#if 1 // extern "C" void s2x_m();\n#endif\n',
+            # braces inside literals never change the block depth
+            'extern "C"\n{\n    const char *k = "{";\n}\nvoid f() { extern_free(); }\n',
+            "extern \"C\"\n{\n}\nchar c = '}';\nvoid g(int);\n",
+            'const char *a = "extern \\"C\\" void s2x_s();";\n',
+            'const char *a = u8"x" "extern \\"C\\" void s2x_s();";\n',
+            'const char *a = LR"(\nextern "C" void s2x_s();\n)";\n',
+            '// line comment continued \\\nextern "C" void s2x_c();\n',
+            'int tag = 1;\nextern "C" void s2x_d(void)\n{\n}\n',
+        ):
+            errs = cci.check_extern_c_decls(self._src_dir({"a.cpp": text}))
+            self.assertEqual(errs, [], text)
+
+    def test_extern_c_blanking_handles_crlf_continuations(self):
+        text = '#define DECL \\\r\n    extern "C" void s2x_m(int)\r\nint x;\r\n'
+        blank = cci._blank_code_noise(text)
+        self.assertEqual(blank.strip(), "int x;")
+        self.assertEqual(cci._extern_c_decls(blank), [])
+
+    def test_extern_c_blanking_keeps_offsets(self):
+        text = (
+            '#define M(x) \\\n  x \'"\'\nconst char *s = "{\\"}";\n'
+            "int n = 1'0; /* c\n */ int m;\n"
+        )
+        blank = cci._blank_code_noise(text)
+        self.assertEqual(len(blank), len(text))
+        self.assertEqual(blank.count("\n"), text.count("\n"))
+        self.assertNotIn("{", blank)
+        self.assertIn("int m;", blank)
 
     def test_duplicate_alternatename_rejected(self):
         src = self._src_dir({"a.cpp": self.PRAGMA, "b.cpp": self.PRAGMA})
@@ -2512,6 +2559,15 @@ class TestCheckCiDataBuildchk(unittest.TestCase):
     def test_edited_hooks_pattern_rejected(self):
         errs = self.errs(hooks=self.HOOKS.replace("56 48 83 EC", "56 48 83 ED"))
         self.assertTrue(any("a.one" in e and "pattern" in e for e in errs), errs)
+
+    def test_crlf_inc_and_non_hex_build_tag(self):
+        hooks = self.HOOKS.replace("build=7", "build=7b-rc1")
+        buildchk = self.BUILDCHK.replace("build=7", "build=7b-rc1")
+        inc = self.INC.replace('"7"', '"7b-rc1"')
+        self.assertEqual(self.errs(hooks, buildchk, inc), [])
+        self.assertEqual(self.errs(hooks, buildchk, inc.replace("\n", "\r\n")), [])
+        errs = self.errs(hooks, buildchk, inc.replace("7b-rc1", "7b-rc2"))
+        self.assertTrue(any("kBcBuild" in e for e in errs), errs)
 
     def test_stale_inc_and_header_rejected(self):
         errs = self.errs(inc=self.INC.replace("0x1100", "0x1101"))

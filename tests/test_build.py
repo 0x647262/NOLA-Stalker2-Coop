@@ -505,7 +505,12 @@ CL_TESTS: list[tuple[str, str, list[str], list[str] | None]] = [
         ["test_title.cpp"],
         ["..\\..\\assets\\nola_title.png"],
     ),
-    ("savescan/build_test", "test_savescan", ["test_savescan.cpp", *src("s2n_save.cpp")], []),
+    (
+        "savescan/build_test",
+        "test_savescan",
+        ["test_savescan.cpp", *src("s2n_save.cpp")],
+        [],
+    ),
     ("worn/build_test", "test_worn", ["test_worn.cpp"], []),
     ("wshot/build_test", "test_wshot", ["/wd4100", "test_wshot.cpp"], []),
     (

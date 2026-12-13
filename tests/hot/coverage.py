@@ -370,7 +370,8 @@ check(
     f"zero std::jthread in src/ (Loader Lock deadlock hazard) {jthreads}",
 )
 for f in sorted(thr):
-    print("  thread site {} x{}: {}".format(f, thr[f], THREADS.get(f, "UNKNOWN")))
+    how = THREADS.get(f) or SELF_JOINED.get(f, "UNKNOWN")
+    print(f"  thread site {f} x{thr[f]}: {how}")
 with open(os.path.join(SRC, "s2x_hot.cpp"), encoding="utf-8") as f:
     hot = f.read()
 for need in (

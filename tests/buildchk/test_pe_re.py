@@ -359,7 +359,7 @@ def test_buildchk_generate():
     bad[2] = f"{glob + 4:x}"
     err = gen_fails(data, [bad])
     check(
-        err is not None and "via rip:3:7 resolves to 2500" in err,
+        err is not None and "via rip:3:7 resolves to 2500 but the row says 2504" in err,
         "generate: a read row whose via resolves elsewhere is rejected",
     )
     nov = list(row)
@@ -374,6 +374,31 @@ def test_buildchk_generate():
     check(
         err is not None and "matches more than 1 times" in err,
         "generate: an anchor that matches twice is rejected",
+    )
+    unres = list(row)
+    unres[1] = "call"
+    unres[2] = "1120"
+    unres[6] = "x9:3"
+    err = gen_fails(data, [unres])
+    check(
+        err is not None and "via x9:3 resolves to nothing" in err,
+        "generate: a via that does not resolve is rejected even without an expected target",
+    )
+    noval = list(row)
+    noval[1] = "offset"
+    err = gen_fails(data, [noval])
+    check(
+        err is not None and "offset needs a val" in err,
+        "generate: an offset row without a val is rejected",
+    )
+    srcs = {
+        "a_low.cpp": "const uint32_t kLeaf = 0x1400;\n",
+        "b_base.cpp": "auto *p = exe() + 0x1400;\n",
+    }
+    g = gen_run(data, [row], srcs)
+    check(
+        {r["rva"]: r["name"] for r in g["rows"]}.get(0x1400) == "b_base",
+        "generate: a rejected low literal does not hide a later exe-relative one at the same rva",
     )
 
 

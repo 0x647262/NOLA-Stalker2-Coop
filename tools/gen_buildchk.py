@@ -200,15 +200,22 @@ def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None, verify=T
                 "manifest row {}: kind {} needs a via".format(r["name"], r["kind"])
             )
             continue
+        if r["kind"] == "offset" and want is None:
+            errors.append("manifest row {}: kind offset needs a val".format(r["name"]))
+            continue
         if r["via"]:
             got = via_target(pe, at, r["via"])
+            if got is None:
+                errors.append(
+                    "manifest row {}: via {} resolves to nothing".format(
+                        r["name"], r["via"]
+                    )
+                )
+                continue
             if want is not None and got != want:
                 errors.append(
-                    "manifest row {}: via {} resolves to {} but the row says {:x}".format(
-                        r["name"],
-                        r["via"],
-                        "nothing" if got is None else f"{got:x}",
-                        want,
+                    "manifest row {}: via {} resolves to {:x} but the row says {:x}".format(
+                        r["name"], r["via"], got, want
                     )
                 )
                 continue
@@ -241,26 +248,30 @@ def generate(exe_data, manifest_path=MANIFEST, src_dir=SRC, build=None, verify=T
         if L["ctx"] is None:
             skipped.append((rva, where, "no address context", L["text"]))
             continue
+        low_reject = rva < LOW_RVA and not L["low_ok"]
         if rva in seen:
             continue
-        seen[rva] = where
+        # Only an address-context reject depends on this literal's own spelling; it
+        # must not hide a later literal of the same RVA that does name an address.
+        if not low_reject:
+            seen[rva] = where
         if any(a <= rva < b for a, b in spans):
             skipped.append((rva, where, "covered by the hook manifest", L["text"]))
             continue
         if any(a <= rva < b for a, b in src_spans):
             skipped.append((rva, where, "inside an earlier source row", L["text"]))
             continue
-        if rva < LOW_RVA:
-            if not L["low_ok"]:
-                skipped.append(
-                    (
-                        rva,
-                        where,
-                        "below 0x100000 and not an exe-relative address context",
-                        L["text"],
-                    )
+        if low_reject:
+            skipped.append(
+                (
+                    rva,
+                    where,
+                    "below 0x100000 and not an exe-relative address context",
+                    L["text"],
                 )
-                continue
+            )
+            continue
+        if rva < LOW_RVA:
             fb = pe.func_bounds(rva)
             if fb is not None and fb[0] != rva:
                 skipped.append(
