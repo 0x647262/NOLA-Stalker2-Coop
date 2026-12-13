@@ -33,6 +33,9 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | Setting | Default | What it does | What happens if you turn it off |
 |---|---|---|---|
 | `netpeer` | `127.0.0.1` (optional list) | Optional pre-seeded LAN/VPN host IP(s), separated by commas, for example `192.168.0.10,192.168.0.11,26.1.2.3` (manage live from the console with `nola peer list`, `nola peer scan`, `nola peer add <addr>`, `nola peer remove <#|addr>`, `nola peer join <#>`). Join co-op tries each one until a host answers; hosting ignores it, so every player can use the same list. Not needed for Steam Friends or EOS codes. | Not an on/off switch. Leave unset or pass one or more comma-separated addresses. |
+| `netlisten` | `0` | LAN/IP only: the UDP port this PC listens on. `0` = `7779` on the host, `7778` on a joiner. | Not a switch. Change it only if another program uses the port; the other PC's `netpeerport` must match. |
+| `netpeerport` | `0` | LAN/IP only: the UDP port of the other PC. `0` = `7778` when you host, `7779` when you join. | Not a switch. Set it to the other PC's `netlisten` if that was changed. |
+| `steamice` | `2` | How Steam connects the PCs. `2` = directly over private (LAN) addresses, otherwise through Valve's relay, so no public IP is shared. `0` = always through Valve's relay. `4` or `6` = also allow a direct connection over public addresses, which shows your public IP to the other player. `-2` = leave Steam's own setting. Other values fall back to `2`. | `0` keeps every connection on the relay, which can add delay on a LAN. |
 | `eospeers` | *(empty)* | Saved Epic Online Services peer PUIDs (`<32-hex-puid>:<alias>`, CSV). Managed via `nola peer add eos <puid> [alias]` and probed via `nola peer scan eos`. | Empty = no pre-saved EOS friends; 6-char join codes (`nola peer code` / `nola peer join <CODE>`) still work. |
 | `eosrelay` | `1` | EOS P2P relay mode: `1` = allow Epic TURN relays + direct ICE punch (`EOS_ERC_AllowRelays`), `2` = force TURN relays (`EOS_ERC_ForceRelays` for strict IP privacy). | `0` (`NoRelays`) disables relay fallback and breaks strict NAT connections. |
 | `steampeers` | *(empty)* | Pinned Steam peer IDs (`<steamid64>:<alias>`, CSV). Managed via `nola peer add steam <id> [alias]`. | Empty = shows only currently visible Steam friends in `nola peer list`. |
@@ -60,6 +63,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `dobj` 🔗 | `1` | Breakable objects (props you can smash) that one player breaks are broken for the others too (including pre-destruction hooks). | Smashed objects are not copied. Each player sees them broken only on the PC where they were smashed. (This works together with `dobjgen`, which also needs to stay `1`.) |
 | `ien` 🔗 | `1` | Switches, levers and other things you can use are copied between players. | They are no longer copied, so one player can switch something and the others do not see it. |
 | `pwpsync` 🔗 | `1` | Syncs custom PDA map waypoints across players (`sWP`). | Players keep their own PDA custom waypoints locally. |
+| `pcompass` | `1` | Shows each other player as a marker on your HUD compass at any distance. | No teammate markers on your compass. |
 | `pcompmark` 🔗 | `30` | HUD compass marker icon ID for connected teammates. | Uses the selected marker icon ID (`0`–`35`). |
 | `pmapmark` | `0` | Optional dedicated PDA world-map marker icon ID for teammates (`0` = off, `1`–`35` = icon). | `0` (default) = HUD compass marker only, no extra PDA map marker. |
 | `anomsync` 🔗 | `1` | When a player triggers an anomaly, it also goes off for the other player. | Anomalies only react to the players on the PC where they are. |
@@ -67,6 +71,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `ground` 🔗 | `1` | When one player picks up an item lying on the ground, it disappears for the other players. | The same item can be picked up again by the other player. |
 | `lootshare` 🔗 | `1` | A dead body has one shared list of loot, so every player sees the same items on it. | Each player can see a different list on the same body. |
 | `sharedstash` 🔗 | `1` | Shared player stash with 1-at-a-time locking, so everyone shares the hub stash safely without item duplication. Legacy `sstash` defaults to `0`. | Turns off the locked shared stash. Each player uses their own stash. |
+| `artdetmult` 🔗 | `1.25` | Artifacts that exist only on your PC are moved away by this many times the longest detector range, so no detector finds them. | Not a switch. Lower values can let a detector pick up such an artifact. |
 | `artsync` 🔗 | `3` | Artifact synchronization mode across anomaly fields. `3` (default) = authoritative spawner + field artifact sync (tracks individual field artifacts, detector reveal/flee, and client-only field suppression). `2` = legacy count-based spawner tracking over `#AL`. `0` = fully independent per-player artifacts. | Not just an on/off switch: set `0` so every player can loot artifacts independently, `2` for shared counts, or `3` for full field parity. |
 | `artperplayer` 🔗 | `0` | When `1` (with `artsync=2`), each anomaly field spawns one artifact per connected player instead of a single shared spawn. | `0` = standard single-spawn shared field count. |
 | `emsync` 🔗 | `1` | Emissions follow the host. | Each PC runs its own emission schedule. |
@@ -131,6 +136,8 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `revivesecs` 🔗 | `3` | Used only when `reviveitem=0`: how many seconds the helper must stand close. | Does nothing while `reviveitem=1`. |
 | `revivehp` 🔗 | `30` | The health you get back when you stand up. | Not a switch. A bigger number means you stand up healthier. (If `reviveheal=1`, the medkit's own healing is used instead.) |
 | `reviveheal` 🔗 | `1` | The healing of the medkit your friend used is applied to you when you get up. | You get up with `revivehp` health instead. |
+| `reviveextra` 🔗 | *(empty)* | Extra item SIDs, separated by commas, that also count as a revive medkit (on top of `revive_items.tsv`), for example items added by mods. | Only the listed revive items work. |
+| `difficulty` 🔗 | `Medium` | Scales a joiner's weapon damage against the host's NPCs like the game's difficulty: `Easy` ×1.3, `Medium` ×1, `Hard` ×0.75 (`diff_weapon_mult_main.tsv`). Set it to the host's game difficulty. | Not a switch. Unknown names count as ×1. |
 | `revholdsecs` 🔗 | `0` | Native revive hold time override (seconds) for holding **F** on a downed partner (`0` = use the game's default duration). | Leave `0` for the native Stalker 2 heal duration, or set a smaller/larger hold time. |
 | `downnoweap` | `1` | While you are down, you have no weapon in your hands. | You keep your weapon in your hands while down. |
 | `downcam` | `1` | While you are down, the camera is low, near the ground. | The camera stays at the normal height. |
@@ -145,6 +152,9 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `lsgate`, `lshold` | `1` | ⚠️ **Don't change.** A joiner waits on the loading screen until the host's world is ready. | The joiner no longer waits for the host's world, and joining can go wrong. |
 | `lshostskip` | `0` | Host only: when `1`, the host's own "press any button" loading screen is skipped automatically on a host load while a peer is connected. Default `0`: the host presses a key itself. | `0` (default) = after a host load with a peer connected, the host has to press a key to leave the loading screen, and joiners wait on theirs until it does (up to 120 s, `lsholdwait`). |
 | `uitut` | `1` | NOLA's session messages (someone joined, someone left, connection lost) show in the game's tutorial-style box. | The messages stop using that box. |
+| `leashm` | `350` | Joining: a joiner whose own last position is within this many metres of the host spawns there; farther away, they spawn beside the host. Also the starting distance of the co-op travel leash. | Not a switch. A smaller number puts joiners beside the host more often. |
+| `buildchk` | `1` | At startup NOLA checks that the game exe matches the version it was built for. On a mismatch it shows a message and turns itself off for that session (no hooks are installed). | NOLA starts on any game version, at your own risk. |
+| `fwarsafe` | `1` | Guards the game's faction-war cleanup against a known crash. | The guard is off and the crash can happen again. |
 | `csaveseed` | `1` | The first time co-op opens an empty Host save folder, NOLA copies your normal campaigns into it once. Your normal saves are never changed. | The co-op Host save list starts empty. |
 
 ## Menu, language and performance
