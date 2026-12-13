@@ -3,6 +3,7 @@
 #include "s2m_damage.h"
 #include "s2m_damage_dot_logic.h"
 #include "s2m_damage_downaggro_logic.h"
+#include "s2m_damage_relmir_logic.h"
 #include "s2m_damage_godkeep_logic.h"
 #include "s2m_damage_nd_logic.h"
 #include "s2m_damage_notice_logic.h"
@@ -3529,6 +3530,51 @@ int main(int argc, char **argv)
                    "downaggro: losing the focus restarts the stuck timer");
             }
 
+            // A relation saved as a total is written back to that exact total, not only to its level.
+            ck(!da::retry_exact(-800, -800, -800).has_value(), "downaggro: an exact write needs no retry");
+            ck(da::retry_exact(-800, -800, -1600).value_or(0) == 0,
+               "downaggro: an exact write that landed a base too low is corrected by that difference");
+            ck(da::retry_exact(500, 100, 300).value_or(0) == 300, "downaggro: the correction is relative to the write");
+
+            // Relation mirror decisions: hostility reaches the host only after provocation.
+            {
+                namespace rm = s2m::damage::relmir;
+                int evals = 0;
+                auto none = [&] {
+                    ++evals;
+                    return rm::Why::none;
+                };
+                auto hurt = [&] {
+                    ++evals;
+                    return rm::Why::damage;
+                };
+                rm::Why w = rm::Why::damage;
+                ck(rm::decide(0, 800, -1000, 50, none, w) == rm::Copy::none && w == rm::Why::none && evals == 1,
+                   "relmir: an enemy-to-stand-in NPC friendlier to the host is not copied without provocation");
+                ck(rm::decide(0, 800, -1000, 50, hurt, w) == rm::Copy::to_host && w == rm::Why::damage,
+                   "relmir: the same NPC is copied to the host once provoked");
+                evals = 0;
+                ck(rm::decide(0, -1000, -1000, 50, none, w) == rm::Copy::none && evals == 0,
+                   "relmir: provocation is not evaluated when there is nothing to copy");
+                ck(rm::decide(1, -1000, 300, 50, none, w) == rm::Copy::to_cli && evals == 0,
+                   "relmir: host to stand-in copies need no provocation");
+                ck(rm::provocation(true, false, 3) == rm::Why::damage &&
+                       rm::provocation(false, true, 2) == rm::Why::focus &&
+                       rm::provocation(false, true, 3) == rm::Why::none &&
+                       rm::provocation(false, false, 2) == rm::Why::none,
+                   "relmir: focus on the stand-in provokes only an NPC the host does not hold friendly");
+                rm::Stamps s;
+                s.note(0, 5, 10.0);
+                ck(s.recent(0, 5, 20.0, 30.0) && !s.recent(0, 5, 41.0, 30.0) && !s.recent(1, 5, 20.0, 30.0) &&
+                       !s.recent(0, 6, 20.0, 30.0) && s.recent_any(5, 20.0, 30.0),
+                   "relmir: stamps are per view and npc and expire");
+                for (uint32_t i = 0; i < rm::kMaxStamps + 10; ++i)
+                    s.note(0, 100 + i, 50.0 + i);
+                ck(s.v.size() == rm::kMaxStamps && !s.recent(0, 5, 51.0, 100.0) &&
+                       s.recent(0, 100 + rm::kMaxStamps + 9, 400.0, 400.0),
+                   "relmir: stamps are capped, the oldest goes first");
+            }
+
             // World: relations are held and restored through the fake table.
             s2m::damage::downaggro::io() = {rel_fake_get, rel_fake_set};
             ROLE = "host";
@@ -3798,6 +3844,122 @@ int main(int argc, char **argv)
                 ck(REL_SETS.empty() && !fs::exists(file) && log_count("act=recover ok=0 why=bad_sidecar") == 1,
                    "downaggro: load: a damaged sidecar is dropped");
                 fs::remove_all(dir);
+            }
+            // Relation mirror in the world: hostility the stand-in holds reaches the host only after provocation.
+            {
+                namespace rm = s2m::damage::relmir;
+                for (auto &o : W)
+                    if (o.id.rfind("dg_", 0) == 0 && o.id.rfind("dg_tgt", 0) != 0)
+                        o.alive = false;
+                REL_P.clear();
+                REL_NPC_BASE.clear();
+                REL_SETS.clear();
+                X1V[0]["L"] = "a,100,100";
+                FL["relmir"] = x0::Val::I(1);
+                FL["relmirs"] = x0::Val::I(2);
+                FL["relmirtol"] = x0::Val::I(50);
+                FL["relmirr"] = x0::Val::F(6000.0);
+                auto mdApplyBefore = s2m::damage::links().md_apply;
+                s2m::damage::links().md_apply = [](const x0::Ref &, const s2m::damage::MdHit &, int64_t) { return 1; };
+                int64_t mdSeq = 9000;
+                auto hit = [&](uint32_t uid) {
+                    X1["MD"] = std::to_string(++mdSeq) + "," + std::to_string(uid) +
+                               ",25,1,0.5,0,0,6,11,1,0,0,0,0,0,0,0,0,Head";
+                    ROWS["md"]();
+                };
+                auto mir = [&](double dt) {
+                    t += dt;
+                    NOW = t;
+                    SNAP.recv = t;
+                    ROWS["relMir"]();
+                };
+                // Host uid as the mirror reads it (cached by the earlier shot cases) and the stand-in uid.
+                const uint32_t host = 1001, cli = 501;
+
+                // Friendly to the host through a script, an enemy to the stand-in: left alone, one skip line.
+                mknpc("rm_quest", "BP_AI_Human_C", 30, 300.0, true);
+                REL_P[{30, host}] = 800;
+                REL_P[{30, cli}] = -1000;
+                LOGCAP.clear();
+                mir(5.0);
+                mir(2.1);
+                ck(rel_total(30, host) == 800 && rel_sets_for(30) == 0,
+                   "relmir: an NPC friendly to the host is not turned hostile by an unprovoked stand-in");
+                ck(log_count("damage.relmir act=skip why=unprovoked") == 1 && log_count("uid=30 ") >= 1,
+                   "relmir: the skip names the NPC once");
+                // Its own aggression toward the stand-in does not provoke an NPC the host holds friendly.
+                int q = find("rm_quest");
+                W[q].focus = TGT;
+                mir(2.1);
+                ck(rel_total(30, host) == 800,
+                   "relmir: focus on the stand-in does not override a friendly host relation");
+
+                // The same NPC, once the joiner has hurt it, is copied.
+                hit(30);
+                LOGCAP.clear();
+                mir(2.1);
+                ck(rel_total(30, host) == -1000 && log_count("damage.relmir act=copy dir=cli_to_host") == 1 &&
+                       log_count("uid=30 ") >= 1 && log_count("why=damage before=800 after=-1000") == 1,
+                   "relmir: a joiner hit on the NPC is copied to the host, with name, before and after");
+
+                // An NPC that itself goes after the stand-in, neutral to the host: copied on that aggression.
+                mknpc("rm_aggr", "BP_AI_Human_C", 31, 400.0, true);
+                REL_P[{31, host}] = 0;
+                REL_P[{31, cli}] = -1000;
+                mir(2.1);
+                ck(rel_total(31, host) == 0, "relmir: an unprovoked neutral NPC is not copied");
+                W[find("rm_aggr")].focus = TGT;
+                LOGCAP.clear();
+                mir(2.1);
+                ck(rel_total(31, host) == -1000 && log_count("why=focus") == 1,
+                   "relmir: a neutral NPC attacking the stand-in is copied");
+
+                // A hold that lets go: the restored relation is not mirrored while it settles.
+                mknpc("rm_settle", "BP_AI_Human_C", 32, 300.0, true);
+                REL_P[{32, host}] = 0;
+                REL_P[{32, cli}] = -1000;
+                X1V[0]["L"] = "w,15,100";
+                step(0.1);
+                ck(rel_total(32, cli) == 0, "relmir: the hold takes the NPC");
+                hit(32);
+                X1V[0]["L"] = "a,100,100";
+                step(0.2);
+                LOGCAP.clear();
+                step(1.2);
+                ck(rel_total(32, cli) == -1000 && log_count("damage.downaggro act=restore") >= 1 &&
+                       log_count("npc=rm_settle") >= 1 && log_count("want=-1000 after=-1000 exact=1") >= 1,
+                   "relmir: the hold released the NPC at its saved value, logged with name and values");
+                mir(2.1);
+                ck(rel_total(32, host) == 0 && rel_sets_for(32) == 2,
+                   "relmir: a just-released NPC is not mirrored inside the settle window");
+                mir(rm::kSettleSec);
+                ck(rel_total(32, host) == -1000, "relmir: the settle window ends and the provoked NPC is mirrored");
+
+                // The restore lands on the saved total even when the table adds the pair's faction base.
+                REL_ADD = true;
+                REL_P.clear();
+                REL_SETS.clear();
+                mknpc("rm_base", "BP_AI_Human_C", 33, 300.0, true);
+                REL_NPC_BASE[33] = -800;
+                X1V[0]["L"] = "w,15,100";
+                step(0.1);
+                ck(rel_total(33, cli) == 0, "relmir: an additive table is held at neutral");
+                hit(33);
+                X1V[0]["L"] = "a,100,100";
+                step(0.2);
+                LOGCAP.clear();
+                step(1.2);
+                ck(rel_total(33, cli) == -800 && log_count("act=off who=client view=0 why=up ok=1") == 1 &&
+                       log_count("inexact=0") == 1,
+                   "relmir: the restore is exact, not just hostile again");
+                mir(rm::kSettleSec + 2.1);
+                ck(rel_total(33, host) == -800 && rel_total(33, cli) == -800,
+                   "relmir: no hostility is invented between host and stand-in by the release");
+                REL_ADD = false;
+                REL_P.clear();
+                REL_NPC_BASE.clear();
+                FL["relmir"] = x0::Val::I(0);
+                s2m::damage::links().md_apply = mdApplyBefore;
             }
             s2m::damage::downaggro::io() = {};
         }

@@ -65,6 +65,17 @@ inline std::optional<int32_t> retry_value(int32_t want, int gotLevel, int32_t go
     return static_cast<int32_t>(std::clamp<int64_t>(next, -2000000, 2000000));
 }
 
+// Same for a write that must land on the exact value (restoring a saved relation), not just in its level: the table
+// stores the written value on top of the pair's faction base, so a saved total written back as it is overshoots by
+// the base while staying in the same level. `put` is what was last written.
+inline std::optional<int32_t> retry_exact(int32_t put, int32_t want, int32_t got)
+{
+    if (got == want)
+        return std::nullopt;
+    const int64_t next = static_cast<int64_t>(put) + (static_cast<int64_t>(want) - static_cast<int64_t>(got));
+    return static_cast<int32_t>(std::clamp<int64_t>(next, -2000000, 2000000));
+}
+
 // Debounced on/off for one downed player.
 struct Latch
 {

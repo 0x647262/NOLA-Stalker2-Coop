@@ -7,6 +7,7 @@
 #include "s2m_damage_godkeep_logic.h"
 #include "s2m_damage_nd_logic.h"
 #include "s2m_damage_notice_logic.h"
+#include "s2m_damage_relmir_logic.h"
 #include "s2m_damage_rescue_logic.h"
 #include "s2m_hitshield.h"
 #include "s2m_bodies.h"
@@ -739,9 +740,22 @@ struct RelK
 } RK;
 struct RelM
 {
-    int n = 0, set = 0;
+    int n = 0, set = 0, copyLog = 0;
     double at = -1e9;
 } RM;
+namespace rm = s2m::damage::relmir;
+// Per (view, npc): the last host-applied hit from that joiner, and the last relation-mirror skip that was logged.
+// Pairs (0, npc): the last time a downed-player hold let go of the npc.
+rm::Stamps g_prov, g_provSkipLog, g_settle;
+
+// The host applied damage to `npc` on behalf of the joiner of `view`.
+void prov_note(const Ref &npc, int view)
+{
+    int64_t u = 0;
+    if (!npc.valid() || !guid_of(npc, u) || u < 0 || u >= 0xfffffff0ll)
+        return;
+    g_prov.note(view, (uint32_t)u, x0::now());
+}
 
 Links g_links;
 NdFlinchLatch g_ndFlinch;
@@ -758,6 +772,9 @@ void session_check()
         return;
     g_peerId = p.id;
     g_peerSes = p.sessions;
+    g_prov.clear();
+    g_provSkipLog.clear();
+    g_settle.clear();
     rv_partner_clear();
     RV.ctx = false;
     RV.ctxView = -1;
@@ -1614,8 +1631,9 @@ bool shot_pend_add(const Ref &target, int64_t uid, int64_t attacker, int64_t sho
                 if (it->target.valid() && table_vals_ok(it->dmg, it->ap, it->bleed, it->chance, vbad) &&
                     fallback_target_ok(it->target, vwhy))
                 {
-                    brief_damage(it->target, it->dmg, it->ap, it->bone.c_str(), it->attacker > 0, it->attacker, 6, 2,
-                                 it->bleed, it->chance);
+                    if (brief_damage(it->target, it->dmg, it->ap, it->bone.c_str(), it->attacker > 0, it->attacker, 6,
+                                     2, it->bleed, it->chance))
+                        prov_note(it->target, it->view);
                     RP.pend = false;
                     if (it->attacker <= 0)
                         x0::logf("damage.shotfallback act=no_credit view=%d uid=%lld", vw, (long long)it->uid);
@@ -1642,8 +1660,9 @@ bool shot_pend_add(const Ref &target, int64_t uid, int64_t attacker, int64_t sho
             if (old.target.valid() && table_vals_ok(old.dmg, old.ap, old.bleed, old.chance, vbad) &&
                 fallback_target_ok(old.target, why))
             {
-                brief_damage(old.target, old.dmg, old.ap, old.bone.c_str(), old.attacker > 0, old.attacker, 6, 2,
-                             old.bleed, old.chance);
+                if (brief_damage(old.target, old.dmg, old.ap, old.bone.c_str(), old.attacker > 0, old.attacker, 6, 2,
+                                 old.bleed, old.chance))
+                    prov_note(old.target, old.view);
                 RP.pend = false;
                 if (old.attacker <= 0)
                     x0::logf("damage.shotfallback act=no_credit uid=%lld", (long long)old.uid);
@@ -1726,6 +1745,8 @@ void shot_pend_tick(double now)
         {
             bool ok = brief_damage(t, it->dmg, it->ap, it->bone.c_str(), it->attacker > 0, it->attacker, 6, 2,
                                    it->bleed, it->chance);
+            if (ok)
+                prov_note(t, it->view);
             RP.pend = false;
             if (it->attacker <= 0)
                 x0::logf("damage.shotfallback act=no_credit uid=%lld", (long long)it->uid);
@@ -1981,6 +2002,8 @@ void shot_resolve(const std::string &str, const Ref &pawn)
         okD = plain_damage(best, dmg, bone);
     }
     h1 = hp_of(best, -1);
+    if (okD)
+        prov_note(best, g_sv);
     rep_after(best, sid, h0, h1, okD, g_sv);
     const int64_t tFx = x0::wall_ms();
     const int shotSes = (g_sv > 0 && g_sv < x0::kMaxClients) ? VL[g_sv].ses : g_peerSes;
@@ -5044,8 +5067,9 @@ int rel_set(uint32_t a, uint32_t b, int32_t v)
     return io.set ? io.set(a, b, v) : s2rel::set(a, b, v);
 }
 
-// Writes `want` and confirms the pair now reads at that level, with one corrected retry.
-bool da_force(uint32_t npc, uint32_t ent, int32_t want)
+// Writes `want` and confirms the pair now reads at that level (`exact`: at that value), with one corrected retry.
+// `landed` receives the last value read back, when there was one.
+bool da_force(uint32_t npc, uint32_t ent, int32_t want, bool exact = false, std::optional<int32_t> *landed = nullptr)
 {
     int32_t put = want;
     for (int attempt = 0; attempt < 2; ++attempt)
@@ -5054,12 +5078,29 @@ bool da_force(uint32_t npc, uint32_t ent, int32_t want)
         int lev = -1;
         if (rel_set(npc, ent, put) || rel_get(npc, ent, v, lev))
             return false;
-        const std::optional<int32_t> next = da::retry_value(want, lev, v);
+        if (landed)
+            *landed = v;
+        const std::optional<int32_t> next = exact ? da::retry_exact(put, want, v) : da::retry_value(want, lev, v);
         if (!next)
             return true;
         put = *next;
     }
     return false;
+}
+
+// " npc=<actor> uid=<uid> proto=<prototype id>" for the relation logs.
+std::string npc_tag(const Ref &o, uint32_t uid)
+{
+    long long proto = -1;
+    Ref m = mediator();
+    if (m && o)
+    {
+        Call c(m, L"GetPrototypeID");
+        c.o(L"Actor", o);
+        if (c.run())
+            proto = (long long)c.ri();
+    }
+    return fmt(" npc=%s uid=%u proto=%lld", o ? after_last(x0::full_name(o), ".:").c_str() : "?", uid, proto);
 }
 
 bool da_uid_ok(int64_t u)
@@ -5174,7 +5215,17 @@ DaSweep da_sweep(int slot, const DaEnt &e, const Ref &pw, double now)
             continue;
         }
         if (act == da::Book::Do::take)
+        {
             r.taken++;
+            if (S.taken + r.taken <= 16)
+            {
+                int32_t after = 0;
+                int al = -1;
+                rel_get(npc, ent, after, al);
+                x0::logf("damage.downaggro act=take who=%s view=%d%s before=%d after=%d level=%d->%d", da_who(slot),
+                         slot == kDaHost ? -1 : slot, npc_tag(c.second, npc).c_str(), (int)v, lev, (int)after, al);
+            }
+        }
         else
             r.reasserted++;
     }
@@ -5210,10 +5261,14 @@ DaSweep da_sweep(int slot, const DaEnt &e, const Ref &pw, double now)
 
 // Writes every held relation back to its saved value. Entries whose NPC (or the entity) is gone are counted, not
 // written: a uid may already belong to something else.
-void da_restore(DaSlot &S, const DaEnt &cur, int &ok, int &fail, int &gone)
+void da_restore(int slot, DaSlot &S, const DaEnt &cur, int &ok, int &fail, int &gone, int *inexact = nullptr)
 {
     ok = fail = gone = 0;
+    if (inexact)
+        *inexact = 0;
     const bool entOk = cur.ok && cur.uid == S.book.ent;
+    const double now = x0::now();
+    int logged = 0;
     for (const da::Entry &h : S.book.held)
     {
         auto it = S.refs.find(h.npc);
@@ -5224,25 +5279,45 @@ void da_restore(DaSlot &S, const DaEnt &cur, int &ok, int &fail, int &gone)
             gone++;
             continue;
         }
-        if (da_force(h.npc, (uint32_t)S.book.ent, h.orig))
+        // The relation mirror leaves the NPC alone while the table settles back to the saved value.
+        g_settle.note(0, h.npc, now);
+        int32_t before = 0, bl = -1;
+        rel_get(h.npc, (uint32_t)S.book.ent, before, bl);
+        std::optional<int32_t> landed;
+        const bool exact = da_force(h.npc, (uint32_t)S.book.ent, h.orig, true, &landed);
+        const bool levelOk = landed && da::level_of(*landed) == da::level_of(h.orig);
+        if (exact)
             ok++;
+        else if (levelOk)
+        {
+            ok++;
+            if (inexact)
+                ++*inexact;
+        }
         else
             fail++;
+        if (!exact || logged < 16)
+        {
+            ++logged;
+            x0::logf("damage.downaggro act=restore who=%s view=%d%s held=%d want=%d after=%d exact=%d", da_who(slot),
+                     slot == kDaHost ? -1 : slot, npc_tag(it->second, h.npc).c_str(), (int)before, (int)h.orig,
+                     landed ? (int)*landed : 0, exact ? 1 : 0);
+        }
     }
 }
 
 void da_end(int slot, const DaEnt &cur, const char *why, double now)
 {
     DaSlot &S = DA.s[slot];
-    int ok = 0, fail = 0, gone = 0;
-    da_restore(S, cur, ok, fail, gone);
+    int ok = 0, fail = 0, gone = 0, inexact = 0;
+    da_restore(slot, S, cur, ok, fail, gone, &inexact);
     DA.offN++;
     DA.restoredTot += ok;
     DA.failTot += fail;
-    x0::logf("damage.downaggro act=off who=%s view=%d why=%s ok=%d restored=%d fail=%d gone=%d held_s=%.1f taken=%d "
-             "reasserted=%d stuck=%d sweeps=%d",
-             da_who(slot), slot == kDaHost ? -1 : slot, why, fail == 0 ? 1 : 0, ok, fail, gone, now - S.onAt, S.taken,
-             S.reasserted, S.stuck, S.sweeps);
+    x0::logf("damage.downaggro act=off who=%s view=%d why=%s ok=%d restored=%d fail=%d gone=%d inexact=%d "
+             "held_s=%.1f taken=%d reasserted=%d stuck=%d sweeps=%d",
+             da_who(slot), slot == kDaHost ? -1 : slot, why, fail == 0 ? 1 : 0, ok, fail, gone, inexact, now - S.onAt,
+             S.taken, S.reasserted, S.stuck, S.sweeps);
     S.book.clear();
     S.refs.clear();
     S.taken = S.reasserted = S.stuck = S.sweeps = 0;
@@ -5335,8 +5410,12 @@ void da_recover_step(double now)
             REC.skipped++;
             continue;
         }
-        if (da_force(s.npc, s.ent, s.orig))
+        std::optional<int32_t> landed;
+        if (da_force(s.npc, s.ent, s.orig, true, &landed) || (landed && da::level_of(*landed) == da::level_of(s.orig)))
+        {
+            g_settle.note(0, s.npc, now);
             REC.restored++;
+        }
         else
         {
             left.push_back(s);
@@ -5464,7 +5543,7 @@ void downaggro_before_save()
         DaEnt cur;
         da_resolve(s, pw, cur);
         int ok = 0, fail = 0, gone = 0;
-        da_restore(S, cur, ok, fail, gone);
+        da_restore(s, S, cur, ok, fail, gone);
         x0::logf("damage.downaggro act=presave who=%s view=%d ok=%d restored=%d fail=%d gone=%d", da_who(s),
                  s == kDaHost ? -1 : s, fail == 0 ? 1 : 0, ok, fail, gone);
         DA.restoredTot += ok;
@@ -5599,6 +5678,14 @@ void down_unload()
 
 void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &hp, const std::vector<Ref> &pawns);
 
+// One skip line per (view, npc) this often.
+constexpr double kRelSkipLogSec = 30.0;
+
+const char *rm_why(rm::Why w)
+{
+    return w == rm::Why::damage ? "damage" : w == rm::Why::focus ? "focus" : "none";
+}
+
 void rel_mir_tick()
 {
     if (F_relmir.i() != 1 || !x0::is_host())
@@ -5607,6 +5694,9 @@ void rel_mir_tick()
     if (now - RM.at < F_relmirs.d())
         return;
     RM.at = now;
+    g_prov.prune(now, rm::kProvokeSec);
+    g_settle.prune(now, rm::kSettleSec);
+    g_provSkipLog.prune(now, kRelSkipLogSec);
     Ref pw = local_pawn();
     if (!pw)
         return;
@@ -5639,7 +5729,6 @@ void rel_mir_tick()
 
 void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &hp, const std::vector<Ref> &pawns)
 {
-    (void)now;
     Ref tg = m01::target(g_sv);
     int64_t tu;
     if (!tg.valid() || !tgt_uid(tu, g_sv) || m01::target_parked(g_sv) || hu == tu)
@@ -5649,7 +5738,8 @@ void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &
         return;
     double r2 = F_relmirr.d() * F_relmirr.d();
     Ref pup = m01::puppet(g_sv);
-    std::vector<uint32_t> list;
+    std::vector<std::pair<uint32_t, Ref>> list;
+    int settled = 0;
     for (const Ref &o : pawns)
     {
         if (list.size() >= 60)
@@ -5667,19 +5757,31 @@ void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &
         if (!nearT && !nearH)
             continue;
         int64_t u;
-        if (guid_of(o, u) && u != hu && u != tu && !downaggro_holds((uint32_t)u))
-            list.push_back((uint32_t)u);
+        if (!guid_of(o, u) || u == hu || u == tu || downaggro_holds((uint32_t)u))
+            continue;
+        if (g_settle.recent_any((uint32_t)u, now, rm::kSettleSec))
+        {
+            ++settled;
+            continue;
+        }
+        list.emplace_back((uint32_t)u, o);
     }
     if (list.empty())
         return;
     int64_t tol = F_relmirtol.i();
-    int nToCli = 0, nToHost = 0, seen = 0, fail = 0;
+    int nToCli = 0, nToHost = 0, seen = 0, fail = 0, skipped = 0;
     int64_t worst = 0;
-    for (uint32_t x : list)
+    DaEnt standIn;
+    standIn.ok = true;
+    standIn.pawn = tg;
+    standIn.pup = pup;
+    standIn.uid = tu;
+    for (const auto &it : list)
     {
         if (seen >= 64)
             break;
         ++seen;
+        const uint32_t x = it.first;
         int32_t vs = 0, vd = 0;
         int ls = -1, ld = -1;
         if (rel_get(x, (uint32_t)hu, vs, ls) || rel_get(x, (uint32_t)tu, vd, ld))
@@ -5687,28 +5789,53 @@ void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &
             ++fail;
             continue;
         }
-        int64_t diff = (int64_t)vs - (int64_t)vd;
-        int64_t dd = diff >= 0 ? diff : -diff;
-        if (ld == 0 && diff > tol)
+        const int64_t diff = (int64_t)vs - (int64_t)vd;
+        const int64_t dd = diff >= 0 ? diff : -diff;
+        rm::Why why = rm::Why::none;
+        const rm::Copy cp = rm::decide(
+            ld, vs, vd, tol,
+            [&] {
+                const bool hurt = g_prov.recent(g_sv, x, now, rm::kProvokeSec);
+                return rm::provocation(hurt, !hurt && da_focused(it.second, standIn), ls);
+            },
+            why);
+        if (cp == rm::Copy::none)
         {
-            if (rel_set(x, (uint32_t)hu, vd))
+            if (ld == 0 && diff > tol)
             {
-                ++fail;
-                continue;
+                ++skipped;
+                if (!g_provSkipLog.recent(g_sv, x, now, kRelSkipLogSec))
+                {
+                    g_provSkipLog.note(g_sv, x, now);
+                    x0::logf("damage.relmir act=skip why=unprovoked view=%d%s host_rel=%d host_level=%d cli_rel=%d "
+                             "cli_level=%d",
+                             g_sv, npc_tag(it.second, x).c_str(), (int)vs, ls, (int)vd, ld);
+                }
             }
-            ++nToHost;
-            worst = std::max(worst, dd);
+            continue;
         }
-        else if (dd > tol && (ld != 0 || vs < vd))
+        const bool toHost = cp == rm::Copy::to_host;
+        const uint32_t dst = toHost ? (uint32_t)hu : (uint32_t)tu;
+        const int32_t src = toHost ? vd : vs;
+        const int32_t was = toHost ? vs : vd;
+        if (rel_set(x, dst, src))
         {
-            if (rel_set(x, (uint32_t)tu, vs))
-            {
-                ++fail;
-                continue;
-            }
-            ++nToCli;
-            worst = std::max(worst, dd);
+            ++fail;
+            continue;
         }
+        (toHost ? nToHost : nToCli)++;
+        worst = std::max(worst, dd);
+        if (RM.copyLog < 60 || RM.copyLog % 20 == 0)
+        {
+            int32_t now2 = 0;
+            int nl = -1;
+            rel_get(x, dst, now2, nl);
+            x0::logf("damage.relmir act=copy dir=%s view=%d%s why=%s before=%d after=%d copied=%d host_level=%d "
+                     "cli_level=%d",
+                     toHost ? "cli_to_host" : "host_to_cli", g_sv, npc_tag(it.second, x).c_str(), rm_why(why), (int)was,
+                     (int)now2, (int)src, ls, ld);
+        }
+        RM.copyLog++;
     }
     RM.n++;
     int n = nToCli + nToHost;
@@ -5717,8 +5844,9 @@ void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &
         RM.set += n;
         if (RM.set <= 20 || RM.n % 30 == 0)
             x0::logf("damage.relmir view=%d host_uid=%lld target_uid=%lld npcs=%d seen=%d host_to_cli=%d "
-                     "cli_to_host=%d fail=%d max_diff=%lld total=%d",
-                     g_sv, (long long)hu, (long long)tu, n, seen, nToCli, nToHost, fail, (long long)worst, RM.set);
+                     "cli_to_host=%d fail=%d skipped=%d settled=%d max_diff=%lld total=%d",
+                     g_sv, (long long)hu, (long long)tu, n, seen, nToCli, nToHost, fail, skipped, settled,
+                     (long long)worst, RM.set);
     }
 }
 
@@ -6685,6 +6813,7 @@ bool md_hit(const Ref &pawn, int v, const MdHit &h, double now, bool *pendMiss =
         md_refuse(r < 0 ? "exception" : "no_native_hook", v, h);
         return false;
     }
+    prov_note(npc, v);
     rep_after(npc, sid, h0, h1, true, v);
     if (hasMatchedRs && v >= 0 && v < x0::kMaxClients)
     {
