@@ -1329,6 +1329,7 @@ def nat_build(ctx: Ctx) -> list[Step]:
         "npc",
         "wpn",
         "hand",
+        "lookgen",
     ):
         steps.append(
             cl(

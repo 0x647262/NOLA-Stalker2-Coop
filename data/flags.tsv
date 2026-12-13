@@ -98,6 +98,7 @@ cinesleep	i	0			internal	0	0
 cinetest	i	0			dev	0	0
 cjcooldown	f	30			internal	0	0
 cjdelay	f	0.7			internal	0	0
+cjloopwin	f	600			internal	0	0
 cjoff	i	150			internal	0	0
 cjoin	i	1			internal	1	0
 cjoinm	i	1500			internal	0	0
@@ -820,6 +821,7 @@ pupfixcm	i	150			internal	0	0
 pupfixmax	i	3			internal	0	0
 pupfixn	i	3			internal	0	0
 pupkids	i	1			internal	0	0
+puplist	i	0			internal	0	0
 pupmove	i	2			internal	0	0
 pupmvrm	i	1			internal	0	0
 pupmvslot	s	DefaultSlot			internal	0	0
@@ -1133,6 +1135,7 @@ thridle	f	0.5			internal	0	0
 thrkeep	f	6			internal	0	0
 thrlife	f	8			internal	0	0
 thrnear	f	400			internal	0	0
+thrnpc	f	5000			internal	0	0
 thrown	i	1			internal	0	0
 thrvel	i	1			internal	0	0
 tpdrop	i	5000			internal	0	0
@@ -1164,6 +1167,7 @@ vendr	i	4000			internal	0	0
 vendsvc	s	medic			internal	0	0
 vendtr	i	1500			internal	0	0
 vendtrade	i	1			internal	0	0
+vsub	i	1			user	0	0
 wirechk	i	1			internal	0	0
 wpkg	i	1			internal	0	0
 wpkgwait	i	180			internal	0	0
