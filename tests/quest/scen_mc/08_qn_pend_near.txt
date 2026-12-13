@@ -1,0 +1,11 @@
+# A guest that stays within 50 m of where it reported the trigger still gets it when the volume loads
+role host
+pawn 1
+t 5
+pos 0 0 0
+vpos 0 1000 2000 0
+trigcode -6 -6 -6
+part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
+run 3
+vpos 0 3000 2000 0
+run 6

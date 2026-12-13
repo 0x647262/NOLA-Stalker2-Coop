@@ -157,6 +157,14 @@ struct ProdEnv final : Env
     {
         return x0::view_pid(v);
     }
+    bool view_pos(int v, V3 &out) override
+    {
+        const x0::Snap &s = v == 0 ? x0::remote() : x0::remote(v);
+        if (!s.ok || !s.has_pos)
+            return false;
+        out = {s.x, s.y, s.z};
+        return true;
+    }
     bool world_held() override
     {
         return m01::quest_graph_held();

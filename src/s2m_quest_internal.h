@@ -206,6 +206,12 @@ struct TrigPend
     int n0 = -1;
     size_t qn0 = 0;
     double next = 0;
+    // First queued at, and whether it waits for the host to stream the trigger volume.
+    double t0 = 0;
+    bool held = false;
+    // Where the guest was when it reported the trigger.
+    V3 at;
+    bool hasAt = false;
 };
 // A guest's pickup event held until the host's inventory has the item, so the host's own pickup listener fires first.
 struct TrigPickup

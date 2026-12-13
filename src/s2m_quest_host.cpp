@@ -1038,6 +1038,14 @@ void trigQueued(Trig &T, const TrigPend &p, double t, const std::string &how)
         haZ(p.sid);
 }
 
+// A trigger the host has not streamed stays pending until it loads (or the TTL passes) instead of being
+// dropped after a few tries: the guest can be far from the host player, so the volume may never load
+// while they are apart. The check is one trigger lookup per pending entry every kPendGap seconds.
+constexpr double kPendTtl = 600.0;
+constexpr double kPendGap = 2.0;
+constexpr size_t kMaxPend = 32;
+constexpr double kPendLeftCm = 5000.0;
+
 void trigPendTick(Trig &T, double t)
 {
     if (T.pend.empty())
@@ -1051,6 +1059,8 @@ void trigPendTick(Trig &T, double t)
         {
             log(F("quest.qn_retry act=clear why=session_changed sid=%s seq=%s%s", p.sid.c_str(), p.seq.c_str(),
                   p.who.c_str()));
+            if (p.held)
+                log(F("quest.qn_pend act=expire why=session sid=%s age_s=%.1f", p.sid.c_str(), t - p.t0));
             T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
@@ -1059,16 +1069,69 @@ void trigPendTick(Trig &T, double t)
             ++i;
             continue;
         }
+        std::string posNote;
+        if (p.held)
+        {
+            // A guest that has walked away since reporting no longer stands in the volume: do not enter it for them.
+            V3 cur;
+            if (p.hasAt && E->view_pos(p.view, cur))
+            {
+                const double dx = cur.x - p.at.x, dy = cur.y - p.at.y;
+                const double d = std::sqrt(dx * dx + dy * dy);
+                if (d > kPendLeftCm)
+                {
+                    log(F("quest.qn_pend act=expire why=left sid=%s age_s=%.1f dist_cm=%.0f", p.sid.c_str(), t - p.t0,
+                          d));
+                    T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
+                    continue;
+                }
+                posNote = F(" pos=ok dist_cm=%.0f", d);
+            }
+            else
+                posNote = " pos=unk";
+        }
         std::string e;
         int tr = E->trig_enter(p.guid, 0, e);
         if (tr >= 0)
         {
+            if (p.held)
+            {
+                log(F("quest.qn_pend act=fire rc=%s sid=%s age_s=%.1f%s", trig_rc_name(tr), p.sid.c_str(), t - p.t0,
+                      posNote.c_str()));
+                // The verdict window and the listener baseline start at the fire, not at the original report.
+                p.qn0 = S.qs.log.size();
+                p.n0 = fl("qhact", 1) == 1 ? haCount(p.sid) : -1;
+            }
             log(F("quest.qn_retry ok=1 rc=%s sid=%s seq=%s%s", trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(),
                   p.who.c_str()));
             if (tr == kTrigOk && on("cjoin", 0) && E->mq_sid(p.sid))
                 E->cj_cause(p.sid);
             trigQueued(T, p, t, "TriggerManager");
             T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        if (p.held && trigRetryable(tr))
+        {
+            if (t - p.t0 >= kPendTtl)
+            {
+                log(F("quest.qn_pend act=expire why=ttl rc=%s sid=%s age_s=%.1f", trig_rc_name(tr), p.sid.c_str(),
+                      t - p.t0));
+                T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
+                continue;
+            }
+            p.tr = tr;
+            p.next = t + kPendGap;
+            ++i;
+            continue;
+        }
+        if (tr == kTrigNotLoaded)
+        {
+            p.held = true;
+            p.tr = tr;
+            p.next = t + kPendGap;
+            log(F("quest.qn_pend act=add rc=%s sid=%s seq=%s%s age_s=%.1f", trig_rc_name(tr), p.sid.c_str(),
+                  p.seq.c_str(), p.who.c_str(), t - p.t0));
+            ++i;
             continue;
         }
         if (trigRetryable(tr) && p.tries + 1 < maxTries)
@@ -1225,7 +1288,7 @@ void qnFire(Trig &T, const std::string &sid, const std::string &seq, int v, doub
         {
             bool have = false;
             for (auto &x : T.pend)
-                if (x.view == v && x.sid == sid && x.seq == seq)
+                if (x.sid == sid)
                     have = true;
             if (!have)
             {
@@ -1242,7 +1305,22 @@ void qnFire(Trig &T, const std::string &sid, const std::string &seq, int v, doub
                 p.qn0 = qn0;
                 p.next = t + std::max(0.1, fl("qnretrygap", 1));
                 p.tries = 1;
+                p.t0 = t;
+                p.held = tr == kTrigNotLoaded;
+                p.hasAt = E->view_pos(v, p.at);
+                if (T.pend.size() >= kMaxPend)
+                {
+                    auto oldest = T.pend.begin();
+                    for (auto it = T.pend.begin(); it != T.pend.end(); ++it)
+                        if (it->t0 < oldest->t0)
+                            oldest = it;
+                    log(F("quest.qn_pend act=expire why=cap sid=%s age_s=%.1f", oldest->sid.c_str(), t - oldest->t0));
+                    T.pend.erase(oldest);
+                }
                 T.pend.push_back(p);
+                if (p.held)
+                    log(F("quest.qn_pend act=add rc=%s sid=%s seq=%s%s age_s=0.0", trig_rc_name(tr), sid.c_str(),
+                          seq.c_str(), p.who.c_str()));
                 log(F("quest.qn_retry act=queue rc=%s sid=%s seq=%s view=%d%s max=%d wait_s=%.1f", trig_rc_name(tr),
                       sid.c_str(), seq.c_str(), v, vwho(v).c_str(), static_cast<int>(std::max(1.0, fl("qntries", 3))),
                       std::max(0.1, fl("qnretrygap", 1))));
@@ -1467,7 +1545,15 @@ void trigTick()
             condSyncHold(T);
             T.qnRaw[v].clear();
             T.qncRaw[v].clear();
-            T.pend.erase(std::remove_if(T.pend.begin(), T.pend.end(), [v](const TrigPend &p) { return p.view == v; }),
+            T.pend.erase(std::remove_if(T.pend.begin(), T.pend.end(),
+                                        [v, t](const TrigPend &p) {
+                                            if (p.view != v)
+                                                return false;
+                                            if (p.held)
+                                                log(F("quest.qn_pend act=expire why=session sid=%s age_s=%.1f",
+                                                      p.sid.c_str(), t - p.t0));
+                                            return true;
+                                        }),
                          T.pend.end());
             for (auto it = T.pickups.begin(); it != T.pickups.end();)
                 it = it->second.view == v ? T.pickups.erase(it) : std::next(it);

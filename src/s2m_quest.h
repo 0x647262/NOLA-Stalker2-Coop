@@ -104,6 +104,11 @@ class Env
     {
         return v == 0 ? (host() ? 1 : 0) : -1;
     }
+    // Last known world position (cm) of the guest on view v; false when none is known.
+    virtual bool view_pos(int, V3 &)
+    {
+        return false;
+    }
     virtual bool world_held()
     {
         return false;

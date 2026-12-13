@@ -81,6 +81,7 @@ struct World
     std::map<int, std::map<std::string, std::string>> vparts;
     std::map<int, int> vstate, vsess;
     std::map<int, bool> vloop;
+    std::map<int, V3> vpos;
     std::set<std::string> qbAct, dlgAns, muted, mqSids;
     std::deque<int> trigCodes;
     bool qbErr = false;
@@ -298,6 +299,14 @@ struct FakeEnv final : Env
         if (!a)
             return false;
         out = Wd.pos;
+        return true;
+    }
+    bool view_pos(int v, V3 &out) override
+    {
+        auto it = Wd.vpos.find(v);
+        if (it == Wd.vpos.end())
+            return false;
+        out = it->second;
         return true;
     }
     Id interacted(Id) override
@@ -1162,6 +1171,14 @@ int main(int argc, char **argv)
                 Wd.parts.erase(a[1]);
             else
                 Wd.vparts[v].erase(a[1]);
+        }
+        else if (c == "vpos")
+        {
+            int v = std::atoi(a[0].c_str());
+            if (a[1] == "none")
+                Wd.vpos.erase(v);
+            else
+                Wd.vpos[v] = {std::atof(a[1].c_str()), std::atof(a[2].c_str()), std::atof(a[3].c_str())};
         }
         else if (c == "vpeer")
         {

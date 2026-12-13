@@ -1,0 +1,10 @@
+# A pending not_loaded trigger expires after its TTL and is no longer polled
+role host
+pawn 1
+t 5
+pos 0 0 0
+trigcode -6 -6 -6 -6 -6 -6 -6 -6
+part QN c,1,ANCQ01_OnTriggerEnterEvent_Roof
+ticks 5 200
+out
+run 4
