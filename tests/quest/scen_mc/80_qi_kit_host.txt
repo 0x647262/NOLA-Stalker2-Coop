@@ -1,0 +1,26 @@
+# The host never lists the starting pistol or a weapon in its authoritative count, and a guest's claim for them is
+# ignored; a claim for a real quest item is still granted
+role host
+flag qimirror 1
+flag qihostauth 1
+pawn 1
+natinv 1
+t 5
+views 2
+vpeer 0 up 1
+vpeer 1 up 1
+livequest Gun_SkifGun_HG
+livequest Deluxe_GunAK74_ST
+inv Gun_SkifGun_HG 2
+inv Deluxe_GunAK74_ST 1
+inv ANCQ01_VadaHvorostPDA 1
+run 3
+vpart 1 QI c,1,Gun_SkifGun_HG,3
+run 2
+vpart 1 QI c,2,Deluxe_GunAK74_ST,3
+run 2
+vpart 1 QI c,3,ANCQ04_LokotPDA,1
+run 2
+invq Gun_SkifGun_HG
+invq Deluxe_GunAK74_ST
+invq ANCQ04_LokotPDA

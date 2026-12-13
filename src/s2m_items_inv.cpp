@@ -4,6 +4,7 @@
 #endif
 #include "s2m_worn.h"
 #include "s2m_equip_parse.h"
+#include "s2m_quest_kit_logic.h"
 #include "s2x_extern.h"
 #include "s2x_hot_logic.h"
 #include "nola_diag.h"
@@ -388,11 +389,6 @@ void qtLoad()
                 continue;
             st.qList.push_back(s);
         }
-    if (!st.qS.count("Gun_SkifGun_HG"))
-    {
-        st.qS["Gun_SkifGun_HG"] = 1;
-        st.qList.push_back("Gun_SkifGun_HG");
-    }
 }
 bool qs(const std::string &sid)
 {
@@ -422,14 +418,7 @@ bool isOn();
 std::vector<s2x_is::Inst> isRead(Obj o, InvWhere where, bool &ok, bool state);
 bool isBuiltinNonLoot(const std::string &s)
 {
-    if (s.empty())
-        return true;
-    static const std::set<std::string> kDeny = {
-        "Bolt", "PDA", "Flashlight", "Knife", "EmptyHand", "Empty", "None", "Default", "Gun_SkifGun_HG", "EchoE01",
-    };
-    if (kDeny.count(s) != 0)
-        return true;
-    return startsWith(s, "Template") || startsWith(s, "Test_") || startsWith(s, "Debug_");
+    return s2m_quest_kit::base_kit(s);
 }
 bool syncableSid(const std::string &s)
 {

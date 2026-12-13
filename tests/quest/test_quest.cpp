@@ -68,6 +68,8 @@ struct World
     bool natInv = false;
     // shared-pickup copies granted to this peer
     s2m_quest_share::Pins pins;
+    // sids the engine flags as quest items on the pawn (the live quest bit)
+    std::vector<std::string> liveQ;
     uint64_t epoch = 0;        // the local world epoch; 0 = none
     bool vaultRestore = false; // vault.restore is applying/just applied items
     int pakSchema = 2;         // NOLA pak schema; 2 (modern paks) unless a scenario sets 1 for the fold dedupe
@@ -337,6 +339,11 @@ struct FakeEnv final : Env
     int share_held(const std::string &sid, int have) override
     {
         return static_cast<int>(Wd.pins.held(sid, have));
+    }
+    bool nat_quest_sids(Id, std::vector<std::string> &out) override
+    {
+        out = Wd.liveQ;
+        return Wd.natInv;
     }
     bool give(const std::string &sid, int n, std::string &) override
     {
@@ -1198,6 +1205,8 @@ int main(int argc, char **argv)
         }
         else if (c == "natinv")
             Wd.natInv = a[0] != "0";
+        else if (c == "livequest")
+            Wd.liveQ.push_back(a[0]);
         else if (c == "pin")
             Wd.pins.grant(a[0], std::atoi(a[1].c_str()));
         else if (c == "pinfollow")

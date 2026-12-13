@@ -5,6 +5,7 @@
 #include "s2m_lock.h"
 #include "s2m_oodle.h"
 #include "s2m_quest.h"
+#include "s2m_quest_kit_logic.h"
 #include "s2m_save.h"
 #include "s2m_text.h"
 #include "s2m_vault_meta.h"
@@ -1498,6 +1499,9 @@ bool stash_capture(uintptr_t ctr, std::string &payload)
             continue;
         if (it.uid != 0 && it.uid < 0xfffffff0u && s2x_isn::is_quest_item(it.uid))
             continue;
+        // The starting kit is never shared: a copy of it in the payload would duplicate it on the other peer.
+        if (s2m_quest_kit::base_kit(it.st.sid))
+            continue;
         recs.push_back(std::to_string(it.n) + "|" + s2x_is::encSid(it.st));
     }
     std::sort(recs.begin(), recs.end());
@@ -1516,7 +1520,7 @@ bool stash_capture(uintptr_t ctr, std::string &payload)
 struct StashApplyRes
 {
     bool ok = false;
-    int wiped = 0, keptQ = 0, created = 0, fail = 0, skipped = 0;
+    int wiped = 0, keptQ = 0, keptKit = 0, created = 0, fail = 0, skipped = 0, skipKit = 0;
     std::vector<std::string> unapplied;
     std::vector<std::string> wipedSids, createdSids, failSids; // failSids keeps the first 5 only
 };
@@ -1655,6 +1659,12 @@ StashApplyRes stash_apply(uintptr_t ctr, uint64_t widgetAddr, const std::string 
         s2x_is::IState st;
         if (n > 0 && s2x_is::decSid(f[1], st) && !st.sid.empty())
         {
+            // A payload from before the starting kit was left out of it may still carry the record.
+            if (s2m_quest_kit::base_kit(st.sid))
+            {
+                ++res.skipKit;
+                continue;
+            }
             want.push_back({n, std::move(st), &recs[i]});
             continue;
         }
@@ -1675,6 +1685,12 @@ StashApplyRes stash_apply(uintptr_t ctr, uint64_t widgetAddr, const std::string 
             if (it.uid != 0 && it.uid < 0xfffffff0u && s2x_isn::is_quest_item(it.uid))
             {
                 ++res.keptQ;
+                continue;
+            }
+            // The starting kit is not part of the shared payload, so a wipe must not delete it either.
+            if (s2m_quest_kit::base_kit(it.st.sid))
+            {
+                ++res.keptKit;
                 continue;
             }
             long long done = 0;
@@ -1708,11 +1724,16 @@ StashApplyRes stash_apply(uintptr_t ctr, uint64_t widgetAddr, const std::string 
     if (widgetAddr)
         s2m_items_refresh_widget(widgetAddr);
     x0::logf(res.fail + res.skipped > 0 ? x0::LogLevel::Warn : x0::LogLevel::Info,
-             "stash.apply ok=1 who=%s mode=%s ver=%llu wiped=%d kept_q=%d created=%d fail=%d skip=%d unapplied=%zu "
-             "wiped_sids=%s created_sids=%s fail_sids=%s",
-             who, have ? "add" : "wipe", (unsigned long long)ver, res.wiped, res.keptQ, res.created, res.fail,
-             res.skipped, res.unapplied.size(), sid_list(res.wipedSids, 8).c_str(),
+             "stash.apply ok=1 who=%s mode=%s ver=%llu wiped=%d kept_q=%d kept_kit=%d created=%d fail=%d skip=%d "
+             "unapplied=%zu skip_kit=%d wiped_sids=%s created_sids=%s fail_sids=%s",
+             who, have ? "add" : "wipe", (unsigned long long)ver, res.wiped, res.keptQ, res.keptKit, res.created,
+             res.fail, res.skipped, res.unapplied.size(), res.skipKit, sid_list(res.wipedSids, 8).c_str(),
              sid_list(res.createdSids, 8).c_str(), sid_list(res.failSids, 5).c_str());
+    // The summary above names the first 8; the full lists are on Debug.
+    if (res.wipedSids.size() > 8 || res.createdSids.size() > 8)
+        x0::logf(x0::LogLevel::Debug, "stash.apply_sids who=%s ver=%llu wiped_sids=%s created_sids=%s", who,
+                 (unsigned long long)ver, sid_list(res.wipedSids, SIZE_MAX).c_str(),
+                 sid_list(res.createdSids, SIZE_MAX).c_str());
     res.ok = true;
     return res;
 }

@@ -3092,6 +3092,30 @@ int main()
         G.stashOpen = false;
         tick(0.5);
 
+        // The starting pistol is base kit: a payload record for it is not recreated, a wipe leaves the container's own
+        // copy alone, and a capture never carries it.
+        hostStash("S1;1|Gun_SkifGun_HG;1|Medkit", true);
+        G.mockPawnItems = {mkItem(10, 1, "GunFora"), mkItem(12, 1, "Gun_SkifGun_HG")};
+        G.stashOpen = true;
+        tick(0.5);
+        int pistols = 0;
+        for (const auto &it : G.mockPawnItems)
+            pistols += it.st.sid == "Gun_SkifGun_HG" ? 1 : 0;
+        check(
+            G.createdItems.size() == 1 && std::get<0>(G.createdItems[0]) == "Medkit" && pistols == 1 &&
+                !hasItem("GunFora") && vault_log_has("skip_kit=1") && vault_log_has("kept_kit=1"),
+            "stash-kit: a payload record for the starting pistol is skipped and the container's copy survives a wipe");
+        G.stashOpen = false;
+        tick(0.5);
+        hostStash(nullptr, false);
+        G.mockPawnItems = {mkItem(10, 1, "Gun_SkifGun_HG"), mkItem(11, 1, "Medkit")};
+        G.stashOpen = true;
+        tick(0.5);
+        G.stashOpen = false;
+        tick(0.5);
+        check(vault_log_has("stash.baseline act=capture why=open ver=1 items=1"),
+              "stash-kit: a captured container leaves the starting pistol out of the shared payload");
+
         // A host that only lacks records the last load could not create is topped up, not wiped, on every load;
         // a carried record the container already holds is not added twice.
         hostStash("S1;1|Medkit;2|Unknown", true);

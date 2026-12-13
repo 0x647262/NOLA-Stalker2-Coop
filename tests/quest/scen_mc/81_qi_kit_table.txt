@@ -1,0 +1,19 @@
+# A quest-item table that still lists the pistol and a weapon never makes them mirrored
+role client
+flag qimirror 1
+flag qihostauth 0
+pawn 1
+natinv 1
+t 5
+file s2u_qitems.tsv k1\tk2\tk3\tt\tv\nsS\tsGun_SkifGun_HG\t\ti\t1\nsS\tsDeluxe_GunAK74_ST\t\ti\t1\nsS\tsANCQ01_VadaHvorostPDA\t\ti\t1\n
+vpeer 0 up 1
+run 3
+vpart 0 QI 1,Gun_SkifGun_HG,2
+run 2
+vpart 0 QI 2,Deluxe_GunAK74_ST,2
+run 2
+vpart 0 QI 3,ANCQ01_VadaHvorostPDA,1
+run 2
+invq Gun_SkifGun_HG
+invq Deluxe_GunAK74_ST
+invq ANCQ01_VadaHvorostPDA

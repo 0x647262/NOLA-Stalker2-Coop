@@ -1,0 +1,23 @@
+# The host list and the live quest bit may name the starting pistol, a weapon or armor: the mirror neither gives nor
+# removes them, and a real quest item still follows the host
+role client
+flag qimirror 1
+flag qihostauth 1
+pawn 1
+natinv 1
+t 5
+vpeer 0 up 1
+livequest Gun_SkifGun_HG
+livequest Deluxe_GunAK74_ST
+livequest Anomaly_Scientific_Armor
+inv Gun_SkifGun_HG 1
+inv Deluxe_GunAK74_ST 1
+run 3
+vpart 0 QI v,1;ANCQ01_VadaHvorostPDA=1,Gun_SkifGun_HG=2,Deluxe_GunAK74_ST=2,Anomaly_Scientific_Armor=1
+run 2
+vpart 0 QI v,2;
+run 2
+invq Gun_SkifGun_HG
+invq Deluxe_GunAK74_ST
+invq Anomaly_Scientific_Armor
+invq ANCQ01_VadaHvorostPDA

@@ -1,5 +1,6 @@
 #include "s2m_quest_internal.h"
 #include "s2m_digest_logic.h"
+#include "s2m_quest_kit_logic.h"
 #include "s2m_quest_share_logic.h"
 #include "s2m_gather_api.h"
 
@@ -411,6 +412,23 @@ bool d1_parse(std::string_view text, std::vector<D1Row> &rows, std::string &err)
 
 int g_qitLoaded = 0;
 QiTab g_qit;
+s2m_quest_kit::Gear g_gear;
+bool g_gearLoaded = false;
+
+// True for the player's base kit and for weapons and equipment: the quest-item mirror never copies or removes them.
+bool qiNotQuest(const std::string &sid)
+{
+    if (!g_gearLoaded)
+    {
+        g_gearLoaded = true;
+        std::string text;
+        if (E->data("s2u_equip.tsv", text))
+            g_gear.load(text);
+        else
+            log(nola::LogLevel::Warn, "quest.qitem_gear ok=0 file=s2u_equip.tsv why=missing kit_only=1");
+    }
+    return g_gear.not_quest(sid);
+}
 
 QiTab *qiTab()
 {
@@ -438,7 +456,10 @@ QiTab *qiTab()
         {
             double v = 0;
             tonum(r.v, v);
-            T.set_S(r.key[1], static_cast<int>(v));
+            if (!qiNotQuest(r.key[1]))
+                T.set_S(r.key[1], static_cast<int>(v));
+            else
+                log("quest.qitem_load act=skip why=base_kit sid=" + lf_q(r.key[1]));
             hasS = true;
         }
         else if (r.key.size() >= 2 && r.key[0] == "norm")
@@ -4676,6 +4697,8 @@ void qmTick(QiTab &T, Qi &Q, double t)
                     {
                         QiSnap snap(pw);
                         std::set<std::string> keys;
+                        for (auto it = hinv.begin(); it != hinv.end();)
+                            it = qiNotQuest(it->first) ? hinv.erase(it) : std::next(it);
                         for (const auto &kv : hinv)
                         {
                             keys.insert(kv.first);
@@ -4714,6 +4737,11 @@ void qmTick(QiTab &T, Qi &Q, double t)
             int cnt = 0;
             if (authMode && host() && parseQiClaim(ent, seq, sid, cnt))
             {
+                if (qiNotQuest(sid))
+                {
+                    log(F("quest.qimirror act=skip why=base_kit sid=%s seq=c%s", sid.c_str(), seq.c_str()));
+                    continue;
+                }
                 if (!T.S.count(sid))
                     T.set_S(sid, std::max(1, cnt));
                 Id pw = E->pawn();
@@ -4768,7 +4796,7 @@ void qmTick(QiTab &T, Qi &Q, double t)
         std::vector<std::string> liveQ;
         if (E->nat_quest_sids(pw, liveQ))
             for (const auto &s : liveQ)
-                if (!T.S.count(s))
+                if (!T.S.count(s) && !qiNotQuest(s))
                 {
                     T.set_S(s, 1);
                     T.list.push_back(s);
@@ -4913,7 +4941,7 @@ void qmTick(QiTab &T, Qi &Q, double t)
         if (snap.has)
         {
             for (const auto &[sid, cnt] : snap.nat)
-                if (cnt > 0 && T.S.count(sid))
+                if (cnt > 0 && T.S.count(sid) && !qiNotQuest(sid))
                     cur[sid] = cnt;
         }
         else
@@ -5850,6 +5878,8 @@ void reset()
     S = State();
     g_qitLoaded = 0;
     g_qit = QiTab();
+    g_gear = s2m_quest_kit::Gear();
+    g_gearLoaded = false;
     g_qlogBase.reset();
     g_qdropKey.reset();
     g_evLoaded = 0;
