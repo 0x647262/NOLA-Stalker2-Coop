@@ -16,6 +16,7 @@ Contributors, in the order they joined:
 Thanks also to:
 
 - **The UE4SS team**: the mod loader that lets mods like this run inside Unreal Engine games. NOLA would not exist without it. UE4SS (UE4SS-RE project) is released under the MIT licence, and the licence file is shipped with NOLA.
+- **Dmitriy-DE and the [S.T.A.L.K.E.R. Save Editor](https://github.com/Dmitriy-DE/S.T.A.L.K.E.R.-Save-Editor) project (GPLv3)**: the published measurements of S.T.A.L.K.E.R. 2 save files (container framing, item handle behaviour, the armor condition field and the 1.0.x layout differences) that [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) repeats with credit. That page repeats their measurements, not their code.
 - **GSC Game World**: for creating the Zone, keeping the spirit of the series alive, and the official modding tools that help the community understand the game.
 - **Testers and friends**: thanks to everyone who jumped into broken builds and reported every bug. Every fix exists because someone tested it first.
 - **The STALKER community**: to every modder who shared knowledge and every player who ever asked "can we play this together?". This one is for you.

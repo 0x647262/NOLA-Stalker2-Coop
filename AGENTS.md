@@ -4,7 +4,7 @@ NOLA (*No One Left Alone*) is a native RE-UE4SS C++23 co-op mod (`main.dll`) for
 
 This file holds durable architectural boundaries, invariants, and verification gates. Implementation details live in the subsystem docs:
 - Build, environment & test tiers: [DEVELOPING.md](DEVELOPING.md), [tests/README.md](tests/README.md)
-- Runtime sync protocols, save vault & wire formats: [docs/SYNC_ARCHITECTURE.md](docs/SYNC_ARCHITECTURE.md), [docs/STEAM_DESIGN.md](docs/STEAM_DESIGN.md), [docs/EPIC_DESIGN.md](docs/EPIC_DESIGN.md)
+- Runtime sync protocols, save vault & wire formats: [docs/SYNC_ARCHITECTURE.md](docs/SYNC_ARCHITECTURE.md), [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md), [docs/STEAM_DESIGN.md](docs/STEAM_DESIGN.md), [docs/EPIC_DESIGN.md](docs/EPIC_DESIGN.md)
 - UE5 reflection, ProcessEvent hooks, Lua/hot-reload seams & MSVC pitfalls: [docs/UE_REFLECTION.md](docs/UE_REFLECTION.md)
 - Static tables vs. reflection & overlay/mod SDK rules: [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md), [docs/MOD_SUPPORT.md](docs/MOD_SUPPORT.md), [docs/RELEASE.md](docs/RELEASE.md)
 

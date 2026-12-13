@@ -25,7 +25,7 @@ Many S.T.A.L.K.E.R. 2 mods work automatically with NOLA with **zero configuratio
 | **Cosmetic / Audio / UI / QoL** (textures, shaders, weather visuals, HUD) | Yes (matching `~mods` required) | None — works automatically. |
 | **`.cfg` / `{bpatch}` Gameplay, Item, Weapon, Stash, Economy Mods** | Partial (live `istate=1` syncs custom items; table overrides need sync) | Run `python tools/sync_modpack.py` (scans all 3 config roots: `GameData`, `DLCGameData`, `Mods/<Plugin>/Content/GameLite/ModGameData/<Plugin>`). |
 | **Quest-Changing Mods** (`QuestNodePrototypes` overrides or new story quests) | Needs pak sync | Run `python tools/sync_modpack.py` (writes the tiny delta companion `zzzzzz_Nola_zMod_P.pak` only when quest or faction deltas exist; `zzzzzz_Nola_P.pak` is never rewritten). |
-| **ZoneKit `UModWorldSubsystem` Mods** (IoStore `.utoc`/`.ucas` Blueprints with `.sav` state, e.g., Backpacks PoNR `#2022`, `MWS_MCM_C`, PIR StashRework) | Yes with `vaultmodsub=1` (default) | Per-player subsystems isolate automatically in `Host.shadow` / `nola_<hguid>.sav`; configure `world` vs `player` in `mod_meta.tsv` or `vaultmodsub_deny`. |
+| **ZoneKit `UModWorldSubsystem` Mods** (IoStore `.utoc`/`.ucas` Blueprints with `.sav` state, e.g., Backpacks PoNR `#2022`, `MWS_MCM_C`, PIR StashRework) | Yes with `vaultmodsub=1` (default) | Per-player subsystems isolate automatically in `Host.shadow` / `nola_<hguid>.sav`; configure `world`, `player` or `profile` in `mod_meta.tsv`, or force `world` with `vaultmodsub_deny`. |
 | **External Proxy DLLs (`version.dll` like `Stalker2PerfFix`, `TrueLedgeGrab`) & `Engine.ini` Packs** | Yes | NOLA `perfcvar` (`hc=0`) yields automatically to `Stalker2PerfFix`; graphics/perf DLLs are excluded from `modstrict=1` while `LogicMods` (+ `TrueLedgeGrab.ini` if `hid.dll` exists) stay hashed and advisory `session.bin_mods` logs Win64 proxies. |
 | **Third-Party UE4SS Lua Mods** (`ue4ss\Mods\<Mod>\Scripts\main.lua`) | Client-local only (not replicated) | Gameplay-mutating Lua mods do not replicate and share the GameThread `ProcessEvent` chain; check `framegap10 - nola_avg` via `tools/log_audit.py`. |
 | **Save-Rule / Sleeping-Bag / Relocated-Spawner Overhauls** | Unsupported | Collide with `solo.*` save detours, `wsplice`, or pinned World Partition spawner indices (`data/s2u_artspawn.tsv`). |
@@ -188,29 +188,41 @@ cmake --build <build_dir> --target nola_refresh_data NolaNative nola_pak nola_di
 
 ## 5. ZoneKit `UModWorldSubsystem`, `mod_meta.tsv` & Built-In Survival Vitals
 
-Many UE5 ZoneKit mods store persistent state inside custom `UModWorldSubsystem` classes serialized directly inside the `.sav` file. In co-op, when a client joins the host's world, the client loads a spliced copy of the host's `.sav` — which creates two distinct categories of ZoneKit mod state:
+Many UE5 ZoneKit mods store persistent state inside custom `UModWorldSubsystem` classes serialized directly inside the `.sav` file. In co-op, when a client joins the host's world, the client loads a spliced copy of the host's `.sav` — which creates three categories of ZoneKit mod state (the game's own save and load events are described in [5.1](#51-the-save-and-load-lifecycle-and-what-nola-does-at-each-step)):
 
-1. **Per-player subsystems (`player`)** (for example `BP_BackpacksPackInit_C`, `MWS_MCM_C`, and unlisted save-enabled subsystems when `vaultmodsub=1`): each player owns their own data. NOLA suppresses host `.sav` `OnSaveDataLoaded`, zeroes `DataForSave.Num` (`+0x48` under SEH), and stores raw `DataForSave` bytes per-Client inside `Host.shadow[cid][ckey]` (`player_mod_blobs` in `Host\NolaMeta\nola_<hguid>.sav`, synced only when `mod_hash64` changes).
+1. **Per-player subsystems (`player`)** (for example `BP_BackpacksPackInit_C` and unlisted save-enabled subsystems when `vaultmodsub=1`): each player owns their own data. NOLA suppresses host `.sav` `OnSaveDataLoaded`, zeroes `DataForSave.Num` (`+0x48` under SEH), and stores raw `DataForSave` bytes per-Client inside `Host.shadow[cid][ckey]` (`player_mod_blobs` in `Host\NolaMeta\nola_<hguid>.sav`, synced only when the blob's hash (`blob_hash`, FNV over the decoded bytes) changes).
    After a restore the joiner checks each subsystem's state against the restored record by size and hash (`modsub.verify`), retries the load once, then shows a message. Until the check passes, uploads carry the restored record instead of the live state.
 2. **World-scoped subsystems (`world`)** (for example `PIR_ModWorldSubSystem_Main_C`, `PIR_ModWorldSubSystem_StashRework_C`): shared world state keeps the host's `.sav` blob on all peers and is omitted from per-player blobs.
+3. **Per-player subsystems that follow the player, not the campaign (`profile`)** (for example `MWS_MCM_C`, the mod configuration menu): handled exactly like `player` subsystems, and in addition each player's blob is kept in a profile file on that player's PC, named after the player's platform account, and the profile wins over a campaign's record at restore (see [5.2](#52-the-profile-scope)).
 
-Authors can declare both subsystem scopes and quest policies declaratively inside `mod_meta.tsv` (`Mode::KeyedTsv, 2, false`, bundled either inside a `.pak` under `NOLA/<ModName>/mod_meta.tsv` or `Content/GameLite/ModGameData/<ModName>/NOLA/mod_meta.tsv`, or loose in `mod_data/<Mod>/mod_meta.tsv`):
+Authors can declare the subsystem scopes and quest policies declaratively inside `mod_meta.tsv` (`Mode::KeyedTsv, 2, false`, bundled either inside a `.pak` under `NOLA/<ModName>/mod_meta.tsv` or `Content/GameLite/ModGameData/<ModName>/NOLA/mod_meta.tsv`, or loose in `mod_data/<Mod>/mod_meta.tsv`):
 
 ```tsv
 # kind	target	mode	extra
 subsystem	MyMod_WorldState_Sub_C	world	comment
 subsystem	MyMod_PlayerPerks_Sub_C	player	comment
+subsystem	MyMod_Settings_Sub_C	profile	comment
 quest	MyMod_CustomQuest_01	mirror	
 quest	MyMod_AmbientRadiant	local	
 quest	MyMod_HostScripted	host_only	
 ```
+
+`subsystem` rows take one of three modes:
+
+| Mode | Data belongs to | Stored in | Rejoin and campaign change |
+|---|---|---|---|
+| `world` | the campaign (shared) | the host's `.sav` (all peers use the host's blob) | follows the host's save |
+| `player` | one player in one campaign | the player's record in `Host.shadow` and `nola_<hguid>.sav` | restored from that campaign's record |
+| `profile` | one player across campaigns | the record, and the player's profile file `SaveGamesNOLA\Client\Profile\<owner>.sav` | restored from the profile when the live subsystem holds the class (the profile replaces the record's blob, with one exception in [5.2](#52-the-profile-scope)); otherwise from the record |
+
+Only `world` and `profile` rows change anything: every other save-enabled subsystem is a `player` class by default.
 
 - **Note on built-in survival vitals:** NOLA's Vault hydrator natively captures and restores `HP`, `Money`, `Bleeding`, `Radiation`, `HungerPoints`, `SleepinessPoints`, and `ThirstPoints` across rejoins and reloads, so survival overhaul mods do **not** need custom per-player persistence scripts for vitals.
 
 | Flag | Default | Scope | Behavior |
 |---|---|---|---|
 | `vaultmodsub` 🔗 | `1` | Host-controlled (`hc=1`) | On clients, suppresses `OnSaveDataLoaded` + zeroes `DataForSave.Num` for `player`-scoped `UModWorldSubsystem` instances and persists per-Client blobs in `Host.shadow` / `nola_<hguid>.sav`. |
-| `vaultmodsub_deny` 🔗 | `PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C` | Host-controlled (`hc=1`) | Comma-separated **class-name or path-segment substrings** overriding `mod_meta.tsv` to force **`world`** scope (`MWS_MCM_C` is `player`-scoped in `data/mod_meta.tsv`). |
+| `vaultmodsub_deny` 🔗 | `PIR_ModWorldSubSystem_Main_C,PIR_ModWorldSubSystem_StashRework_C` | Host-controlled (`hc=1`) | Comma-separated **class-name or path-segment substrings** overriding `mod_meta.tsv` to force **`world`** scope (`MWS_MCM_C` is `profile`-scoped in `data/mod_meta.tsv`). |
 
 ### String Flag Syntax Rule (`flags.txt` & `vaultmodsub_deny`)
 
@@ -221,6 +233,67 @@ Across **all** string flags in `flags.txt` and `nola config set` (including `vau
 - ❌ Bad: `vaultmodsub_deny=SubA; SubB` (contains `;` and space)
 
 Because `vaultmodsub` and `vaultmodsub_deny` are both host-controlled (`hc=1`), you only need to configure them on the **host** PC (in `%LOCALAPPDATA%\Stalker2\Saved\NOLA\flags.txt` or via `nola config set vaultmodsub_deny ...`).
+
+### 5.1 The save and load lifecycle, and what NOLA does at each step
+
+GSC's mod guide ([Save_Load_system_for_mods.pdf](https://cdn.stalker2.com/guides/Save_Load_system_for_mods.pdf)) gives a mod one entry point, `UModWorldSubsystem`:
+
+- `ShouldSaveData` (default `false`) decides whether the subsystem takes part.
+- `OnSaveDataLoaded` is called by the system shortly after a save slot loads, with the stored data.
+- `OnSaveDataRequested` is called while the game saves. It does not store anything by itself: it is the moment to hand data over with `SetDataForSave`, which places it in the slot next to the game's own data.
+- One save slot holds at most 10 MB of mod data, including serialization overhead.
+
+How NOLA treats each step, per scope (see the three categories above; `world` classes come from `vaultmodsub_deny` and `mod_meta.tsv`):
+
+| Step | `world` | `player` | `profile` |
+|---|---|---|---|
+| Host loads or saves | Unchanged: the data lives in the host's `.sav`. | Unchanged on the host (its own data stays in its save). Every 15 s while a peer is connected the host hashes its own `player` and `profile` blobs and publishes them (5.3). | As `player`. |
+| Joiner loads the host's world | `OnSaveDataLoaded` runs as the game calls it, so the joiner has the host's blob. | The load guard (`modsub.guard act=arm`) stops the game's `OnSaveDataLoaded` and zeroes `DataForSave.Num` (`modsub.suppress act=prevent class=...`), so the host's blob never reaches the joiner's subsystem. | As `player`. |
+| Joiner's record is applied (pawn and world up) | Nothing. | The guard disarms (`modsub.guard act=disarm`). Each class in the joiner's record goes through the game's own loader `LoadSaveDataFromBytes`, the routine the world load calls (`modsub.restore`). | As `player`, except that the profile file's blob replaces or fills the record's blob first (5.2, `vault.profile act=seed`). |
+| After the restore | Nothing. | The live blob is compared with the restored one 1 to 4 s later, retried once, then a message is shown if it still differs (`modsub.verify`). Uploads carry the restored record until this passes. For 5 minutes a leak watch compares the live blob with the host's copy (5.3). A trace window logs every load and save request for 4 minutes (5.4). | As `player`. |
+| The joiner's data is captured (every 30 s or at save and restore boundaries; uploaded as `#VS`) | Not captured; omitted from per-player blobs. | NOLA runs the subsystem's own `OnSaveDataRequested` and reads `DataForSave`, then uploads the blob in the record (`modsub.capture`). A blob the game loaded that equals the host's copy is not uploaded (5.3). | As `player`; a changed blob is also written to the profile file (5.2). |
+| The host saves | Stored by the game in the `.sav`. | The host writes the joiners' blobs into `nola_<hguid>.sav` (`player_mod_blobs`) next to the game's save. | As `player`. |
+
+### 5.2 The `profile` scope
+
+`profile` is for settings that belong to the player rather than to one campaign: a mod configuration menu (`MWS_MCM_C`) must not be reset by joining a campaign whose record has never seen it.
+
+- **File and owner:** one file per player at `SaveGamesNOLA\Client\Profile\<owner>.sav` under the game's save folder for the active platform. The owner is the player's platform account: the SteamID64 when Steam is up, else the EOS product user id, else the install key (a random key NOLA creates on first use and keeps in `vault_cid.txt` in the NOLA settings folder, the same key the host files the player's record under). The owner must match `[A-Za-z0-9_-]{1,32}`. While no platform is up the install key is used and looked at again on the next call; once an account is known it is cached for the session (`vault.profile act=owner kind=steam|eos|install key=<first 6>...`). The file is a TLV frame with one entry per class (class path, raw `DataForSave` bytes), replaced atomically.
+- **Migration:** a profile written under the install key (before the account key existed) is copied once per class: when the account's file has no blob for a class, the install key's blob is copied into it and the old file stays (`vault.profile act=migrate cls= from=install`). A class the account already has is never overwritten from the install key.
+- **Seeding:** when a record is restored, for each `profile` class the live subsystems hold, the profile's blob replaces the record's blob, because the profile is the player's newest settings and a record only holds what that campaign last saw (`vault.profile act=seed replaced=0|1`). A class the record lacks is filled from the profile. Exceptions: when the host's hashes for the class are not known (an older host never reports them) and the record has the class, the record's blob stays, since the profile could not have been refreshed in such a session. A record blob that equals a hash the host reported is the host's copy that leaked into the record earlier: the profile replaces it, and with no profile the class is left out of the restore (`vault.profile act=skip_host_copy why=profile|no_profile`).
+- **Refresh:** a client capture whose hash differs from the last stored or seeded one is written to the file (`vault.profile act=store`, `modsub.profile act=store`). An unchanged blob does not rewrite the file. Nothing is stored while the host's hashes for the class are unknown (`vault.profile act=wait`, looked at again at the next capture), and a blob equal to a host hash that came through a game load is not stored (see 5.3); a host-equal blob the player set themselves is stored.
+- **Limits:** a blob and the whole file are capped at 10 MiB (the game's per-save limit) and 32 entries. A blob that does not fit is refused and the file is left as it was (`modsub.profile act=reject why=size`).
+- **Damage:** a failed read (file locked, short read) is not damage: nothing is cached or rewritten and the next call reads again. A file counts as damaged only when two reads return the same bytes and they do not decode (`modsub.profile act=corrupt`); it then reads as empty. The next write moves it aside as `<owner>.sav.<unix ms>.bad` (the newest 3 are kept) and writes a fresh file.
+- **Outside changes:** the file is read again when its size or write time changes, so a cloud sync that replaces it while the game runs is picked up.
+- **Steam Cloud:** the `.sav` extension is deliberate. Steam Cloud already carries the other `.sav` files of `SaveGamesNOLA`, so the profile file is expected to reach the player's other PCs. This was not checked in a live cloud sync. Another PC with the same Steam or EOS account finds the file under the same name. The `.bad` copies have another extension and stay local.
+
+### 5.3 Leak watch and host hashes
+
+A subsystem can end up holding the host's blob although the joiner restored their own: a late load, or a mod that fills in defaults. NOLA watches for it and repairs it for `player` and `profile` classes.
+
+- **Host hashes:** the host reports the hash of its own live blob per class (the same `blob_hash` the verify step uses). It samples every 15 s while a peer is up, sends a class when its hash changed, resends the whole table every fourth sample and at once when a peer joins. The carrier is a record of kind `H` on the `#XM` bus, `H|<seq>|nola.hh|<class key>|<value>`: the class key is 16 hex digits (FNV of the lower-cased class path), the value is 1 to 4 hashes (little-endian `u64`, Base64URL), newest first. The last four hashes are kept because the blob a joiner loads from the host's save can be older than the host's current one. Only the host's records are accepted. An older build drops the unknown kind and applies the other records as before.
+- **Game-load provenance:** a blob that equals a host hash is treated as the host's copy only when it got into the subsystem through the game's own `OnSaveDataLoaded` (not NOLA's restore, not the player). NOLA tracks this on a client for the 300 s after the load guard disarms: a load event marks the class, and the first live blob that differs within 10 s of it, or exactly the bytes the game handed over, counts as the game's; any later change without a load event clears the mark. A player who sets an option to exactly the host's value is therefore not mistaken for a leak.
+- **Upload guard:** a client capture holding a blob equal to a host hash that came through a game load is not uploaded unless the record the client last sent or restored already had that exact blob. The previous blob of that class is uploaded instead, or the class is left out when there is none (`vault.mod_upload act=refuse_host_copy cls= hash= bytes= kept=0|1`, at most once per class every 60 s).
+- **Leak watch:** after a restore, the live blobs of the restored classes are sampled every 3 s for the first minute and every 10 s after that, for 300 s in total (and not while the restore verify is still running). A blob that turned into the host's copy through a game load while the player's own blob differs is reloaded from the player's own data through `LoadSaveDataFromBytes`, at most 3 times per class (`modsub.leak act=rerestore`, then `act=gave_up`). Any other change, including a host-equal blob the player set, is the player's own edit and is accepted; a later leak reloads the edited blob. While the host has not reported a class yet, a game-loaded blob waits up to 45 s for the verdict, then counts as an edit. A capture in that window also substitutes the player's own blob for a leaked one before it can be uploaded.
+
+### 5.4 Diagnostic lines
+
+| Line | Meaning |
+|---|---|
+| `modsub.guard act=arm\|disarm` | The joiner's load guard armed when the host's world started loading, disarmed when the record was applied. |
+| `modsub.suppress act=prevent class=<path>` | The game's `OnSaveDataLoaded` of a non-world class was stopped on the joiner. |
+| `modsub.trace act=open window_s=240` | The trace window opened (on the joiner, when the guard disarms). |
+| `modsub.trace ev=loaded\|requested cls= by=game\|restore\|capture armed= verify= t= skipped=` | A load or save request reached a non-world class. `by=restore` is NOLA's own `LoadSaveDataFromBytes`, `by=capture` NOLA's own request, `by=game` anything else (the game's own save, a mod's timer). Each class and event gets 8 lines, then at most one per 10 s with `skipped=`. |
+| `modsub.trace ev=data cls= bytes= h= by= t=` | The blob of a class after a request changed (size and hash). |
+| `modsub.leak cls= act=rerestore attempt= ok= live_h= own_h= own_b=` | A leaked host copy was replaced by the player's own blob. |
+| `modsub.leak cls= act=gave_up attempts=` | Three reloads did not hold. |
+| `modsub.leak act=watch_end` | The 300 s watch ended. |
+| `modsub.hosthash act=publish cls= h=` / `act=recv key= h=` | The host published a class hash, or the joiner received one. |
+| `modsub.profile act=store\|reject\|corrupt` | The profile file was written, a blob was refused, or the file was damaged. |
+| `vault.profile act=owner\|migrate\|seed\|store\|wait\|skip_host_copy` | The profile owner was settled, an install-key blob was copied to the account, a restore took a class from the profile, a capture refreshed it, a store waited for the host's hashes, or a host copy in the record was skipped. |
+| `vault.mod_upload act=refuse_host_copy` | An upload carrying the host's copy was held back. |
+
+To find out whether a mod's data is overwritten at load, join as a client and read the `modsub.trace` lines around the restore: `ev=loaded by=game` after `modsub.guard act=disarm` and a following `ev=data` with a changed hash name the path that wrote the data. `modsub.leak` lines then show whether the repair held.
 
 ---
 
@@ -270,6 +343,7 @@ Run `python tools/log_audit.py path/to/ue4ss/logs/nola.log` (or inspect `Stalker
 | `session.mod ok=<0\|1> ...` / `session.mod_diff ...` | Confirms peer mod parity (`ok=1`) or prints the exact files that differ between host and client (`ok=0`). |
 | `body.armor_unmapped eq=<sid> table=<n>` | A player is wearing a modded armor SID that has no `MeshGenerator` mapping in `pup_armor_gen.tsv`. Fix by running `python tools/sync_modpack.py` or adding a 1-line `mod_data\<ModName>\pup_armor_gen.tsv` patch. |
 | `modsub.init` / `modsub.guard` / `modsub.suppress` | Shows ZoneKit `UModWorldSubsystem` Vault V1 isolation arming/disarming and which non-denied subsystem classes had host `.sav` overwrites suppressed on the client. |
+| `modsub.trace` / `modsub.leak` / `modsub.hosthash` / `modsub.profile` | Where a player-scoped mod's data was loaded from, whether a copy of the host's data replaced the player's own and was repaired, the host's reported hashes, and the per-player profile file. See [5.4](#54-diagnostic-lines). |
 
 ---
 

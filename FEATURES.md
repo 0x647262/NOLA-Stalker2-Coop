@@ -46,6 +46,8 @@ Every row says honestly how far it has been checked.
 | Loot spawn points | When one player takes an item from one of the game's loot spawn points, the item the other PC rolled at the same point disappears too, even if the two PCs rolled different items (`s2u_lootsp.tsv`). | 🔧 Offline tests only. |
 | Dead bodies and loot | One body per death, in the same place for everybody. Loot it from any player. A looted body stays where it is, with nothing left to take. | ✅ |
 | Stashes and containers | Stashes open normally for every player (a bug that closed the box by itself was fixed). | ✅ |
+| Looted containers per save | Loading an older save puts back the looted containers of that save at the moment the load starts, so a container looted after the save is full again and is not hidden while the world loads (`loadswap`). Ported from Joao vitor alves's v1.6.1 fix ([issue #106](https://github.com/Joaovitor404silva/NOLA-Stalker2-Coop/issues/106)). The same goes for picked-up artifacts, broken objects and world mod data. | 🔧 Offline tests only. |
+| Wandering lightning and fire balls | The host sends the position of lightning and fire balls near any player; the other PCs bind their own ball to that stream and hold its own movement off so the two do not fight (`anomroamlock`). Which player a ball should hunt is worked out on the host from the artifacts the players wear, but the ball cannot be steered yet. | 🔧 Offline tests only. |
 | Icarus and seated vendors on joiners | Joiners can talk to and trade with the Icarus vendors, including vendors that only exist in the host's world, and seated vendors such as Sidorovich sit in their chair for joiners instead of floating over it. | 🧪 Fixed in v1.6.1; not re-checked in v1.6.x. |
 | Traders | In V1 each player sees their own trader stock. A joiner keeps the medic's dialogue, so the medic's free heal works (`vendsvc`); other vendors open their trade or upgrade window directly. | 🧪 Own stock by design for now; shared stock is planned. The medic heal has offline tests only. |
 
@@ -69,7 +71,8 @@ Every row says honestly how far it has been checked.
 
 | Feature | What it does | Status |
 |---|---|---|
-| Each player keeps their own character | A joiner keeps their own gear, condition, attachments, quick slots and health. The host's world is merged with the joiner's character when they join. | ✅ |
+| Each player keeps their own character | A joiner keeps their own gear, condition, attachments and health. The host's world is merged with the joiner's character when they join. Quick slots have their own row below. | ✅ |
+| Quick slots after a rejoin | The joiner's four quick slots are read from the newest save their own game wrote, travel with their character record, and are written into the save the game loads when they join again (`lshold.quick`). Older builds ignore the extra field. | 🔧 Offline tests only. |
 | Co-op save isolation (`hostcoopsave` / `coopsaves`) & 3-store vault timeline | Both joiner (`coop_client`) and host (`coop_host`, `hostcoopsave=1`) saves use `SaveGamesNOLA\` (seeded once via `csaveseed=1`) with async `PTP_WORK` vault writes and branch-safe `host_set_timeline` (`E|` pre-client clone gating without clobbering `latest_<ckey>`). | ✅ `test_vault_timeline` (41/41 checks) + save scenarios verified. |
 | Weapon upgrades | Weapon upgrades on your items after a join or reload. | 🔧 Not verified. See Known issues. |
 | Worn gear on rejoin | A joiner's game, with their worn gear, is saved when they exit or disconnect, so it comes back when they join again. | ✅ |
@@ -110,6 +113,7 @@ Every row says honestly how far it has been checked.
 | Load together (`#HLD` immediate reload follow) | Joiners wait on the loading screen until the host's world is up, follow host reloads immediately via `#HLD` (`hostinvsave=1`), and guard against pre-load press-any-key/stale transfer aborts (`latestHostKh`). | ✅ |
 | "Corrupt save" popup fixed | Starting Host co-op and then Continue no longer shows a false "file is corrupted" message. The host popup also tells you to pick Load or New Game when the co-op slots are empty. | ✅ |
 | Session messages | A small box in the game's own tutorial style tells you when somebody joins, leaves or loses the connection, localized in 17 built-in languages following the game's language (or `lang` override). | ✅ |
+| Backup copies of the co-op data files | The co-op data file of each save (`NolaMeta\nola_<guid>.sav`) keeps its last three versions beside it (`.bak1` to `.bak3`, local only). If the newest file is damaged or belongs to another version of the save, the newest copy that matches the save is used. | 🔧 Offline tests only. |
 | Back to the main menu when the host goes silent | If the host disappears for long enough, the joiner is taken back to the main menu. | 🔧 Not tested in game. |
 
 ## Menu and look
@@ -125,6 +129,7 @@ Every row says honestly how far it has been checked.
 |---|---|---|
 | Zero-rebuild modpack & mod-author overlays | 4-layer runtime TSV overlay engine (`pack_data\<pak_sig>\` via `python tools/sync_modpack.py` + stackable Vortex/MO2 `mod_data\<ModName>\*.tsv` + quest-mod `mod_quests.txt` pak regeneration) — zero C++ compiler needed. See [Mod support](docs/MOD_SUPPORT.md). | 🧪 Unit-tested across all 4 merge modes and live-tested with modpacks. |
 | ZoneKit `UModWorldSubsystem` co-op isolation | Keeps per-player ZoneKit mod state (e.g. Backpacks PoNR `#2022`) isolated per client in Vault V1 (`vaultmodsub=1`) while letting world-scoped mods (e.g. PIR StashRework via `vaultmodsub_deny`) keep host `.sav` state. | 🧪 |
+| Per-player mod settings (MCM) | The settings of a profile-scoped mod such as the mod configuration menu (`MWS_MCM_C`) are kept in a per-player profile file (`SaveGamesNOLA\Client\Profile`) and put back when the player joins. A copy of the host's settings that replaces the player's own is replaced again (up to 3 times) and never uploaded. See [Mod support](docs/MOD_SUPPORT.md#5-zonekit-umodworldsubsystem-mod_metatsv--built-in-survival-vitals). | 🔧 Offline tests only. |
 | Peer mod parity checks (`#HM` / `#MH`) | Automatically hashes `~mods`, `ue4ss\Mods\` (including `pack_data\` and `mod_data\`), and `ue4ss\mods.txt` and warns (`modstrict=0\|1`) with per-file diffs (`session.mod_diff`). | ✅ |
 | Safe performance CVars & `Stalker2PerfFix` coexistence | `perfcvar=1` (`hc=0`) applies 9 Tier-1 parallel render/FX/audio CVars and automatically yields when `Stalker2PerfFix` (`version.dll` + `Stalker2PerfFix.ini`/`.log`) is detected, alongside native spine, async vault/logging/manifest threads, PCH/`--fast` dev builds, and GameThread optimizations (0 PerfFix RVAs). | ✅ |
 | Warning for an out-of-date mod sync | When your mods changed but the mod sync (`tools/sync_modpack.py`) was not re-run, NOLA shows a warning in game. See [Mod support](docs/MOD_SUPPORT.md). | 🔧 Not tested in game yet. |

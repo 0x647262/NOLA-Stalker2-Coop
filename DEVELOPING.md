@@ -180,6 +180,7 @@ Use what you learn to write your own code. Don't commit decompiler output (see [
 - [docs/DATA_DESIGN.md](docs/DATA_DESIGN.md): static table architecture, `.cfg` vs `.uasset` sources, and runtime UE reflection boundaries.
 - [docs/UE_REFLECTION.md](docs/UE_REFLECTION.md): `x0` UE5 reflection playbook, dynamic `UClass`/`UFunction` scanning, GC/SEH rules, and MSVC `vcvars64` build/test workflows.
 - [docs/SYNC_ARCHITECTURE.md](docs/SYNC_ARCHITECTURE.md): multiplayer synchronization architecture across subsystems.
+- [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md): `.sav` layout, what NOLA parses, the player-field coverage table, `tools/savediff.py` and the real-save corpus suite.
 - [docs/STEAM_DESIGN.md](docs/STEAM_DESIGN.md): how the Steam P2P connection and loopback shim work.
 - [docs/EPIC_DESIGN.md](docs/EPIC_DESIGN.md): Epic Online Services (EOS) cross-store P2P, 6-char Join Code lobby routing, and GameThread pump architecture.
 - [docs/WORLD_PARTITION_STREAMING_SOURCE.md](docs/WORLD_PARTITION_STREAMING_SOURCE.md): distant-player World Partition streaming design and client-side LOS mitigation (`ndlos`).
