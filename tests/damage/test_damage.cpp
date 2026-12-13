@@ -2,6 +2,7 @@
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
 #include "s2m_damage_dot_logic.h"
+#include "s2m_damage_downaggro_logic.h"
 #include "s2m_damage_godkeep_logic.h"
 #include "s2m_damage_nd_logic.h"
 #include "s2m_damage_notice_logic.h"
@@ -15,6 +16,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -74,6 +76,7 @@ int IO_URGENT_MD = 0, IO_URGENT_LIFE = 0;
 std::map<std::string, x0::Producer> TAGS;
 std::vector<std::pair<void (*)(), std::string>> INITS;
 bool LOGON = false;
+std::vector<std::string> LOGCAP;
 int LOADTRIES = 0;
 bool HOMEDOWN = false, LSHOLD_BUSY = false, TPF_BUSY = false, JOIN_BUSY = false, TRAVEL_READY = true, BODY_GATE = true,
      TELEOK = true, PULLOK = true;
@@ -488,6 +491,7 @@ bool log_enabled(LogLevel)
 }
 void log(std::string_view text)
 {
+    LOGCAP.emplace_back(text);
     if (LOGON)
         out("LOG " + std::string(text));
 }
@@ -1276,6 +1280,70 @@ extern "C" int s2m_life_load_hidden(int *builds)
         *builds = LOADBUILDS;
     return LOADBUILDS * 2;
 }
+
+extern "C" void s2m_damage_before_save();
+extern "C" void s2m_damage_on_save_enqueue(const char *guid, const wchar_t *dir);
+extern "C" void s2m_damage_on_world_load(const char *guid, const wchar_t *dir);
+
+namespace
+{
+// Fake relation table behind s2m::damage::downaggro::io(): (npc, entity) -> explicit value, else the npc's base.
+struct RelSet
+{
+    uint32_t npc, ent;
+    int32_t value;
+};
+std::map<std::pair<uint32_t, uint32_t>, int32_t> REL_P;
+std::map<uint32_t, int32_t> REL_NPC_BASE;
+std::vector<RelSet> REL_SETS;
+bool REL_ADD = false;
+int REL_GET_RC = 0;
+
+int32_t rel_total(uint32_t a, uint32_t b)
+{
+    auto base = REL_NPC_BASE.find(a);
+    const int32_t b0 = base == REL_NPC_BASE.end() ? -1000 : base->second;
+    auto it = REL_P.find({a, b});
+    if (it == REL_P.end())
+        return b0;
+    return REL_ADD ? b0 + it->second : it->second;
+}
+int rel_fake_get(uint32_t a, uint32_t b, int32_t &value, int &level)
+{
+    if (REL_GET_RC)
+        return REL_GET_RC;
+    value = rel_total(a, b);
+    level = s2m::damage::downaggro::level_of(value);
+    return 0;
+}
+int rel_fake_set(uint32_t a, uint32_t b, int32_t value)
+{
+    REL_SETS.push_back({a, b, value});
+    REL_P[{a, b}] = value;
+    return 0;
+}
+int rel_sets_to(uint32_t ent)
+{
+    int n = 0;
+    for (const RelSet &s : REL_SETS)
+        n += s.ent == ent;
+    return n;
+}
+int rel_sets_for(uint32_t npc)
+{
+    int n = 0;
+    for (const RelSet &s : REL_SETS)
+        n += s.npc == npc;
+    return n;
+}
+int log_count(const std::string &needle)
+{
+    int n = 0;
+    for (const std::string &l : LOGCAP)
+        n += l.find(needle) != std::string::npos;
+    return n;
+}
+} // namespace
 
 int main(int argc, char **argv)
 {
@@ -3400,6 +3468,338 @@ int main(int argc, char **argv)
             FL["tpfloor"] = x0::Val::I(0);
             FL["cine"] = x0::Val::I(0);
             s2m::damage::links().host_cine = [] { return false; };
+        }
+
+        // Downed-player aggro hold.
+        {
+            namespace da = s2m::damage::downaggro;
+            // Level bands follow the game's relation ranges.
+            ck(da::level_of(-9999999) == 0 && da::level_of(-800) == 0 && da::level_of(-799) == 1 &&
+                   da::level_of(-201) == 1 && da::level_of(-200) == 2 && da::level_of(0) == 2 &&
+                   da::level_of(200) == 2 && da::level_of(201) == 3 && da::level_of(100000) == 4,
+               "downaggro: level bands");
+            // A write that did not land is retried once with the missing difference; one that landed is left alone.
+            ck(!da::retry_value(0, 2, 0).has_value(), "downaggro: a write at the wanted level is not retried");
+            ck(da::retry_value(0, 0, -1000) == std::optional<int32_t>(1000),
+               "downaggro: a write that kept the old total is retried with the difference added");
+            // The latch holds through a flicker and releases once the player has been up for the grace.
+            {
+                da::Latch l;
+                ck(l.step(false, 0.0, 1.0) == da::Latch::Edge::none, "downaggro: latch idle");
+                ck(l.step(true, 1.0, 1.0) == da::Latch::Edge::on && l.on, "downaggro: latch takes on the first tick");
+                ck(l.step(true, 1.1, 1.0) == da::Latch::Edge::none, "downaggro: latch is edge-triggered");
+                ck(l.step(false, 2.0, 1.0) == da::Latch::Edge::none && l.on,
+                   "downaggro: latch keeps the hold at first");
+                ck(l.step(true, 2.5, 1.0) == da::Latch::Edge::none && l.on, "downaggro: a flicker does not release");
+                ck(l.step(false, 3.0, 1.0) == da::Latch::Edge::none && l.on,
+                   "downaggro: grace restarts after a flicker");
+                ck(l.step(false, 3.9, 1.0) == da::Latch::Edge::none && l.on, "downaggro: still held inside the grace");
+                ck(l.step(false, 4.0, 1.0) == da::Latch::Edge::off && !l.on, "downaggro: released after the grace");
+                l.step(true, 5.0, 1.0);
+                ck(l.step(false, 5.0, 0.0) == da::Latch::Edge::off, "downaggro: zero grace releases at once");
+            }
+            // Only hostile pairs are taken; a pair the game made hostile again is pushed back; the book is capped.
+            {
+                da::Book b;
+                ck(b.see(1, 2) == da::Book::Do::none && b.see(1, 3) == da::Book::Do::none &&
+                       b.see(1, 1) == da::Book::Do::none,
+                   "downaggro: a neutral, friendly or merely cool NPC is left alone");
+                ck(b.see(1, da::kEnemyLevel) == da::Book::Do::take, "downaggro: a hostile NPC is taken");
+                b.add(1, -1000);
+                ck(b.see(1, da::kEnemyLevel) == da::Book::Do::reassert && b.see(1, 2) == da::Book::Do::none,
+                   "downaggro: a held NPC that turns hostile again is re-asserted");
+                for (uint32_t i = 2; i <= da::kMaxHeld; ++i)
+                    b.add(i, -1000);
+                ck(b.see(100000, da::kEnemyLevel) == da::Book::Do::none && b.held.size() == da::kMaxHeld,
+                   "downaggro: the book is capped");
+                b.ent = 7;
+                ck(b.retarget(7) == 0 && b.retarget(8) == da::kMaxHeld && b.held.empty() && b.ent == 8,
+                   "downaggro: a replaced entity drops its held relations");
+            }
+            // An NPC that keeps focusing the downed player is reported once, after the stuck delay.
+            {
+                da::Entry e;
+                ck(!e.note_focus(true, 10.0) && !e.note_focus(true, 10.0 + da::kStuckSec - 0.1) &&
+                       e.note_focus(true, 10.0 + da::kStuckSec) && !e.note_focus(true, 20.0),
+                   "downaggro: a stuck focus is reported once");
+                da::Entry f;
+                f.note_focus(true, 0.0);
+                f.note_focus(false, 1.0);
+                ck(!f.note_focus(true, 1.5) && !f.note_focus(true, 1.5 + da::kStuckSec - 0.1),
+                   "downaggro: losing the focus restarts the stuck timer");
+            }
+
+            // World: relations are held and restored through the fake table.
+            s2m::damage::downaggro::io() = {rel_fake_get, rel_fake_set};
+            ROLE = "host";
+            NVIEWS = 1;
+            MAXC = 1;
+            HUB = false;
+            PEER.state = x0::Peer::up;
+            PEER.left = false;
+            SNAP.ok = true;
+            SNAP.has_pos = true;
+            FL["lifeguard"] = x0::Val::I(1);
+            FL["downaggro"] = x0::Val::I(1);
+            FL["relmir"] = x0::Val::I(0);
+            W[ME].uid = 7;
+            W[ME].x = W[ME].y = W[ME].z = 0.0;
+            auto mknpc = [&](const char *id, const char *cls, uint32_t uid, double x, bool alive) {
+                int i = add(id, std::string(cls) + " /Game:PersistentLevel." + id, true);
+                W[i].uid = uid;
+                W[i].x = x;
+                W[i].alive = alive;
+                return i;
+            };
+            int n1 = mknpc("dg_human", "BP_AI_Human_C", 11, 500.0, true);
+            mknpc("dg_mutant", "BP_AI_Bloodsucker_C", 12, 900.0, true);
+            mknpc("dg_far", "BP_AI_Human_C", 13, 20000.0, true);
+            mknpc("dg_dead", "BP_AI_Human_C", 14, 300.0, false);
+            mknpc("dg_friend", "BP_AI_Human_C", 15, 400.0, true);
+            REL_NPC_BASE[15] = 300;
+            W[n1].focus = ME;
+            double t = 1000.0;
+            auto step = [&](double dt) {
+                t += dt;
+                NOW = t;
+                SNAP.recv = t;
+                ROWS["downAggro"]();
+            };
+
+            // Host downed: the hostile NPCs in range stop treating the host as an enemy.
+            if (!s2m::damage::local_downed())
+            {
+                FL["downhp"] = x0::Val::F(15.0);
+                FL["downfreeze"] = x0::Val::I(1);
+                W[ME].alive = true;
+                W[ME].hp = 2.0;
+                NOW = t;
+                SNAP.recv = t;
+                X1["L"] = "a,100,100";
+                ROWS["lifeGuard"]();
+            }
+            ck(s2m::damage::local_downed(), "downaggro: the host is downed for the case");
+            REL_SETS.clear();
+            LOGCAP.clear();
+            step(0.1);
+            uint32_t hostEnt = REL_SETS.empty() ? 0u : REL_SETS[0].ent;
+            ck(hostEnt != 0 && rel_total(11, hostEnt) == 0 && rel_total(12, hostEnt) == 0,
+               "downaggro: hostile human and mutant are set neutral toward the downed host");
+            ck(rel_sets_for(13) == 0 && rel_sets_for(14) == 0 && rel_sets_for(15) == 0 && rel_total(15, hostEnt) == 300,
+               "downaggro: far, dead and friendly NPCs are untouched");
+            ck(log_count("damage.downaggro act=on who=host") == 1 && log_count("act=on who=host view=-1") == 1 &&
+                   log_count(" ok=1 ") >= 1,
+               "downaggro: one act=on line for the host");
+            // The game makes an NPC hostile again, and a new one walks into range: the next sweep fixes both.
+            REL_P[{11, hostEnt}] = -1000;
+            mknpc("dg_late", "BP_AI_Human_C", 16, 600.0, true);
+            step(0.5);
+            ck(rel_total(11, hostEnt) == -1000 && rel_sets_for(16) == 0, "downaggro: no sweep inside the interval");
+            step(0.6);
+            ck(rel_total(11, hostEnt) == 0 && rel_total(16, hostEnt) == 0,
+               "downaggro: the next sweep re-asserts and takes the newcomer");
+            // An NPC that keeps focusing the host is reported once, after the delay.
+            step(1.0);
+            step(1.0);
+            step(1.0);
+            step(1.0);
+            ck(log_count("damage.downaggro act=stuck who=host") == 1, "downaggro: a stuck focus is logged once");
+            // Standing up: held through the grace, then every relation goes back to its saved value.
+            W[ME].alive = false;
+            W[ME].hp = 0.0;
+            ROWS["lifeGuard"]();
+            ck(!s2m::damage::local_downed(), "downaggro: the host is no longer downed");
+            step(0.2);
+            ck(rel_total(11, hostEnt) == 0, "downaggro: still held inside the release grace");
+            LOGCAP.clear();
+            step(1.2);
+            ck(rel_total(11, hostEnt) == -1000 && rel_total(12, hostEnt) == -1000 && rel_total(16, hostEnt) == -1000,
+               "downaggro: relations are restored when the host is up");
+            ck(log_count("damage.downaggro act=off who=host") == 1 && log_count(" why=up ok=1 ") == 1,
+               "downaggro: one act=off line");
+
+            // Client downed: the remote-target body is the entity the NPCs hold.
+            int tg = mknpc("dg_tgt", "BP_AI_Human_C", 500, 0.0, true);
+            TGT = tg;
+            PARKED = false;
+            W[n1].focus = tg;
+            X1V[0]["L"] = "w,15,100";
+            REL_SETS.clear();
+            LOGCAP.clear();
+            step(0.1);
+            ck(rel_total(11, 500) == 0 && rel_total(12, 500) == 0 && rel_total(13, 500) == -1000,
+               "downaggro: hostile NPCs in range are neutral toward the downed client");
+            ck(rel_sets_to(500) > 0 && rel_sets_to(hostEnt) == 0, "downaggro: only the client's relations change");
+            ck(log_count("damage.downaggro act=on who=client view=0 uid=500 ok=1") == 1,
+               "downaggro: one act=on line for the client");
+            // The relation mirror does not hand hostility back to a held NPC.
+            FL["relmir"] = x0::Val::I(1);
+            FL["relmirs"] = x0::Val::I(2);
+            NOW = t + 5.0;
+            t = NOW;
+            SNAP.recv = t;
+            ROWS["relMir"]();
+            ck(rel_total(11, 500) == 0 && rel_total(12, 500) == 0, "downaggro: the relation mirror skips held NPCs");
+            FL["relmir"] = x0::Val::I(0);
+            // The client's body is replaced while it is down: the old relations are dropped, not restored.
+            REL_SETS.clear();
+            W[tg].live = false;
+            int tg2 = mknpc("dg_tgt2", "BP_AI_Human_C", 501, 0.0, true);
+            TGT = tg2;
+            step(1.1);
+            ck(rel_total(11, 501) == 0 && rel_sets_to(500) == 0,
+               "downaggro: a replaced client body is held fresh and the old one is left alone");
+            ck(log_count("damage.downaggro act=reset who=client") == 1, "downaggro: the replacement is logged");
+            // The flag drops the hold at once, with no grace.
+            FL["downaggro"] = x0::Val::I(0);
+            LOGCAP.clear();
+            step(0.1);
+            ck(rel_total(11, 501) == -1000 && rel_total(12, 501) == -1000 && log_count(" why=flag_off ok=1 ") == 1,
+               "downaggro: switching the flag off restores at once");
+            FL["downaggro"] = x0::Val::I(1);
+            // Revive: restored after the grace.
+            step(0.2);
+            ck(rel_total(11, 501) == 0, "downaggro: the flag back on holds the still-downed client again");
+            X1V[0]["L"] = "a,100,100";
+            step(0.2);
+            ck(rel_total(11, 501) == 0, "downaggro: the client standing up is held through the grace");
+            step(1.1);
+            ck(rel_total(11, 501) == -1000 && rel_total(12, 501) == -1000,
+               "downaggro: restored after the client stands");
+            // The table keeps the faction base and adds the written value: the retry still reaches neutral.
+            REL_ADD = true;
+            REL_P.clear();
+            X1V[0]["L"] = "w,15,100";
+            step(0.1);
+            ck(rel_total(11, 501) == 0 && rel_total(12, 501) == 0,
+               "downaggro: an additive table is corrected by the retry");
+            X1V[0]["L"] = "a,100,100";
+            step(0.1);
+            step(1.1);
+            ck(da::level_of(rel_total(11, 501)) == 0, "downaggro: an additive table is restored to hostile");
+            REL_ADD = false;
+            REL_P.clear();
+            // No relation table: the hold reports it and does not claim success.
+            REL_GET_RC = 1;
+            X1V[0]["L"] = "w,15,100";
+            LOGCAP.clear();
+            step(0.1);
+            ck(log_count("damage.downaggro act=on who=client view=0 uid=501 ok=0 why=rel_unavailable") == 1,
+               "downaggro: an unavailable relation table is reported");
+            REL_GET_RC = 0;
+            X1V[0]["L"] = "a,100,100";
+            step(0.1);
+            step(1.1);
+            // A client that is not downed, and any non-host role, hold nothing.
+            REL_SETS.clear();
+            step(1.1);
+            ck(REL_SETS.empty(), "downaggro: nothing is written for a standing player");
+            X1V[0]["L"] = "w,15,100";
+            ROLE = "client";
+            step(1.1);
+            ck(REL_SETS.empty(), "downaggro: a client machine never writes relations");
+            ROLE = "host";
+
+            // Saves: the table must not carry the hold into a save, and a save that did carry it is repaired on load.
+            {
+                namespace fs = std::filesystem;
+                using da::Saved;
+                // The sidecar format is strict.
+                std::vector<Saved> sv{{501, 11, -1000}, {501, 12, -2500}}, back;
+                ck(da::decode_saved(da::encode_saved(sv), back) && back.size() == 2 && back[1].npc == 12 &&
+                       back[1].orig == -2500 && back[0].ent == 501,
+                   "downaggro: the sidecar round-trips");
+                ck(!da::decode_saved("nola_aggro 2\n", back) && !da::decode_saved("nola_aggro 1\n501 11\n", back) &&
+                       !da::decode_saved("nola_aggro 1\n501 11 -1000", back) &&
+                       !da::decode_saved("nola_aggro 1\n501 11 0\n", back) &&
+                       !da::decode_saved("nola_aggro 1\n4294967295 11 -1000\n", back) &&
+                       !da::decode_saved("nola_aggro 1\n501 11 -1000 x\n", back) && back.empty(),
+                   "downaggro: a malformed, truncated or non-hostile sidecar is refused whole");
+                ck(da::guid_ok("0123456789abcdefABCDEF0123456789") && !da::guid_ok("") && !da::guid_ok("..\\x") &&
+                       da::sidecar_name("0a1b") == "nola_aggro_0A1B.dat",
+                   "downaggro: the sidecar is named from a hex save guid only");
+
+                const fs::path dir = fs::temp_directory_path() / "nola_dg_sidecar";
+                fs::remove_all(dir);
+                fs::create_directories(dir);
+                const std::wstring wdir = dir.wstring() + L"\\";
+                const char *guid = "0123456789ABCDEF0123456789ABCDEF";
+                const fs::path file = dir / "nola_aggro_0123456789ABCDEF0123456789ABCDEF.dat";
+                auto slurp = [&](const fs::path &p) {
+                    std::ifstream in(p, std::ios::binary);
+                    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+                };
+
+                // A save serialized while NPCs are held lists them beside the save.
+                REL_P.clear();
+                REL_SETS.clear();
+                X1V[0]["L"] = "w,15,100";
+                step(1.1);
+                ck(rel_total(11, 501) == 0 && rel_total(12, 501) == 0, "downaggro: saves: the hold is on");
+                s2m_damage_on_save_enqueue(guid, wdir.c_str());
+                std::vector<Saved> got;
+                ck(fs::exists(file) && da::decode_saved(slurp(file), got), "downaggro: saves: a sidecar is written");
+                bool has11 = false, has12 = false;
+                for (const Saved &s : got)
+                {
+                    has11 = has11 || (s.ent == 501 && s.npc == 11 && s.orig == -1000);
+                    has12 = has12 || (s.ent == 501 && s.npc == 12 && s.orig == -1000);
+                }
+                ck(has11 && has12, "downaggro: saves: the sidecar names each held NPC with its original value");
+
+                // Just before a save the relations go back; the sidecar of a clean save is removed.
+                LOGCAP.clear();
+                s2m_damage_before_save();
+                ck(rel_total(11, 501) == -1000 && rel_total(12, 501) == -1000 &&
+                       log_count("damage.downaggro act=presave who=client") == 1,
+                   "downaggro: saves: relations are restored just before a save");
+                s2m_damage_on_save_enqueue(guid, wdir.c_str());
+                ck(!fs::exists(file), "downaggro: saves: a save taken after the restore leaves no sidecar");
+                step(0.5);
+                step(1.0);
+                ck(rel_total(11, 501) == -1000, "downaggro: saves: the hold stays off while the save is written");
+                step(1.0);
+                ck(rel_total(11, 501) == 0 && rel_total(12, 501) == 0, "downaggro: saves: the hold returns afterwards");
+
+                // A loaded save that carried the hold: the world is new, the table still has the neutral values.
+                s2m_damage_on_save_enqueue(guid, wdir.c_str());
+                ck(fs::exists(file) && da::decode_saved(slurp(file), got) && got.size() >= 3,
+                   "downaggro: load: a sidecar is waiting");
+                const size_t waiting = got.size();
+                {
+                    std::ofstream o(file, std::ios::binary | std::ios::app);
+                    o << "501 13 -1000\n";
+                }
+                X1V[0]["L"] = "a,100,100";
+                REL_SETS.clear();
+                LOGCAP.clear();
+                s2m_damage_on_world_load(guid, wdir.c_str());
+                ck(REL_SETS.empty() && rel_total(11, 501) == 0,
+                   "downaggro: load: the previous world's hold is dropped without writing to the table");
+                step(1.0);
+                ck(rel_total(11, 501) == 0 && log_count("act=recover") == 0,
+                   "downaggro: load: nothing is touched before the new world has had time");
+                step(2.5);
+                ck(rel_total(11, 501) == -1000 && rel_total(12, 501) == -1000 && rel_total(16, 501) == -1000,
+                   "downaggro: load: leftover neutral relations are restored");
+                ck(log_count("damage.downaggro act=recover ok=1 n=" + std::to_string(waiting) + " skipped=1") == 1 &&
+                       !fs::exists(file) && rel_sets_for(13) == 0,
+                   "downaggro: load: one act=recover line, the hostile pair is left alone, the sidecar is gone");
+
+                // A damaged sidecar is dropped and writes nothing.
+                {
+                    std::ofstream o(file, std::ios::binary | std::ios::trunc);
+                    o << "garbage\n";
+                }
+                REL_SETS.clear();
+                LOGCAP.clear();
+                s2m_damage_on_world_load(guid, wdir.c_str());
+                step(4.0);
+                ck(REL_SETS.empty() && !fs::exists(file) && log_count("act=recover ok=0 why=bad_sidecar") == 1,
+                   "downaggro: load: a damaged sidecar is dropped");
+                fs::remove_all(dir);
+            }
+            s2m::damage::downaggro::io() = {};
         }
 
         std::printf("damage selftest: %s (%d failed)\n", sf ? "FAIL" : "PASS", sf);

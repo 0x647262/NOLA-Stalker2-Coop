@@ -233,6 +233,7 @@ doorre	i	1			internal	0	0
 doorrot	i	1			internal	0	0
 doors	i	1			internal	1	0
 doorsec	i	1			internal	0	0
+downaggro	i	1			user	1	0
 downanim	i	1			internal	0	0
 downanimtype	i	2			internal	0	0
 downcam	i	1			internal	0	0
@@ -319,6 +320,8 @@ idropbf	i	1			internal	0	0
 idropbfwait	f	3			internal	0	0
 idropclaimwait	i	1			internal	0	0
 idropclaimwait_s	f	2			internal	0	0
+idropdelta	i	1			internal	0	0
+idropfall	i	1500			internal	0	0
 idropfix	f	0.8			internal	0	0
 idropgrp	i	1			internal	0	0
 idropidle	i	60			internal	0	0
@@ -332,6 +335,8 @@ idroprb	i	1			internal	0	0
 idroprbsec	i	3			internal	0	0
 idropscan	f	0.5			internal	0	0
 idropsettle	f	1.0			internal	0	0
+idropslide	f	10			internal	0	0
+idropslidegap	f	0.5			internal	0	0
 idropspawn	i	4000			internal	0	0
 idropui	i	1			internal	0	0
 idropverdict	i	12			internal	0	0

@@ -127,6 +127,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 |---|---|---|---|
 | `friendlyfire` 🔗 | `1` | Players can hurt each other, both ways (host to joiner and joiner to host). | Players cannot hurt each other. |
 | `ffscale` 🔗 | `1.0` | How strong friendly fire is. `1.0` = full damage, `0.5` = half, `2.0` = double. | `0` = no damage between players (the same as `friendlyfire=0`). |
+| `downaggro` 🔗 | `1` | While a player is down, enemies (humans and mutants) stop attacking them and pick the other player or nobody. They go back to normal as soon as the player is revived. | Enemies keep attacking players who are down, as before. |
 | `downrescue` | `1` | While you are down and stuck, hold **Home** for 5 s to be moved beside the nearest standing player (you still need to be revived). | Holding Home does nothing while you are down. |
 | `dmgin` | `1` | A joiner's bullets hurt the host's enemies. | A joiner's bullets stop hurting enemies. |
 | `meleesync` | `1` | A joiner's knife and melee hits hurt the host's enemies. | A joiner's melee hits stop hurting enemies. |

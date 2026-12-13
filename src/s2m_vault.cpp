@@ -47,6 +47,14 @@ extern "C" void s2m_vault_no_reanchor_dose()
 {
 }
 #pragma comment(linker, "/alternatename:s2m_loadscreen_reanchor_dose=s2m_vault_no_reanchor_dose")
+extern "C" void s2m_vault_no_damage_enqueue(const char *, const wchar_t *)
+{
+}
+extern "C" void s2m_vault_no_damage_load(const char *, const wchar_t *)
+{
+}
+#pragma comment(linker, "/alternatename:s2m_damage_on_save_enqueue=s2m_vault_no_damage_enqueue")
+#pragma comment(linker, "/alternatename:s2m_damage_on_world_load=s2m_vault_no_damage_load")
 
 namespace s2m
 {
@@ -4855,6 +4863,10 @@ void host_on_load(const std::string &hguid)
 {
     if (!x0::is_host())
         return;
+    {
+        const std::wstring dgRoot = active_host_root();
+        s2m_damage_on_world_load(hguid.c_str(), dgRoot.empty() ? nullptr : (dgRoot + L"NolaMeta\\").c_str());
+    }
     modcap_invalidate();
     cloud_restore_on_boot();
     {
@@ -5413,6 +5425,8 @@ void host_on_slm_enqueue(const uint8_t *saveDesc, const void *completionDelegate
         return;
     }
     host_on_enqueue_save(guid33, nullptr, 0);
+    const std::wstring dgRoot = active_host_root();
+    s2m_damage_on_save_enqueue(guid33, dgRoot.empty() ? nullptr : (dgRoot + L"NolaMeta\\").c_str());
 }
 
 void host_on_enqueue_save(const std::string &hguid, const void *rawBytes, size_t rawLen)

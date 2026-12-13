@@ -3,6 +3,7 @@
 #endif
 #include "s2m_damage.h"
 #include "s2m_damage_dot_logic.h"
+#include "s2m_damage_downaggro_logic.h"
 #include "s2m_damage_godkeep_logic.h"
 #include "s2m_damage_nd_logic.h"
 #include "s2m_damage_notice_logic.h"
@@ -14,6 +15,7 @@
 #include "s2m_session.h"
 #include "s2m_travel.h"
 #include "s2m_text.h"
+#include "nola_fs.h"
 #include "s2n_stimm.h"
 #include "s2x_archetype.h"
 #include "s2x_extern.h"
@@ -30,6 +32,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <string_view>
@@ -72,7 +76,7 @@ x0::Flag F_dmgin("dmgin"), F_dmgtest("dmgtest"), F_dmgmode("dmgmode"), F_dmgap10
     F_meleesync("meleesync"), F_mdprimary("mdprimary"), F_mdwin("mdwin"), F_mdmaxr("mdmaxr"),
     F_deathneutral("deathneutral"), F_testgod("testgod"), F_revmsg("revmsg", int64_t{1}),
     F_dmgchain("dmgchain", int64_t{1}), F_dmgfoco("dmgfoco", int64_t{0}), F_revnative("revnative", int64_t{1}),
-    F_pahitnd("pahitnd", int64_t{1}), F_downrescue("downrescue", int64_t{1});
+    F_pahitnd("pahitnd", int64_t{1}), F_downrescue("downrescue", int64_t{1}), F_downaggro("downaggro", int64_t{1});
 
 double md_win()
 {
@@ -4986,8 +4990,594 @@ void nobag_tick()
         x0::logf("damage.nobag ok=%d on=0 why=%s", ok ? 1 : 0, F_revnobag.i() != 1 ? "flag_off" : "ctx_end");
 }
 
+// ---- Downed-player aggro hold. While a player is downed, every hostile NPC near them has its personal relation toward
+// that player's entity held at neutral (host pawn for the host, the remote-target body for a client), so it drops the
+// target and picks another one; the saved values are written back when the player is up. Runs on the host only: it
+// is the authority for NPC AI and client-side NPCs are copies.
+namespace da = s2m::damage::downaggro;
+
+struct DaSlot
+{
+    da::Latch latch;
+    da::Book book;
+    std::unordered_map<uint32_t, Ref> refs;
+    double sweepAt = -1e9, onAt = 0, saveUntil = 0;
+    bool announced = false;
+    int taken = 0, reasserted = 0, stuck = 0, sweeps = 0;
+};
+
+struct DaSt
+{
+    // [0, kMaxClients): the target body of that client view. [kMaxClients]: the host's own pawn.
+    DaSlot s[x0::kMaxClients + 1];
+    int onN = 0, offN = 0, takenTot = 0, restoredTot = 0, failTot = 0, stuckTot = 0;
+} DA;
+constexpr int kDaHost = x0::kMaxClients;
+
+struct DaEnt
+{
+    bool ok = false;
+    Ref pawn, pup;
+    int64_t uid = 0;
+};
+
+struct DaSweep
+{
+    int cand = 0, taken = 0, reasserted = 0, fail = 0, focus = 0, stuck = 0, gone = 0;
+    bool relOk = true;
+};
+
+const char *da_who(int slot)
+{
+    return slot == kDaHost ? "host" : "client";
+}
+
+int rel_get(uint32_t a, uint32_t b, int32_t &v, int &lev)
+{
+    const da::RelIo &io = da::io();
+    return io.get ? io.get(a, b, v, lev) : s2rel::get(a, b, v, lev);
+}
+
+int rel_set(uint32_t a, uint32_t b, int32_t v)
+{
+    const da::RelIo &io = da::io();
+    return io.set ? io.set(a, b, v) : s2rel::set(a, b, v);
+}
+
+// Writes `want` and confirms the pair now reads at that level, with one corrected retry.
+bool da_force(uint32_t npc, uint32_t ent, int32_t want)
+{
+    int32_t put = want;
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        int32_t v = 0;
+        int lev = -1;
+        if (rel_set(npc, ent, put) || rel_get(npc, ent, v, lev))
+            return false;
+        const std::optional<int32_t> next = da::retry_value(want, lev, v);
+        if (!next)
+            return true;
+        put = *next;
+    }
+    return false;
+}
+
+bool da_uid_ok(int64_t u)
+{
+    return u >= 0 && u < 0xfffffff0ll;
+}
+
+bool da_resolve(int slot, const Ref &pw, DaEnt &e)
+{
+    e = DaEnt{};
+    if (slot == kDaHost)
+    {
+        if (!pw || !rel_host(pw, e.uid) || !da_uid_ok(e.uid))
+            return false;
+        e.pawn = pw;
+    }
+    else
+    {
+        Ref tg = m01::target(slot);
+        if (!tg.valid() || m01::target_parked(slot) || !tgt_uid(e.uid, slot) || !da_uid_ok(e.uid))
+            return false;
+        e.pawn = tg;
+        e.pup = m01::puppet(slot);
+    }
+    e.ok = true;
+    return true;
+}
+
+bool da_focused(const Ref &npc, const DaEnt &e)
+{
+    Ref m = mediator();
+    if (!m)
+        return false;
+    Call c(m, L"GetFocusedEnemy");
+    c.o(L"Obj", npc);
+    if (!c.run())
+        return false;
+    Ref f = c.ro();
+    return f.valid() && (f.same(e.pawn) || (e.pup.valid() && f.same(e.pup)));
+}
+
+// True while a downed player's hold covers this NPC; the relation mirror must not copy hostility back onto it.
+bool downaggro_holds(uint32_t npc)
+{
+    for (const DaSlot &s : DA.s)
+        if (s.latch.on && s.book.holds(npc))
+            return true;
+    return false;
+}
+
+DaSweep da_sweep(int slot, const DaEnt &e, const Ref &pw, double now)
+{
+    DaSlot &S = DA.s[slot];
+    DaSweep r;
+    S.sweeps++;
+    if (size_t dropped = S.book.retarget(e.uid))
+    {
+        S.refs.clear();
+        x0::logf("damage.downaggro act=reset who=%s view=%d uid=%lld why=entity_changed dropped=%d", da_who(slot),
+                 slot == kDaHost ? -1 : slot, (long long)e.uid, (int)dropped);
+    }
+    Vec3 ep{};
+    if (!loc_of(e.pawn, ep))
+        return r;
+    const double r2 = da::kRadiusCm * da::kRadiusCm;
+    std::vector<std::pair<double, Ref>> cand;
+    for (const Ref &o : x0::all_of(L"Pawn"))
+    {
+        if (!o.valid() || o.same(e.pawn) || (pw && o.same(pw)) || m01::is_m1_body(o) ||
+            !contains(x0::full_name(o), "BP_AI_"))
+            continue;
+        Vec3 q;
+        if (!loc_of(o, q))
+            continue;
+        const double d = d2xy(q, ep.x, ep.y);
+        if (d > r2 || !alive_of(o))
+            continue;
+        cand.emplace_back(d, o);
+    }
+    std::sort(cand.begin(), cand.end(),
+              [](const std::pair<double, Ref> &a, const std::pair<double, Ref> &b) { return a.first < b.first; });
+    if (cand.size() > 2 * da::kMaxHeld)
+        cand.resize(2 * da::kMaxHeld);
+    r.cand = (int)cand.size();
+    const uint32_t ent = (uint32_t)e.uid;
+    for (const auto &c : cand)
+    {
+        int64_t u = 0;
+        if (!guid_of(c.second, u) || !da_uid_ok(u) || u == e.uid)
+            continue;
+        const uint32_t npc = (uint32_t)u;
+        int32_t v = 0;
+        int lev = -1;
+        if (int rc = rel_get(npc, ent, v, lev))
+        {
+            r.fail++;
+            r.relOk = r.relOk && rc != 1 && rc != 3;
+            continue;
+        }
+        const da::Book::Do act = S.book.see(npc, lev);
+        if (act == da::Book::Do::none)
+            continue;
+        if (act == da::Book::Do::take)
+        {
+            // Recorded before the write: a write that lands but fails its read-back is still undone later.
+            S.book.add(npc, v);
+            S.refs[npc] = c.second;
+        }
+        if (!da_force(npc, ent, da::kNeutral))
+        {
+            r.fail++;
+            continue;
+        }
+        if (act == da::Book::Do::take)
+            r.taken++;
+        else
+            r.reasserted++;
+    }
+    for (size_t i = 0; i < S.book.held.size();)
+    {
+        da::Entry &h = S.book.held[i];
+        auto it = S.refs.find(h.npc);
+        if (it == S.refs.end() || !it->second.valid() || !alive_of(it->second))
+        {
+            S.refs.erase(h.npc);
+            S.book.held.erase(S.book.held.begin() + (std::ptrdiff_t)i);
+            r.gone++;
+            continue;
+        }
+        const bool focused = da_focused(it->second, e);
+        r.focus += focused ? 1 : 0;
+        if (h.note_focus(focused, now))
+        {
+            r.stuck++;
+            x0::logf("damage.downaggro act=stuck who=%s uid=%lld npc=%s npc_uid=%u focus_s=%.1f", da_who(slot),
+                     (long long)e.uid, after_last(x0::full_name(it->second), ".:").c_str(), h.npc, da::kStuckSec);
+        }
+        ++i;
+    }
+    S.taken += r.taken;
+    S.reasserted += r.reasserted;
+    S.stuck += r.stuck;
+    DA.takenTot += r.taken;
+    DA.failTot += r.fail;
+    DA.stuckTot += r.stuck;
+    return r;
+}
+
+// Writes every held relation back to its saved value. Entries whose NPC (or the entity) is gone are counted, not
+// written: a uid may already belong to something else.
+void da_restore(DaSlot &S, const DaEnt &cur, int &ok, int &fail, int &gone)
+{
+    ok = fail = gone = 0;
+    const bool entOk = cur.ok && cur.uid == S.book.ent;
+    for (const da::Entry &h : S.book.held)
+    {
+        auto it = S.refs.find(h.npc);
+        int64_t u = 0;
+        if (!entOk || it == S.refs.end() || !it->second.valid() || !alive_of(it->second) || !guid_of(it->second, u) ||
+            u != (int64_t)h.npc)
+        {
+            gone++;
+            continue;
+        }
+        if (da_force(h.npc, (uint32_t)S.book.ent, h.orig))
+            ok++;
+        else
+            fail++;
+    }
+}
+
+void da_end(int slot, const DaEnt &cur, const char *why, double now)
+{
+    DaSlot &S = DA.s[slot];
+    int ok = 0, fail = 0, gone = 0;
+    da_restore(S, cur, ok, fail, gone);
+    DA.offN++;
+    DA.restoredTot += ok;
+    DA.failTot += fail;
+    x0::logf("damage.downaggro act=off who=%s view=%d why=%s ok=%d restored=%d fail=%d gone=%d held_s=%.1f taken=%d "
+             "reasserted=%d stuck=%d sweeps=%d",
+             da_who(slot), slot == kDaHost ? -1 : slot, why, fail == 0 ? 1 : 0, ok, fail, gone, now - S.onAt, S.taken,
+             S.reasserted, S.stuck, S.sweeps);
+    S.book.clear();
+    S.refs.clear();
+    S.taken = S.reasserted = S.stuck = S.sweeps = 0;
+    S.announced = false;
+    S.saveUntil = 0;
+}
+
+void da_announce(int slot, const DaEnt &e, const DaSweep &r, const char *why)
+{
+    DaSlot &S = DA.s[slot];
+    S.announced = true;
+    DA.onN++;
+    const bool ok = e.ok && r.relOk && r.fail == 0;
+    x0::logf("damage.downaggro act=on who=%s view=%d uid=%lld ok=%d%s%s cand=%d taken=%d fail=%d focus=%d held=%d "
+             "total=%d",
+             da_who(slot), slot == kDaHost ? -1 : slot, (long long)e.uid, ok ? 1 : 0, ok ? "" : " why=", ok ? "" : why,
+             r.cand, r.taken, r.fail, r.focus, (int)S.book.held.size(), DA.onN);
+}
+
+// ---- Saves. A game save stores the relation table, so a save taken while NPCs are held would make them neutral for
+// good after a reload. Two guards: the relations are put back just before a save is written (the hold is re-applied
+// a moment after), and whatever was still held when a save was serialized is listed in a file beside that save and
+// put back when the save is loaded.
+struct DaRecover
+{
+    bool active = false;
+    std::vector<da::Saved> todo;
+    std::wstring path;
+    double loadAt = 0, nextAt = 0;
+    int tries = 0, restored = 0, skipped = 0;
+} REC;
+
+std::wstring da_sidecar_path(const char *guid, const wchar_t *dir)
+{
+    if (!guid || !dir || !da::guid_ok(guid))
+        return {};
+    std::wstring d = dir;
+    if (!d.empty() && d.back() != L'\\' && d.back() != L'/')
+        d += L'\\';
+    const std::string n = da::sidecar_name(guid);
+    return d + std::wstring(n.begin(), n.end());
+}
+
+void da_release_all_runtime(const char *why)
+{
+    for (int s = 0; s <= kDaHost; ++s)
+    {
+        DaSlot &S = DA.s[s];
+        if (!S.latch.on)
+            continue;
+        x0::logf("damage.downaggro act=reset who=%s view=%d why=%s dropped=%d", da_who(s), s == kDaHost ? -1 : s, why,
+                 (int)S.book.held.size());
+        S.book.clear();
+        S.refs.clear();
+        S.latch = da::Latch{};
+        S.taken = S.reasserted = S.stuck = S.sweeps = 0;
+        S.announced = false;
+        S.saveUntil = 0;
+    }
+}
+
+void da_recover_step(double now)
+{
+    if (!REC.active)
+        return;
+    if (!x0::is_host())
+    {
+        REC = DaRecover{};
+        return;
+    }
+    if (now < REC.loadAt + da::kRecoverDelaySec || now < REC.nextAt || !local_pawn().valid())
+        return;
+    REC.nextAt = now + da::kRecoverRetrySec;
+    REC.tries++;
+    std::vector<da::Saved> left;
+    int fail = 0;
+    for (const da::Saved &s : REC.todo)
+    {
+        int32_t v = 0;
+        int lev = -1;
+        if (rel_get(s.npc, s.ent, v, lev))
+        {
+            left.push_back(s);
+            continue;
+        }
+        // Only a pair the hold left neutral is put back; a pair that is hostile, or that something else changed
+        // since, is not ours to touch.
+        if (lev != da::kNeutralLevel)
+        {
+            REC.skipped++;
+            continue;
+        }
+        if (da_force(s.npc, s.ent, s.orig))
+            REC.restored++;
+        else
+        {
+            left.push_back(s);
+            fail++;
+        }
+    }
+    REC.todo.swap(left);
+    if (!REC.todo.empty() && REC.tries < da::kRecoverTries)
+        return;
+    x0::logf("damage.downaggro act=recover ok=%d n=%d skipped=%d left=%d tries=%d", REC.todo.empty() ? 1 : 0,
+             REC.restored, REC.skipped, (int)REC.todo.size(), REC.tries);
+    DA.restoredTot += REC.restored;
+    if (!REC.path.empty())
+        DeleteFileW(REC.path.c_str());
+    REC = DaRecover{};
+}
+
+void downaggro_tick()
+{
+    const bool host = x0::is_host();
+    const bool flagOn = host && F_downaggro.i() == 1;
+    double now = x0::now();
+    da_recover_step(now);
+    // Held relations are only ever captured after the previous world's leftovers are back.
+    if (REC.active)
+        return;
+    Ref pw;
+    bool havePw = false;
+    for (int s = 0; s <= kDaHost; ++s)
+    {
+        DaSlot &S = DA.s[s];
+        bool downed = false;
+        if (flagOn)
+        {
+            if (s == kDaHost)
+            {
+                if (F_lifeguard.i() == 1 && LF.down)
+                {
+                    if (!havePw)
+                    {
+                        pw = local_pawn();
+                        havePw = true;
+                    }
+                    downed = pw.valid();
+                }
+            }
+            else if (s < x0::views())
+            {
+                char st = 0;
+                double rh, rm;
+                downed = view_fresh(s, now) && parse_life(st, rh, rm, s) && st == 'w';
+            }
+        }
+        if (!S.latch.on && !downed)
+            continue;
+        if (!havePw)
+        {
+            pw = local_pawn();
+            havePw = true;
+        }
+        const double grace = flagOn ? da::kReleaseSec : 0.0;
+        const da::Latch::Edge edge = S.latch.step(da::want_hold(flagOn, downed), now, grace);
+        if (edge == da::Latch::Edge::off)
+        {
+            DaEnt cur;
+            da_resolve(s, pw, cur);
+            da_end(s, cur, !host ? "not_host" : F_downaggro.i() != 1 ? "flag_off" : "up", now);
+            continue;
+        }
+        if (edge == da::Latch::Edge::on)
+        {
+            S.onAt = now;
+            S.sweepAt = -1e9;
+            S.announced = false;
+        }
+        if (!S.latch.on || now < S.sweepAt || now < S.saveUntil)
+            continue;
+        DaEnt e;
+        if (!da_resolve(s, pw, e))
+        {
+            // The body may not exist yet (target still spawning): keep trying, and say so once.
+            if (!S.announced && now - S.onAt >= 2.0)
+                da_announce(s, e, DaSweep{}, "no_entity");
+            continue;
+        }
+        S.sweepAt = now + da::kSweepSec;
+        const DaSweep r = da_sweep(s, e, pw, now);
+        if (!S.announced)
+            da_announce(s, e, r, r.relOk ? "rel_write" : "rel_unavailable");
+        else if (r.taken || r.reasserted || r.fail || r.gone)
+        {
+            static int n = 0;
+            ++n;
+            if (n <= 20 || n % 20 == 0)
+                x0::logf("damage.downaggro act=sweep who=%s uid=%lld taken=%d reasserted=%d fail=%d gone=%d focus=%d "
+                         "held=%d n=%d",
+                         da_who(s), (long long)e.uid, r.taken, r.reasserted, r.fail, r.gone, r.focus,
+                         (int)S.book.held.size(), n);
+        }
+    }
+}
+
+// Called on the game thread just before a save is written: the table must not carry the hold.
+void downaggro_before_save()
+{
+    if (!x0::on_game_thread())
+        return;
+    const double now = x0::now();
+    Ref pw;
+    bool havePw = false;
+    for (int s = 0; s <= kDaHost; ++s)
+    {
+        DaSlot &S = DA.s[s];
+        if (!S.latch.on || S.book.held.empty())
+        {
+            if (S.latch.on)
+                S.saveUntil = now + da::kSaveWindowSec;
+            continue;
+        }
+        if (!havePw)
+        {
+            pw = local_pawn();
+            havePw = true;
+        }
+        DaEnt cur;
+        da_resolve(s, pw, cur);
+        int ok = 0, fail = 0, gone = 0;
+        da_restore(S, cur, ok, fail, gone);
+        x0::logf("damage.downaggro act=presave who=%s view=%d ok=%d restored=%d fail=%d gone=%d", da_who(s),
+                 s == kDaHost ? -1 : s, fail == 0 ? 1 : 0, ok, fail, gone);
+        DA.restoredTot += ok;
+        DA.failTot += fail;
+        // What could not be written back stays held (and listed in the save's sidecar).
+        std::vector<da::Entry> keep;
+        std::unordered_map<uint32_t, Ref> keepRefs;
+        if (fail > 0 && cur.ok && cur.uid == S.book.ent)
+            for (const da::Entry &h : S.book.held)
+            {
+                int32_t v = 0;
+                int lev = -1;
+                auto it = S.refs.find(h.npc);
+                if (it != S.refs.end() && !rel_get(h.npc, (uint32_t)S.book.ent, v, lev) && lev != da::kEnemyLevel)
+                {
+                    keep.push_back(h);
+                    keepRefs[h.npc] = it->second;
+                }
+            }
+        S.book.held.swap(keep);
+        S.refs.swap(keepRefs);
+        S.saveUntil = now + da::kSaveWindowSec;
+        S.sweepAt = std::max(S.sweepAt, S.saveUntil);
+    }
+}
+
+// Called after the game serialized a save (the bytes are already fixed) and before it is written: records what was
+// still held at that moment beside the save, or removes the record a previous save of this slot left.
+void downaggro_on_save_enqueue(const char *guid, const wchar_t *dir)
+{
+    const std::wstring path = da_sidecar_path(guid, dir);
+    if (path.empty() || !x0::is_host())
+        return;
+    std::vector<da::Saved> v;
+    for (const DaSlot &S : DA.s)
+        if (S.latch.on)
+            for (const da::Entry &h : S.book.held)
+                if (v.size() < da::kMaxSaved && da::uid_ok(S.book.ent))
+                    v.push_back({(uint32_t)S.book.ent, h.npc, h.orig});
+    if (v.empty())
+    {
+        if (DeleteFileW(path.c_str()))
+            x0::logf("damage.downaggro act=sidecar ok=1 n=0 save=%.8s", guid);
+        return;
+    }
+    unsigned long err = 0;
+    nola::fs::WriteOpts o;
+    o.lastErr = &err;
+    const bool ok = nola::fs::write_atomic(path, da::encode_saved(v), o);
+    x0::logf("damage.downaggro act=sidecar ok=%d n=%d save=%.8s%s", ok ? 1 : 0, (int)v.size(), guid,
+             ok ? "" : " why=write_failed");
+}
+
+// Called when a save is loaded: the previous world's holds are void, and whatever the loaded save carried as held
+// is put back once the new world is up.
+void downaggro_on_world_load(const char *guid, const wchar_t *dir)
+{
+    da_release_all_runtime("world_load");
+    REC = DaRecover{};
+    const std::wstring path = da_sidecar_path(guid, dir);
+    if (path.empty() || !x0::is_host())
+        return;
+    std::string text;
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
+            return;
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    std::vector<da::Saved> v;
+    if (!da::decode_saved(text, v))
+    {
+        x0::logf("damage.downaggro act=recover ok=0 why=bad_sidecar save=%.8s", guid);
+        DeleteFileW(path.c_str());
+        return;
+    }
+    REC.active = !v.empty();
+    REC.todo = std::move(v);
+    REC.path = path;
+    REC.loadAt = x0::now();
+    REC.nextAt = 0;
+    if (!REC.active)
+        DeleteFileW(path.c_str());
+}
+
+void downaggro_unload()
+{
+    bool any = false;
+    for (const DaSlot &s : DA.s)
+        any = any || s.latch.on;
+    if (!any)
+        return;
+    if (!x0::on_game_thread())
+    {
+        x0::log("damage.downaggro act=unload why=off_game_thread");
+        return;
+    }
+    const double now = x0::now();
+    const Ref pw = local_pawn();
+    for (int s = 0; s <= kDaHost; ++s)
+    {
+        if (!DA.s[s].latch.on)
+            continue;
+        DaEnt cur;
+        da_resolve(s, pw, cur);
+        da_end(s, cur, "dll_unload", now);
+        DA.s[s].latch = da::Latch{};
+    }
+}
+
 void down_unload()
 {
+    downaggro_unload();
     downview_unload();
     rv_partner_clear();
     RV.ctx = false;
@@ -5077,7 +5667,7 @@ void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &
         if (!nearT && !nearH)
             continue;
         int64_t u;
-        if (guid_of(o, u) && u != hu && u != tu)
+        if (guid_of(o, u) && u != hu && u != tu && !downaggro_holds((uint32_t)u))
             list.push_back((uint32_t)u);
     }
     if (list.empty())
@@ -5092,7 +5682,7 @@ void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &
         ++seen;
         int32_t vs = 0, vd = 0;
         int ls = -1, ld = -1;
-        if (s2rel::get(x, (uint32_t)hu, vs, ls) || s2rel::get(x, (uint32_t)tu, vd, ld))
+        if (rel_get(x, (uint32_t)hu, vs, ls) || rel_get(x, (uint32_t)tu, vd, ld))
         {
             ++fail;
             continue;
@@ -5101,7 +5691,7 @@ void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &
         int64_t dd = diff >= 0 ? diff : -diff;
         if (ld == 0 && diff > tol)
         {
-            if (s2rel::set(x, (uint32_t)hu, vd))
+            if (rel_set(x, (uint32_t)hu, vd))
             {
                 ++fail;
                 continue;
@@ -5111,7 +5701,7 @@ void rel_mir_one(double now, const Ref &pw, int64_t hu, bool hasHp, const Vec3 &
         }
         else if (dd > tol && (ld != 0 || vs < vd))
         {
-            if (s2rel::set(x, (uint32_t)tu, vs))
+            if (rel_set(x, (uint32_t)tu, vs))
             {
                 ++fail;
                 continue;
@@ -6552,6 +7142,21 @@ extern "C" bool s2m_damage_god_held()
 {
     return s2m::damage::life_god_now();
 }
+extern "C" void s2m_damage_before_save()
+{
+    s2m::damage::downaggro_before_save();
+}
+
+extern "C" void s2m_damage_on_save_enqueue(const char *guid, const wchar_t *dir)
+{
+    s2m::damage::downaggro_on_save_enqueue(guid, dir);
+}
+
+extern "C" void s2m_damage_on_world_load(const char *guid, const wchar_t *dir)
+{
+    s2m::damage::downaggro_on_world_load(guid, dir);
+}
+
 extern "C" void s2m_downview_unload()
 {
     s2m::damage::down_unload();
@@ -6626,6 +7231,7 @@ X0_MODULE(damage)
     x0::every(x0::Mod::damage, "shotsIn", x0::Rate::t50, [] { shots_in(); });
     x0::every(x0::Mod::damage, "cadeia", x0::Rate::t100, [] { chain_tick(); });
     x0::every(x0::Mod::damage, "relMir", x0::Rate::t1000, [] { rel_mir_tick(); });
+    x0::every(x0::Mod::damage, "downAggro", x0::Rate::t100, [] { downaggro_tick(); });
     x0::status(x0::Mod::damage, [] { return status_line(); });
     x0::logf("damage.init role=%s dmgin=%s natdmg=%s", x0::role().c_str(), x0::flag("dmgin").str().c_str(),
              x0::flag("natdmg").str().c_str());

@@ -41,6 +41,9 @@ extern "C"
     bool s2m_session_em_nosave();
     void s2m_session_em_save_begin(const char *why);
     void s2m_session_em_save_end(const char *why);
+    void s2m_damage_before_save();
+    void s2m_damage_on_save_enqueue(const char *guid, const wchar_t *dir);
+    void s2m_damage_on_world_load(const char *guid, const wchar_t *dir);
     bool s2m_session_em_god();
     bool s2m_session_em_resume_manual();
     void s2m_session_clock_ping();

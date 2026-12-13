@@ -198,6 +198,7 @@ bool cs_detour(uint64_t slm, uint32_t type)
     {
         s2m_pcompass_before_save();
         s2m_items_before_save();
+        s2m_damage_before_save();
     }
     if (!r && g_pol != polStock)
         InterlockedIncrement(&g_csNo);
@@ -210,6 +211,7 @@ uint64_t w1_detour(uint64_t a, uint64_t b, uint64_t c, uint64_t d)
     InterlockedIncrement(&g_w1N);
     s2m_pcompass_before_save();
     s2m_lockbehind_before_save();
+    s2m_damage_before_save();
     mask_stock(a);
     uint64_t r = reinterpret_cast<Pass4Fn>(g_w1Tr)(a, b, c, d);
     mask_apply(a, true);
@@ -221,6 +223,7 @@ uint64_t w2_detour(uint64_t a, uint64_t b, uint64_t c, uint64_t d)
     InterlockedIncrement(&g_w2N);
     s2m_pcompass_before_save();
     s2m_lockbehind_before_save();
+    s2m_damage_before_save();
     mask_stock(a);
     uint64_t r = reinterpret_cast<Pass4Fn>(g_w2Tr)(a, b, c, d);
     mask_apply(a, true);
