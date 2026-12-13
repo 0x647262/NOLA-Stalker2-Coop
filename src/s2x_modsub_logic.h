@@ -336,7 +336,7 @@ inline bool should_schedule_archive(bool apply_ok)
 // FNV-1a over the decoded blob. The restore check compares sizes and hashes, never base64 text.
 inline uint64_t blob_hash(const uint8_t *data, size_t n)
 {
-    return nola::fnv::hash_bytes(data, n, nola::fnv::kLegacyBasis);
+    return nola::fnv::hash_bytes(data, n, nola::fnv::kTruncBasis);
 }
 
 struct BlobId

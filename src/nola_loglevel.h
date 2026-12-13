@@ -79,7 +79,8 @@ inline bool parse_log_level(std::string_view s, LogLevel &out)
 }
 
 // Quotes a logfmt value when it is empty or holds a space or control byte, a byte >= 0x7F, '"', '\\' or '='. Inside the
-// quotes '"' and '\\' are backslash-escaped and newline, carriage return and tab become \n, \r and \t.
+// quotes '"' and '\\' are backslash-escaped, newline, carriage return and tab become \n, \r and \t, and every other
+// byte below 0x20 and 0x7F becomes \xHH, so a value can never break the line or cut it short at a NUL.
 inline std::string lf_q(std::string_view s)
 {
     if (s.empty())
@@ -109,6 +110,13 @@ inline std::string lf_q(std::string_view s)
             o += "\\r";
         else if (c == '\t')
             o += "\\t";
+        else if (c < 0x20 || c == 0x7F)
+        {
+            static constexpr char kHex[] = "0123456789abcdef";
+            o += "\\x";
+            o.push_back(kHex[c >> 4]);
+            o.push_back(kHex[c & 0xF]);
+        }
         else
             o.push_back(static_cast<char>(c));
     }

@@ -2878,7 +2878,7 @@ void ws_play(Ws &W, const WsEnt &e, double now, int v)
         if (pv >= 0)
         {
             const x0::Peer &pp = x0::peer(pv);
-            const uint64_t h = nola::fnv::hash(pp.nonce, nola::fnv::kLegacyBasis);
+            const uint64_t h = nola::fnv::hash(pp.nonce, nola::fnv::kTruncBasis);
             sessMix ^= h ^ (((uint64_t)pp.sessions + 1) * 0x9E3779B97F4A7C15ULL) ^
                        ((uint64_t)(pp.pid + 1) * 0xD6E8FEB86659FD93ULL);
         }

@@ -70,7 +70,7 @@ inline bool verify_fnv64_readback(const std::wstring &path, std::span<const uint
     LARGE_INTEGER sz{};
     bool ok = GetFileSizeEx(h, &sz) && sz.QuadPart >= 0 && static_cast<uint64_t>(sz.QuadPart) == expected.size();
     std::array<uint8_t, 64 * 1024> buf;
-    uint64_t hash = nola::fnv::kLegacyBasis;
+    uint64_t hash = nola::fnv::kTruncBasis;
     uint64_t got = 0;
     while (ok)
     {
@@ -86,7 +86,7 @@ inline bool verify_fnv64_readback(const std::wstring &path, std::span<const uint
         hash = nola::fnv::update(hash, std::span<const uint8_t>(buf.data(), r));
     }
     CloseHandle(h);
-    return ok && got == expected.size() && hash == nola::fnv::hash(expected, nola::fnv::kLegacyBasis);
+    return ok && got == expected.size() && hash == nola::fnv::hash(expected, nola::fnv::kTruncBasis);
 }
 
 inline bool write_atomic(const std::wstring &dst, std::span<const uint8_t> bytes, WriteOpts opts = {})

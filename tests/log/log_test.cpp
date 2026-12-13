@@ -760,19 +760,16 @@ static void test_lf_q_table()
         {"a\tb", "\"a\\tb\""},
         {std::string("a\x01"
                      "b"),
-         std::string("\"a\x01"
-                     "b\"")},
+         "\"a\\x01b\""},
         {std::string("a\x1f"
                      "b"),
-         std::string("\"a\x1f"
-                     "b\"")},
+         "\"a\\x1fb\""},
         {std::string("a\x7f"
                      "b"),
-         std::string("\"a\x7f"
-                     "b\"")},
+         "\"a\\x7fb\""},
         {"caf\xc3\xa9", "\"caf\xc3\xa9\""},
         {"\xff", "\"\xff\""},
-        {std::string("a\0b", 3), std::string("\"a\0b\"", 5)},
+        {std::string("a\0b", 3), "\"a\\x00b\""},
         {"say \"hi\" = x\\y", "\"say \\\"hi\\\" = x\\\\y\""},
     };
     for (const Row &r : rows)

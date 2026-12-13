@@ -155,7 +155,7 @@ void sha256_block(uint32_t st[8], const uint8_t blk[64])
 
 auto fnv64(const char *d, size_t n) -> uint64_t
 {
-    return nola::fnv::hash_bytes(d, n, nola::fnv::kLegacyBasis);
+    return nola::fnv::hash_bytes(d, n, nola::fnv::kTruncBasis);
 }
 auto pkg_hash(const char *d, size_t n) -> uint64_t
 {

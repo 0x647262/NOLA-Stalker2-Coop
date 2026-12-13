@@ -32,10 +32,10 @@ static uint64_t ref(const std::string &s, uint64_t h)
 int main()
 {
     const uint64_t kStd = 14695981039346656037ULL;
-    const uint64_t kLegacy = 1469598103934665603ULL;
-    check(nola::fnv::kBasis == kStd && nola::fnv::kLegacyBasis == kLegacy && nola::fnv::kPrime == 1099511628211ULL,
+    const uint64_t kTrunc = 1469598103934665603ULL;
+    check(nola::fnv::kBasis == kStd && nola::fnv::kTruncBasis == kTrunc && nola::fnv::kPrime == 1099511628211ULL,
           "offset bases and prime are the frozen constants");
-    check(kStd != kLegacy, "the two bases are different numbers");
+    check(kStd != kTrunc, "the two bases are different numbers");
 
     // Published FNV-1a 64 test vectors pin the standard basis and the byte order.
     check(nola::fnv::hash(std::string_view("")) == 0xcbf29ce484222325ULL, "standard basis: empty string");
@@ -44,28 +44,28 @@ int main()
 
     const std::vector<std::string> inputs = {
         "", "a", "foobar", std::string("\0\xff\x80z", 4), "BP_Container_C@123", std::string(300, 'q')};
-    bool allStd = true, allLegacy = true, allBytes = true, allDigest = true;
+    bool allStd = true, allTrunc = true, allBytes = true, allDigest = true;
     for (const std::string &s : inputs)
     {
         allStd = allStd && nola::fnv::hash(std::string_view(s)) == ref(s, kStd) && s2n_cli::fnv1a_64(s) == ref(s, kStd);
-        allLegacy = allLegacy && nola::fnv::hash(std::string_view(s), nola::fnv::kLegacyBasis) == ref(s, kLegacy);
-        allBytes = allBytes && nola::fnv::hash_bytes(s.data(), s.size(), nola::fnv::kLegacyBasis) == ref(s, kLegacy) &&
+        allTrunc = allTrunc && nola::fnv::hash(std::string_view(s), nola::fnv::kTruncBasis) == ref(s, kTrunc);
+        allBytes = allBytes && nola::fnv::hash_bytes(s.data(), s.size(), nola::fnv::kTruncBasis) == ref(s, kTrunc) &&
                    nola::fnv::hash_bytes(s.data(), s.size()) == ref(s, kStd) &&
-                   x0::modsub::blob_hash(reinterpret_cast<const uint8_t *>(s.data()), s.size()) == ref(s, kLegacy);
-        allDigest = allDigest && s2m::digest::fnv64_str(s) == ref(s, kLegacy) &&
+                   x0::modsub::blob_hash(reinterpret_cast<const uint8_t *>(s.data()), s.size()) == ref(s, kTrunc);
+        allDigest = allDigest && s2m::digest::fnv64_str(s) == ref(s, kTrunc) &&
                     s2m::digest::fnv64_str(s, 12345) == ref(s, 12345);
     }
     check(allStd, "standard basis: hash and s2n_cli::fnv1a_64 match the byte loop");
-    check(allLegacy, "legacy basis: hash matches the byte loop");
+    check(allTrunc, "truncated basis: hash matches the byte loop");
     check(allBytes, "raw-buffer hash and modsub blob_hash match the byte loop");
-    check(allDigest, "digest fnv64_str defaults to the legacy basis and chains from a seed");
+    check(allDigest, "digest fnv64_str defaults to the truncated basis and chains from a seed");
 
     // Folding in pieces equals hashing the whole.
     {
         const std::string whole = "hello world";
-        uint64_t h = nola::fnv::update(nola::fnv::kLegacyBasis, std::string_view("hello "));
+        uint64_t h = nola::fnv::update(nola::fnv::kTruncBasis, std::string_view("hello "));
         h = nola::fnv::update(h, std::string_view("world"));
-        check(h == ref(whole, kLegacy), "update is incremental");
+        check(h == ref(whole, kTrunc), "update is incremental");
     }
 
     // A 64-bit value is folded little-endian, one byte at a time.
@@ -77,7 +77,7 @@ int main()
             std::string bytes;
             for (int i = 0; i < 8; ++i)
                 bytes.push_back(static_cast<char>(static_cast<uint64_t>(v) >> (8 * i)));
-            ok = ok && s2m::digest::fnv64_i64(v, kLegacy) == ref(bytes, kLegacy) &&
+            ok = ok && s2m::digest::fnv64_i64(v, kTrunc) == ref(bytes, kTrunc) &&
                  nola::fnv::update_u64(kStd, static_cast<uint64_t>(v)) == ref(bytes, kStd);
         }
         check(ok, "update_u64 and digest fnv64_i64 fold eight little-endian bytes");

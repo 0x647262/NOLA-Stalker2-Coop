@@ -11,7 +11,7 @@
 
 namespace s2m::digest
 {
-inline uint64_t fnv64_str(std::string_view s, uint64_t h = nola::fnv::kLegacyBasis)
+inline uint64_t fnv64_str(std::string_view s, uint64_t h = nola::fnv::kTruncBasis)
 {
     return nola::fnv::update(h, s);
 }

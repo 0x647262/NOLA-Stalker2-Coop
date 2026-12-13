@@ -3,7 +3,7 @@
 //
 // Two offset bases are in use and both are frozen, because the hashes are stored on disk or sent on the wire:
 //   kBasis       the standard FNV-1a 64 offset basis.
-//   kLegacyBasis the same digits with the last one dropped. Package, blob, digest and write-readback hashes use it.
+//   kTruncBasis  the same digits with the last one dropped. Package, blob, digest and write-readback hashes use it.
 // The bases give different hashes for the same bytes. Pass the one the data format was written with.
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +13,7 @@
 namespace nola::fnv
 {
 inline constexpr uint64_t kBasis = 14695981039346656037ull;
-inline constexpr uint64_t kLegacyBasis = 1469598103934665603ull;
+inline constexpr uint64_t kTruncBasis = 1469598103934665603ull;
 inline constexpr uint64_t kPrime = 1099511628211ull;
 
 // Folds `data` into the running hash `h`.
