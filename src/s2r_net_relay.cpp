@@ -453,13 +453,16 @@ struct Parser
         }
         return false;
     }
+    // Every packer in this repo nests at most three containers deep; anything beyond kMaxDepth is hostile input.
+    static constexpr int kMaxDepth = 64;
+
     bool value(V &v, int depth)
     {
-        if (depth > 900)
-            return fail("maximum recursion depth exceeded");
         if (p >= e)
             return fail("Expecting value");
         char c = *p;
+        if ((c == '{' || c == '[') && depth >= kMaxDepth)
+            return fail("maximum recursion depth exceeded");
         if (c == '"')
         {
             v.t = V::string;
@@ -704,6 +707,21 @@ static void dump_str(const std::string &s, std::string &o)
     size_t i = 0;
     while (i < s.size())
     {
+        // Bulk-copy the run of printable ASCII that needs no escape.
+        size_t run = i;
+        while (run < s.size())
+        {
+            const uint8_t ch = static_cast<uint8_t>(s[run]);
+            if (ch < 0x20 || ch >= 0x7F || ch == '"' || ch == '\\')
+                break;
+            ++run;
+        }
+        if (run != i)
+        {
+            o.append(s, i, run - i);
+            i = run;
+            continue;
+        }
         uint32_t cp = get_cp(s, i);
         switch (cp)
         {
@@ -2940,7 +2958,9 @@ Assembler::Err Assembler::feed(std::string_view data, double now, std::string &m
         {
             if (!bin_dec_.feed(data, bin_str_, now))
             {
-                msg = "corrupt T_NPCB";
+                msg = bin_dec_.last_reject() == bin::NpcBinDecoder::Reject::over_cap
+                          ? "corrupt T_NPCB reason=over_cap"
+                          : "corrupt T_NPCB reason=malformed";
                 return Err::corrupt;
             }
             return Err::none;

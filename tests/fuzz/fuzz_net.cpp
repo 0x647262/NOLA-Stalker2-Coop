@@ -296,9 +296,164 @@ static int crx_selftest()
     return bad;
 }
 
+// Pieces for strings that mix plain ASCII runs, escapes, controls, multi-byte sequences and malformed bytes.
+static std::string mixed_string(uint32_t &rng)
+{
+    static const char *const kPieces[] = {"plain ascii run",
+                                          "x",
+                                          "quote\"inside",
+                                          "back\\slash",
+                                          "\n",
+                                          "\r",
+                                          "\t",
+                                          "\b",
+                                          "\f",
+                                          "\x01",
+                                          "\x1f",
+                                          "\x7f",
+                                          "caf\xc3\xa9",
+                                          "\xe6\x97\xa5\xe6\x9c\xac",
+                                          "\xf0\x9f\x98\x80",
+                                          "\xf0\x9f\x8e\xae",
+                                          "\x80",
+                                          "\xbf",
+                                          "\xc3",
+                                          "\xe6\x97",
+                                          "\xff",
+                                          "\xf0\x9f",
+                                          "0123456789abcdefghijklmnopqrstuvwxyz",
+                                          "~!#$%&'()*+,-./:;<=>?@[]^_`{|}"};
+    auto next = [&] {
+        rng = rng * 1664525u + 1013904223u;
+        return rng >> 8;
+    };
+    std::string out;
+    const uint32_t n = next() % 12;
+    for (uint32_t i = 0; i < n; ++i)
+        out += kPieces[next() % (sizeof kPieces / sizeof kPieces[0])];
+    return out;
+}
+
+static std::string nested(size_t levels, bool object, const char *leaf)
+{
+    std::string t;
+    for (size_t i = 0; i < levels; ++i)
+        t += object ? "{\"k\":" : "[";
+    t += leaf;
+    for (size_t i = 0; i < levels; ++i)
+        t += object ? "}" : "]";
+    return t;
+}
+
+static int json_selftest()
+{
+    using namespace s2r;
+    using js::V;
+    int bad = 0;
+    auto check = [&](bool ok, const char *what) {
+        std::printf("%s json %s\n", ok ? "PASS" : "FAIL", what);
+        if (!ok)
+            ++bad;
+    };
+
+    // Nesting: 64 containers on one path parse, the 65th is refused, whatever sits at the bottom.
+    for (const char *leaf : {"1", "null", "\"s\"", "[]", "{}"})
+        for (bool object : {false, true})
+        {
+            const size_t leaf_levels = (leaf[0] == '[' || leaf[0] == '{') ? 1 : 0;
+            V v;
+            std::string err;
+            const bool ok64 = js::parse(nested(64 - leaf_levels, object, leaf), v, &err);
+            V w;
+            std::string err65;
+            const bool ok65 = js::parse(nested(65 - leaf_levels, object, leaf), w, &err65);
+            const std::string what = std::string("64 nested ") + (object ? "objects" : "arrays") + " over " + leaf +
+                                     " parse and 65 are refused";
+            check(ok64 && !ok65 && err65.find("recursion") != std::string::npos, what.c_str());
+        }
+    {
+        V v;
+        std::string err;
+        check(!js::parse(nested(100000, false, "1"), v, &err), "extreme nesting is refused without recursing");
+    }
+    {
+        V v;
+        check(js::parse(R"({"a":[{"b":[1,2,{"c":[]}]}],"d":{"e":{"f":"g"}}})", v), "ordinary wire shapes still parse");
+    }
+
+    // dump of strings: exact text for representative inputs, then a digest over a mixed corpus.
+    auto dumps_str = [](const std::string &s) { return js::dumps(V::Str(s), true); };
+    check(dumps_str("plain") == "\"plain\"", "ascii passes through");
+    check(dumps_str("a\"b\\c") == "\"a\\\"b\\\\c\"", "quote and backslash are escaped");
+    check(dumps_str("\n\r\t\b\f") == "\"\\n\\r\\t\\b\\f\"", "short escapes");
+    check(dumps_str("\x01\x1f\x7f") == "\"\\u0001\\u001f\\u007f\"", "control bytes use \\u escapes");
+    check(dumps_str("caf\xc3\xa9") == "\"caf\\u00e9\"", "two-byte sequence");
+    check(dumps_str("\xe6\x97\xa5") == "\"\\u65e5\"", "three-byte sequence");
+    check(dumps_str("\xf0\x9f\x98\x80") == "\"\\ud83d\\ude00\"", "four-byte sequence becomes a surrogate pair");
+    check(dumps_str("\xe6\x97") == "\"\\u0197\"", "a sequence cut short decodes the bytes that exist");
+    check(dumps_str("") == "\"\"", "empty string");
+    {
+        uint64_t h = 14695981039346656037ULL, n = 0;
+        uint32_t rng = 0x9e3779b9u;
+        for (int i = 0; i < 4000; ++i)
+        {
+            V o = V::Object();
+            o.set(mixed_string(rng), V::Str(mixed_string(rng)));
+            const std::string d = js::dumps(o, true);
+            for (unsigned char c : d)
+            {
+                h ^= c;
+                h *= 1099511628211ULL;
+            }
+            n += d.size();
+        }
+        check(h == 0x704613ecbe781e90ULL && n == 418354, "dump output over a mixed corpus matches the recorded digest");
+    }
+    return bad;
+}
+
+// The assembler's warning for a refused T_NPCB names why it was refused.
+static int npcb_reject_selftest()
+{
+    using namespace s2r;
+    int bad = 0;
+    auto header = [] {
+        std::string d = "S2";
+        d.push_back(static_cast<char>(bin::kProtoVer));
+        d.push_back(static_cast<char>(bin::kTypeNpcB));
+        bin::BufW w(d);
+        w.u8(bin::kBinVer);
+        w.u8(bin::kPktHasExtra);
+        w.u16(1);
+        w.u32(1);
+        w.i64(5000);
+        w.u16(0);
+        w.u16(0);
+        return d;
+    };
+    std::string over = header();
+    over.push_back(static_cast<char>(bin::kSecNu));
+    over.push_back(static_cast<char>((bin::kMaxExtraVecCap + 1) & 0xFF));
+    over.push_back(static_cast<char>((bin::kMaxExtraVecCap + 1) >> 8));
+    std::string malformed = header();
+    malformed.push_back('\x7f');
+    for (const auto &[dg, want] : {std::pair<const std::string &, const char *>{over, "reason=over_cap"},
+                                   std::pair<const std::string &, const char *>{malformed, "reason=malformed"}})
+    {
+        proto::Assembler asmb;
+        std::string msg;
+        const auto e = asmb.feed(dg, 1.0, msg);
+        const bool ok = e == proto::Assembler::Err::corrupt && msg.find(want) != std::string::npos;
+        std::printf("%s npcb refusal warning names %s\n", ok ? "PASS" : "FAIL", want);
+        if (!ok)
+            ++bad;
+    }
+    return bad;
+}
+
 static int selftest()
 {
-    int crx_bad = crx_selftest();
+    int crx_bad = crx_selftest() + json_selftest() + npcb_reject_selftest();
     using namespace s2r;
     using js::V;
     struct Case

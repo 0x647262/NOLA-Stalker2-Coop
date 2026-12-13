@@ -4,6 +4,8 @@
 // (<40 m / <80 m / <120 m / >=120 m), and wire priority lane splitting.
 // Pure C++23 with zero UE4SS or Win32 dependencies.
 
+#include "nola_strmap.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -420,14 +422,13 @@ class StrInterner
 
     size_t size() const
     {
-        return id_to_str_.size();
+        return strs_.size();
     }
 
     void reset(uint16_t new_epoch = 0)
     {
-        id_to_str_.clear();
+        strs_.clear();
         str_to_id_.clear();
-        next_id_ = 1;
         if (new_epoch != 0)
             epoch_ = new_epoch;
         else
@@ -440,31 +441,29 @@ class StrInterner
             return 0;
         if (s.size() > 65535)
             s = s.substr(0, 65535);
-        std::string key(s);
-        auto it = str_to_id_.find(key);
-        if (it != str_to_id_.end())
+        if (auto it = str_to_id_.find(s); it != str_to_id_.end())
             return it->second;
-        if (next_id_ > kMaxId)
+        if (strs_.size() >= kMaxId)
             reset();
-        uint16_t id = next_id_++;
-        id_to_str_.emplace(id, key);
-        str_to_id_.emplace(std::move(key), id);
+        strs_.emplace_back(s);
+        const uint16_t id = static_cast<uint16_t>(strs_.size());
+        str_to_id_.emplace(strs_.back(), id);
         return id;
     }
 
+    // Ids are dense and assigned in order, so id N lives at strs_[N - 1]. The pointer is valid until the next
+    // intern() or reset().
     const std::string *get(uint16_t id) const
     {
-        if (id == 0)
+        if (id == 0 || id > strs_.size())
             return nullptr;
-        auto it = id_to_str_.find(id);
-        return it == id_to_str_.end() ? nullptr : &it->second;
+        return &strs_[id - 1];
     }
 
   private:
     uint16_t epoch_ = 1;
-    uint16_t next_id_ = 1;
-    std::unordered_map<uint16_t, std::string> id_to_str_;
-    std::unordered_map<std::string, uint16_t> str_to_id_;
+    std::vector<std::string> strs_;
+    nola::StrMap<uint16_t> str_to_id_;
 };
 
 class StrPeerState
@@ -480,10 +479,8 @@ class StrPeerState
     void reset(uint16_t epoch = 0)
     {
         epoch_ = epoch;
-        sent_cnt_.clear();
-        urgent_.clear();
-        normal_.clear();
-        resends_.clear();
+        slots_.clear();
+        touched_.clear();
         need_reset_flag_ = true;
     }
 
@@ -497,13 +494,9 @@ class StrPeerState
     {
         if (id == 0)
             return;
-        auto it = sent_cnt_.find(id);
-        if (it != sent_cnt_.end() && it->second >= kRedundantTx)
+        if (id < slots_.size() && slots_[id].sent >= kRedundantTx)
             return;
-        if (urgent)
-            urgent_.insert(id);
-        else
-            normal_.insert(id);
+        mark(id, urgent ? kPendUrgent : kPendNormal);
     }
 
     // Parse client T_STR request packet and queue missing IDs for immediate resend
@@ -524,7 +517,7 @@ class StrPeerState
             if (!r.u16(id))
                 return false;
             if (id != 0)
-                resends_.insert(id);
+                mark(id, kPendResend);
         }
         return true;
     }
@@ -533,22 +526,18 @@ class StrPeerState
                     size_t max_dg = kMtuSafe)
     {
         sync_epoch(tab.epoch());
+        // An id queued on both lanes is defined on both; a requested resend skips the redundancy cap.
         std::vector<uint16_t> p0_ids, p1_ids;
-        for (uint16_t id : resends_)
-            p0_ids.push_back(id);
-        resends_.clear();
-        for (uint16_t id : urgent_)
+        for (uint16_t id : touched_)
         {
-            if (sent_cnt_[id] < kRedundantTx)
+            Slot &s = slots_[id];
+            if ((s.pend & kPendResend) != 0 || ((s.pend & kPendUrgent) != 0 && s.sent < kRedundantTx))
                 p0_ids.push_back(id);
-        }
-        urgent_.clear();
-        for (uint16_t id : normal_)
-        {
-            if (sent_cnt_[id] < kRedundantTx)
+            if ((s.pend & kPendNormal) != 0 && s.sent < kRedundantTx)
                 p1_ids.push_back(id);
+            s.pend = 0;
         }
-        normal_.clear();
+        touched_.clear();
 
         auto pack_list = [&](std::vector<uint16_t> &ids, std::vector<std::string> &out) {
             if (ids.empty())
@@ -592,9 +581,9 @@ class StrPeerState
                     w.u16(static_cast<uint16_t>(sv->size()));
                     w.bytes(sv->data(), sv->size());
                     ++packed;
-                    uint8_t &sc = sent_cnt_[id];
-                    if (sc < kRedundantTx)
-                        ++sc;
+                    Slot &s = slot(id);
+                    if (s.sent < kRedundantTx)
+                        ++s.sent;
                     ++idx;
                 }
                 if (packed > 0)
@@ -610,12 +599,37 @@ class StrPeerState
     }
 
   private:
+    static constexpr uint8_t kPendUrgent = 1;
+    static constexpr uint8_t kPendNormal = 2;
+    static constexpr uint8_t kPendResend = 4;
+
+    // Per-id state indexed by id: how often it was sent and which queues it waits in.
+    struct Slot
+    {
+        uint8_t sent = 0;
+        uint8_t pend = 0;
+    };
+
+    Slot &slot(uint16_t id)
+    {
+        if (id >= slots_.size())
+            slots_.resize(static_cast<size_t>(id) + 1);
+        return slots_[id];
+    }
+
+    // Queues an id once however often it is marked; touched_ lists every id with pending bits.
+    void mark(uint16_t id, uint8_t bit)
+    {
+        Slot &s = slot(id);
+        if (s.pend == 0)
+            touched_.push_back(id);
+        s.pend = static_cast<uint8_t>(s.pend | bit);
+    }
+
     uint16_t epoch_ = 0;
     bool need_reset_flag_ = true;
-    std::unordered_map<uint16_t, uint8_t> sent_cnt_;
-    std::unordered_set<uint16_t> urgent_;
-    std::unordered_set<uint16_t> normal_;
-    std::unordered_set<uint16_t> resends_;
+    std::vector<Slot> slots_;
+    std::vector<uint16_t> touched_;
 };
 
 class StrTable
@@ -1576,8 +1590,12 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     std::memcpy(&out.host_r, &hr_u, sizeof(out.host_r));
     out.hp_scale = hp_s;
 
+    // A count is only trusted when the bytes left can hold that many records of the smallest possible size, so a
+    // hostile blob cannot make the vectors below allocate more than the blob itself could describe.
+    const auto fits = [&r](size_t n, size_t min_rec) { return n <= r.rem() / min_rec; };
+
     uint16_t n_npcs = 0;
-    if (!r.u16(n_npcs))
+    if (!r.u16(n_npcs) || !fits(n_npcs, 42))
         return false;
     out.npcs.resize(n_npcs);
     for (uint16_t i = 0; i < n_npcs; ++i)
@@ -1616,7 +1634,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     }
 
     uint16_t n_mon = 0;
-    if (!r.u16(n_mon))
+    if (!r.u16(n_mon) || !fits(n_mon, 18))
         return false;
     out.montages.resize(n_mon);
     for (uint16_t i = 0; i < n_mon; ++i)
@@ -1640,7 +1658,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     }
 
     uint16_t n_wpn = 0;
-    if (!r.u16(n_wpn))
+    if (!r.u16(n_wpn) || !fits(n_wpn, 6))
         return false;
     out.weapons.resize(n_wpn);
     for (uint16_t i = 0; i < n_wpn; ++i)
@@ -1654,7 +1672,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     }
 
     uint16_t n_bul = 0;
-    if (!r.u16(n_bul))
+    if (!r.u16(n_bul) || !fits(n_bul, 25))
         return false;
     out.bullets.resize(n_bul);
     for (uint16_t i = 0; i < n_bul; ++i)
@@ -1669,7 +1687,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     }
 
     uint16_t n_cov = 0;
-    if (!r.u16(n_cov))
+    if (!r.u16(n_cov) || !fits(n_cov, 168))
         return false;
     out.covers.resize(n_cov);
     for (uint16_t i = 0; i < n_cov; ++i)
@@ -1680,7 +1698,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     }
 
     uint16_t n_lk = 0;
-    if (!r.u16(n_lk))
+    if (!r.u16(n_lk) || !fits(n_lk, 6))
         return false;
     out.looks.resize(n_lk);
     for (uint16_t i = 0; i < n_lk; ++i)
@@ -1694,7 +1712,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     }
 
     uint16_t n_nu = 0;
-    if (!r.u16(n_nu))
+    if (!r.u16(n_nu) || !fits(n_nu, 6))
         return false;
     out.nu.resize(n_nu);
     for (uint16_t i = 0; i < n_nu; ++i)
@@ -1709,7 +1727,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     }
 
     uint16_t n_lost = 0;
-    if (!r.u16(n_lost))
+    if (!r.u16(n_lost) || !fits(n_lost, 4))
         return false;
     out.lost_uids.resize(n_lost);
     for (uint16_t i = 0; i < n_lost; ++i)
@@ -1733,9 +1751,16 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     return true;
 }
 
+// Per-recipient pose bits that go on the wire in place of the NpcState's own sleeping/settled fields.
+struct PoseBits
+{
+    bool sleeping = false;
+    bool settled = false;
+};
+
 inline void encode_npc_record_preinterned(const NpcState &cur, const NpcState *base, bool force_key, uint8_t tier,
-                                          uint16_t sid_id, bool nm_is_num, uint32_t nm_num, uint16_t nm_str_id,
-                                          std::string &out, uint16_t nsid_id = 0)
+                                          PoseBits pose, uint16_t sid_id, bool nm_is_num, uint32_t nm_num,
+                                          uint16_t nm_str_id, std::string &out, uint16_t nsid_id = 0)
 {
     bool key = force_key || !base || !fits_delta_i16(cur.x, base->x) || !fits_delta_i16(cur.y, base->y) ||
                !fits_delta_i16(cur.zg, base->zg);
@@ -1743,9 +1768,9 @@ inline void encode_npc_record_preinterned(const NpcState &cur, const NpcState *b
     uint16_t mask = static_cast<uint16_t>((tier & 3u) << kF_TierShift);
     if (cur.ext)
         mask |= kF_ExtFlag;
-    if (cur.sleeping)
+    if (pose.sleeping)
         mask |= kF_Sleep;
-    if (cur.settled)
+    if (pose.settled)
         mask |= kF_Settled;
 
     if (key)
@@ -1882,7 +1907,8 @@ inline void encode_npc_record(const NpcState &cur, const NpcState *base, bool fo
         nm_str_id = interner.intern(cur.nm);
         peer_str.note_used(nm_str_id, urgent_str);
     }
-    encode_npc_record_preinterned(cur, base, force_key, tier, sid_id, nm_is_num, nm_num, nm_str_id, out, nsid_id);
+    encode_npc_record_preinterned(cur, base, force_key, tier, {cur.sleeping, cur.settled}, sid_id, nm_is_num, nm_num,
+                                  nm_str_id, out, nsid_id);
 }
 
 inline void encode_settled_keepalive(int32_t uid, uint8_t tier, bool ext, std::string &out)
@@ -2259,8 +2285,8 @@ inline void prepare_shared_snap(const NpcSnapshot &snap, StrInterner &interner, 
         if (!rec.nm_is_num && !n.nm.empty())
             rec.nm_str_id = interner.intern(n.nm);
         rec.key_rec.reserve(72);
-        encode_npc_record_preinterned(rec.st, nullptr, true, 0, rec.sid_id, rec.nm_is_num, rec.nm_num, rec.nm_str_id,
-                                      rec.key_rec, rec.nsid_id);
+        encode_npc_record_preinterned(rec.st, nullptr, true, 0, {rec.st.sleeping, rec.st.settled}, rec.sid_id,
+                                      rec.nm_is_num, rec.nm_num, rec.nm_str_id, rec.key_rec, rec.nsid_id);
         // Restore host settled flag on srec.st so encode_shared() can detect settled corpses per recipient,
         // while keeping rec.key_rec free of stale kF_Sleep/kF_Settled bits.
         rec.st.settled = n.settled;
@@ -2547,7 +2573,12 @@ class RecipientEncoder
         const uint8_t vbit = view_idx >= 0 && view_idx < 8 ? static_cast<uint8_t>(1u << view_idx) : 0xFFu;
         auto in_view = [&](uint8_t mask) -> bool { return view_idx < 0 || (mask & vbit) != 0; };
 
-        std::unordered_set<int32_t> lost_set(cache.lost_uids.begin(), cache.lost_uids.end());
+        // Lookup-only scratch sets live in the encoder so their storage is reused across ticks. cur_uids and
+        // next_active stay per call: their iteration order feeds the presence and despawn lists on the wire, and
+        // that order depends on how each set was built.
+        lost_scratch_.clear();
+        lost_scratch_.insert(cache.lost_uids.begin(), cache.lost_uids.end());
+        std::unordered_set<int32_t> &lost_set = lost_scratch_;
         std::unordered_set<int32_t> cur_uids;
         cur_uids.reserve(cache.npcs.size() * 2 + 8);
         for (const auto &srec : cache.npcs)
@@ -2599,13 +2630,12 @@ class RecipientEncoder
                 ++it;
         }
 
-        struct EncItem
-        {
-            std::string rec;
-        };
-        std::vector<EncItem> lane_npcs[3];
-        std::unordered_set<int32_t> emitted_uids;
-        std::unordered_set<int32_t> sleeping_or_settled_uids;
+        for (FlatRecs &lane : lane_npcs_)
+            lane.clear();
+        emitted_scratch_.clear();
+        quiet_scratch_.clear();
+        std::unordered_set<int32_t> &emitted_uids = emitted_scratch_;
+        std::unordered_set<int32_t> &sleeping_or_settled_uids = quiet_scratch_;
         std::vector<std::string> late_join_looks;
         emitted_uids.reserve(cache.npcs.size() + 8);
 
@@ -2847,10 +2877,9 @@ class RecipientEncoder
 
             if (emit_settled_keepalive)
             {
-                std::string rec;
-                rec.reserve(8);
-                encode_settled_keepalive(n.uid, tier, n.ext, rec);
-                lane_npcs[lane].push_back({std::move(rec)});
+                FlatRecs &out_recs = lane_npcs_[lane];
+                encode_settled_keepalive(n.uid, tier, n.ext, out_recs.bytes);
+                out_recs.seal();
                 ++stats.npcs_delta;
 
                 SentRec &sr = sent_[n.uid];
@@ -2878,23 +2907,25 @@ class RecipientEncoder
                     force_key = true;
             }
 
-            std::string rec;
+            FlatRecs &out_recs = lane_npcs_[lane];
+            std::string &rec = out_recs.bytes;
             if (force_key)
             {
                 // #5A: memcpy pre-encoded keyframe slice and patch tier/sleep/settled mask bits!
-                rec = srec.key_rec;
-                if (rec.size() >= 6)
+                const size_t rec_at = rec.size();
+                rec.append(srec.key_rec);
+                if (srec.key_rec.size() >= 6)
                 {
-                    uint16_t m = static_cast<uint16_t>(static_cast<uint8_t>(rec[4])) |
-                                 (static_cast<uint16_t>(static_cast<uint8_t>(rec[5])) << 8);
+                    uint16_t m = static_cast<uint16_t>(static_cast<uint8_t>(rec[rec_at + 4])) |
+                                 (static_cast<uint16_t>(static_cast<uint8_t>(rec[rec_at + 5])) << 8);
                     m = static_cast<uint16_t>((m & ~(kF_TierMask | kF_Sleep | kF_Settled)) |
                                               ((tier & 3u) << kF_TierShift));
                     if (sleeping_now)
                         m |= kF_Sleep;
                     if (settled_now)
                         m |= kF_Settled;
-                    rec[4] = static_cast<char>(m & 0xFFu);
-                    rec[5] = static_cast<char>((m >> 8) & 0xFFu);
+                    rec[rec_at + 4] = static_cast<char>(m & 0xFFu);
+                    rec[rec_at + 5] = static_cast<char>((m >> 8) & 0xFFu);
                 }
                 if (srec.sid_id != 0)
                     str_peer.note_used(srec.sid_id, lane == kLaneP0);
@@ -2906,27 +2937,22 @@ class RecipientEncoder
             }
             else
             {
-                NpcState cur_mut = n;
-                cur_mut.sleeping = sleeping_now;
-                cur_mut.settled = settled_now;
                 const NpcState *base_ptr = &sit->second.st;
-                if (cur_mut.sid != base_ptr->sid || cur_mut.nm != base_ptr->nm || cur_mut.pid != base_ptr->pid ||
-                    cur_mut.lk != base_ptr->lk)
+                if (n.sid != base_ptr->sid || n.nm != base_ptr->nm || n.pid != base_ptr->pid || n.lk != base_ptr->lk)
                 {
                     if (srec.sid_id != 0)
                         str_peer.note_used(srec.sid_id, lane == kLaneP0);
                     if (!srec.nm_is_num && srec.nm_str_id != 0)
                         str_peer.note_used(srec.nm_str_id, lane == kLaneP0);
                 }
-                if (cur_mut.nsid != base_ptr->nsid && srec.nsid_id != 0)
+                if (n.nsid != base_ptr->nsid && srec.nsid_id != 0)
                     str_peer.note_used(srec.nsid_id, lane == kLaneP0);
-                rec.reserve(48);
-                encode_npc_record_preinterned(cur_mut, base_ptr, false, tier, srec.sid_id, srec.nm_is_num, srec.nm_num,
-                                              srec.nm_str_id, rec, srec.nsid_id);
+                encode_npc_record_preinterned(n, base_ptr, false, tier, {sleeping_now, settled_now}, srec.sid_id,
+                                              srec.nm_is_num, srec.nm_num, srec.nm_str_id, rec, srec.nsid_id);
                 ++stats.npcs_delta;
             }
 
-            lane_npcs[lane].push_back({std::move(rec)});
+            out_recs.seal();
 
             // Late-join look seed: if first_seen/join_wake and snap.looks didn't carry this UID's look, check
             // look_cache
@@ -3095,7 +3121,7 @@ class RecipientEncoder
         // Helper to emit chunked <= mtu_safe T_NPCB datagrams for a lane
         auto emit_lane = [&](uint8_t lane, std::vector<std::string> &out_dgs, bool attach_despawns,
                              bool attach_presence) {
-            const auto &npcs = lane_npcs[lane];
+            const FlatRecs &npcs = lane_npcs_[lane];
             const auto &extras = extra_blobs[lane];
             bool has_work = !npcs.empty() || !extras.empty() || (attach_despawns && !despawn_now.empty()) ||
                             (attach_presence && !pres_list.empty());
@@ -3136,7 +3162,7 @@ class RecipientEncoder
                 uint16_t nc = 0, dc = 0;
                 while (ni < npcs.size())
                 {
-                    const auto &rec = npcs[ni].rec;
+                    const std::string_view rec = npcs.at(ni);
                     if ((nc > 0 || dc > 0) && dg.size() + rec.size() > mtu_safe)
                         break;
                     dg.append(rec);
@@ -3235,9 +3261,43 @@ class RecipientEncoder
         uint8_t last_lane = 0xFF;
     };
 
+    // One lane's NPC records in a single buffer: record i spans [ends[i - 1], ends[i]).
+    struct FlatRecs
+    {
+        std::string bytes;
+        std::vector<uint32_t> ends;
+
+        void clear()
+        {
+            bytes.clear();
+            ends.clear();
+        }
+        void seal()
+        {
+            ends.push_back(static_cast<uint32_t>(bytes.size()));
+        }
+        size_t size() const
+        {
+            return ends.size();
+        }
+        bool empty() const
+        {
+            return ends.empty();
+        }
+        std::string_view at(size_t i) const
+        {
+            const size_t from = i == 0 ? 0 : ends[i - 1];
+            return std::string_view(bytes).substr(from, ends[i] - from);
+        }
+    };
+
     uint64_t tick_ = 0;
     std::array<uint32_t, 3> lane_seq_{};
     double last_pres_at_ = -1e9;
+    FlatRecs lane_npcs_[3];
+    std::unordered_set<int32_t> lost_scratch_;
+    std::unordered_set<int32_t> emitted_scratch_;
+    std::unordered_set<int32_t> quiet_scratch_;
     std::unordered_map<int32_t, SentRec> sent_;
     std::unordered_set<int32_t> active_uids_;
     std::unordered_set<int32_t> settled_uids_;
@@ -3902,7 +3962,44 @@ class NpcBinDecoder
         }
     }
 
+    enum class Reject : uint8_t
+    {
+        none,      // the last feed() was accepted
+        malformed, // truncated, wrong version or unknown section
+        over_cap   // a section would grow its pending queue past kMaxExtraVecCap
+    };
+
+    Reject last_reject() const
+    {
+        return reject_;
+    }
+
     bool feed(std::string_view dg, StrTable &str_tab, double now)
+    {
+        reject_ = Reject::malformed;
+        const bool ok = feed_datagram(dg, str_tab, now);
+        if (ok)
+            reject_ = Reject::none;
+        return ok;
+    }
+
+  private:
+    // True when `incoming` more records would push a pending queue past the cap; the datagram is then refused
+    // so a peer cannot make the queues grow faster than the net thread drains them.
+    //
+    // Everything decoded before the refusing record stays applied, as it does for a truncated datagram. That is
+    // deliberate: the NPC records and earlier sections are individually valid, and the sender's later deltas are
+    // encoded against them, so discarding them would leave the baselines behind the sender and corrupt every
+    // following delta for those NPCs. Only the refusing record and what follows it in the datagram are lost.
+    bool over_cap(size_t pending, size_t incoming = 1)
+    {
+        if (pending + incoming <= kMaxExtraVecCap)
+            return false;
+        reject_ = Reject::over_cap;
+        return true;
+    }
+
+    bool feed_datagram(std::string_view dg, StrTable &str_tab, double now)
     {
         (void)now;
         if (dg.size() < 24 || dg[0] != 'S' || dg[1] != '2' || static_cast<uint8_t>(dg[2]) != kProtoVer ||
@@ -4079,6 +4176,8 @@ class NpcBinDecoder
                         mr.path = *sv;
                         if (!mr.path.empty())
                         {
+                            if (over_cap(pending_montages_.size()))
+                                return false;
                             pending_montages_.push_back(std::move(mr));
                             any_applied = true;
                         }
@@ -4096,18 +4195,24 @@ class NpcBinDecoder
                         return false;
                     if (wr.sid_id == 0)
                     {
+                        if (over_cap(pending_weapons_.size()))
+                            return false;
                         wr.sid.clear();
                         pending_weapons_.push_back(std::move(wr));
                         any_applied = true;
                     }
                     else if (const std::string *sv = str_tab.lookup(wr.sid_id))
                     {
+                        if (over_cap(pending_weapons_.size()))
+                            return false;
                         wr.sid = *sv;
                         pending_weapons_.push_back(std::move(wr));
                         any_applied = true;
                     }
                     else
                     {
+                        if (pending_wpn_ids_.count(wr.uid) == 0 && over_cap(pending_wpn_ids_.size()))
+                            return false;
                         pending_wpn_ids_[wr.uid] = wr.sid_id;
                     }
                 }
@@ -4120,6 +4225,8 @@ class NpcBinDecoder
                     for (int q = 0; q < 3 * br.n; ++q)
                         if (!r.i32(br.d[(size_t)q]))
                             return false;
+                    if (over_cap(pending_bullets_.size()))
+                        return false;
                     pending_bullets_.push_back(br);
                     any_applied = true;
                 }
@@ -4127,6 +4234,8 @@ class NpcBinDecoder
                 {
                     CoverRec cr;
                     if (!r.i32(cr.uid) || !r.i16(cr.pp) || !r.i16(cr.pv) || !r.bytes(cr.raw.data(), 160))
+                        return false;
+                    if (over_cap(pending_covers_.size()))
                         return false;
                     pending_covers_.push_back(cr);
                     any_applied = true;
@@ -4140,6 +4249,8 @@ class NpcBinDecoder
                     {
                         if (!sv->empty())
                         {
+                            if (over_cap(pending_looks_.size()))
+                                return false;
                             lr.look = *sv;
                             pending_looks_.push_back(std::move(lr));
                             any_applied = true;
@@ -4147,13 +4258,15 @@ class NpcBinDecoder
                     }
                     else if (lr.look_id != 0)
                     {
+                        if (pending_look_ids_.count(lr.uid) == 0 && over_cap(pending_look_ids_.size()))
+                            return false;
                         pending_look_ids_[lr.uid] = lr.look_id;
                     }
                 }
                 else if (sec == kSecNu)
                 {
                     uint16_t cnt = 0;
-                    if (!r.u16(cnt))
+                    if (!r.u16(cnt) || over_cap(pending_nu_.size(), cnt))
                         return false;
                     for (uint16_t q = 0; q < cnt; ++q)
                     {
@@ -4171,7 +4284,7 @@ class NpcBinDecoder
                 else if (sec == kSecLost)
                 {
                     uint16_t cnt = 0;
-                    if (!r.u16(cnt))
+                    if (!r.u16(cnt) || over_cap(pending_lost_.size(), cnt))
                         return false;
                     for (uint16_t q = 0; q < cnt; ++q)
                     {
@@ -4210,6 +4323,7 @@ class NpcBinDecoder
         return true;
     }
 
+  public:
     // Non-destructive render of currently accumulated pending deltas.
     bool render_tags(std::string &nn_tag, std::string &nl_tag) const
     {
@@ -4348,6 +4462,7 @@ class NpcBinDecoder
     std::unordered_map<int32_t, uint16_t> pending_look_ids_;
     std::unordered_map<int32_t, uint16_t> pending_wpn_ids_;
     std::vector<MontageRec> pending_mon_ids_;
+    Reject reject_ = Reject::none;
     int64_t last_host_ms_ = 0;
     int64_t pending_host_ms_ = 0;
     double host_r_ = 0.0;
