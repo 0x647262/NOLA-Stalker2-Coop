@@ -1690,7 +1690,7 @@ inline bool deserialize_snapshot(std::string_view blob, NpcSnapshot &out)
     if (r.rem() > 0)
     {
         uint16_t n_hits = 0;
-        if (!r.u16(n_hits) || n_hits > kMaxExtraVecCap)
+        if (!r.u16(n_hits) || n_hits > kMaxExtraVecCap || !fits(n_hits, 11))
             return false;
         out.hits.resize(n_hits);
         for (uint16_t i = 0; i < n_hits; ++i)
@@ -3765,6 +3765,7 @@ class NpcBinDecoder
         pending_look_ids_.clear();
         pending_wpn_ids_.clear();
         pending_mon_ids_.clear();
+        resolve_deferred_ = false;
         last_host_ms_ = 0;
         host_r_ = 0.0;
         has_radius_ = false;
@@ -3784,6 +3785,7 @@ class NpcBinDecoder
         pending_look_ids_.clear();
         pending_wpn_ids_.clear();
         pending_mon_ids_.clear();
+        resolve_deferred_ = false;
     }
 
     // Marks every cached NPC row for full re-emit on the next extract.
@@ -3828,9 +3830,14 @@ class NpcBinDecoder
         return it == baselines_.end() ? nullptr : &it->second;
     }
 
-    // Resolve any strings that arrived late via T_STR resend
+    // Resolve any strings that arrived late via T_STR resend.
+    //
+    // The look, weapon and montage loops move a resolved record into its pending queue. A queue already at
+    // kMaxExtraVecCap leaves the record in its pending_*_ids_ map instead, so nothing is lost and both containers stay
+    // bounded; feed() retries it once the net thread has drained the queue.
     void resolve_pending(StrTable &str_tab)
     {
+        resolve_deferred_ = false;
         for (auto it = pending_sid_ids_.begin(); it != pending_sid_ids_.end();)
         {
             if (const std::string *sv = str_tab.peek(it->second))
@@ -3883,6 +3890,11 @@ class NpcBinDecoder
         {
             if (const std::string *sv = str_tab.peek(it->second))
             {
+                if (pending_looks_.size() >= kMaxExtraVecCap)
+                {
+                    resolve_deferred_ = true;
+                    break;
+                }
                 pending_looks_.push_back({it->first, *sv, it->second});
                 dirty_ = true;
                 it = pending_look_ids_.erase(it);
@@ -3894,6 +3906,11 @@ class NpcBinDecoder
         {
             if (const std::string *sv = str_tab.peek(it->second))
             {
+                if (pending_weapons_.size() >= kMaxExtraVecCap)
+                {
+                    resolve_deferred_ = true;
+                    break;
+                }
                 pending_weapons_.push_back({it->first, *sv, it->second});
                 dirty_ = true;
                 it = pending_wpn_ids_.erase(it);
@@ -3905,6 +3922,11 @@ class NpcBinDecoder
         {
             if (const std::string *sv = str_tab.peek(it->path_id))
             {
+                if (pending_montages_.size() >= kMaxExtraVecCap)
+                {
+                    resolve_deferred_ = true;
+                    break;
+                }
                 it->path = *sv;
                 pending_montages_.push_back(std::move(*it));
                 dirty_ = true;
@@ -3925,6 +3947,12 @@ class NpcBinDecoder
     Reject last_reject() const
     {
         return reject_;
+    }
+
+    // Unresolved montages dropped (oldest first) because their queue was full, since construction.
+    uint64_t mon_dropped() const
+    {
+        return mon_dropped_;
     }
 
     bool feed(std::string_view dg, StrTable &str_tab, double now)
@@ -3982,6 +4010,8 @@ class NpcBinDecoder
         has_lane_seq_[lane] = true;
 
         str_tab.ensure_epoch(ep);
+        if (resolve_deferred_)
+            resolve_pending(str_tab);
         if (host_ms > last_host_ms_)
             last_host_ms_ = host_ms;
 
@@ -4000,7 +4030,25 @@ class NpcBinDecoder
                 hp_scale_ = hs;
         }
 
+        // Everything applied above stays applied however this datagram ends, so every exit, including each early
+        // `return false`, must leave the decoder marked pending.
         bool any_applied = false;
+        struct MarkPending
+        {
+            NpcBinDecoder &dec;
+            int64_t host_ms;
+            const bool &applied;
+            ~MarkPending()
+            {
+                if (!applied)
+                    return;
+                if (host_ms > 0)
+                    dec.pending_host_ms_ =
+                        (dec.pending_host_ms_ == 0) ? host_ms : (std::max)(dec.pending_host_ms_, host_ms);
+                dec.has_any_ = true;
+                dec.dirty_ = true;
+            }
+        } mark_pending{*this, host_ms, any_applied};
         for (uint16_t i = 0; i < nc; ++i)
         {
             NpcState st;
@@ -4137,8 +4185,15 @@ class NpcBinDecoder
                     }
                     else if (mr.path_id != 0)
                     {
-                        if (pending_mon_ids_.size() < 64)
-                            pending_mon_ids_.push_back(std::move(mr));
+                        // Only a T_STR drains this queue, and it can stay starved for seconds under loss. A montage is
+                        // a moment of animation, so the oldest waiting one is dropped (and counted) rather than
+                        // refusing the datagram and losing the weapon, look and lost-uid sections that follow it.
+                        if (pending_mon_ids_.size() >= kMaxExtraVecCap)
+                        {
+                            pending_mon_ids_.erase(pending_mon_ids_.begin());
+                            ++mon_dropped_;
+                        }
+                        pending_mon_ids_.push_back(std::move(mr));
                     }
                 }
                 else if (sec == kSecWeapon)
@@ -4253,8 +4308,10 @@ class NpcBinDecoder
                     HitReactRec hr;
                     if (!r.i32(hr.uid) || !r.u16(hr.seq) || !r.u8(hr.part) || !r.i16(hr.dir_cdeg) || !r.i16(hr.v_cdeg))
                         return false;
-                    if (hr.uid != 0 && hr.seq != 0 && pending_hits_.size() < kMaxExtraVecCap)
+                    if (hr.uid != 0 && hr.seq != 0)
                     {
+                        if (over_cap(pending_hits_.size()))
+                            return false;
                         pending_hits_.push_back(hr);
                         any_applied = true;
                     }
@@ -4264,14 +4321,6 @@ class NpcBinDecoder
                     return false;
                 }
             }
-        }
-
-        if (any_applied)
-        {
-            if (host_ms > 0)
-                pending_host_ms_ = (pending_host_ms_ == 0) ? host_ms : (std::max)(pending_host_ms_, host_ms);
-            has_any_ = true;
-            dirty_ = true;
         }
         return true;
     }
@@ -4415,6 +4464,8 @@ class NpcBinDecoder
     std::unordered_map<int32_t, uint16_t> pending_look_ids_;
     std::unordered_map<int32_t, uint16_t> pending_wpn_ids_;
     std::vector<MontageRec> pending_mon_ids_;
+    bool resolve_deferred_ = false; // a resolvable record was left in its pending_*_ids_ map because its queue was full
+    uint64_t mon_dropped_ = 0;
     Reject reject_ = Reject::none;
     int64_t last_host_ms_ = 0;
     int64_t pending_host_ms_ = 0;

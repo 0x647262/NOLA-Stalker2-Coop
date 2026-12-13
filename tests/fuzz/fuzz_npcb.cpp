@@ -874,6 +874,7 @@ int decoder_bounds_selftest()
         {"look awaiting its text", true, [](std::string &d, int32_t uid) { sec_look(d, uid, 98); }},
         {"nu", false, [](std::string &d, int32_t uid) { sec_nu(d, 1, uid); }},
         {"lost", false, [](std::string &d, int32_t uid) { sec_lost(d, 1, uid); }},
+        {"hit react", false, [](std::string &d, int32_t uid) { sec_hit(d, uid); }},
     };
 
     for (const Kind &k : kinds)
@@ -907,7 +908,9 @@ int decoder_bounds_selftest()
     }
 
     // A refused datagram keeps what was decoded before the refusing record: the NPC row and the earlier section stay
-    // applied (the sender's later deltas are built on that row), and only the refusing record is lost.
+    // applied (the sender's later deltas are built on that row), and only the refusing record is lost. The decoder is
+    // drained first, so nothing but the refused datagram itself can mark it pending.
+    for (int why = 0; why < 2; ++why)
     {
         StrTable tab;
         NpcBinDecoder dec;
@@ -916,6 +919,8 @@ int decoder_bounds_selftest()
             sec_bullet(fill, 1000 + q);
         fill.push_back(static_cast<char>(kSecEnd));
         const bool filled = dec.feed(fill, tab, 1.0);
+        BinDeltaBatch filled_out;
+        const bool filled_drained = dec.extract_batch(filled_out) && !dec.has_pending_render();
 
         NpcState npc;
         npc.uid = 77;
@@ -924,15 +929,125 @@ int decoder_bounds_selftest()
         std::string d = npcb_header(kPktHasExtra, 2, 1);
         encode_npc_record_preinterned(npc, nullptr, true, 0, {}, 0, true, 5, 0, d);
         sec_cover(d, 77);
-        sec_bullet(d, 9000);
+        if (why == 0)
+        {
+            for (int q = 0; q < kCap; ++q)
+                sec_bullet(d, 9000 + q);
+            sec_bullet(d, 20000);
+        }
+        else
+            d.push_back(static_cast<char>(0x7f)); // an unknown section
         d.push_back(static_cast<char>(kSecEnd));
-        const bool refused = !dec.feed(d, tab, 1.0) && dec.last_reject() == Reject::over_cap;
+        const bool refused =
+            !dec.feed(d, tab, 1.0) && dec.last_reject() == (why == 0 ? Reject::over_cap : Reject::malformed);
+        const bool pending = dec.has_pending_render();
         const NpcState *row = dec.find(77);
         BinDeltaBatch drained;
         const bool extracted = dec.extract_batch(drained);
-        check(filled && refused && row && row->x == 123 && extracted && drained.covers.size() == 1 &&
-                  drained.bullets.size() == kMaxExtraVecCap,
-              "a refused datagram keeps its NPC rows and earlier sections and drops only the refusing record");
+        check(filled && filled_drained && refused && pending && row && row->x == 123 && extracted &&
+                  drained.dirty_rows.count(77) == 1 && drained.covers.size() == 1 &&
+                  drained.bullets.size() == (why == 0 ? kMaxExtraVecCap : 0),
+              why == 0 ? "a datagram refused over the cap keeps its NPC rows and earlier sections, marked pending"
+                       : "a malformed datagram keeps its NPC rows and earlier sections, marked pending");
+    }
+
+    // Unresolved montages stay bounded: past the cap the oldest is dropped and counted, and the datagram (with the
+    // sections after it) is still accepted.
+    {
+        StrTable tab;
+        NpcBinDecoder dec;
+        std::string d = npcb_header(kPktHasExtra, 1);
+        for (int q = 0; q < kCap; ++q)
+            sec_montage(d, 1000 + q, 98);
+        d.push_back(static_cast<char>(kSecEnd));
+        const bool full_ok = dec.feed(d, tab, 1.0) && dec.last_reject() == Reject::none;
+        std::string more = npcb_header(kPktHasExtra, 2);
+        sec_montage(more, 9000, 98);
+        more.push_back(static_cast<char>(kSecEnd));
+        const bool accepted = dec.feed(more, tab, 1.0) && dec.last_reject() == Reject::none;
+        tab.feed_defs(str_defs_dg({{98, "late_text"}}));
+        dec.resolve_pending(tab);
+        BinDeltaBatch drained;
+        const bool extracted = dec.extract_batch(drained);
+        bool has_new = false, has_oldest = false;
+        for (const auto &m : drained.montages)
+        {
+            has_new = has_new || m.uid == 9000;
+            has_oldest = has_oldest || m.uid == 1000;
+        }
+        check(full_ok && accepted && extracted && drained.montages.size() == kMaxExtraVecCap && has_new &&
+                  !has_oldest && dec.mon_dropped() == 1,
+              "unresolved montages past the cap drop the oldest and keep the datagram");
+    }
+
+    // A string definition that resolves more records than the queue holds must not grow the queue: the surplus waits
+    // in its pending map and joins the queue after the drain, with nothing lost.
+    {
+        struct Late
+        {
+            const char *name;
+            void (*add)(std::string &, int32_t uid, uint16_t id);
+            size_t (*count)(const BinDeltaBatch &);
+        };
+        const Late kinds_late[] = {
+            {"look", [](std::string &d, int32_t uid, uint16_t id) { sec_look(d, uid, id); },
+             [](const BinDeltaBatch &b) { return b.looks.size(); }},
+            {"weapon", [](std::string &d, int32_t uid, uint16_t id) { sec_weapon(d, uid, id); },
+             [](const BinDeltaBatch &b) { return b.weapons.size(); }},
+            {"montage", [](std::string &d, int32_t uid, uint16_t id) { sec_montage(d, uid, id); },
+             [](const BinDeltaBatch &b) { return b.montages.size(); }},
+        };
+        for (const Late &k : kinds_late)
+        {
+            StrTable tab;
+            NpcBinDecoder dec;
+            uint32_t seq = 1;
+            bool fed = true;
+            constexpr int kRounds = 2;
+            const auto round_dg = [&](int round) {
+                std::string d = npcb_header(kPktHasExtra, seq++);
+                for (int q = 0; q < kCap; ++q)
+                    k.add(d, 1000 + round * kCap + q, static_cast<uint16_t>(200 + round));
+                d.push_back(static_cast<char>(kSecEnd));
+                return d;
+            };
+            for (int round = 0; round < kRounds; ++round)
+            {
+                fed = fed && dec.feed(round_dg(round), tab, 1.0) && dec.last_reject() == Reject::none;
+                tab.feed_defs(str_defs_dg({{static_cast<uint16_t>(200 + round), "late_text"}}));
+                dec.resolve_pending(tab);
+            }
+            // The second round's records are resolvable but the queue is full, so they wait in the pending map. A
+            // third round then never grows that map: looks and weapons refuse it; montages (transient) drop the
+            // oldest waiting records for the newer ones and keep the datagram.
+            const bool is_montage = std::string(k.name) == "montage";
+            const bool third_fed = dec.feed(round_dg(kRounds), tab, 1.0);
+            const bool third_ok = is_montage ? third_fed && dec.last_reject() == Reject::none &&
+                                                   dec.mon_dropped() == static_cast<uint64_t>(kCap)
+                                             : !third_fed && dec.last_reject() == Reject::over_cap;
+            BinDeltaBatch first;
+            const bool extracted = dec.extract_batch(first);
+            const size_t first_n = k.count(first);
+            size_t total = first_n;
+            // Deferred records rejoin the queue on the next datagram, so a few drain rounds recover all of them.
+            for (int round = 0; round < kRounds + 1; ++round)
+            {
+                std::string idle = npcb_header(0, seq++);
+                fed = fed && dec.feed(idle, tab, 1.0);
+                BinDeltaBatch next;
+                if (dec.extract_batch(next))
+                {
+                    if (k.count(next) > kMaxExtraVecCap)
+                        fed = false;
+                    total += k.count(next);
+                }
+            }
+            const std::string label =
+                std::string(k.name) + ": a definition resolving more records than the cap keeps every queue bounded";
+            // Montages: the third round (never defined) replaced the deferred second round in the pending map.
+            const size_t want_total = static_cast<size_t>(is_montage ? kRounds - 1 : kRounds) * kMaxExtraVecCap;
+            check(fed && third_ok && extracted && first_n == kMaxExtraVecCap && total == want_total, label.c_str());
+        }
     }
 
     // A single section whose count alone exceeds the cap is refused before any record is read.
@@ -1029,6 +1144,22 @@ int decoder_bounds_selftest()
                                     out.bullets.capacity(), out.covers.capacity(),   out.looks.capacity(),
                                     out.nu.capacity(),      out.lost_uids.capacity()};
             all = all && rejected && caps[k] == 0;
+        }
+        // The hit list follows the lost list; a count the remaining bytes cannot back is refused unsized.
+        {
+            std::string d = "S2NS";
+            BufW w(d);
+            w.u8(1);
+            w.i64(1000);
+            w.u8(1);
+            w.i64(0);
+            w.i32(100);
+            w.u32(0);
+            for (int q = 0; q < 8; ++q)
+                w.u16(0);
+            w.u16(static_cast<uint16_t>(kCap));
+            NpcSnapshot out;
+            all = all && !deserialize_snapshot(d, out) && out.hits.capacity() == 0;
         }
         check(all, "snapshot counts that exceed the remaining bytes are refused before any vector is sized");
     }
