@@ -41,7 +41,7 @@ Hub player stashes (`PlayerStash`) are synchronized as an authoritative full-`IS
 - **Backup ring**: before any host wipe, the current container is written to `NolaMeta\nola_stash_bak_<guid>.txt` (5 generations per save; removed by the meta GC together with the save's meta).
 - **`stashrestore`** (console): restores the current save's newest backup; `<k>` picks a generation, `<SAVE8>#<k>` another save's (the 8-character prefix must match exactly one save), `list` shows all.
 - **Lossless apply**: records the client cannot create are carried verbatim in its next upload; the host only adds missing records when nothing extra is in its container (`mode=add`, no wipe).
-- **Close capture**: on host close a final capture is used only if it differs from the last poll by at most 3 records (`why=close_skip` otherwise).
+- **Close capture**: on host close a final capture is used only if it differs from the last poll by at most 3 records (`why=close_skip` otherwise). After a skipped or unreadable close, `#SS` reports `base=0` and clients get no lock (`why=host_close_unread`) until the host reopens the stash, which republishes its container (`why=late_capture`).
 - **Hot reload**: payload, `ver`, `hostBase` and the applied flag ride the host hot-reload envelope (world TLVs `0x000A`-`0x000C`), so joiners are not blocked after a reload.
 
 ---

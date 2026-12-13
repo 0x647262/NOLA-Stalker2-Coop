@@ -3155,8 +3155,24 @@ int main()
             G.mockPawnItems.push_back(mkItem(100 + i, 1, "Junk"));
         G.stashOpen = false;
         tick(0.0);
-        check(vault_log_has("stash.update act=skip why=close_skip") && ssState() == "-1|1|0|1",
-              "stash-close: a final capture far from the last poll is dropped");
+        check(vault_log_has("stash.update act=skip why=close_skip") && ssState() == "-1|1|0|0",
+              "stash-close: a final capture far from the last poll is dropped and the payload is no longer the Host's");
+        // Until the Host reopens, a client cannot lock the stash (it could take items the Host already took).
+        vault_clear_logs();
+        G.scConsumer("1|9|1", sc, 0);
+        check(vault_log_has("stash.lock act=deny why=host_close_unread") && !vault_log_has("stash.lock act=acquire"),
+              "stash-close: a client claim after an unread Host close is refused");
+        G.stashOpen = true;
+        tick(0.5);
+        G.stashOpen = false;
+        tick(0.5);
+        check(vault_log_has("stash.update ok=1 why=late_capture") && ssState() == "-1|2|0|1",
+              "stash-close: the Host's reopen republishes its container");
+        G.scConsumer("1|10|2", sc, 0);
+        check(vault_log_has("stash.lock act=acquire pid=2"),
+              "stash-close: a client claim is granted again after the Host's reopen");
+        G.scConsumer("0", sc, 0);
+        tick(0.5);
 
         // A DLL reload resumes the payload, its version and the applied flag.
         hostStash("S1;1|GunFora", true);
@@ -3264,8 +3280,8 @@ int main()
         G.stashOpen = false;
         tick(0.0);
         check(vault_log_has("stash.capture ok=0 who=host why=close") && !vault_log_has("stash.update") &&
-                  ssState() == "-1|1|0|1",
-              "stash-close: a failed capture is logged and never counted as an unchanged stash");
+                  ssState() == "-1|1|0|0",
+              "stash-close: a failed capture is logged, never counted as an unchanged stash, and blocks client locks");
         G.mockPawnReady = true;
         G.stashOpen = true;
         tick(0.5);

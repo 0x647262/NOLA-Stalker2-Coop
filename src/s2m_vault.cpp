@@ -2126,12 +2126,19 @@ void host_release_lock(const char *why)
     x0::io_urgent("stash_lock");
 }
 
+// The payload reflects the Host's own container: it started from a capture, and no Host close since then went
+// unread. Until then a client gets no lock (it could take items the Host already took).
+bool host_stash_ready()
+{
+    return H.stash.ver > 0 && H.stash.hostBase && !H.stash.closeCapUnknown;
+}
+
 std::string host_out_ss()
 {
     if (!x0::is_host() || !stash_on())
         return {};
     return std::to_string(H.stash.lockHolder) + "|" + std::to_string(H.stash.ver) + "|" +
-           std::to_string((int)H.stash.lockState) + "|" + (H.stash.hostBase ? "1" : "0");
+           std::to_string((int)H.stash.lockState) + "|" + (host_stash_ready() ? "1" : "0");
 }
 
 // A client wants the shared stash while NOLA holds no capture of the Host's own container: no lock is granted, and
@@ -2142,7 +2149,8 @@ void host_note_uncaptured(int vi, int pid, double now)
     if (now - hv.stDenyLogAt >= 2.0)
     {
         hv.stDenyLogAt = now;
-        x0::logf("stash.lock act=deny why=host_uncaptured pid=%d view=%d ver=%llu base=%d", pid, vi,
+        x0::logf("stash.lock act=deny why=%s pid=%d view=%d ver=%llu base=%d",
+                 H.stash.closeCapUnknown ? "host_close_unread" : "host_uncaptured", pid, vi,
                  (unsigned long long)H.stash.ver, H.stash.hostBase ? 1 : 0);
     }
     if (!H.stash.hintShown)
@@ -2180,7 +2188,7 @@ void host_in_sc(int vi, std::string_view val)
     {
         // A client is waiting at the stash because the Host's baseline is missing; it holds no lock.
         hv.scAt = now;
-        if (H.stash.ver == 0 || !H.stash.hostBase)
+        if (!host_stash_ready())
             host_note_uncaptured(vi, pid, now);
         return;
     }
@@ -2201,7 +2209,7 @@ void host_in_sc(int vi, std::string_view val)
         }
         if (H.stash.lockHolder == -1 && H.stash.lockState == StashLock::Idle)
         {
-            if (H.stash.ver == 0 || !H.stash.hostBase)
+            if (!host_stash_ready())
             {
                 host_note_uncaptured(vi, pid, now);
                 return;
@@ -2884,12 +2892,16 @@ void host_stash_on_close()
         finOk = false;
         // The last edits before the close are unknown: the next open republishes the container (late_capture).
         S.closeCapUnknown = true;
+        S.hintShown = false; // a waiting client gets the Host the open-it-again hint
     }
     const std::string &snap = finOk ? fin : S.liveSnap;
     if (snap != S.openSnap)
         host_stash_set_payload(snap, false, finOk ? "close" : "close_poll");
     else if (unreadable)
+    {
         S.closeCapUnknown = true;
+        S.hintShown = false; // a waiting client gets the Host the open-it-again hint
+    }
 }
 
 void host_stash_tick(double now)
