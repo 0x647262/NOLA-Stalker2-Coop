@@ -171,6 +171,8 @@ struct Body
     std::string armorGen;
     std::string armorKey;
     std::string armorPicks; // generator picks of the last successful redress, joined with '/'
+    std::string armorList;  // picks the sender's body held, as received; empty without a list
+    lg::EqLatch eqLatch;    // last list received for the current worn items
     lg::PartWatch parts;
     double armorTryAt = 0;
     int armorFails = 0;
@@ -208,6 +210,7 @@ struct Body
     bool adoptOnly = false;
     double findAt = 0;
     std::optional<double> askedAt;
+    int spawnDiag = 0; // spawn diagnostics logged for the current ask: 0 none, 1 first poll, 2 at 5 s
     bool hasSx = false;
     double sx = 0, sy = 0;
     double hpLo = 0, hpHi = 0;
@@ -512,6 +515,8 @@ struct St
     double eqNextAt = 0;
     uint64_t eqLastPawn = 0;
     std::string eqCached;
+    lg::EqPicks eqPicks;
+    std::string eqLogged;
     bool wasGateBusy = false;
     std::vector<std::pair<x0::Mod, m01::OwnCheck>> own;
     m01::Ext ext;
@@ -631,7 +636,7 @@ bool body_gate();
 
 int pup_num(const Ref &o);
 bool max_hp(const Ref &o, double &mh);
-Ref pup_find(Body &P, const Vec3 &lp, double lo, double hi);
+Ref pup_find(Body &P, const Vec3 &lp, double lo, double hi, lg::FindRej *rej = nullptr);
 
 void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const char *sid, double lo, double hi,
                const char *tag);

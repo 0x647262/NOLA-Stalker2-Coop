@@ -11,13 +11,18 @@ extern "C" bool s2m_bodies_redress_none(uint64_t, const char *)
 {
     return false;
 }
-extern "C" bool s2m_bodies_redress_ex_none(uint64_t, const char *, const char *, bool, char *, int, int *)
+extern "C" bool s2m_bodies_redress_ex_none(uint64_t, const char *, const char *, bool, char *, int, int *, const char *)
+{
+    return false;
+}
+extern "C" bool s2m_bodies_body_picks_none(uint64_t, char *, int)
 {
     return false;
 }
 #pragma comment(linker, "/alternatename:s2x_spawn_actor=s2m_bodies_spawn_actor_none")
 #pragma comment(linker, "/alternatename:s2n_nat_redress=s2m_bodies_redress_none")
 #pragma comment(linker, "/alternatename:s2n_nat_redress_ex=s2m_bodies_redress_ex_none")
+#pragma comment(linker, "/alternatename:s2n_nat_body_picks=s2m_bodies_body_picks_none")
 
 namespace s2m_bodies
 {
@@ -1137,6 +1142,8 @@ void drop_body(Body &B)
     B.armorGen.clear();
     B.armorKey.clear();
     B.armorPicks.clear();
+    B.armorList.clear();
+    B.eqLatch = lg::EqLatch{};
     B.parts = lg::PartWatch{};
     B.armorTryAt = 0;
     B.armorFails = 0;
@@ -1420,12 +1427,15 @@ bool max_hp(const Ref &o, double &mh)
     mh = f;
     return true;
 }
-Ref pup_find(Body &P, const Vec3 &lp, double lo, double hi)
+// Adopts a body pawn near the local player, or, while a spawn is pending, near the point it was asked
+// for: the player may have run on by the time the pawn is realised. `rej` counts why candidates fell out.
+Ref pup_find(Body &P, const Vec3 &lp, double lo, double hi, lg::FindRej *rej)
 {
     Ref best;
     bool bNew = false;
     int bNum = 0;
     double r = FL("pupadoptr", 5000);
+    const bool anchored = P.spawnAt && P.hasSx;
     for (const Ref &o : x0::all_of(L"Pawn"))
     {
         if (!valid(o) || o.same(P.pawn) || is_body(o))
@@ -1433,21 +1443,47 @@ Ref pup_find(Body &P, const Vec3 &lp, double lo, double hi)
         std::string full = x0::full_name(o);
         if (full.find("BP_AI_Human_C") == std::string::npos)
             continue;
+        if (rej)
+            rej->cand++;
         double mh;
         if (!max_hp(o, mh) || mh < lo || mh > hi)
+        {
+            if (rej)
+                rej->hp++;
             continue;
+        }
         bool alive = false;
         if (!bcall(o, L"IsAlive", alive) || !alive)
+        {
+            if (rej)
+                rej->alive++;
             continue;
+        }
         if (P.bad.count(strip_full(full)))
+        {
+            if (rej)
+                rej->bad++;
             continue;
+        }
         if (!valid(pref(o, "Mesh")))
+        {
+            if (rej)
+                rej->mesh++;
             continue;
+        }
         Vec3 q;
         if (!loc(o, q))
+        {
+            if (rej)
+                rej->mesh++;
             continue;
-        if ((q.x - lp.x) * (q.x - lp.x) + (q.y - lp.y) * (q.y - lp.y) > r * r)
+        }
+        if (!lg::adopt_in_range(q.x, q.y, lp.x, lp.y, r, anchored, P.sx, P.sy, lg::kAdoptAnchorR))
+        {
+            if (rej)
+                rej->dist++;
             continue;
+        }
         bool isNew = !(P.hasBefore && P.before.count(full));
         int n = pup_num(o);
         if (!has(best) || (isNew && !bNew) || (isNew == bNew && n < bNum))
@@ -1472,11 +1508,29 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         Ref best;
         bool bdSet = false;
         double bd = 0;
+        lg::FindRej rej;
         if (adopt)
         {
-            best = pup_find(P, lp, lo, hi);
+            best = pup_find(P, lp, lo, hi, &rej);
             bdSet = true;
             bd = 0;
+        }
+        // Once per ask: where the player and the spawn point are and why candidates were refused, at
+        // the first poll, at 5 s and at timeout.
+        const double askAge = now - P.askedAt.value_or(now);
+        const int diagPhase = P.spawnDiag == 0 ? 1 : (P.spawnDiag == 1 && askAge >= 5.0 ? 2 : 0);
+        auto spawn_diag = [&](const char *phase) {
+            if (!adopt)
+                return;
+            LOG(fmt("body.spawn_poll kind=%s phase=%s found=%d age_s=%.1f lp=%.0f,%.0f spawn=%.0f,%.0f "
+                    "lp_to_spawn_cm=%.0f %s",
+                    tag, phase, has(best) ? 1 : 0, askAge, lp.x, lp.y, P.sx, P.sy,
+                    std::sqrt((lp.x - P.sx) * (lp.x - P.sx) + (lp.y - P.sy) * (lp.y - P.sy)), rej.str().c_str()));
+        };
+        if (diagPhase)
+        {
+            P.spawnDiag = diagPhase;
+            spawn_diag(diagPhase == 1 ? "first" : "5s");
         }
         if (!bdSet)
         {
@@ -1518,6 +1572,7 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
                 P.spawnAt = lg::next_spawn_poll(P.askedAt.value_or(now), now);
                 return;
             }
+            spawn_diag("timeout");
             P.spawnAt.reset();
             P.hasBefore = false;
             P.before.clear();
@@ -1550,6 +1605,8 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         P.armorGen.clear();
         P.armorKey.clear();
         P.armorPicks.clear();
+        P.armorList.clear();
+        P.eqLatch = lg::EqLatch{};
         P.armorTryAt = 0;
         P.armorFails = 0;
         P.parts = lg::PartWatch{};
@@ -1663,6 +1720,7 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
             P.hpLo = lo;
             P.hpHi = hi;
             P.askedAt = now;
+            P.spawnDiag = 0;
             P.spawnAt = now;
             P.adoptOnly = true;
             return;
@@ -1696,13 +1754,8 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
         return;
     if (FL("bodysafe", 1) == 1 && now - P.lastSpawn.value_or(-1e9) < FL("spawngap", 10))
         return;
-    double sx = r.x, sy = r.y, sz = r.z;
-    if ((sx - lp.x) * (sx - lp.x) + (sy - lp.y) * (sy - lp.y) > 3000.0 * 3000.0)
-    {
-        sx = lp.x + 300;
-        sy = lp.y;
-        sz = lp.z;
-    }
+    const lg::XY sp = lg::spawn_point(r.x, r.y, r.z, lp.x, lp.y, lp.z, 3000.0);
+    const double sx = sp.x, sy = sp.y, sz = sp.z;
     P.hasBefore = true;
     P.before.clear();
     for (const Ref &o : x0::all_of(L"Pawn"))
@@ -1729,6 +1782,7 @@ void pup_spawn(Body &P, const lg::RSnap &r, const Vec3 &lp, double now, const ch
                                .run();
     LOG(fmt("body.spawn_req ok=%d kind=%s sid=%s", ok ? 1 : 0, tag, sid));
     P.askedAt = now;
+    P.spawnDiag = 0;
     P.spawnAt = lg::next_spawn_poll(now, now);
     P.asks++;
     P.gaveUp = false;
@@ -1997,7 +2051,8 @@ void far_handoff_tick(Far &F, const lg::RSnap &r, double now, bool jgHold)
     const bool away = now - r.recv > 5 || FL("avatar", 1) != 1 || (life && *life == "d") || any_cine() || jgHold;
     const bool ready = body_ok(P) && P.pos.has && !P.hidden;
     const double since = F.handoffAt;
-    const lg::FarHand h = lg::far_handoff_step(valid(F.actor), ready, away, now, since, FL("farhand", 3));
+    const lg::FarHand h = lg::far_handoff_step(valid(F.actor), ready, away, now, since, FL("farhand", 3),
+                                               P.spawnAt.has_value(), FL("pupwin", 60));
     if (h == lg::FarHand::keep)
     {
         far_move(F, r, now);
@@ -3967,6 +4022,33 @@ void refresh_self_scan()
     s.wasGateBusy = busy;
 }
 
+// "sk_ful_x:v,sk_fac_y:h": the skeletal parts of a pawn with an asset, shown or hidden. Diagnostic only.
+std::string pawn_parts_str(const Ref &pawn)
+{
+    std::string list;
+    int n = 0;
+    for (const Ref &c : comps(pawn, L"/Script/Engine.SkeletalMeshComponent"))
+    {
+        if (!valid(c))
+            continue;
+        Ref a = ocall(c, L"GetSkeletalMeshAsset");
+        if (!valid(a))
+            continue;
+        bool vis = true;
+        bool shown = !bcall(c, L"IsVisible", vis) || vis;
+        bool ons = false;
+        if (x0::prop<bool>(c, "bOwnerNoSee", ons) && ons)
+            shown = false;
+        if (++n > 16)
+            break;
+        if (!list.empty())
+            list += ',';
+        list += lg::det_lower(leaf_dot(sfull(a)));
+        list += shown ? ":v" : ":h";
+    }
+    return list.empty() ? std::string("-") : list;
+}
+
 std::string eq_str()
 {
     if (FL("puparmor", 0) != 1)
@@ -3977,6 +4059,7 @@ std::string eq_str()
     if (!valid(pawn))
     {
         s.eqCached.clear();
+        s.eqPicks = lg::EqPicks{};
         s.eqLastPawn = 0;
         s.eqNextAt = 0;
         return "";
@@ -3986,6 +4069,7 @@ std::string eq_str()
     if (pa != s.eqLastPawn)
     {
         s.eqLastPawn = pa;
+        s.eqPicks = lg::EqPicks{};
         s.eqNextAt = 0;
         s.self.at = 0;
     }
@@ -3999,11 +4083,36 @@ std::string eq_str()
     std::string out = s2m_worn::str(filt);
     if (out.empty())
         out = "-";
-    if (out != s.eqCached)
+    // The generator picks this body holds are read and logged (`list=`) whether or not they are sent;
+    // with `puplist` on they ride the EQ value for a few seconds after a change and then every so often
+    // (the receiver keeps them), so the other side can dress the puppet like this body. Bare ("-")
+    // bodies keep the plain value older peers expect.
+    const bool listOn = FL("puplist", 0) == 1;
+    std::string wire = out;
+    if (out != "-")
     {
-        s.eqCached = out;
-        LOG("body.armor_local eq=" + lf_quote(out));
+        char pk[lg::kEqPicksChars + 1] = {};
+        std::string sample;
+        if (s2n_nat_body_picks(pa, pk, static_cast<int>(sizeof pk)))
+            sample = lg::eq_picks_clean(pk);
+        lg::eq_picks_step(s.eqPicks, out, sample);
+        if (listOn && !s.eqPicks.ready)
+            return s.eqCached;
+        if (listOn && lg::eq_picks_window(s.eqPicks, now))
+            wire = lg::eq_join(out, s.eqPicks.stable);
     }
+    else
+        s.eqPicks = lg::EqPicks{};
+    s.eqCached = wire;
+    const std::string logKey = lg::eq_join(out, s.eqPicks.stable) + (listOn ? "|1" : "|0");
+    if (out == "-" || s.eqPicks.ready)
+        if (logKey != s.eqLogged)
+        {
+            s.eqLogged = logKey;
+            LOG(fmt("body.armor_local eq=%s list=%s sent=%d parts=%s", lf_quote(out).c_str(),
+                    s.eqPicks.stable.empty() ? "-" : lf_quote(s.eqPicks.stable).c_str(), listOn ? 1 : 0,
+                    lf_quote(pawn_parts_str(pawn)).c_str()));
+        }
     return s.eqCached;
 }
 void pup_armor(Body &P)
@@ -4020,14 +4129,15 @@ void pup_armor(Body &P)
     if (now < P.armorTryAt)
         return;
     const auto &gmap = armor_gen_map();
-    const s2m_armor::ResolvedArmor res = s2m_armor::resolve_worn(eqs, gmap);
+    const lg::Dress dress = lg::armor_dress(lg::eq_latch(P.eqLatch, eqs), gmap, FL("puplist", 0) == 1);
+    const s2m_armor::ResolvedArmor &res = dress.armor;
     if (!res.mapped)
     {
         P.eqStr = eqs;
         LOG(fmt("body.armor_unmapped eq=%s table=%zu", lf_quote(eqs).c_str(), gmap.size()));
         return;
     }
-    const std::string wantKey = res.key();
+    const std::string wantKey = dress.key();
     if (!s2m_armor::should_redress(P.armorKey, wantKey))
     {
         P.eqStr = eqs;
@@ -4037,13 +4147,14 @@ void pup_armor(Body &P)
     char picksBuf[512] = {};
     int noop = 0;
     bool ok = s2n_nat_redress_ex(P.pawn.address(), res.suitGen.c_str(), res.helmetMesh.c_str(), true, picksBuf,
-                                 static_cast<int>(sizeof picksBuf), &noop);
+                                 static_cast<int>(sizeof picksBuf), &noop, dress.picks.c_str());
     if (ok)
     {
         P.eqStr = eqs;
         P.armorGen = res.suitGen;
         P.armorKey = wantKey;
         P.armorPicks = picksBuf;
+        P.armorList = dress.picks;
         lg::parts_arm(P.parts, now, false);
         P.armorFails = 0;
         P.state.reset();
@@ -4053,10 +4164,12 @@ void pup_armor(Body &P)
         S().farLookByPid.erase(cur_far_pid());
         far_drop(V().far);
         int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
-        LOG(fmt("body.armor_redress ok=1 noop=%d eq=%s gen=%s helmet=%s picks=%s meshes_before=%d meshes_after=%d",
+        LOG(fmt("body.armor_redress ok=1 noop=%d eq=%s gen=%s helmet=%s picks=%s list=%s meshes_before=%d "
+                "meshes_after=%d",
                 noop, lf_quote(eqs).c_str(), lf_quote(res.suitGen).c_str(),
                 res.helmetMesh.empty() ? "-" : lf_quote(res.helmetMesh).c_str(),
-                picksBuf[0] ? lf_quote(picksBuf).c_str() : "-", mBefore, mAfter));
+                picksBuf[0] ? lf_quote(picksBuf).c_str() : "-",
+                dress.picks.empty() ? "-" : lf_quote(dress.picks).c_str(), mBefore, mAfter));
     }
     else
     {
@@ -4110,7 +4223,7 @@ void pup_parts(Body &P)
         st.push_back(std::move(s));
         refs.push_back(c);
     }
-    const lg::PartPlan plan = lg::parts_plan(lg::parts_picks(P.armorPicks), st);
+    const lg::PartPlan plan = lg::parts_plan(lg::parts_picks(P.armorList.empty() ? P.armorPicks : P.armorList), st);
     const lg::PartAct act = lg::parts_step(P.parts, now, plan);
     int n = 0;
     if (act == lg::PartAct::reshow)
@@ -4142,10 +4255,10 @@ void pup_parts(Body &P)
             list += st[i].asset ? st[i].leaf : std::string("none");
             list += st[i].asset ? (st[i].shown ? ":v" : ":h") : ":n";
         }
-        LOG(fmt("body.puppet_parts chk=%d act=%s picks=%d shown=%d hidden=%d bare=%d lack=%d reshow=%d redress=%d "
-                "list=%s",
-                P.parts.chk, lg::part_act_name(act), plan.picks, plan.shown, plan.hidden, plan.bare, plan.lack, n,
-                P.parts.redress, lf_quote(list).c_str()));
+        LOG(fmt("body.puppet_parts chk=%d act=%s src=%s picks=%d shown=%d hidden=%d bare=%d lack=%d reshow=%d "
+                "redress=%d list=%s",
+                P.parts.chk, lg::part_act_name(act), P.armorList.empty() ? "gen" : "list", plan.picks, plan.shown,
+                plan.hidden, plan.bare, plan.lack, n, P.parts.redress, lf_quote(list).c_str()));
     }
 }
 
@@ -4636,7 +4749,8 @@ void dup_hide(const Ref &o, const char *kind, const std::string &obj = std::stri
     s.dgN++;
     if (s.dgN <= 20 || s.dgN % 50 == 0)
     {
-        std::string msg = std::string("body.dup_hide ok=") + tf(ok) + " kind=" + kind;
+        std::string msg =
+            std::string("body.dup_hide ok=") + tf(ok) + " kind=" + kind + " handoff=" + (V().far.handoff ? "1" : "0");
         if (!obj.empty())
             msg += " obj=" + lf_quote(obj);
         if (maxhp >= 0)
@@ -4698,7 +4812,7 @@ void dup_guard()
         bool farOn = F.on;
         if (farOn && body_held(P))
             dup_hide(P.pawn, "far_puppet");
-        if (!farOn && valid(F.actor))
+        if (lg::dup_hides_farbody(farOn, F.handoff, valid(F.actor)))
             dup_hide(F.actor, "near_farbody");
     }
     double now = x0::now();

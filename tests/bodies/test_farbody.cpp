@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace lg = m01::lg;
@@ -174,6 +175,53 @@ static void test_handoff()
     check(released && shown >= 11, "handoff: no empty frames across the spawn gap");
 }
 
+// The far body is the remote's only body until the near puppet is placed.
+static void test_handoff_pending_spawn()
+{
+    using H = lg::FarHand;
+    // The duplicate guard never hides a far body that is handing over.
+    check(!lg::dup_hides_farbody(false, true, true), "dup guard: a hand-off in progress is not hidden");
+    check(lg::dup_hides_farbody(false, false, true),
+          "dup guard: a lingering far body is hidden once the hand-off is over");
+    check(!lg::dup_hides_farbody(true, false, true), "dup guard: the active far body is not hidden");
+    check(!lg::dup_hides_farbody(false, false, false), "dup guard: nothing to hide without a far body");
+
+    // A spawn that is still pending keeps the far body up past the short bound, to the spawn window.
+    check(lg::far_handoff_step(true, false, false, 14.0, 10.0, 3.0, true, 60.0) == H::keep,
+          "pending spawn: the far body outlives the hand-off bound");
+    check(lg::far_handoff_step(true, false, false, 69.0, 10.0, 3.0, true, 60.0) == H::keep,
+          "pending spawn: still up inside the spawn window");
+    check(lg::far_handoff_step(true, false, false, 70.0, 10.0, 3.0, true, 60.0) == H::abort,
+          "pending spawn: released when the spawn window is over");
+    check(lg::far_handoff_step(true, false, false, 14.0, 10.0, 3.0, false, 60.0) == H::abort,
+          "no spawn pending: the short bound still applies");
+    check(lg::far_handoff_step(true, true, false, 14.0, 10.0, 3.0, true, 60.0) == H::done,
+          "pending spawn: the puppet being placed releases the far body");
+    check(lg::far_handoff_step(true, false, true, 14.0, 10.0, 3.0, true, 60.0) == H::abort,
+          "pending spawn: an away remote still ends it");
+}
+
+static void test_adopt_anchor()
+{
+    const double r = 5000;
+    // The player sprinted 6000 cm on while the pawn was realised at the spawn point.
+    const double lx = 6000, ly = 0, ax = 300, ay = 0;
+    check(lg::adopt_in_range(ax, ay, lx, ly, r, true, ax, ay, lg::kAdoptAnchorR),
+          "adopt: a pawn at the spawn point is taken after the player moved on");
+    check(!lg::adopt_in_range(ax, ay, lx, ly, r, false, ax, ay, lg::kAdoptAnchorR),
+          "adopt: without a pending spawn only the player's range counts");
+    check(lg::adopt_in_range(lx + 100, ly, lx, ly, r, true, ax, ay, lg::kAdoptAnchorR),
+          "adopt: the player's own range still works");
+    check(!lg::adopt_in_range(ax - lg::kAdoptAnchorR - 50, ay, lx, ly, r, true, ax, ay, lg::kAdoptAnchorR),
+          "adopt: a pawn far from both anchors is refused");
+
+    // Spawn point: at the remote when it is in range, otherwise beside the player.
+    const lg::XY in = lg::spawn_point(2000, 0, 5, 0, 0, 7, 3000);
+    check(in.x == 2000 && in.z == 5, "spawn point: in range, at the remote");
+    const lg::XY out = lg::spawn_point(10478, 0, 5, 0, 0, 7, 3000);
+    check(out.x == 300 && out.y == 0 && out.z == 7, "spawn point: out of range, beside the player");
+}
+
 static void test_playout_delay()
 {
     lg::Mover K;
@@ -275,8 +323,168 @@ static void test_parts_watch()
           "parts watch: after the burst the audit ticks slowly");
 }
 
+// The EQ tag value: worn items plus, optionally, the sender's generator picks as one more token.
+static void test_dress_list()
+{
+    const std::unordered_map<std::string, std::string> gmap = {{"Heavy_Svoboda_Armor", "SVO_02_a_MeshGenerator"}};
+
+    // Wire shape: an older peer reads the same worn items whether or not the token is there.
+    const std::string plain = "6=Zz_Nightwatch_Rig";
+    const std::string wire = lg::eq_join(plain, "Ful_zz_01/Hea_zz_01_b_fac_20_01");
+    check(wire == plain + ",P=Ful_zz_01/Hea_zz_01_b_fac_20_01", "dress list: the picks are one extra EQ token");
+    check(s2m_worn::str(s2m_worn::parse(wire)) == s2m_worn::str(s2m_worn::parse(plain)),
+          "dress list: an older peer parses the worn items unchanged");
+    const lg::EqSplit sp = lg::eq_split(wire);
+    check(sp.worn == plain && sp.picks == "Ful_zz_01/Hea_zz_01_b_fac_20_01", "dress list: split returns both parts");
+    check(lg::eq_split(plain).picks.empty() && lg::eq_split(plain).worn == plain,
+          "dress list: no token, no list, worn untouched");
+    check(lg::eq_join("-", "") == "-" && lg::eq_join(plain, "") == plain, "dress list: an empty list adds nothing");
+
+    // A suit the item table has never seen is dressed from the list, verbatim.
+    const lg::Dress none = lg::armor_dress(plain, gmap, true);
+    check(!none.armor.mapped, "dress list: without a list the unknown suit stays unmapped");
+    const lg::Dress mod = lg::armor_dress(wire, gmap, true);
+    check(mod.armor.mapped && mod.picks == "Ful_zz_01/Hea_zz_01_b_fac_20_01" &&
+              mod.armor.suitGen == s2m_armor::kDefaultSuitGen && mod.armor.helmetMesh.empty(),
+          "dress list: an unknown suit is dressed with the list as sent and no helmet rule");
+
+    // A suit the old table knows: the list still wins and the face/helmet rules are not consulted.
+    const lg::Dress svo =
+        lg::armor_dress("6=Heavy_Svoboda_Armor,P=Ful_svo_02/Hea_svo_02_b_fac_20_01_with_Hea_dol_03_b", gmap, true);
+    check(svo.armor.suitGen == "SVO_02_a_MeshGenerator" &&
+              svo.picks == "Ful_svo_02/Hea_svo_02_b_fac_20_01_with_Hea_dol_03_b",
+          "dress list: a known suit keeps its generator and takes the list verbatim");
+
+    // No list (older host) or the flag off: today's table-driven dressing.
+    const lg::Dress old = lg::armor_dress("6=Heavy_Svoboda_Armor", gmap, true);
+    check(old.picks.empty() && old.armor.mapped && old.armor.suitGen == "SVO_02_a_MeshGenerator" &&
+              old.key() == old.armor.key(),
+          "dress list: an older host keeps the canonical path");
+    const lg::Dress off = lg::armor_dress("6=Heavy_Svoboda_Armor,P=Ful_svo_02", gmap, false);
+    check(off.picks.empty() && off.key() == old.key(), "dress list: the flag off ignores a received list");
+
+    // A list change re-dresses once; a reorder or a repeat does not.
+    const std::string k0 = lg::armor_dress("6=Heavy_Svoboda_Armor,P=Ful_svo_02/Fac_30_04", gmap, true).key();
+    check(s2m_armor::should_redress("", k0), "dress list: a new body is dressed");
+    check(!s2m_armor::should_redress(k0,
+                                     lg::armor_dress("6=Heavy_Svoboda_Armor,P=Ful_svo_02/Fac_30_04", gmap, true).key()),
+          "dress list: the same list does not re-dress");
+    check(!s2m_armor::should_redress(k0,
+                                     lg::armor_dress("6=Heavy_Svoboda_Armor,P=Fac_30_04/Ful_svo_02", gmap, true).key()),
+          "dress list: the order of the picks does not re-dress");
+    check(s2m_armor::should_redress(k0, lg::armor_dress("6=Heavy_Svoboda_Armor,P=Ful_svo_02/Hea_x", gmap, true).key()),
+          "dress list: a different list re-dresses");
+    check(s2m_armor::should_redress(k0, old.key()), "dress list: dropping the list re-dresses to the canonical look");
+
+    // Malformed lists are rejected whole.
+    check(lg::eq_split("6=A,P=Ful_x/bad name").picks.empty(), "dress list: a malformed pick rejects the list");
+    std::string many = "Ful_0";
+    for (int i = 1; i <= (int)lg::kEqPicksMax; ++i)
+        many += "/Fac_" + std::to_string(i);
+    check(lg::eq_picks_clean(many).empty(), "dress list: too many picks rejects the list");
+    check(lg::eq_picks_clean("Ful_x/-/Empty//Fac_y") == "Ful_x/Fac_y", "dress list: empty slots are dropped");
+}
+
+// A list is only good when it holds a face or head: a player body generator has one body pick.
+static void test_dress_list_head()
+{
+    const std::unordered_map<std::string, std::string> gmap = {{"Heavy_Svoboda_Armor", "SVO_02_a_MeshGenerator"}};
+    check(lg::eq_picks_clean("Player_svo_02").empty(), "head rule: a player body pick alone is no list");
+    check(lg::eq_picks_clean("Ful_svo_02").empty(), "head rule: a body without a face or head is no list");
+    check(lg::eq_picks_clean("Player_svo_02/Fac_30_04/Ful_x") == "Fac_30_04/Ful_x",
+          "head rule: player picks are dropped from a list that has a face");
+    check(!lg::eq_picks_clean("Ful_x/Hea_y_b").empty(), "head rule: a head pick is enough");
+
+    const lg::Dress plain = lg::armor_dress("6=Heavy_Svoboda_Armor", gmap, true);
+    const lg::Dress headless = lg::armor_dress("6=Heavy_Svoboda_Armor,P=Player_svo_02", gmap, true);
+    check(headless.picks.empty() && headless.key() == plain.key(),
+          "head rule: a received list without a head falls back to the table");
+    const lg::Dress headless2 = lg::armor_dress("6=Heavy_Svoboda_Armor,P=Ful_svo_02", gmap, true);
+    check(headless2.picks.empty() && headless2.armor.suitGen == "SVO_02_a_MeshGenerator",
+          "head rule: a body-only list falls back too");
+}
+
+// The token is on the wire for a short window after a change and then rarely; the receiver keeps it.
+static void test_eq_token_window()
+{
+    lg::EqPicks s;
+    check(!lg::eq_picks_window(s, 0.0), "token: nothing stable, nothing sent");
+    s.stable = "Ful_a/Fac_b";
+    check(lg::eq_picks_window(s, 100.0), "token: a new list opens the window");
+    check(lg::eq_picks_window(s, 100.0 + lg::kEqPicksOpenS - 0.5), "token: still on inside the window");
+    check(!lg::eq_picks_window(s, 100.0 + lg::kEqPicksOpenS + 0.5), "token: off after the window");
+    check(!lg::eq_picks_window(s, 100.0 + lg::kEqPicksEveryS - 1.0), "token: quiet between refreshes");
+    check(lg::eq_picks_window(s, 100.0 + lg::kEqPicksEveryS + 0.1), "token: refreshed for late joiners");
+    s.stable = "Ful_a/Fac_c";
+    check(lg::eq_picks_window(s, 200.0 + lg::kEqPicksOpenS + 5.0), "token: a changed list reopens it at once");
+
+    lg::EqLatch l;
+    const std::string with = "6=Suit,P=Ful_a/Fac_b";
+    check(lg::eq_split(lg::eq_latch(l, with)).picks == "Ful_a/Fac_b", "latch: the list passes through");
+    check(lg::eq_split(lg::eq_latch(l, "6=Suit")).picks == "Ful_a/Fac_b",
+          "latch: kept while the worn items are the same");
+    check(lg::eq_split(lg::eq_latch(l, "6=Other")).picks.empty(), "latch: dropped when the worn items change");
+    check(lg::eq_split(lg::eq_latch(l, "6=Suit")).picks.empty(), "latch: not revived by the old items");
+    lg::EqLatch none;
+    check(lg::eq_latch(none, "6=Suit") == "6=Suit", "latch: an older host's value is untouched");
+
+    // Dropping the token does not re-dress: the dress key is the same with and without it.
+    const std::unordered_map<std::string, std::string> gmap = {{"Heavy_Svoboda_Armor", "SVO_02_a_MeshGenerator"}};
+    lg::EqLatch r;
+    const std::string v1 = "6=Heavy_Svoboda_Armor,P=Ful_svo_02/Fac_30_04";
+    const std::string k1 = lg::armor_dress(lg::eq_latch(r, v1), gmap, true).key();
+    const std::string k2 = lg::armor_dress(lg::eq_latch(r, "6=Heavy_Svoboda_Armor"), gmap, true).key();
+    check(k1 == k2, "latch: the token leaving the wire keeps the same dressing");
+}
+
+static void test_eq_picks_publish()
+{
+    lg::EqPicks s;
+    const std::string w1 = "6=A", w2 = "6=B";
+    lg::eq_picks_step(s, w1, "Ful_a");
+    check(!s.ready, "publish: one reading is not enough");
+    lg::eq_picks_step(s, w1, "Ful_a");
+    check(s.ready && s.stable == "Ful_a", "publish: two equal readings publish the list");
+
+    // A reading that flickers is not published; an unreadable body keeps the last list.
+    lg::eq_picks_step(s, w1, "Ful_a/Fac_x");
+    check(s.stable == "Ful_a", "publish: a single changed reading is held back");
+    lg::eq_picks_step(s, w1, "");
+    lg::eq_picks_step(s, w1, "Ful_a/Fac_x");
+    check(s.stable == "Ful_a", "publish: an unreadable sample breaks the run");
+    lg::eq_picks_step(s, w1, "Ful_a/Fac_x");
+    check(s.stable == "Ful_a/Fac_x", "publish: a stable change replaces the list");
+    lg::eq_picks_step(s, w1, "");
+    lg::eq_picks_step(s, w1, "");
+    check(s.ready && s.stable == "Ful_a/Fac_x", "publish: an unreadable body never drops a published list");
+
+    // New worn items hold the previous publication until the body is readable.
+    lg::eq_picks_step(s, w2, "Ful_old");
+    check(!s.ready && s.stable.empty(), "publish: a suit change waits for the new body");
+    lg::eq_picks_step(s, w2, "Ful_b");
+    check(!s.ready, "publish: the old body's reading does not count for the new suit");
+    lg::eq_picks_step(s, w2, "Ful_b");
+    check(s.ready && s.stable == "Ful_b", "publish: the new suit publishes its own list");
+
+    // A body that cannot be read publishes without a list after a bounded wait.
+    lg::EqPicks u;
+    for (int i = 0; i < lg::kEqPicksWait - 1; ++i)
+    {
+        lg::eq_picks_step(u, w1, "");
+        check(!u.ready, "publish: still waiting for the body");
+    }
+    lg::eq_picks_step(u, w1, "");
+    check(u.ready && u.stable.empty(), "publish: an unreadable body falls back to no list");
+}
+
 int main()
 {
+    test_handoff_pending_spawn();
+    test_adopt_anchor();
+    test_dress_list();
+    test_dress_list_head();
+    test_eq_token_window();
+    test_eq_picks_publish();
     test_parts_plan();
     test_parts_watch();
     test_trim();

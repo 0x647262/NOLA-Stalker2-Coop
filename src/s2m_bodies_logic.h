@@ -15,9 +15,11 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include "nola_math.h"
+#include "s2m_armor_logic.h"
 
 namespace m01::lg
 {
@@ -3786,14 +3788,57 @@ enum class FarHand
     done,
     abort
 };
-inline FarHand far_handoff_step(bool actorValid, bool puppetReady, bool away, double now, double since, double maxS)
+// While the near puppet's spawn is still pending the far body is the only body the remote has, so the
+// wait runs to the spawn window (`pendS`) instead of the short hand-off bound (`maxS`).
+inline FarHand far_handoff_step(bool actorValid, bool puppetReady, bool away, double now, double since, double maxS,
+                                bool spawnPending = false, double pendS = 0)
 {
     if (!actorValid || away)
         return FarHand::abort;
     if (puppetReady)
         return FarHand::done;
-    return now - since >= maxS ? FarHand::abort : FarHand::keep;
+    const double lim = spawnPending ? std::max(maxS, pendS) : maxS;
+    return now - since >= lim ? FarHand::abort : FarHand::keep;
 }
+// The duplicate guard hides a far body that lingers while the near body is in use. A far body that is
+// handing over is the placeholder for a near puppet that is not placed yet: it stays.
+inline bool dup_hides_farbody(bool farOn, bool handoff, bool actorValid)
+{
+    return actorValid && !farOn && !handoff;
+}
+// Puppet adoption range: around the local player, or, while a spawn is pending, around the point it
+// was asked for (the player keeps moving, the spawned pawn does not).
+constexpr double kAdoptAnchorR = 1500;
+inline bool adopt_in_range(double qx, double qy, double lx, double ly, double r, bool anchored, double ax, double ay,
+                           double anchorR)
+{
+    if ((qx - lx) * (qx - lx) + (qy - ly) * (qy - ly) <= r * r)
+        return true;
+    return anchored && (qx - ax) * (qx - ax) + (qy - ay) * (qy - ay) <= anchorR * anchorR;
+}
+struct XY
+{
+    double x = 0, y = 0, z = 0;
+};
+// Where the puppet is asked for: at the remote when it is within `range` of the local player,
+// otherwise next to the local player.
+inline XY spawn_point(double rx, double ry, double rz, double lx, double ly, double lz, double range)
+{
+    if ((rx - lx) * (rx - lx) + (ry - ly) * (ry - ly) > range * range)
+        return XY{lx + 300, ly, lz};
+    return XY{rx, ry, rz};
+}
+// Why puppet candidates were not adopted, for the spawn diagnostics.
+struct FindRej
+{
+    int cand = 0, hp = 0, alive = 0, bad = 0, mesh = 0, dist = 0;
+    std::string str() const
+    {
+        char b[96];
+        std::snprintf(b, sizeof b, "cand=%d hp=%d alive=%d bad=%d mesh=%d dist=%d", cand, hp, alive, bad, mesh, dist);
+        return b;
+    }
+};
 
 struct SmStat
 {
@@ -4692,6 +4737,216 @@ inline PartAct parts_step(PartWatch &w, double now, const PartPlan &p)
     w.shortRuns = 0;
     w.redress++;
     return PartAct::redress;
+}
+
+// Dress list. The EQ tag carries the worn items ("6=Suit,5=Helmet") and, when the sender can read
+// its own body, one more token "P=Ful_x/Fac_y/..." with the generator picks that body holds right
+// now. The receiver dresses the sender's puppet from that list as it is, so any suit works,
+// including suits the item-to-generator table has never seen. Older peers skip the token (it has
+// no numeric slot), and a sender or receiver without a list keeps the table-driven dressing.
+constexpr size_t kEqPicksMax = 48;
+constexpr size_t kEqPicksChars = 320;
+inline bool eq_pick_ok(const std::string &s)
+{
+    if (s.empty() || s.size() > 95)
+        return false;
+    for (char c : s)
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+              c == '.'))
+            return false;
+    return true;
+}
+inline bool eq_pick_has_prefix(const std::string &t, const char *lowerPrefix)
+{
+    const std::string l = det_lower(t);
+    return l.rfind(lowerPrefix, 0) == 0;
+}
+// "a/b/-/Empty" -> "a/b". A malformed token, too many picks or too long a list rejects the whole list.
+// A list is only good for dressing a puppet when it holds NPC-style parts: a player body generator has
+// one body pick and no face or head, so `Player_*` picks are dropped and a list without a `Fac_` or
+// `Hea_` pick is no list at all (the receiver then dresses from its own table).
+inline std::string eq_picks_clean(const std::string &raw)
+{
+    std::string out;
+    size_t n = 0, i = 0;
+    bool head = false;
+    while (i <= raw.size())
+    {
+        size_t j = raw.find('/', i);
+        if (j == std::string::npos)
+            j = raw.size();
+        const std::string t = raw.substr(i, j - i);
+        i = j + 1;
+        if (t.empty() || t == "-" || det_lower(t) == "empty")
+            continue;
+        if (!eq_pick_ok(t) || ++n > kEqPicksMax)
+            return {};
+        if (eq_pick_has_prefix(t, "player_"))
+            continue;
+        head = head || eq_pick_has_prefix(t, "fac_") || eq_pick_has_prefix(t, "hea_");
+        if (!out.empty())
+            out += '/';
+        out += t;
+    }
+    return head && out.size() <= kEqPicksChars ? out : std::string();
+}
+struct EqSplit
+{
+    std::string worn;  // the worn-items string an older peer understands
+    std::string picks; // generator picks, '/'-joined; empty when the sender sent none
+};
+inline EqSplit eq_split(const std::string &eqs)
+{
+    EqSplit o;
+    size_t i = 0;
+    while (i <= eqs.size())
+    {
+        size_t j = eqs.find(',', i);
+        if (j == std::string::npos)
+            j = eqs.size();
+        const std::string t = eqs.substr(i, j - i);
+        i = j + 1;
+        if (t.rfind("P=", 0) == 0)
+        {
+            if (o.picks.empty())
+                o.picks = eq_picks_clean(t.substr(2));
+        }
+        else if (!t.empty())
+        {
+            if (!o.worn.empty())
+                o.worn += ',';
+            o.worn += t;
+        }
+    }
+    return o;
+}
+inline std::string eq_join(const std::string &worn, const std::string &picks)
+{
+    return picks.empty() ? worn : worn + ",P=" + picks;
+}
+// What the receiver dresses the puppet with. With a list the suit generator only seeds the rebuild
+// (the default one when the item is unknown), the helmet mesh rule is not used and the picks are
+// applied as sent. `key` changes exactly when the dressing must be redone: the order of the picks
+// does not count.
+struct Dress
+{
+    s2m_armor::ResolvedArmor armor;
+    std::string picks;
+    std::string key() const
+    {
+        if (picks.empty())
+            return armor.key();
+        std::vector<std::string> v;
+        size_t i = 0;
+        while (i <= picks.size())
+        {
+            size_t j = picks.find('/', i);
+            if (j == std::string::npos)
+                j = picks.size();
+            v.push_back(picks.substr(i, j - i));
+            i = j + 1;
+        }
+        std::sort(v.begin(), v.end());
+        std::string k = armor.key() + "|L:";
+        for (const std::string &t : v)
+            k += t + "/";
+        return k;
+    }
+};
+inline Dress armor_dress(const std::string &eqs, const std::unordered_map<std::string, std::string> &gmap, bool useList)
+{
+    const EqSplit sp = eq_split(eqs);
+    Dress d;
+    d.armor = s2m_armor::resolve_worn(sp.worn, gmap);
+    if (useList && !sp.picks.empty())
+    {
+        d.picks = sp.picks;
+        if (!d.armor.mapped || d.armor.suitGen.empty())
+            d.armor.suitGen = s2m_armor::kDefaultSuitGen;
+        d.armor.helmetMesh.clear();
+        d.armor.mapped = true;
+    }
+    return d;
+}
+// Sender side: the picks are read on every EQ poll, but a list is published only once the same
+// non-empty reading came twice in a row. A change of the worn items holds the previous publication
+// until the new body is readable or the wait runs out (a body that cannot be read publishes no
+// list). After that a different stable reading replaces the list; an empty reading never does.
+constexpr int kEqPicksWait = 4;
+// The token is not on every tick: it is on the wire for `kEqPicksOpenS` after the list changes and
+// again every `kEqPicksEveryS`, so a peer that joins or reloads still gets it. The receiver keeps
+// the last list while the worn items stay the same (EqLatch).
+constexpr double kEqPicksOpenS = 4.0;
+constexpr double kEqPicksEveryS = 30.0;
+struct EqPicks
+{
+    std::string worn, cand, stable, sent;
+    int seen = 0, waited = 0;
+    bool ready = false;
+    double openAt = -1e9;
+};
+// True while the stable list is to be on the wire.
+inline bool eq_picks_window(EqPicks &s, double now)
+{
+    if (s.stable.empty())
+    {
+        s.sent.clear();
+        return false;
+    }
+    if (s.sent != s.stable || now - s.openAt >= kEqPicksEveryS)
+    {
+        s.sent = s.stable;
+        s.openAt = now;
+    }
+    return now - s.openAt < kEqPicksOpenS;
+}
+// Receiver side: the list latched from the last EQ value that carried one. It applies again to a value
+// without the token as long as the worn items are the same. Returns the value to dress from.
+struct EqLatch
+{
+    std::string worn, picks;
+};
+inline std::string eq_latch(EqLatch &l, const std::string &eqs)
+{
+    EqSplit sp = eq_split(eqs);
+    if (!sp.picks.empty())
+    {
+        l.worn = sp.worn;
+        l.picks = sp.picks;
+    }
+    else if (!l.picks.empty() && l.worn == sp.worn)
+        sp.picks = l.picks;
+    else
+        l = EqLatch{};
+    return eq_join(sp.worn, sp.picks);
+}
+inline void eq_picks_step(EqPicks &s, const std::string &worn, const std::string &sample)
+{
+    if (worn != s.worn)
+    {
+        s = EqPicks{};
+        s.worn = worn;
+    }
+    ++s.waited;
+    if (sample.empty())
+    {
+        s.cand.clear();
+        s.seen = 0;
+    }
+    else if (sample == s.cand)
+        ++s.seen;
+    else
+    {
+        s.cand = sample;
+        s.seen = 1;
+    }
+    if (s.seen >= 2)
+    {
+        s.stable = s.cand;
+        s.ready = true;
+    }
+    else if (!s.ready && s.waited >= kEqPicksWait)
+        s.ready = true;
 }
 
 // A body keeps its last `uid` after its pawn is gone (body_remove / view_gone only clear the pawn),

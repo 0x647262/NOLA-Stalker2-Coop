@@ -25,7 +25,8 @@ extern "C"
     void s2n_nat_host_view_reset(int view);
     bool s2n_nat_redress(uint64_t actorAddr, const char *meshGenSid);
     bool s2n_nat_redress_ex(uint64_t actorAddr, const char *meshGenSid, const char *helmetMeshSid, bool force,
-                            char *picksOut, int picksCap, int *noopOut);
+                            char *picksOut, int picksCap, int *noopOut, const char *picksList);
+    bool s2n_nat_body_picks(uint64_t actorAddr, char *out, int cap);
     bool s2m_alife_disarm_unit(void *unit, const char *site);
     bool s2m_alife_unit_bad98(void *unit, const char *site);
     bool s2m_items_open_stash(uintptr_t *outCtr, uint64_t *outWidget);
