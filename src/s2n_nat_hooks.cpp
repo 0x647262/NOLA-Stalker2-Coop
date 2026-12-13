@@ -2281,15 +2281,7 @@ auto dd_read_seh(const uint8_t *d, DRaw *r) -> bool
 {
     __try
     {
-        std::memcpy(r->f, d, s2n::off::kDdFloatsSize);
-        r->atk = *reinterpret_cast<const uint32_t *>(d + s2n::off::kDdAtk);
-        r->bi = *reinterpret_cast<const uint32_t *>(d + s2n::off::kDdBoneIdx);
-        r->bn = *reinterpret_cast<const uint32_t *>(d + s2n::off::kDdBoneNum);
-        std::memcpy(r->v, d + s2n::off::kDdVec, s2n::off::kDdVecSize);
-        r->ty = d[s2n::off::kDdType];
-        r->src = d[s2n::off::kDdSrc];
-        r->b7a = d[s2n::off::kDdB7a];
-        r->b7b = d[s2n::off::kDdB7b];
+        s2n_nd::dd_decode(d, *r);
         return true;
     }
     __except (NOLA_SEH_FILTER(__func__))
@@ -3302,8 +3294,54 @@ auto hp_mirror(const Ent &e, UObject *a) -> void
     else
         ++g_cpHpFail;
 }
+// Host player id as the damage hook sees it (read live from the player-id
+// global on every hit, never cached) and the last value that was logged.
+uint32_t g_ddHostIdSeen = 0xFFFFFFFDu; // sentinel: nothing logged yet
+// Host-player hits on entities that never reach the #ND filter (NPCs and anything else that is not a joiner body).
+volatile LONG g_ddHostOther = 0;
+ULONGLONG g_ddHostStatAt = 0;
+auto dd_atk_seh(const void *dd, uint32_t &atk) -> bool
+{
+    if (!dd)
+        return false;
+    __try
+    {
+        atk = *reinterpret_cast<const uint32_t *>(reinterpret_cast<const uint8_t *>(dd) + s2n::off::kDdAtk);
+        return true;
+    }
+    __except (NOLA_SEH_FILTER(__func__))
+    {
+        return false;
+    }
+}
+// Logs the host player id whenever it changes (load, world change, hot reload),
+// and the host-hit counter the #ND filter cannot see, at the damage cadence.
+auto dd_hostid_note() -> void
+{
+    const uint32_t id = pl_id();
+    if (id != g_ddHostIdSeen)
+    {
+        char b[200];
+        snprintf(b, sizeof b, "npc.dd_hostid id=0x%x prev=0x%x state=%s src=glob_player_id rva=0x%x", id,
+                 g_ddHostIdSeen, s2n_nd::host_id_state(id), (unsigned)s2n::off::kGlobPlayerId);
+        g_ddHostIdSeen = id;
+        logl(b);
+    }
+    const ULONGLONG t = GetTickCount64();
+    if (t - g_ddHostStatAt < 10000)
+        return;
+    g_ddHostStatAt = t;
+    const LONG n = InterlockedExchange(&g_ddHostOther, 0);
+    if (n > 0 && C.natlog)
+    {
+        char b[160];
+        snprintf(b, sizeof b, "npc.dd_hostid_stats id=0x%x host_other=%ld", id, n);
+        logl(b);
+    }
+}
 auto dmg_update_views(UObject *const (&tgts)[s2nmc::kViews], UObject *const (&pups)[s2nmc::kViews]) -> void
 {
+    dd_hostid_note();
     if (!g_ddDet)
         return;
     uintptr_t t[s2nmc::kViews]{};
@@ -3985,6 +4023,12 @@ void dd_detour(void *ent, void *dd, char p3)
     }
     if (e && g_dd.match_puppet(e))
         InterlockedIncrement(&g_ddPupN);
+    if (e && C.natlog)
+    {
+        uint32_t hitAtk = 0;
+        if (dd_atk_seh(dd, hitAtk) && s2n_nd::host_id_usable(hitAtk) && hitAtk == pl_id())
+            InterlockedIncrement(&g_ddHostOther);
+    }
     if (e)
     {
         CpRow row;

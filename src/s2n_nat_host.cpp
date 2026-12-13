@@ -8,6 +8,8 @@
 #endif
 #include "nola_seh.h"
 #include "s2n_nat_internal.h"
+#include "s2n_probe_logic.h"
+#include "s2n_rel_core.h"
 #include "s2n_client_logic.h"
 #include "s2m_digest_logic.h"
 #include "s2n_nat.h"
@@ -1380,6 +1382,57 @@ auto push_mon_bin(int32_t uid, uint8_t kind, const HSel::HMon &hm, bool fresh, b
         dst.push_back(std::move(omr));
     }
 }
+// Diagnostic: the relation between the host player and a host NPC as the
+// crosshair check reads it, logged when it or the zombie bit changes. Nothing
+// is written.
+struct HostRelProbe
+{
+    double at = -100;
+    int val = 0, lvl = -2, zomb = -1;
+};
+std::unordered_map<int32_t, HostRelProbe> g_hostRel;
+int g_hostRelLog = 0;
+auto host_rel_probe(int32_t uid, const std::string &nm, UObject *o, UObject *me, bool zombie, bool threat, double now)
+    -> void
+{
+    if (!C.natlog || !me || !o || uid == 0 || s2nprobe::exhausted(g_hostRelLog, 120))
+        return;
+    if (s2nprobe::map_full(g_hostRel.size(), 512))
+        g_hostRel.clear();
+    HostRelProbe &p = g_hostRel[uid];
+    if (now - p.at < 2.0)
+        return;
+    p.at = now;
+    static UObject *meSeen = nullptr;
+    static int32_t meGuid = 0;
+    if (me != meSeen)
+    {
+        meSeen = me;
+        meGuid = guid_of(me);
+    }
+    int32_t v = 0;
+    int lvl = -1;
+    const int rc = s2rel::get(static_cast<uint32_t>(meGuid), static_cast<uint32_t>(uid), v, lvl);
+    if (rc != 0)
+    {
+        v = 0;
+        lvl = -1;
+    }
+    const int z = zombie ? 1 : 0;
+    if (p.lvl == lvl && p.val == v && p.zomb == z)
+        return;
+    const bool first = p.lvl == -2;
+    p.val = v;
+    p.lvl = lvl;
+    p.zomb = z;
+    if (g_hostRelLog >= 120)
+        return;
+    ++g_hostRelLog;
+    char b[260];
+    snprintf(b, sizeof b, "npc.rel_host uid=%d nm=%s rel=%d lvl=%d rc=%d zomb=%d threat=%d why=%s", uid, nm.c_str(), v,
+             lvl, rc, z, threat ? 1 : 0, first ? "first" : "change");
+    logl(b);
+}
 auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *pl, UObject *pup, UObject *tgt,
                      s2nmc::Chunk *ascii_out, BinSampleTarget *bin_out) -> void
 {
@@ -1552,6 +1605,8 @@ auto host_sample_npc(HSel &s, double now, UObject *me, const std::vector<HPl> *p
                 zFakeNow = true;
             }
         }
+        if (al && !s.mut)
+            host_rel_probe(s.uid, s.nm, o, me, (fl & kHostZombie) != 0, (fl & 16) != 0, now);
         if (zFakeNow && !s.zombFake)
         {
             char zb[220];

@@ -1012,6 +1012,7 @@ extern int g_genMiss;
 extern int g_genMk;
 extern int g_genMkFail;
 extern int g_genMkMade;
+extern int g_genMkReuse;
 extern int g_genMre;
 extern int g_genN;
 extern int g_genOk;
@@ -1360,6 +1361,8 @@ auto gen_keep(std::vector<Part> &host, const std::vector<Part> &cl, std::string 
 auto gen_of(void *a) -> uintptr_t;
 auto gen_on() -> bool;
 auto gen_same(UObject *a, const std::string &g) -> bool;
+auto look_gave_up(UObject *a, const std::string &gs) -> bool;
+auto look_budget_forget(UObject *a) -> void;
 auto gen_write_ids_seh(uintptr_t gen, const uint32_t *ids, int n) -> bool;
 auto guid_of(UObject *a) -> int32_t;
 auto half_height(UObject *a) -> double;

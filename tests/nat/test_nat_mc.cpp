@@ -1510,6 +1510,51 @@ static s2n_nd::DRaw make_nd_raw(uint32_t atk, float dmg, uint32_t bi = 0, uint8_
     return r;
 }
 
+// The host player's attacker id is the entity id of the host pawn, and a payload
+// carries the attacker at the offset the hook decodes. Builds both from byte
+// buffers the way the engine lays them out and runs the filter on the result.
+static void t_nd_host_id()
+{
+    alignas(8) uint8_t hostCore[0x40]{};
+    alignas(8) uint8_t npcCore[0x40]{};
+    const uint32_t hostEnt = 0x7d1u, npcEnt = 0xa4cu;
+    std::memcpy(hostCore + s2n::off::kObjEntId, &hostEnt, sizeof hostEnt);
+    std::memcpy(npcCore + s2n::off::kObjEntId, &npcEnt, sizeof npcEnt);
+    const uint32_t hostId = s2n_nd::ent_id_of_core(hostCore);
+    CHECK(hostId == hostEnt && s2n_nd::host_id_usable(hostId), "nd: host id is the host pawn entity id");
+
+    auto payload = [](uint32_t atk, uint8_t ty, uint8_t src) {
+        alignas(8) uint8_t p[0x80]{};
+        const float dmg = 12.5f;
+        std::memcpy(p, &dmg, sizeof dmg);
+        std::memcpy(p + s2n::off::kDdAtk, &atk, sizeof atk);
+        p[s2n::off::kDdType] = ty;
+        p[s2n::off::kDdSrc] = src;
+        s2n_nd::DRaw r{};
+        s2n_nd::dd_decode(p, r);
+        return r;
+    };
+    const s2n_nd::DRaw own = payload(s2n_nd::ent_id_of_core(hostCore), 6, 2);
+    CHECK(own.atk == hostEnt && own.f[0] == 12.5f && own.ty == 6 && own.src == 2,
+          "nd: payload decodes atk/dmg/type/src");
+    CHECK(s2n_nd::dd_keep_hit(own, hostId) == s2n_nd::DropReason::host_shot,
+          "nd: a host-pawn hit is dropped as host_shot");
+    const s2n_nd::DRaw npc = payload(s2n_nd::ent_id_of_core(npcCore), 6, 2);
+    CHECK(s2n_nd::dd_keep_hit(npc, hostId) == s2n_nd::DropReason::keep, "nd: an NPC hit on the joiner body is kept");
+    CHECK(s2n_nd::dd_keep_hit(payload(0x8000001u, 6, 2), hostId) == s2n_nd::DropReason::no_atk,
+          "nd: an environmental hit is dropped as no_atk");
+    // A stale or unreadable host id never matches a real attacker: the hit is kept, which is why the id state is
+    // logged.
+    CHECK(s2n_nd::dd_keep_hit(own, 0x1u) == s2n_nd::DropReason::keep, "nd: a stale host id lets the host hit through");
+    CHECK(!s2n_nd::host_id_usable(0u) && !s2n_nd::host_id_usable(s2n_nd::kInvalidId) &&
+              !s2n_nd::host_id_usable(s2n_nd::kNoAtkMin),
+          "nd: zero, unreadable and out-of-range ids cannot identify the host");
+    CHECK(std::strcmp(s2n_nd::host_id_state(hostId), "ok") == 0 &&
+              std::strcmp(s2n_nd::host_id_state(s2n_nd::kInvalidId), "unreadable") == 0 &&
+              std::strcmp(s2n_nd::host_id_state(0u), "zero") == 0,
+          "nd: host id state names");
+}
+
 static void t_nd_per_view()
 {
     static_assert(alignof(s2n_nd::DdViewQ) >= 64, "DdViewQ must be cache-line isolated");
@@ -2408,6 +2453,7 @@ static void t_corpse_remake_gates()
 
 int main()
 {
+    t_nd_host_id();
     t_nd_per_view();
     t_client_hardening();
     t_vendor_authority();

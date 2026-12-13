@@ -40,6 +40,12 @@ struct WsAux
     bool staged = false; // item created, equip still to run
     bool diag = false, heldLog = false;
     std::string madeSid; // SID the created item was made for
+    // Empty-hand watch (see s2nwpn::hold_step).
+    std::string holdSid;
+    double holdSince = -1, holdSeen = -100, holdChk = -100, unarmedAt = -100;
+    int holdStage = 0; // 0 none, 1 item added again, 2 set unarmed
+    bool readdLog = false, unarmedLog = false;
+    const char *why = "-"; // why the last step did not equip
 };
 std::unordered_map<int32_t, WsAux> g_wsAux;
 struct ArmSeen
@@ -48,7 +54,7 @@ struct ArmSeen
     double first = 0;
 };
 std::unordered_map<int32_t, ArmSeen> g_wsArmSeen;
-int g_wsDiagLines = 0, g_wsHoldLines = 0;
+int g_wsDiagLines = 0, g_wsHoldLines = 0, g_wsRecheckLines = 0;
 } // namespace
 
 auto ws_mem(const uint8_t *p, const uint8_t *b, size_t n) -> bool
@@ -416,6 +422,9 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
         w.pend = false;
         w.gave = false;
         ax.staged = false;
+        ax.holdStage = 0;
+        ax.holdSince = -1;
+        ax.why = "holster";
         return 0;
     }
     if (w.body != a)
@@ -443,13 +452,18 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
     if (hostEq < 1 || hostEq > 3)
     {
         ++g_wsSkip;
+        ax.why = "bad_slot";
         return 0;
     }
     if (!ws_ready())
+    {
+        ax.why = "no_signature";
         return 0;
+    }
     if (g_gtid == 0 || GetCurrentThreadId() != g_gtid)
     {
         ++g_wsOff;
+        ax.why = "off_thread";
         return 0;
     }
     std::string cur;
@@ -457,6 +471,7 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
     if (n < 0)
     {
         ++g_wsSkip;
+        ax.why = "hand_unreadable";
         return 0;
     }
     const s2nwpn::Settle settled = s2nwpn::sync_settle(cur == w.want, w.pend, w.at, now);
@@ -468,6 +483,7 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
         w.fails = 0;
         w.nativeFails = 0;
         ax.staged = false;
+        ax.why = "holding";
         return 0;
     }
     if (settled == s2nwpn::Settle::Timeout)
@@ -493,7 +509,10 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
     if (w.gave)
     {
         if (now - w.gaveAt < kWsGiveFor)
+        {
+            ax.why = "gave_up";
             return 0;
+        }
         w.gave = false;
         w.fails = 0;
     }
@@ -507,27 +526,34 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
         return 0;
     }
     if (w.pend || now - w.at < s2nwpn::kSyncGap)
+    {
+        ax.why = w.pend ? "equip_pending" : "attempt_gap";
         return 0;
+    }
     if (w.nativeDead)
     {
         ++g_wsSkip;
+        ax.why = "native_dead";
         return 0;
     }
     UObject *mesh = prop_obj(a, STR("Mesh"));
     if (!mesh || !prop_obj(mesh, STR("AnimScriptInstance")))
     {
         ++g_wsSkip;
+        ax.why = "no_anim";
         return 0;
     }
     if (!alive_of(a) || c_bool(a, STR("IsChangingWeapon"), false))
     {
         ++g_wsSkip;
+        ax.why = "changing_or_dead";
         return 0;
     }
     uint8_t *core = ws_core_raw(reinterpret_cast<const uint8_t *>(a));
     if (!core)
     {
         ++g_wsSkip;
+        ax.why = "no_equip_core";
         return 0;
     }
     // A Nola_NpcCopy taken from the pool has no weapon item: create it on one
@@ -543,10 +569,13 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
     switch (s2nwpn::sync_issue(in))
     {
     case s2nwpn::Issue::Gap:
+        ax.why = "attempt_gap";
         return 0;
     case s2nwpn::Issue::WaitItem:
+        ax.why = "wait_item";
         return kStaged;
     case s2nwpn::Issue::Create:
+        ax.why = "created";
         w.made = true;
         w.madeAt = now;
         ax.madeSid = w.want;
@@ -560,6 +589,7 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
         return kStaged;
     case s2nwpn::Issue::KeepDrawn:
         ++g_wsSkip;
+        ax.why = "keep_drawn";
         if (!ax.staged)
             ax.stageAt = now;
         ax.staged = true;
@@ -590,13 +620,27 @@ auto wpn_step(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) ->
     {
         ++g_wsFail;
         ++w.fails;
+        ax.why = "equip_refused";
         return 0;
     }
     w.pend = true;
+    ax.why = "equip_issued";
     return kEquipped;
 }
 auto wpn_apply(UObject *a, int32_t luid, int32_t huid, int hostEq, double now) -> int
 {
+    // A copy set unarmed by the empty-hand watch stays unarmed until the hold
+    // lapses or the host draws a different weapon: no hand writer may undo it.
+    if (g_wsOn && a && huid != 0 && hostEq >= 1 && hostEq <= 3)
+    {
+        auto ai = g_wsAux.find(huid);
+        if (ai != g_wsAux.end() && ai->second.body == static_cast<void *>(a) &&
+            s2nwpn::hold_unarmed_active(ai->second.holdStage, ai->second.unarmedAt, now))
+        {
+            ai->second.seen = now;
+            return s2nwpn::kApplyHeld;
+        }
+    }
     const int r = wpn_step(a, luid, huid, hostEq, now);
     // The arm probe runs after the equip attempt: a body that has just been
     // taken has no hands mesh component yet and would always report none.
@@ -616,13 +660,97 @@ auto ws_diag(UObject *a, int32_t luid, int32_t huid, int how, WsCli &w, WsAux &a
     ws_hand(a, cur);
     const int wantN = ws_item_count(a, w.want);
     const int handN = cur.empty() ? -1 : ws_item_count(a, cur);
-    char b[420];
+    char b[460];
+    // want_n and hand_n are inventory-count queries; the hand SID itself is read
+    // from the item record in the hand slot. A drawn weapon reads hand=<sid>
+    // with want_n=0 once the equip has moved it out of the counted items, so a
+    // zero count next to a matching hand is a healthy copy. `why` is the reason
+    // the last sync step did not issue an equip.
     snprintf(b, sizeof b,
              "wpn.spawn_diag uid=%d luid=%d how=%s age_s=%.1f want=%s hand=%s main_eq=%d want_n=%d hand_n=%d made=%d "
-             "pend=%d hands_mesh=%d",
+             "pend=%d hands_mesh=%d why=%s",
              huid, luid, s2n_cli::copy_how_name(how), now - ax.first, w.want.c_str(), cur.empty() ? "-" : cur.c_str(),
              c_u8(a, STR("GetMainHandEquipType"), -1), wantN, handN, w.made ? 1 : 0, w.pend ? 1 : 0,
-             c_obj(a, STR("GetWeaponInHandsMeshComponent")) ? 1 : 0);
+             c_obj(a, STR("GetWeaponInHandsMeshComponent")) ? 1 : 0, ax.why);
+    logl(b);
+}
+// Empty-hand watch of one copy the host shows armed (see s2nwpn::hold_step).
+// Returns after acting so the caller's tick does not also step the sequence.
+auto ws_hold_watch(UObject *a, int32_t luid, int32_t huid, WsCli &w, WsAux &ax, double now) -> void
+{
+    if (ax.holdSid != w.want)
+    {
+        ax.holdSid = w.want;
+        ax.holdStage = 0;
+        ax.holdSince = -1;
+        ax.readdLog = ax.unarmedLog = false;
+    }
+    if (ax.holdStage == 2 && !s2nwpn::hold_unarmed_active(2, ax.unarmedAt, now))
+    {
+        ax.holdStage = 0;
+        ax.holdSince = -1;
+        w.fails = 0;
+        w.gave = false;
+        ax.readdLog = ax.unarmedLog = false;
+    }
+    const bool observed = now - ax.holdSeen <= 2.0;
+    ax.holdSeen = now;
+    if (ax.holdStage == 2)
+        return;
+    if (now - ax.holdChk < 0.5 || g_gtid == 0 || GetCurrentThreadId() != g_gtid || !ws_ready())
+        return;
+    ax.holdChk = now;
+    std::string cur;
+    ws_hand(a, cur);
+    ax.holdSince = s2nwpn::hold_track(ax.holdSince, cur.empty(), observed, now);
+    if (!cur.empty())
+        ax.holdStage = 0;
+    const s2nwpn::Hold act = s2nwpn::hold_step(ax.holdSince, ax.holdStage, now);
+    if (act == s2nwpn::Hold::None)
+        return;
+    const bool readd = act == s2nwpn::Hold::Readd;
+    if (readd)
+    {
+        ax.holdStage = 1;
+        w.pend = false;
+        w.fails = 0;
+        w.gave = false;
+        w.at = -100;
+        w.made = true;
+        w.madeAt = now;
+        ax.madeSid = w.want;
+        // An item already in the copy's inventory is equipped again as it is;
+        // creating another one on every cycle would pile weapons up on a copy
+        // that stays stuck.
+        if (ws_item_count(a, w.want) <= 0)
+        {
+            if (ws_create(luid, w.want))
+                ++g_wsMade;
+            else
+                ++g_wsMadeFail;
+        }
+        ax.staged = true;
+        ax.stageAt = now;
+        ax.retryAt = now + s2nwpn::kSyncSplit;
+    }
+    else
+    {
+        ax.holdStage = 2;
+        ax.unarmedAt = now;
+        w.pend = false;
+        ax.staged = false;
+        Call c(a, STR("ChangeMainHandWeapon"));
+        c.i(STR("MainHandEquipment"), 0).fl(STR("HideWeaponTimeLimit"), 0.f).bl(STR("bShouldSkipAnimation"), true);
+        c.run();
+    }
+    bool &logged = readd ? ax.readdLog : ax.unarmedLog;
+    if (logged || !C.natlog || g_wsRecheckLines >= 40)
+        return;
+    logged = true;
+    ++g_wsRecheckLines;
+    char b[360];
+    snprintf(b, sizeof b, "wpn.hold_recheck uid=%d luid=%d act=%s want=%s hand=- lack_s=%.1f fails=%d why=%s", huid,
+             luid, readd ? "readd" : "unarmed", w.want.c_str(), now - ax.holdSince, w.fails, ax.why);
     logl(b);
 }
 // Per-tick driver for the copy's weapon sync: logs the spawn diagnostic, and
@@ -646,9 +774,16 @@ auto wpn_confirm(UObject *a, int32_t luid, int32_t huid, int how, double now) ->
         ax.first = now;
         ax.diag = false;
         ax.heldLog = false;
+        ax.holdStage = 0;
+        ax.holdSince = -1;
+        ax.readdLog = ax.unarmedLog = false;
+        ax.why = "-";
     }
     if (!ax.diag && now - ax.first >= 1.0 && g_gtid != 0 && GetCurrentThreadId() == g_gtid)
         ws_diag(a, luid, huid, how, w, ax, now);
+    ws_hold_watch(a, luid, huid, w, ax, now);
+    if (ax.holdStage == 2)
+        return 0;
     if (ax.staged && now - ax.stageAt > s2nwpn::kStageMax)
         ax.staged = false;
     const bool staged = ax.staged && now >= ax.retryAt;

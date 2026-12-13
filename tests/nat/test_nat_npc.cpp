@@ -1,4 +1,7 @@
 #include "../../src/s2n_client_logic.h"
+#include "../../src/s2n_dead_logic.h"
+#include "../../src/s2n_destroy_logic.h"
+#include "../../src/s2n_probe_logic.h"
 #include "../../src/s2n_nat_api.h"
 #include "../../src/s2r_bin.h"
 
@@ -422,8 +425,193 @@ static void test_dead_latch()
     CHECK(!n.note_due(5, false), "a revive on the latch keeps the report state");
 }
 
+// A snork killed at a dead run: the host corpse slides 3.49 m before the
+// settled-body check, the copy's ragdoll is thrown further. The copy stood at
+// the death spot, so it is moved back, not destroyed.
+static void test_kill_spot()
+{
+    using namespace s2ndead;
+    CHECK(kill_spot_ok(true, 80.0, 450.0, 0.2, 349.0, 0.0),
+          "run-speed kill 3.49 m from the host corpse is the same spot");
+    CHECK(!kill_spot_ok(true, 80.0, 0.0, 0.2, 349.0, 0.0), "a standing copy 3.49 m off was not at the death spot");
+    CHECK(!kill_spot_ok(true, 80.0, 450.0, 0.2, 2000.0, 0.0), "20 m off is another place at any speed");
+    CHECK(kill_spot_tol_cm(true, 80.0, 450.0, 0.5) > kill_spot_tol_cm(true, 80.0, 450.0, 0.1),
+          "a later copy view widens the band");
+    CHECK(kill_spot_tol_cm(true, 80.0, 450.0, 0.0) == kill_spot_tol_cm(true, 80.0, 450.0, kLatDefaultS),
+          "no latency measurement uses the default");
+    CHECK(kill_spot_tol_cm(true, 80.0, 450.0, 60.0) == kill_spot_tol_cm(true, 80.0, 450.0, kLatMaxS),
+          "a stalled order cannot widen the band without bound");
+    CHECK(kill_spot_ok(false, 88.0, 450.0, 0.2, 300.0, 20.0), "a running human is held to its speed-scaled band");
+    CHECK(!kill_spot_ok(false, 88.0, 0.0, 0.2, 200.0, 20.0), "a standing human 2 m off is misplaced");
+    CHECK(!kill_spot_ok(false, 88.0, 450.0, 0.2, 100.0, 200.0), "another floor is not the death spot");
+    CHECK(!kill_spot_ok(true, 80.0, 450.0, 0.2, -1.0, 0.0), "an unmeasurable distance never matches");
+    CHECK(sample_speed_cm_s(100.0, 0.1) == 1000.0, "sample speed is distance over time");
+    CHECK(sample_speed_cm_s(100.0, 0.001) < 0.0, "a zero-length interval has no speed");
+}
+
+static void test_move_height()
+{
+    using namespace s2ndead;
+    CHECK(lying_target_z(100.0, 88.0, Measured::Pelvis) == 100.0 + kLyingPelvisCm,
+          "move height: a lying pelvis goes to about 20 cm above the ground");
+    CHECK(lying_target_z(100.0, 88.0, Measured::Head) < lying_target_z(100.0, 88.0, Measured::ActorOrigin),
+          "move height: only an actor origin uses the half-height");
+    CHECK(move_dz_cm(190.0, lying_target_z(100.0, 88.0, Measured::Pelvis)) == -70.0,
+          "move height: a pelvis hanging 90 cm up is lowered to the lying height");
+    CHECK(move_dz_cm(130.0, lying_target_z(100.0, 88.0, Measured::Pelvis)) == 0.0,
+          "move height: a body near its lying height keeps its own height");
+}
+
+static void test_settle_act()
+{
+    using namespace s2ndead;
+    Verdict v;
+    CHECK(settle_act(v) == Act::Keep, "a corpse inside the band is left alone");
+    v.misplaced = true;
+    v.haveSpot = true;
+    v.spotOk = true;
+    CHECK(settle_act(v) == Act::Move, "a thrown ragdoll that died at the right spot is moved back");
+    Verdict again = v;
+    again.moved = true;
+    CHECK(settle_act(again) == Act::Remake, "a body that stays away after the move is rebuilt");
+    Verdict wrong = v;
+    wrong.spotOk = false;
+    CHECK(settle_act(wrong) == Act::Remake, "a copy that died elsewhere is rebuilt");
+    Verdict none = v;
+    none.haveSpot = false;
+    CHECK(settle_act(none) == Act::Remake, "no kill record keeps the rebuild");
+    Verdict up = v;
+    up.upStill = true;
+    CHECK(settle_act(up) == Act::Remake, "an upright copy is rebuilt, not moved");
+    Verdict upOnly;
+    upOnly.upStill = true;
+    CHECK(settle_act(upOnly) == Act::Remake, "an upright copy inside the band is rebuilt");
+}
+
+static void test_destroy_queue()
+{
+    using namespace s2ndestroy;
+    using Q = Queue<int>;
+    auto issueAll = [](const Item<int> &) { return Skip::None; };
+    auto ignore = [](const Item<int> &, Skip) {};
+
+    Q q;
+    CHECK(q.push(10, 0, 1u, false, 0, 0.0) == Skip::NoActor, "destroy: a copy with no actor is never destroyed by id");
+    CHECK(q.push(10, 0xA0, 1u, true, 0, 0.0) == Skip::None, "destroy: a copy with an actor is queued");
+    CHECK(q.push(10, 0xA0, 1u, true, 0, 0.1) == Skip::Duplicate, "destroy: the same copy is queued once");
+    CHECK(q.push(10, 0xB0, 1u, true, 0, 0.1) == Skip::None,
+          "destroy: a different actor under a reused id is its own request");
+
+    int issued = q.drain(0.05, issueAll, ignore);
+    CHECK(issued == 0 && q.pending() == 2, "destroy: nothing runs in the tick it was requested");
+    issued = q.drain(0.1 + kMinAgeS + 0.01, issueAll, ignore);
+    CHECK(issued == 2 && q.pending() == 0, "destroy: both run once they are old enough");
+    CHECK(q.push(10, 0xA0, 1u, true, 0, 1.0) == Skip::Duplicate,
+          "destroy: a copy destroyed a moment ago is not destroyed again");
+    CHECK(q.push(10, 0xA0, 1u, true, 0, kRecentS + 2.0) == Skip::None,
+          "destroy: the memory of a finished destroy expires");
+
+    // A teleport releases many copies at once: they are torn down over several ticks.
+    Q burst;
+    for (int i = 0; i < 7; ++i)
+        burst.push(100 + i, 0x1000 + i, 1u, true, i, 0.0);
+    std::vector<int> order;
+    int ticks = 0;
+    double t = 1.0;
+    while (burst.pending() > 0 && ticks < 20)
+    {
+        const int n = burst.drain(
+            t,
+            [&](const Item<int> &it) {
+                order.push_back(it.data);
+                return Skip::None;
+            },
+            ignore);
+        CHECK(n <= kPerTick, "destroy: a tick issues at most kPerTick destroys");
+        t += 0.016;
+        ++ticks;
+    }
+    CHECK(ticks == (7 + kPerTick - 1) / kPerTick, "destroy: seven releases take four ticks");
+    bool fifo = order.size() == 7;
+    for (size_t i = 0; i < order.size(); ++i)
+        fifo = fifo && order[i] == (int)i;
+    CHECK(fifo, "destroy: requests run in arrival order");
+
+    // Dropped requests do not use up the tick's budget; the guard decides per request.
+    Q mix;
+    mix.push(1, 0x11, 1u, true, 1, 0.0);
+    mix.push(2, 0x22, 1u, true, 2, 0.0);
+    mix.push(3, 0x33, 1u, true, 3, 0.0);
+    mix.push(4, 0x44, 1u, true, 4, 0.0);
+    std::vector<int> skipped;
+    issued = mix.drain(
+        1.0,
+        [&](const Item<int> &it) {
+            return it.data == 1 ? resolve_verdict(true, 99, it.luid) : resolve_verdict(true, it.luid, it.luid);
+        },
+        [&](const Item<int> &it, Skip) { skipped.push_back(it.data); });
+    CHECK(issued == 2 && skipped.size() == 1 && skipped[0] == 1 && mix.pending() == 1,
+          "destroy: a stale id is dropped and the budget goes to the next request");
+
+    Q old;
+    old.push(5, 0x55, 1u, true, 5, 0.0);
+    Skip why = Skip::None;
+    issued = old.drain(kMaxAgeS + 1.0, issueAll, [&](const Item<int> &, Skip s) { why = s; });
+    CHECK(issued == 0 && why == Skip::Expired && old.pending() == 0,
+          "destroy: a request that waited too long is dropped");
+
+    CHECK(resolve_verdict(false, 0, 7) == Skip::ActorGone,
+          "destroy: an actor that no longer resolves is not destroyed");
+    CHECK(resolve_verdict(true, 8, 7) == Skip::StaleId,
+          "destroy: an actor that now carries another id is not destroyed");
+    CHECK(resolve_verdict(true, 7, 7) == Skip::None, "destroy: an actor that still carries its id is destroyed");
+}
+
+static void test_destroy_guards()
+{
+    using namespace s2ndestroy;
+    using Q = Queue<int>;
+    Q q;
+    CHECK(q.push(7, 0xC0, 1u, true, 0, 0.0) == Skip::None, "destroy: first copy at an address is queued");
+    CHECK(q.push(7, 0xC0, 2u, true, 0, 0.1) == Skip::None,
+          "destroy: a new copy generation at a reused address is its own request");
+    CHECK(q.push(7, 0xC0, 2u, true, 0, 0.2) == Skip::Duplicate,
+          "destroy: the same generation at the address is a duplicate");
+    CHECK(q.drain(
+              1.0, [](const Item<int> &) { return Skip::None; }, [](const Item<int> &, Skip) {}) == 2,
+          "destroy: both generations are destroyed");
+    CHECK(q.push(7, 0xC0, 1u, true, 0, 2.0) == Skip::Duplicate && q.push(7, 0xC0, 3u, true, 0, 2.0) == Skip::None,
+          "destroy: the finished-destroy memory also compares the generation");
+
+    LostIds lost;
+    lost.note(500, 0.0);
+    CHECK(lost.has(500) && !lost.has(501), "lost ids: a noted id is remembered");
+    CHECK(lost.take(500, 10.0) && !lost.has(500), "lost ids: a fresh id is handed out once");
+    CHECK(!lost.take(500, 11.0), "lost ids: it is not handed out twice");
+    lost.note(600, 0.0);
+    CHECK(!lost.take(600, kLostTtlS + 1.0), "lost ids: a stale id is not acted on");
+    LostIds many;
+    for (int i = 0; i < 200; ++i)
+        many.note(1000 + i, 1.0 + i * 0.01);
+    CHECK(many.size() == kLostMax && !many.has(1000) && many.has(1199), "lost ids: bounded, oldest dropped first");
+    LostIds aged;
+    aged.note(1, 0.0);
+    aged.note(2, kLostTtlS + 5.0);
+    CHECK(aged.size() == 1 && aged.has(2), "lost ids: expired entries are pruned on the next note");
+    CHECK(!lost.take(0, 0.0) && (lost.note(0, 0.0), lost.empty()), "lost ids: id 0 is never kept");
+
+    CHECK(!s2nprobe::exhausted(119, 120) && s2nprobe::exhausted(120, 120),
+          "probe: stops reading once its log lines are used up");
+    CHECK(!s2nprobe::map_full(511, 512) && s2nprobe::map_full(512, 512), "probe: the per-uid map is bounded");
+}
+
 int main()
 {
+    test_destroy_guards();
+    test_move_height();
+    test_destroy_queue();
+    test_kill_spot();
+    test_settle_act();
     test_spawn_backoff();
     test_dead_latch();
     test_phantom_rows();

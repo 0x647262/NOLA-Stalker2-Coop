@@ -249,4 +249,57 @@ inline bool arm_due(bool tracked, bool pend, double equipAt, double firstSeen, d
     const double since = equipAt > 0.0 ? equipAt : firstSeen;
     return now - since >= kArmSettle;
 }
+
+// A copy the host shows armed whose main-hand slot stays empty plays the armed
+// idle with nothing in its hands. The sync above can stall without ever
+// reaching a verdict (the native equip answers success but the slot stays
+// empty, or the engine refuses the call), so the empty hand is also timed on
+// its own: after kHoldReadd the item is created again and the equip repeated,
+// and after kHoldUnarmed the copy is set unarmed so its pose matches its hands.
+// The unarmed state is held for kHoldUnarmedFor, then the sequence starts over.
+// A hand that holds any weapon never counts: a different SID is the sync's
+// business. The hand SID is read from the item record in the hand slot, while
+// the inventory count is a separate query that reports zero for a drawn
+// weapon, so a count of zero says nothing about the hand.
+inline constexpr double kHoldReadd = 8.0;
+inline constexpr double kHoldUnarmed = 20.0;
+inline constexpr double kHoldUnarmedFor = 60.0;
+// wpn_apply result: the copy is deliberately unarmed; no hand writer may act.
+inline constexpr int kApplyHeld = 3;
+
+enum class Hold
+{
+    None,
+    Readd,
+    Unarmed,
+};
+
+// `since` is when the hand was first seen empty (negative when it is not);
+// `stage` is 0 before any action, 1 after the readd.
+inline Hold hold_step(double since, int stage, double now)
+{
+    if (since < 0.0)
+        return Hold::None;
+    const double lack = now - since;
+    if (stage == 0 && lack >= kHoldReadd)
+        return Hold::Readd;
+    if (stage == 1 && lack >= kHoldUnarmed)
+        return Hold::Unarmed;
+    return Hold::None;
+}
+
+// Start of the current empty-hand run: kept while the hand stays empty and the
+// copy is observed, restarted when the hand fills or observation lapses (the
+// host holstered, so nothing is owed).
+inline double hold_track(double since, bool handEmpty, bool observed, double now)
+{
+    if (!handEmpty || !observed)
+        return -1.0;
+    return since < 0.0 ? now : since;
+}
+
+inline bool hold_unarmed_active(int stage, double unarmedAt, double now)
+{
+    return stage == 2 && now - unarmedAt < kHoldUnarmedFor;
+}
 } // namespace s2nwpn

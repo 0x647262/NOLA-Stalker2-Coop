@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include "s2n_mc.h"
+#include "s2n_offsets.h"
 #include <Windows.h>
 #include <atomic>
 #include <cstdint>
@@ -50,6 +51,47 @@ struct DHitPod
 };
 static_assert(std::is_trivially_copyable_v<DHitPod>);
 
+// Fields of a native damage payload, decoded the one way the hook and the
+// tests share.
+inline void dd_decode(const uint8_t *d, DRaw &r) noexcept
+{
+    std::memcpy(r.f, d, s2n::off::kDdFloatsSize);
+    std::memcpy(&r.atk, d + s2n::off::kDdAtk, sizeof r.atk);
+    std::memcpy(&r.bi, d + s2n::off::kDdBoneIdx, sizeof r.bi);
+    std::memcpy(&r.bn, d + s2n::off::kDdBoneNum, sizeof r.bn);
+    std::memcpy(r.v, d + s2n::off::kDdVec, s2n::off::kDdVecSize);
+    r.ty = d[s2n::off::kDdType];
+    r.src = d[s2n::off::kDdSrc];
+    r.b7a = d[s2n::off::kDdB7a];
+    r.b7b = d[s2n::off::kDdB7b];
+}
+
+// Entity id the engine keeps in an actor's object data (core). The attacker
+// field of a damage payload, the id the damage hook compares an actor against
+// (`isLocal`) and the player-id global are all this id: the host player's
+// attacker id is the entity id of the host pawn.
+inline uint32_t ent_id_of_core(const uint8_t *core) noexcept
+{
+    uint32_t id = 0;
+    std::memcpy(&id, core + s2n::off::kObjEntId, sizeof id);
+    return id;
+}
+
+// The host id can only classify a hit when it lies in the entity range.
+inline bool host_id_usable(uint32_t id) noexcept
+{
+    return id != 0 && id < kNoAtkMin;
+}
+
+inline const char *host_id_state(uint32_t id) noexcept
+{
+    if (id == kInvalidId)
+        return "unreadable";
+    if (id == 0)
+        return "zero";
+    return id < kNoAtkMin ? "ok" : "out_of_range";
+}
+
 enum class DropReason : uint8_t
 {
     keep = 0,
@@ -60,6 +102,8 @@ enum class DropReason : uint8_t
 
 // Host-side NPC damage filter for per-view #ND forwarding:
 // - Drop environmental / non-entity hits (atk >= 0x8000000) and host player hits (handled by #FF).
+// - Only hits on a joiner's stand-in body reach this filter: the NPC hits #ND forwards are NPC-on-joiner hits, so
+//   host_shot counts host-player shots at a joiner body that #FF did not take (friendly fire off), not NPC kills.
 // - Drop bleed DoT ticks (ty == 10 || src == 19) because clients simulate bleed locally after the initial hit.
 // - No friend/foe filter exists here: the native damage hook only carries attacker entity ID, not faction relation.
 //   Mods adding custom bleed DoT type/source IDs can extend this predicate via a data table if needed.

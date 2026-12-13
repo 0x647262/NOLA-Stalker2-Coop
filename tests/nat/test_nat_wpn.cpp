@@ -610,8 +610,88 @@ static void t_stale_created_item_is_revisited()
           "the revisit at the window re-creates the item");
 }
 
+// Ticks one copy through the empty-hand watch the way the per-tick driver
+// does: the hand is empty until `fillAt` (negative: never).
+struct HoldRun
+{
+    double since = -1.0;
+    int stage = 0;
+    double unarmedAt = -100.0;
+    int readdAt = -1, unarmedAtTick = -1;
+};
+static HoldRun run_hold(double fillAt, double length, double step = 0.5)
+{
+    HoldRun r;
+    int tick = 0;
+    for (double t = 0.0; t <= length; t += step, ++tick)
+    {
+        if (r.stage == 2 && !s2nwpn::hold_unarmed_active(2, r.unarmedAt, t))
+        {
+            r.stage = 0;
+            r.since = -1.0;
+        }
+        if (r.stage == 2)
+            continue;
+        const bool empty = fillAt < 0.0 || t < fillAt;
+        r.since = s2nwpn::hold_track(r.since, empty, true, t);
+        if (!empty)
+            r.stage = 0;
+        const s2nwpn::Hold h = s2nwpn::hold_step(r.since, r.stage, t);
+        if (h == s2nwpn::Hold::Readd)
+        {
+            r.stage = 1;
+            r.readdAt = tick;
+        }
+        else if (h == s2nwpn::Hold::Unarmed)
+        {
+            r.stage = 2;
+            r.unarmedAt = t;
+            r.unarmedAtTick = tick;
+        }
+    }
+    return r;
+}
+
+static void t_empty_hand_watch_escalates()
+{
+    const HoldRun stuck = run_hold(-1.0, 30.0);
+    CHECK(stuck.readdAt == (int)(s2nwpn::kHoldReadd / 0.5), "the item is added again after the readd window, tick %d",
+          stuck.readdAt);
+    CHECK(stuck.stage == 2 && stuck.unarmedAt >= s2nwpn::kHoldUnarmed && stuck.unarmedAt < s2nwpn::kHoldUnarmed + 1.0,
+          "a hand that stays empty is set unarmed after the unarmed window, at %.1f", stuck.unarmedAt);
+    const HoldRun healthy = run_hold(3.0, 60.0);
+    CHECK(healthy.readdAt < 0 && healthy.stage == 0, "a copy that draws within seconds is never touched");
+    const HoldRun late = run_hold(s2nwpn::kHoldReadd + 2.0, 60.0);
+    CHECK(late.readdAt >= 0 && late.stage == 0 && late.unarmedAtTick < 0,
+          "a draw after the readd leaves the copy armed (stage %d)", late.stage);
+    const HoldRun again = run_hold(-1.0, s2nwpn::kHoldUnarmed + s2nwpn::kHoldUnarmedFor + 10.0);
+    CHECK(again.stage == 1 && again.readdAt > (int)((s2nwpn::kHoldUnarmed + s2nwpn::kHoldUnarmedFor) / 0.5),
+          "the sequence starts over after the unarmed hold lapses");
+}
+
+static void t_empty_hand_watch_tracking()
+{
+    CHECK(s2nwpn::hold_track(-1.0, true, true, 5.0) == 5.0, "an empty hand starts the run");
+    CHECK(s2nwpn::hold_track(5.0, true, true, 9.0) == 5.0, "the run keeps its start");
+    CHECK(s2nwpn::hold_track(5.0, false, true, 9.0) < 0.0, "a filled hand ends the run");
+    CHECK(s2nwpn::hold_track(5.0, true, false, 9.0) < 0.0, "a lapse in observation (host holstered) ends the run");
+    CHECK(s2nwpn::hold_step(-1.0, 0, 100.0) == s2nwpn::Hold::None, "no run, no action");
+    CHECK(s2nwpn::hold_step(0.0, 0, s2nwpn::kHoldReadd - 0.1) == s2nwpn::Hold::None,
+          "inside the window nothing happens");
+    CHECK(s2nwpn::hold_step(0.0, 0, s2nwpn::kHoldReadd) == s2nwpn::Hold::Readd, "first action is the readd");
+    CHECK(s2nwpn::hold_step(0.0, 1, s2nwpn::kHoldReadd + 1.0) == s2nwpn::Hold::None,
+          "the unarmed step waits its window");
+    CHECK(s2nwpn::hold_step(0.0, 1, s2nwpn::kHoldUnarmed) == s2nwpn::Hold::Unarmed, "second action is unarmed");
+    CHECK(s2nwpn::hold_step(0.0, 2, 1000.0) == s2nwpn::Hold::None, "an unarmed copy is not acted on again");
+    CHECK(s2nwpn::hold_unarmed_active(2, 10.0, 10.0 + s2nwpn::kHoldUnarmedFor - 1.0), "the hold lasts its window");
+    CHECK(!s2nwpn::hold_unarmed_active(2, 10.0, 10.0 + s2nwpn::kHoldUnarmedFor), "the hold lapses");
+    CHECK(!s2nwpn::hold_unarmed_active(1, 10.0, 11.0), "only the unarmed stage holds");
+}
+
 int main()
 {
+    t_empty_hand_watch_escalates();
+    t_empty_hand_watch_tracking();
     t_host_filter_swallows_pulses();
     t_host_filter_real_holster_and_draw();
     t_stale_created_item_is_revisited();

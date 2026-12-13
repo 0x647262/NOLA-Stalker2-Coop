@@ -7,7 +7,11 @@
 #define RC_UNREAL_DISABLE_PROPERTY_DEPRECATION_WARNINGS
 #endif
 #include "nola_seh.h"
+#include "s2n_dead_logic.h"
+#include "s2n_destroy_logic.h"
+#include "s2n_probe_logic.h"
 #include "s2n_nat_internal.h"
+#include "s2n_rel_core.h"
 #include "s2m_digest_logic.h"
 #include "s2n_nat.h"
 #include "s2n_wpn_logic.h"
@@ -2167,6 +2171,9 @@ auto stsrc_clear(Ent &e, UObject *a, uint8_t *S) -> void
 
 auto ds_refresh(const std::vector<UObject *> *rawPawns = nullptr) -> void;
 
+s2ndestroy::LostIds g_destroyLost; // ids of copies lost with no actor
+auto destroy_late(UObject *o, int32_t luid, double now) -> void;
+
 auto rebuild_index(double now) -> void
 {
     std::vector<UObject *> all, rawPawns;
@@ -2187,6 +2194,8 @@ auto rebuild_index(double now) -> void
             continue;
         K.idxList.insert(o);
         auto &e = K.idx[o];
+        if (!g_destroyLost.empty())
+            destroy_late(o, e.uid, now);
         FName nm = o->GetNamePrivate();
         if (!(e.nm == nm) || e.seen == 0)
         {
@@ -2284,6 +2293,64 @@ auto rel_zero(Ent &e, UObject *me, UObject *pup, UObject *tgt) -> void
     e.relPup = pup;
     e.relTgt = tgt;
     e.relGen = K.plGen;
+}
+
+// Diagnostic: the relation the local player's crosshair check reads for a copy
+// (the engine's relation between the two entities, personal override and
+// faction combined, and its relation level), logged when it or the zombie bit
+// changes. Nothing is written.
+struct RelProbe
+{
+    void *body = nullptr;
+    double at = -100;
+    int val = 0, lvl = -2, rc = -1, zomb = -1;
+};
+std::unordered_map<int32_t, RelProbe> g_relProbe;
+int g_relProbeLog = 0;
+auto rel_probe(const Ent &e, UObject *a, UObject *me, double now) -> void
+{
+    if (!C.natlog || !me || !a || e.luid == 0 || s2nprobe::exhausted(g_relProbeLog, 120))
+        return;
+    if (s2nprobe::map_full(g_relProbe.size(), 512))
+        g_relProbe.clear();
+    RelProbe &p = g_relProbe[e.h.uid];
+    const bool same = p.body == static_cast<void *>(a);
+    if (same && now - p.at < 1.0)
+        return;
+    p.at = now;
+    int32_t v = 0;
+    int lvl = -1;
+    static UObject *meSeen = nullptr;
+    static int32_t meGuid = 0;
+    if (me != meSeen)
+    {
+        meSeen = me;
+        meGuid = guid_of(me);
+    }
+    const int rc = s2rel::get(static_cast<uint32_t>(meGuid), static_cast<uint32_t>(e.luid), v, lvl);
+    if (rc != 0)
+    {
+        v = 0;
+        lvl = -1;
+    }
+    const int z = is_zombie_seh(a) ? 1 : 0;
+    const char *why = !same ? "first" : (p.zomb != z ? "zombie" : "rel");
+    if (same && p.lvl == lvl && p.val == v && p.zomb == z)
+        return;
+    p.body = a;
+    p.val = v;
+    p.lvl = lvl;
+    p.rc = rc;
+    p.zomb = z;
+    if (g_relProbeLog >= 120)
+        return;
+    ++g_relProbeLog;
+    char b[300];
+    snprintf(b, sizeof b,
+             "npc.rel_copy uid=%d nm=%s how=%s luid=%d rel=%d lvl=%d rc=%d zomb=%d host_zomb=%d host_threat=%d why=%s",
+             e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), e.luid, v, lvl, rc, z, (e.h.fl & kHostZombie) ? 1 : 0,
+             (e.h.fl & s2n_cli::kHostFlThreat) ? 1 : 0, why);
+    logl(b);
 }
 
 auto rm_off(Ent &e, UObject *a, double now, bool force) -> void;
@@ -2611,6 +2678,28 @@ auto story_hold_clear() -> void
 }
 int g_leapSnapLog = 0;
 int g_wpnStripLog = 0;
+// What the copy looked like when it was killed, so the settled-body check can
+// tell a ragdoll that was thrown from a copy that was never at the death spot,
+// and a one-second trace of how the body moved after the kill.
+struct DeadKill
+{
+    void *body = nullptr; // identity only, never dereferenced
+    uint32_t gen = 0;
+    double at = 0;
+    bool havePos = false;
+    double px = 0, py = 0, pz = 0; // copy position at the kill
+    double hx = 0, hy = 0, hz = 0; // host corpse the copy was killed for
+    double hostSpd = 0, copySpd = 0;
+    double lat = 0;
+    double lt = 0, lx = 0, ly = 0, lz = 0; // last trace sample
+    double nextAt = 0, vmax = 0, vmaxAt = 0;
+    int n = 0;
+    int moved = 0; // 1 once the body was moved back, 2 once that was confirmed
+    bool traced = false;
+};
+std::unordered_map<int32_t, DeadKill> g_deadKill;
+double g_deadLat = -1.0; // smoothed order-to-motion latency, seconds
+int g_deadTraceLog = 0, g_deadMoveLog = 0;
 int g_kF = 0, g_kW = 0, g_kS = 0, g_kFail = 0, g_kTake = 0, g_kRel = 0, g_kMaxN = 0, g_kPush = 0;
 int g_kPin = 0, g_kPinFail = 0, g_kNoAnim = 0, g_kEqNoAnim = 0, g_mEqHold = 0;
 double g_kUs = 0, g_kUsMax = 0, g_kLast = -1;
@@ -3020,28 +3109,122 @@ auto vend_tick(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObjec
     logl(b);
 }
 
-// Every model destroy goes through here so a later engine fault can be matched
-// to the exact destroy that preceded it: the uid, whether the body was alive,
-// hidden or bound to the loot system, and how long the corpse had been dead.
-int g_destroyLog = 0;
+// Every model destroy goes through here. XDestroyModel tears the actor down
+// inside the call and names the unit by a bare id with no generation (the same
+// id has been seen on different host NPCs seconds apart), so a request only
+// queues; destroy_drain() issues it on a later tick, after re-checking that the
+// copy's own actor still resolves and still carries the id. A request with no
+// actor is dropped: the game already dropped the unit, and an id-only destroy
+// would hit whoever holds the slot now.
+struct DestroyData
+{
+    WRef r;
+    int32_t hostUid = 0;
+    uint32_t gen = 0;
+    double killAt = 0;
+    const char *why = "";
+};
+s2ndestroy::Queue<DestroyData> g_destroyQ;
+int g_destroyLog = 0, g_destroySkipLog = 0;
+auto destroy_skip_log(const char *src, s2ndestroy::Skip why, int32_t luid, int32_t uid, uint32_t gen, double qAge)
+    -> void
+{
+    ++g_destroySkipLog;
+    if (!C.natlog || (g_destroySkipLog > 100 && g_destroySkipLog % 10 != 0))
+        return;
+    char b[260];
+    snprintf(b, sizeof b, "npc.destroy_skip why=%s src=%s luid=%d uid=%d gen=%u q_age_s=%.2f n=%d",
+             s2ndestroy::skip_name(why), src, luid, uid, gen, qAge, g_destroySkipLog);
+    logl(b);
+}
 auto destroy_model(int32_t luid, UObject *a, const Ent *e, const char *why) -> void
 {
-    if (C.natlog && (g_destroyLog < 60 || g_destroyLog % 20 == 0))
+    const double now = now_s();
+    const bool haveActor = a && !local_garbage(a);
+    DestroyData d;
+    if (haveActor)
+        d.r.set(a);
+    d.hostUid = e ? e->h.uid : 0;
+    d.gen = e ? e->actorGen : 0;
+    d.killAt = e ? e->killAt : 0;
+    d.why = why;
+    const s2ndestroy::Skip s = g_destroyQ.push(luid, reinterpret_cast<uintptr_t>(a), d.gen, haveActor, d, now);
+    if (s != s2ndestroy::Skip::None)
     {
-        const uintptr_t ad = reinterpret_cast<uintptr_t>(a);
-        const double age = e && e->killAt > 0 ? now_s() - e->killAt : -1.0;
-        char b[320];
-        snprintf(
-            b, sizeof b,
-            "npc.destroy_model why=%s luid=%d uid=%d alive=%d hidden=%d loot_bound=%d loot_busy=%d dead_age_s=%.1f "
-            "n=%d",
-            why, luid, e ? e->h.uid : 0, a ? (alive_of(a) ? 1 : 0) : -1,
-            a ? (prop_bool(a, STR("bHidden"), false) ? 1 : 0) : -1, a && g_clown.count(ad) ? 1 : 0,
-            a && s2m_items_corpse_busy(static_cast<uint64_t>(ad)) ? 1 : 0, age, g_destroyLog);
-        logl(b);
+        if (s == s2ndestroy::Skip::NoActor)
+            g_destroyLost.note(luid, now);
+        destroy_skip_log(why, s, luid, d.hostUid, d.gen, 0.0);
+        return;
     }
-    ++g_destroyLog;
-    cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), luid);
+    // Stop what the copy is still doing now; the destroy itself waits.
+    if (alive_of(a))
+        stop_death_velocity(a);
+}
+
+// An actor of the copy prototype that no copy owns and that carries the id of
+// a copy lost without an actor is that copy's leftover unit: queue its destroy.
+auto destroy_late(UObject *o, int32_t luid, double now) -> void
+{
+    if (g_destroyLost.empty() || !o || luid <= 0 || !g_destroyLost.has(luid))
+        return;
+    if (K.copyPid <= 0 || pid_of(o) != K.copyPid || is_ours(o) || local_garbage(o))
+        return;
+    if (!g_destroyLost.take(luid, now))
+        return;
+    set_hidden(o, true);
+    interaction_off(o);
+    mute_ak(o, true);
+    if (C.natlog)
+        logl("npc.destroy_late luid=" + std::to_string(luid) + " found=1");
+    destroy_model(luid, o, nullptr, "late");
+}
+
+// Issues the queued destroys that are due: at most s2ndestroy::kPerTick per
+// tick, never during a teleport settle, each only if the copy's actor still
+// resolves and still carries the id.
+auto destroy_drain(double now, double holdUntil) -> void
+{
+    if (g_destroyQ.pending() == 0 || now < holdUntil)
+        return;
+    g_destroyQ.drain(
+        now,
+        [&](const s2ndestroy::Item<DestroyData> &it) -> s2ndestroy::Skip {
+            UObject *a = it.data.r.get();
+            const bool ok = a && !local_garbage(a);
+            const int32_t id = ok ? guid_of(a) : 0;
+            const s2ndestroy::Skip s = s2ndestroy::resolve_verdict(ok, id, it.luid);
+            if (s != s2ndestroy::Skip::None)
+            {
+                destroy_skip_log(it.data.why, s, it.luid, it.data.hostUid, it.data.gen, now - it.at);
+                return s;
+            }
+            if (C.natlog && (g_destroyLog < 200 || g_destroyLog % 10 == 0))
+            {
+                const uintptr_t ad = reinterpret_cast<uintptr_t>(a);
+                const double age = it.data.killAt > 0 ? now - it.data.killAt : -1.0;
+                UClass *k = a->GetClassPrivate();
+                UObject *mesh = prop_obj(a, STR("Mesh"));
+                UObject *ai = mesh ? anim_of(mesh) : nullptr;
+                UObject *mt = ai ? mont_cur(ai) : nullptr;
+                const int rag = mesh ? (c_bool(mesh, STR("IsAnySimulatingPhysics"), false) ? 1 : 0) : -1;
+                char b[520];
+                snprintf(b, sizeof b,
+                         "npc.destroy_model why=%s luid=%d uid=%d resolved=1 gen=%u cls=%s alive=%d hidden=%d "
+                         "rag=%d mont=%s loot_bound=%d loot_busy=%d dead_age_s=%.1f q_age_s=%.2f pend=%zu n=%d",
+                         it.data.why, it.luid, it.data.hostUid, it.data.gen, k ? lf_q(w2u(k->GetName())).c_str() : "-",
+                         alive_of(a) ? 1 : 0, prop_bool(a, STR("bHidden"), false) ? 1 : 0, rag,
+                         mt ? lf_q(w2u(mt->GetName())).c_str() : "-", g_clown.count(ad) ? 1 : 0,
+                         s2m_items_corpse_busy(static_cast<uint64_t>(ad)) ? 1 : 0, age, now - it.at,
+                         g_destroyQ.pending(), g_destroyLog);
+                logl(b);
+            }
+            ++g_destroyLog;
+            cc_uid(g_ai2, STR("CustomConsoleManagerAI2"), STR("XDestroyModel"), STR("UID"), it.luid);
+            return s2ndestroy::Skip::None;
+        },
+        [&](const s2ndestroy::Item<DestroyData> &it, s2ndestroy::Skip s) {
+            destroy_skip_log(it.data.why, s, it.luid, it.data.hostUid, it.data.gen, now - it.at);
+        });
 }
 
 auto release(Ent &e, const char *why, double now) -> void
@@ -3052,6 +3235,7 @@ auto release(Ent &e, const char *why, double now) -> void
     kin_release(e);
     mark_cp_nw_dirty();
     UObject *a = e.body.get();
+    look_budget_forget(a);
     vend_restore_all(e, a);
     e.heldPropN = 0;
     for (auto &hp : e.heldProps)
@@ -3188,6 +3372,7 @@ auto release(Ent &e, const char *why, double now) -> void
                         : (e.how == CopyHow::kAdoptFull ? "stay_visible_restore" : "hide_back")));
     if (e.st == LIVE || e.st == DEAD)
         logl(b);
+    g_deadKill.erase(e.h.uid ? e.h.uid : e.lastUid);
     cov_unmark(e);
     bown_erase_actor(reinterpret_cast<uintptr_t>(a ? a : e.body.raw));
     K.nameByActor.erase(reinterpret_cast<uintptr_t>(a ? a : e.body.raw));
@@ -3229,6 +3414,173 @@ auto nat_hidden_dead(UObject *o, int32_t uid, uint32_t actorGen) -> bool
            it->second.actorGen == actorGen;
 }
 
+// Distance from the copy's position at the kill to the host corpse now, and
+// the tolerance it is held to. False when this body has no kill record.
+auto dead_spot(const Ent &e, double &distCm, double &tolCm, bool *okOut = nullptr) -> bool
+{
+    auto it = g_deadKill.find(e.h.uid ? e.h.uid : e.lastUid);
+    if (it == g_deadKill.end())
+        return false;
+    const DeadKill &dk = it->second;
+    if (!dk.havePos || dk.body != static_cast<void *>(e.body.raw) || dk.gen != e.actorGen)
+        return false;
+    const double spd = std::max(dk.hostSpd, dk.copySpd);
+    distCm = std::hypot(dk.px - e.h.x, dk.py - e.h.y);
+    tolCm = s2ndead::kill_spot_tol_cm(e.h.mut(), e.hh, spd, dk.lat);
+    if (okOut)
+        *okOut = s2ndead::kill_spot_ok(e.h.mut(), e.hh, spd, dk.lat, distCm, dk.pz - (e.h.zg + e.hh));
+    return true;
+}
+
+// Moves a settled corpse back onto the host corpse with its pose kept: every
+// physics body of the mesh and the actor are shifted by the same offset. The
+// caller re-measures after the engine has synced and rebuilds the copy if the
+// body is still away.
+auto dead_move_back(Ent &e, UObject *a, double now) -> bool
+{
+    UObject *mesh = prop_obj(a, STR("Mesh"));
+    double cx = 0, cy = 0, cz = 0;
+    s2ndead::Measured kind = s2ndead::Measured::Pelvis;
+    bool pose = pelvis_of(a, cx, cy, cz);
+    if (!pose && head_of(a, cx, cy, cz))
+    {
+        pose = true;
+        kind = s2ndead::Measured::Head;
+    }
+    if (!pose && loc_of(a, cx, cy, cz))
+    {
+        pose = true;
+        kind = s2ndead::Measured::ActorOrigin;
+    }
+    double ax = 0, ay = 0, az = 0;
+    if (!mesh || !pose || !loc_of(a, ax, ay, az))
+        return false;
+    const double dx = e.h.x - cx, dy = e.h.y - cy;
+    const double dz = s2ndead::move_dz_cm(cz, s2ndead::lying_target_z(e.h.zg, e.hh, kind));
+    double mx = 0, my = 0, mz = 0;
+    bool bodies = false;
+    {
+        Call gc(mesh, STR("K2_GetComponentLocation"));
+        if (gc.run() && gc.rv(mx, my, mz))
+        {
+            Call sp(mesh, STR("SetAllPhysicsPosition"));
+            sp.vec(STR("NewPos"), mx + dx, my + dy, mz + dz);
+            bodies = sp.run();
+        }
+    }
+    Call sa(a, STR("K2_SetActorLocation"));
+    sa.vec(STR("NewLocation"), ax + dx, ay + dy, az + dz).bl(STR("bSweep"), false).bl(STR("bTeleport"), true);
+    const bool actor = sa.run();
+    // Bodies that went to sleep where they were thrown stay in the air after a
+    // position change unless they are woken.
+    if (bodies)
+    {
+        Call wk(mesh, STR("WakeAllRigidBodies"));
+        wk.run();
+    }
+    if (C.natlog && g_deadMoveLog < 40)
+    {
+        ++g_deadMoveLog;
+        char mb[300];
+        snprintf(mb, sizeof mb,
+                 "npc.deadpos_move act=move_back uid=%d nm=%s how=%s dx_cm=%.0f dy_cm=%.0f dz_cm=%.0f bodies=%d "
+                 "actor=%d%s",
+                 e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), dx, dy, dz, bodies ? 1 : 0, actor ? 1 : 0,
+                 ST().c_str());
+        logl(mb);
+    }
+    return bodies || actor;
+}
+
+// Decides what the settled-body check does with a corpse that needs
+// correcting: move it back once when it died at the right place, otherwise
+// rebuild it. Returns true when the body was moved.
+auto dead_try_move(Ent &e, UObject *a, bool misplaced, bool upStill, double now) -> bool
+{
+    s2ndead::Verdict v;
+    v.misplaced = misplaced;
+    v.upStill = upStill;
+    double spotCm = 0, spotTol = 0;
+    v.haveSpot = dead_spot(e, spotCm, spotTol, &v.spotOk);
+    auto it = g_deadKill.find(e.h.uid ? e.h.uid : e.lastUid);
+    v.moved = it != g_deadKill.end() && it->second.moved != 0;
+    if (s2ndead::settle_act(v) != s2ndead::Act::Move)
+        return false;
+    if (!dead_move_back(e, a, now))
+        return false;
+    it->second.moved = 1;
+    e.hgtLog = 0;
+    e.deadChkAt = now + 0.6;
+    return true;
+}
+
+// The body was moved back and measured again: say whether it stayed.
+auto dead_move_settled(Ent &e, double dch, bool misplaced) -> void
+{
+    auto it = g_deadKill.find(e.h.uid ? e.h.uid : e.lastUid);
+    if (it == g_deadKill.end() || it->second.moved != 1)
+        return;
+    it->second.moved = misplaced ? 1 : 2;
+    if (misplaced || !C.natlog || g_deadMoveLog >= 40)
+        return;
+    ++g_deadMoveLog;
+    char mb[220];
+    snprintf(mb, sizeof mb, "npc.deadpos_move_ok uid=%d nm=%s dist_cm=%.0f%s", e.h.uid, e.h.nm.c_str(), dch,
+             ST().c_str());
+    logl(mb);
+}
+
+// One-second trace of the copy after the kill: how fast it moved, so a ragdoll
+// that is thrown shows its launch (speed, direction, when) in a single line.
+auto dead_launch_trace(Ent &e, UObject *a, double now) -> void
+{
+    auto it = g_deadKill.find(e.h.uid ? e.h.uid : e.lastUid);
+    if (it == g_deadKill.end())
+        return;
+    DeadKill &dk = it->second;
+    if (dk.traced || !dk.havePos || dk.body != static_cast<void *>(a) || now < dk.nextAt)
+        return;
+    dk.nextAt = now + 0.1;
+    double x = 0, y = 0, z = 0;
+    if (!loc_of(a, x, y, z))
+        return;
+    if (dk.n == 0)
+    {
+        dk.lt = dk.at;
+        dk.lx = dk.px;
+        dk.ly = dk.py;
+        dk.lz = dk.pz;
+    }
+    const double v = s2ndead::sample_speed_cm_s(
+        std::sqrt((x - dk.lx) * (x - dk.lx) + (y - dk.ly) * (y - dk.ly) + (z - dk.lz) * (z - dk.lz)), now - dk.lt);
+    if (v > dk.vmax)
+    {
+        dk.vmax = v;
+        dk.vmaxAt = now - dk.at;
+    }
+    dk.lt = now;
+    dk.lx = x;
+    dk.ly = y;
+    dk.lz = z;
+    ++dk.n;
+    if (now - dk.at < 1.0)
+        return;
+    dk.traced = true;
+    if (!C.natlog || g_deadTraceLog >= 40)
+        return;
+    ++g_deadTraceLog;
+    UObject *mesh = prop_obj(a, STR("Mesh"));
+    const bool rag = mesh ? c_bool(mesh, STR("IsAnySimulatingPhysics"), false) : false;
+    char tb[420];
+    snprintf(tb, sizeof tb,
+             "npc.dead_trace uid=%d nm=%s how=%s mut=%d host_v=%.0f copy_v=%.0f lat_s=%.2f spot_cm=%.0f moved_cm=%.0f "
+             "dz_cm=%.0f vmax_cm_s=%.0f vmax_at_s=%.2f n=%d rag=%d alive=%d%s",
+             e.h.uid, e.h.nm.c_str(), copy_how_name(e.how), e.h.mut() ? 1 : 0, dk.hostSpd, dk.copySpd, dk.lat,
+             std::hypot(dk.px - dk.hx, dk.py - dk.hy), std::sqrt((x - dk.px) * (x - dk.px) + (y - dk.py) * (y - dk.py)),
+             z - dk.pz, dk.vmax, dk.vmaxAt, dk.n, rag ? 1 : 0, alive_of(a) ? 1 : 0, ST().c_str());
+    logl(tb);
+}
+
 auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
 {
     if (e.body.raw && (e.copyActorGen == 0 || e.actorGen == 0 || e.copyActorGen != e.actorGen))
@@ -3245,12 +3597,14 @@ auto dead_remake(Ent &e, UObject *a, double dch, double now) -> void
             dm_note(e, "clear", now);
     }
     char b[420];
+    double spotCm = -1.0, spotTol = -1.0;
+    const bool spotKnown = dead_spot(e, spotCm, spotTol);
     snprintf(b, sizeof b,
              "npc.deadpos_remake act=remake uid=%d nm=%s how=%s dist_cm=%.0f tol_cm=%.0f n=%d host_alive=%d hp=%.1f "
-             "corpse=%.0f,%.0f,%.0f copy_age_s=%.1f%s",
-             e.h.uid, e.h.nm.c_str(), copy_how_name(how), dch, (e.h.mut() ? std::max(300.0, 3.0 * e.hh) : 1.75 * e.hh),
-             K.deadRemade, (e.h.fl & 1) ? 1 : 0, a ? c_float(a, STR("GetHP"), -1.f) : -1.f, e.h.x, e.h.y, e.h.zg,
-             now - e.takeAt, ST().c_str());
+             "corpse=%.0f,%.0f,%.0f copy_age_s=%.1f spot_cm=%.0f spot_tol_cm=%.0f%s",
+             e.h.uid, e.h.nm.c_str(), copy_how_name(how), dch, s2ndead::base_tol_cm(e.h.mut(), e.hh), K.deadRemade,
+             (e.h.fl & 1) ? 1 : 0, a ? c_float(a, STR("GetHP"), -1.f) : -1.f, e.h.x, e.h.y, e.h.zg, now - e.takeAt,
+             spotKnown ? spotCm : -1.0, spotKnown ? spotTol : -1.0, ST().c_str());
     logl(b);
     char mb[240];
     snprintf(mb, sizeof mb,
@@ -3330,7 +3684,8 @@ auto graves_tick(double now) -> void
             g.step = 1;
             if (set_zombie_seh(a, false))
                 ++g_zClrN;
-            if (alive_of(a))
+            // The kill is by id: only when the grave's own actor still carries it.
+            if (alive_of(a) && g.luid != 0 && guid_of(a) == g.luid)
                 cc_uid(g_dc, STR("CustomConsoleManagerDC"), STR("XKillNpcByUID"), STR("NpcUID"), g.luid);
             set_hidden(a, true);
             interaction_off(a);
@@ -4916,14 +5271,28 @@ auto pend_orph_sweep(double now, UObject *me, UObject *pup, UObject *tgt) -> voi
                 break;
             }
         }
+        if (!g_destroyLost.empty())
+            destroy_late(o, guid_of(o), now);
         if (!match || pid_of(o) != K.copyPid)
             continue;
         set_hidden(o, true);
         interaction_off(o);
         mute_ak(o, true);
         if (int32_t lu = guid_of(o); lu > 0)
+        {
             destroy_model(lu, o, nullptr, "pend_orphan");
-        Call(o, STR("K2_DestroyActor")).run();
+            // The model destroy is queued; the grave removes the actor if it
+            // is still there once the destroy has had its turn.
+            Grave g;
+            g.r.set(o);
+            g.luid = lu;
+            g.at = now;
+            g.step = 0;
+            K.own.insert(reinterpret_cast<uintptr_t>(o));
+            K.graves.push_back(g);
+        }
+        else
+            Call(o, STR("K2_DestroyActor")).run();
         for (auto &po : K.pendOrphs)
             po.before.insert(o);
         if (C.natlog)
@@ -5079,7 +5448,7 @@ auto show_if_ready(Ent &e, UObject *a, double now) -> void
             int gmiss = gs.empty() ? 0 : gen_keep(host, cl, &gmw);
             e.mism = look_diff(host, cl, &why, !gs.empty(), false, natg) + gmiss;
             e.why = why + (gmiss > 0 ? gmw : std::string());
-            if (!gs.empty() && !gen_same(a, gs))
+            if (!gs.empty() && !gen_same(a, gs) && !look_gave_up(a, gs))
             {
                 ++e.mism;
                 e.why += " gerador";
@@ -5208,7 +5577,14 @@ auto combat_tick(Ent &e, UObject *a, double now, bool hc) -> void
         // wpn_apply has its own pacing, so it cannot feed the slot ping-pong.
         auto wci = g_wsCli.find(e.h.uid);
         const bool sidNew = wci != g_wsCli.end() && !wci->second.want.empty() && wci->second.tried != wci->second.want;
-        if ((wantNow || sidNew) && !wpnSwapBusy && wpn_apply(a, e.luid, e.h.uid, eqAct, now) > 0)
+        const int applied = (wantNow || sidNew) && !wpnSwapBusy ? wpn_apply(a, e.luid, e.h.uid, eqAct, now) : 0;
+        if (applied == s2nwpn::kApplyHeld)
+        {
+            // The empty-hand watch set this copy unarmed: nothing may re-equip it
+            // until the hold lapses.
+            e.eqChg = now;
+        }
+        else if (applied > 0)
         {
             if (C.nateqsync)
                 e.eqWant = eqAct;
@@ -6534,7 +6910,10 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
         }
     }
     if (s2n_cli::npc_driven(e.how, e.vend))
+    {
         rel_zero(e, me, pup, tgt);
+        rel_probe(e, a, me, now);
+    }
     double x, y, z;
     if (!loc_of(a, x, y, z))
         return;
@@ -6605,6 +6984,7 @@ auto drive(Ent &e, UObject *a, double now, UObject *me, UObject *pup, UObject *t
         else if (e.csp >= 0.5 * sp)
         {
             double l = now - e.latAt;
+            g_deadLat = g_deadLat < 0.0 ? l : 0.8 * g_deadLat + 0.2 * l;
             K.latSum += l;
             ++K.latN;
             K.latMax = std::max(K.latMax, l);
@@ -7142,6 +7522,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
         if (!K.E.empty() || !K.twin.empty())
             release_all("natnpc=0", now);
         bown_clear();
+        destroy_drain(now, 0.0);
         graves_tick(now);
         wpn_tick(now);
         return true;
@@ -7489,6 +7870,7 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
         }
     }
     sec_add(T_IDX, tp);
+    destroy_drain(now, K.tpSettleUntil);
     graves_tick(now);
     if (now - K.twinAt >= 1)
     {
@@ -7886,6 +8268,31 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         }
                     }
                 }
+                // Where the copy stands at the kill, against the host corpse: the
+                // settled-body check needs it to tell a thrown ragdoll from a copy
+                // that was never at the death spot.
+                if (a)
+                {
+                    DeadKill &dk = g_deadKill[e.h.uid ? e.h.uid : e.lastUid];
+                    dk = DeadKill{};
+                    dk.body = a;
+                    dk.gen = e.actorGen;
+                    dk.at = now;
+                    dk.nextAt = now + 0.1;
+                    dk.hx = e.h.x;
+                    dk.hy = e.h.y;
+                    dk.hz = e.h.zg + e.hh;
+                    dk.hostSpd = std::hypot(e.h.vx, e.h.vy);
+                    dk.lat = g_deadLat;
+                    dk.havePos = loc_of(a, dk.px, dk.py, dk.pz);
+                    // GetVelocity reads 0 on a copy the movement orders drive, so
+                    // the speed the order tracker measured is used as well.
+                    static FastFn ffVelSpot;
+                    double vx = 0, vy = 0, vz = 0;
+                    if (ffVelSpot.call_vec(a, STR("GetVelocity"), vx, vy, vz))
+                        dk.copySpd = std::hypot(vx, vy);
+                    dk.copySpd = std::max(dk.copySpd, e.csp);
+                }
                 bool byGun = false;
                 if (!silentCorpse && (e.h.fl & kHostZombFake))
                 {
@@ -8207,6 +8614,8 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                             e.zombFakeDown = false;
                         }
                     }
+                    if (a && !g_deadKill.empty())
+                        dead_launch_trace(e, a, now);
                     if (now - e.intAt >= 1)
                     {
                         e.intAt = now;
@@ -8238,10 +8647,17 @@ auto client_run(int mode, std::string_view nn, std::string_view nl, uint64_t meA
                         const bool looted =
                             (K.talkTo && K.talkTo == a) ||
                             s2m_items_corpse_busy(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(a)));
+                        const bool misplaced = tooFar && !vertOnly;
+                        if (trulyDead && !looted)
+                            dead_move_settled(e, dch, misplaced);
                         if (C.natdeadpos &&
                             s2nmc::dead_remake_due(true, trulyDead, e.deadRm, looted, tooFar, vertOnly, upStill))
                         {
-                            dead_remake(e, a, dch, now);
+                            // A body that died at the right spot and was thrown
+                            // afterwards is put back once; anything else, or a
+                            // body that stays away, is rebuilt.
+                            if (!dead_try_move(e, a, misplaced, upStill, now))
+                                dead_remake(e, a, dch, now);
                             ++it;
                             continue;
                         }

@@ -9,12 +9,13 @@
 #include "nola_seh.h"
 #include "s2n_nat_internal.h"
 #include "s2n_hand_logic.h"
+#include "s2n_look_logic.h"
 
 namespace s2nat_impl
 {
 
 int g_secSet = 0, g_secDif = 0, g_secFail = 0, g_cpdSet = 0, g_cpdDif = 0, g_cpdFail = 0, g_genMiss = 0, g_mutLookH = 0,
-    g_genMk = 0, g_genMkMade = 0, g_genMkFail = 0, g_genRemk = 0;
+    g_genMk = 0, g_genMkMade = 0, g_genMkFail = 0, g_genRemk = 0, g_genMkReuse = 0;
 int g_midSet = 0, g_midDif = 0, g_midFail = 0, g_midHost = 0;
 auto sec_read_seh(const void *c, uint32_t *m, int cap) -> int
 {
@@ -1160,7 +1161,7 @@ uint32_t g_genIds[48] = {};
 int g_genN = 0;
 uintptr_t g_genArmorPend = 0;
 bool g_genArmorActive = false;
-std::string g_genArmorSid, g_genArmorHelmet;
+std::string g_genArmorSid, g_genArmorHelmet, g_genArmorPicks;
 int g_genRe = 0, g_genOk = 0, g_genFail = 0, g_genHook = 0, g_genDrop = 0, g_genSent = 0, g_genMre = 0;
 int g_handDrop = 0;
 double g_genMsMax = 0;
@@ -1370,6 +1371,34 @@ auto gen_armor_canonicalize(uintptr_t gen) -> void
     if (rn <= 0)
         return;
 
+    // A pick list from the owner of the body is applied as sent; picks this table does not know are
+    // skipped. The table-driven rules below only run when there is no list or none of it resolves.
+    if (!g_genArmorPicks.empty())
+    {
+        uint32_t listIds[48] = {};
+        int listN = 0;
+        size_t i = 0;
+        while (i <= g_genArmorPicks.size() && listN < 48)
+        {
+            size_t j = g_genArmorPicks.find('/', i);
+            if (j == std::string::npos)
+                j = g_genArmorPicks.size();
+            const std::string t = g_genArmorPicks.substr(i, j - i);
+            i = j + 1;
+            if (t.empty())
+                continue;
+            const uint32_t id = g_genSid(g_genTab, u2w(t).c_str(), 1);
+            if (id != 0)
+                listIds[listN++] = id;
+        }
+        if (listN > 0)
+        {
+            if (gen_write_ids_seh(gen, listIds, listN))
+                ++g_genHook;
+            return;
+        }
+    }
+
     std::string bodyArmor, cloPick, torPick, legPick, handPick;
     char buf[256];
     for (int i = 0; i < rn; ++i)
@@ -1488,13 +1517,27 @@ auto gen_on() -> bool
 {
     return C.natgen && g_genDet && g_genTramp;
 }
+// Why the last gen_apply did not leave the copy on the host's generator look.
+s2nlg::Miss g_genApplyMiss = s2nlg::Miss::none;
 auto gen_apply(UObject *a, const std::string &g) -> int
 {
-    if (!gen_on() || !a || g.empty())
+    g_genApplyMiss = s2nlg::Miss::none;
+    if (!gen_on())
+    {
+        g_genApplyMiss = s2nlg::Miss::gen_off;
         return -1;
+    }
+    if (!a || g.find('/') == std::string::npos)
+    {
+        g_genApplyMiss = s2nlg::Miss::bad_look;
+        return -1;
+    }
     uintptr_t gen = gen_of(a);
     if (!gen)
+    {
+        g_genApplyMiss = s2nlg::Miss::no_gen_obj;
         return -1;
+    }
     auto drop = [&]() {
         std::vector<UObject *> comps;
         comps_of(a, STR("/Script/Engine.SkeletalMeshComponent"), comps);
@@ -1539,7 +1582,10 @@ auto gen_apply(UObject *a, const std::string &g) -> int
         ok ? ++g_genOk : ++g_genFail;
         return ok;
     };
-    return s2nlook::gen_apply_plan(g, gen_picks(gen, nullptr), drop, redress);
+    const int r = s2nlook::gen_apply_plan(g, gen_picks(gen, nullptr), drop, redress);
+    if (r < 0)
+        g_genApplyMiss = s2nlg::Miss::redress_failed;
+    return r;
 }
 auto gen_same(UObject *a, const std::string &g) -> bool
 {
@@ -1552,28 +1598,38 @@ auto gen_keep(std::vector<Part> &host, const std::vector<Part> &cl, std::string 
     bool mk = C.natgenmk && C.natlooksec;
     host.erase(std::remove_if(host.begin(), host.end(),
                               [&](const Part &p) {
-                                  if (special_key(p.key) && !body_key(p.key))
-                                      return false;
+                                  int first = -1;
                                   for (const Part &c : cl)
                                       if (c.comp && (mk || !c.made) && !c.mesh.empty() && c.mesh == p.mesh)
                                       {
-                                          if (c.made && count)
-                                              ++g_genMk;
-                                          return false;
+                                          first = c.made ? 1 : 0;
+                                          break;
                                       }
-                                  if (p.vis && !p.mesh.empty())
+                                  // gen_host counts the parts that still had to be made, so that
+                                  // gen_made can be held against it; parts a previous pass made are
+                                  // counted apart.
+                                  switch (s2nlg::host_part_need(special_key(p.key) && !body_key(p.key), first, p.vis,
+                                                                !p.mesh.empty(), mk))
                                   {
-                                      if (mk)
-                                      {
-                                          if (count)
-                                              ++g_genMk;
-                                          return false;
-                                      }
+                                  case s2nlg::Need::keep:
+                                  case s2nlg::Need::native:
+                                      return false;
+                                  case s2nlg::Need::reuse:
+                                      if (count)
+                                          ++g_genMkReuse;
+                                      return false;
+                                  case s2nlg::Need::make:
+                                      if (count)
+                                          ++g_genMk;
+                                      return false;
+                                  case s2nlg::Need::lost:
                                       ++miss;
                                       if (why && why->size() < 300)
                                           *why += " gerador_falta:" + p.key;
+                                      return true;
+                                  default:
+                                      return true;
                                   }
-                                  return true;
                               }),
                host.end());
     if (!C.natlooksec)
@@ -1581,12 +1637,62 @@ auto gen_keep(std::vector<Part> &host, const std::vector<Part> &cl, std::string 
     g_genMiss += miss;
     return miss;
 }
+// Whether a miss may keep this copy's look open for another pass. A copy that has missed the same host
+// look `kMissRetryMax` times in a row stops being retried; `gaveUp` is set once, on that pass.
+s2nlg::MissBook g_missBudget;
+auto look_miss_budget(UObject *a, const std::string &gs, s2nlg::Miss m, bool &gaveUp) -> bool
+{
+    return g_missBudget.open(reinterpret_cast<uintptr_t>(a), gs, m, gaveUp);
+}
+// True once this copy has given up on the generator look `gs`: it is neither redressed nor counted as
+// a mismatch again until the host sends a different look.
+auto look_gave_up(UObject *a, const std::string &gs) -> bool
+{
+    return g_missBudget.gave_up(reinterpret_cast<uintptr_t>(a), gs);
+}
+// One `npc.look_miss` line per copy when the host's generator look is not on it, again when the
+// reason changes, and once more when the retries run out.
+std::unordered_map<uintptr_t, std::string> g_missLast;
+// A released copy goes back to the pool and its address is reused: it starts with a fresh budget.
+auto look_budget_forget(UObject *a) -> void
+{
+    const uintptr_t key = reinterpret_cast<uintptr_t>(a);
+    g_missBudget.forget(key);
+    g_missLast.erase(key);
+}
+auto look_miss_note(UObject *a, const std::string &gs, s2nlg::Miss m, int unmade, bool gaveUp) -> void
+{
+    const uintptr_t key = reinterpret_cast<uintptr_t>(a);
+    if (g_missLast.size() > 256)
+        g_missLast.clear();
+    const bool isNew = s2nlg::miss_is_new(g_missLast[key], m);
+    if (m == s2nlg::Miss::none)
+        g_missLast.erase(key);
+    if (!isNew && !gaveUp)
+        return;
+    int uid = 0;
+    std::string sid = "-";
+    for (const auto &[k, e] : K.E)
+        if (e.body.get() == a)
+        {
+            uid = e.h.uid;
+            sid = e.h.sid.empty() ? std::string("-") : e.h.sid;
+            break;
+        }
+    const size_t sl = gs.find('/');
+    logl("npc.look_miss uid=" + std::to_string(uid) + " sid=" + lf_q(sid) +
+         " gen=" + lf_q(sl == std::string::npos ? gs : gs.substr(0, sl)) + " why=" + s2nlg::miss_name(m) +
+         " unmade=" + std::to_string(unmade) + " gave_up=" + (gaveUp ? "1" : "0"));
+}
 auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why, bool mut) -> void
 {
     std::vector<Part> host, cl;
     parse_look(look, host);
     std::string gs = gen_on() && !mut ? look_gen(look) : std::string();
-    bool natg = !gs.empty() && gen_apply(a, gs) >= 0;
+    const bool gaveUpBefore = !gs.empty() && look_gave_up(a, gs);
+    bool natg = !gs.empty() && !gaveUpBefore && gen_apply(a, gs) >= 0;
+    if (gaveUpBefore)
+        g_genApplyMiss = s2nlg::Miss::redress_failed;
     if (!mut)
         face_retire(a);
     UObject *ownFace = mut ? nullptr : c_obj(a, STR("GetAnimatedFaceMeshComponent"));
@@ -1607,6 +1713,7 @@ auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why
     std::string gmw;
     int gmiss = natg ? gen_keep(host, cl, C.natlooksec ? &gmw : nullptr, true) : 0;
     std::vector<int> m = pair_parts(host, cl, !mut, genMk);
+    s2nlg::Make mkc;
     {
         std::vector<size_t> ord;
         for (size_t i = 0; i < host.size(); ++i)
@@ -1617,10 +1724,18 @@ auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why
             return (face_root(host[x].mesh) ? 0 : 1) < (face_root(host[y].mesh) ? 0 : 1);
         });
         int made = 0;
-        for (size_t i : ord)
+        const int mkCap = genMk ? C.natgenmkmax : C.natmkmax;
+        mkc.need = (int)ord.size();
+        for (size_t oi = 0; oi < ord.size(); ++oi)
         {
-            if (made >= (genMk ? C.natgenmkmax : C.natmkmax) || !s2nlook::make_room(cl.size()))
+            const size_t i = ord[oi];
+            const s2nlg::Stop stop = s2nlg::make_stop(made, mkCap, s2nlook::make_room(cl.size()));
+            if (stop != s2nlg::Stop::go)
+            {
+                const int left = (int)(ord.size() - oi);
+                (stop == s2nlg::Stop::capped ? mkc.capped : mkc.noroom) += left;
                 break;
+            }
             UObject *hs = host_skel(host[i].mesh);
             UObject *body = nullptr;
             UObject *src = nullptr;
@@ -1639,6 +1754,7 @@ auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why
                 if (face_root(host[i].mesh) && body && ownFace)
                 {
                     ++g_faceSkip;
+                    ++mkc.own_face;
                     continue;
                 }
                 if (face_root(host[i].mesh) && body)
@@ -1653,11 +1769,13 @@ auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why
             if (!comp)
             {
                 ++g_lookMakeFail;
+                ++mkc.failed;
                 if (genMk)
                     ++g_genMkFail;
                 continue;
             }
             ++made;
+            ++mkc.made;
             ++g_lookMade;
             if (fr)
                 ++g_lookFaceMade;
@@ -1685,6 +1803,9 @@ auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why
             cl.push_back(std::move(p));
             m[i] = (int)cl.size() - 1;
         }
+        // A part the make loop did not try is as unmade as one that failed.
+        if (genMk)
+            g_genMkFail += mkc.capped + mkc.noroom + mkc.own_face;
     }
     std::vector<char> used(cl.size(), 0);
     for (size_t i = 0; i < host.size(); ++i)
@@ -1764,12 +1885,17 @@ auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why
     std::vector<Part> after;
     parts_of(a, after, true);
     mism = look_diff(host, after, why, natg || mut, mut, genMk);
-    if (natg && !gen_same(a, gs))
-    {
-        ++mism;
-        if (why)
-            *why += " gerador";
-    }
+    // A host generator look that is not on the copy stays a mismatch, so the caller applies it again:
+    // the copy may have had no generator object yet, or the picks may not have taken.
+    const bool picksSame = natg && gen_same(a, gs);
+    const s2nlg::Miss lookMiss = s2nlg::classify(!gs.empty(), natg, g_genApplyMiss, picksSame, mkc);
+    bool gaveUp = false;
+    if (look_miss_budget(a, gs, lookMiss, gaveUp))
+        mism += s2nlg::mism_add(lookMiss);
+    if (lookMiss != s2nlg::Miss::none && lookMiss != s2nlg::Miss::unmade && why)
+        *why += lookMiss == s2nlg::Miss::picks_differ ? std::string(" gerador")
+                                                      : std::string(" gerador:") + s2nlg::miss_name(lookMiss);
+    look_miss_note(a, gs, lookMiss, mkc.unmade(), gaveUp);
     if (gmiss > 0)
     {
         mism += gmiss;
@@ -1781,8 +1907,38 @@ auto apply_look(UObject *a, const std::string &look, int &mism, std::string *why
 
 using namespace s2nat_impl;
 
+extern "C" bool s2n_nat_body_picks(uint64_t actorAddr, char *out, int cap)
+{
+    if (out && cap > 0)
+        out[0] = 0;
+    if (!actorAddr || !out || cap <= 0)
+        return false;
+    uintptr_t gen = gen_of(reinterpret_cast<UObject *>(static_cast<uintptr_t>(actorAddr)));
+    if (!gen)
+        return false;
+    uint32_t s118 = 0, ids[48] = {};
+    const int n = gen_read(gen, &s118, ids, 48);
+    if (n <= 0)
+        return false;
+    std::string o;
+    char b[256];
+    for (int i = 0; i < n; ++i)
+    {
+        gen_cstr(ids[i], b, sizeof b);
+        if (!b[0] || strcmp(b, "-") == 0 || _stricmp(b, "Empty") == 0)
+            continue;
+        if (!o.empty())
+            o += '/';
+        o += b;
+    }
+    if (o.empty() || o.size() >= static_cast<size_t>(cap))
+        return false;
+    memcpy(out, o.c_str(), o.size() + 1);
+    return true;
+}
+
 extern "C" bool s2n_nat_redress_ex(uint64_t actorAddr, const char *meshGenSid, const char *helmetMeshSid, bool force,
-                                   char *picksOut, int picksCap, int *noopOut)
+                                   char *picksOut, int picksCap, int *noopOut, const char *picksList)
 {
     if (picksOut && picksCap > 0)
         picksOut[0] = 0;
@@ -1799,10 +1955,11 @@ extern "C" bool s2n_nat_redress_ex(uint64_t actorAddr, const char *meshGenSid, c
 
     const std::string want(meshGenSid);
     const std::string wantHelmet(helmetMeshSid ? helmetMeshSid : "");
+    const std::string wantPicks(picksList ? picksList : "");
     std::string beforeSid;
     const std::string beforePicks = gen_picks(gen, &beforeSid);
 
-    if (!force && beforeSid == want && wantHelmet.empty())
+    if (!force && beforeSid == want && wantHelmet.empty() && wantPicks.empty())
     {
         if (noopOut)
             *noopOut = 1;
@@ -1819,12 +1976,14 @@ extern "C" bool s2n_nat_redress_ex(uint64_t actorAddr, const char *meshGenSid, c
     g_genArmorPend = gen;
     g_genArmorSid = want;
     g_genArmorHelmet = wantHelmet;
+    g_genArmorPicks = wantPicks;
     g_genArmorActive = (g_genDet != nullptr && g_genTramp != 0);
     bool ran = gen_redress_seh(a, &sidId);
     g_genArmorActive = false;
     g_genArmorPend = 0;
     g_genArmorSid.clear();
     g_genArmorHelmet.clear();
+    g_genArmorPicks.clear();
     if (!ran)
         return false;
 
@@ -1839,5 +1998,5 @@ extern "C" bool s2n_nat_redress_ex(uint64_t actorAddr, const char *meshGenSid, c
 
 extern "C" bool s2n_nat_redress(uint64_t actorAddr, const char *meshGenSid)
 {
-    return s2n_nat_redress_ex(actorAddr, meshGenSid, nullptr, false, nullptr, 0, nullptr);
+    return s2n_nat_redress_ex(actorAddr, meshGenSid, nullptr, false, nullptr, 0, nullptr, nullptr);
 }
