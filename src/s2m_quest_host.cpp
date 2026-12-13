@@ -3285,6 +3285,19 @@ void slotFlag()
 void qpLocalNode(const std::string &sid);
 void questFinishedI(const std::string &quest);
 
+static double g_lastEvAt = -1e9;
+
+// True when `e` is already in the quest log inside the state the running world was loaded from. Entries stamped
+// later than the world's game clock were rolled back by the load (the log is cut to them a moment later), so they do
+// not make a repeat a replay. An unknown clock (<= 0) matches the whole log.
+static bool logged_in_loaded_state(const std::vector<LogE> &log, const std::string &e, double gameSecs)
+{
+    for (const auto &x : log)
+        if (x.e == e && (gameSecs <= 0 || x.t <= gameSecs + 1.0))
+            return true;
+    return false;
+}
+
 void questCmd(std::string_view full)
 {
     Qs &Q = S.qs;
@@ -3405,6 +3418,8 @@ void questCmd(std::string_view full)
             return;
     }
     double tnow = now();
+    if (!zk)
+        g_lastEvAt = tnow;
     if (host() && fl("newgame", 1) == 1 && kind == "G" && t.size() >= 5 &&
         t[4] == "EQ101_P_SetGlobalVariable_CA_Disable_EQ101_False_NewStart")
     {
@@ -3415,7 +3430,10 @@ void questCmd(std::string_view full)
             campRotateI(F("new_game_%.0fs", gt));
         }
     }
-    if (host() && fl("qbootdedupe", 1) == 1 && kind == "J")
+    // A world load re-runs the stage-start nodes of the loaded quest state. Their events are already in the log (the
+    // loaded save holds them), so a repeat inside the boot window is that replay: logging it would push the host kh
+    // past the save's and make every client apply the same spawn / item grant twice.
+    if (host() && fl("qbootdedupe", 1) == 1 && (kind == "J" || kind == "W"))
     {
         Id addr = E->pawn_pc();
         if (addr && (!Q.dedAddr || addr != *Q.dedAddr))
@@ -3423,16 +3441,11 @@ void questCmd(std::string_view full)
             Q.dedAddr = addr;
             Q.dedUntil = tnow + fl("qbootwin", 30);
         }
-        if (!addr || tnow < (Q.dedUntil ? *Q.dedUntil : 0))
+        const double gsNow = E->game_secs().value_or(0);
+        if ((!addr || tnow < (Q.dedUntil ? *Q.dedUntil : 0)) && (kind == "J" || gsNow > 0))
         {
             qlogLoad();
-            bool dup = false;
-            for (auto &x : Q.log)
-                if (x.e == e)
-                {
-                    dup = true;
-                    break;
-                }
+            bool dup = logged_in_loaded_state(Q.log, e, gsNow);
             if (!dup && Q.pend)
                 for (auto &x : *Q.pend)
                     if (x == e)
@@ -3443,7 +3456,8 @@ void questCmd(std::string_view full)
             if (dup)
             {
                 Q.dedN += 1;
-                log("quest.boot_dedupe ev=" + lf_q(e) + " count=" + std::to_string(Q.dedN));
+                log("quest.boot_dedupe ev=" + lf_q(e) + " kh=" + std::to_string(Q.log.size()) +
+                    " count=" + std::to_string(Q.dedN));
                 return;
             }
         }
@@ -4049,6 +4063,12 @@ void rbTick()
         }
         catch (...)
         {
+        }
+        // The replay window opens when the world changes, not when the first event happens to arrive.
+        if (Id dp = E->pawn_pc(); dp && (!Q.dedAddr || dp != *Q.dedAddr))
+        {
+            Q.dedAddr = dp;
+            Q.dedUntil = t + fl("qbootwin", 30);
         }
         if (fl("qrollback", 0) != 1)
             return;
@@ -6494,4 +6514,9 @@ extern "C" void s2m_quest_hot_flush()
 extern "C" int s2m_quest_journal_state(const char *quest)
 {
     return quest ? s2m_quest::quest_journal_state(quest) : 0;
+}
+
+extern "C" double s2m_quest_host_last_event_at()
+{
+    return s2m_quest::detail::g_lastEvAt;
 }

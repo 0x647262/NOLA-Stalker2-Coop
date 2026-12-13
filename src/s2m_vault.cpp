@@ -1569,6 +1569,14 @@ struct HostState
     int savedN = 0, servedN = 0, emptyN = 0;
 
     std::unordered_map<std::string, std::map<std::string, meta::EnvPlayer>> shadow; // [cid][ckey]
+    // Client records the Host stored for a save when that save was written (newest last, bounded). A load of the
+    // exact same guid that finds no usable .nola_meta restores from here instead of wiping the shadow.
+    struct SavedPlayers
+    {
+        std::string guid;
+        std::map<std::string, meta::EnvPlayer> players; // [ckey]
+    };
+    std::vector<SavedPlayers> savedPlayers;
     meta::EnvWorld curWorld;
     std::string loadedPakSig;
 
@@ -1583,7 +1591,8 @@ struct HostState
     std::string cachedCurCid;
     int cachedCurKh = -1;
     int cachedSaveKh = -1; // kh of the newest saved/loaded .sav (CDC target), not the live kh
-    // Hguid of the exact .nola_meta the current H.shadow came from (empty when the loaded .sav had none).
+    // Hguid of the exact .nola_meta (or the records stored at that save, H.savedPlayers) the current H.shadow came
+    // from; empty when the loaded .sav had neither.
     std::string cachedMetaGuid;
     bool cachedLoadBusy = false;
     std::string cachedPakSig;
@@ -1596,6 +1605,31 @@ struct HostState
 std::string active_shadow_cid_locked()
 {
     return H.curCid.empty() ? std::string("default") : H.curCid;
+}
+
+constexpr size_t kMaxSavedGuids = 8;
+
+// Caller holds g_shadowMu.
+void saved_players_forget_locked(const std::string &guid)
+{
+    for (auto it = H.savedPlayers.begin(); it != H.savedPlayers.end();)
+        it = ieq_ascii(it->guid, guid) ? H.savedPlayers.erase(it) : it + 1;
+}
+
+// Caller holds g_shadowMu.
+void saved_players_put_locked(const std::string &guid, const std::string &ckey, const meta::EnvPlayer &ep)
+{
+    for (auto &sp : H.savedPlayers)
+    {
+        if (ieq_ascii(sp.guid, guid))
+        {
+            sp.players[ckey] = ep;
+            return;
+        }
+    }
+    if (H.savedPlayers.size() >= kMaxSavedGuids)
+        H.savedPlayers.erase(H.savedPlayers.begin());
+    H.savedPlayers.push_back({guid, {{ckey, ep}}});
 }
 
 // Events in quest_log.txt text (same `<digits/.>\t<event>` line rule as s2m_wpkg::build_ap).
@@ -2298,7 +2332,7 @@ std::string host_out_va(int vi)
         if (hv.tx.on)
         {
             if (hv.txEmpty)
-                return "E|" + std::to_string(hv.tx.id) + "|" + hv.txGuid;
+                return "E|" + std::to_string(hv.tx.id) + "|" + hv.txGuid + (hv.preClientClone ? "|c" : "");
             if (hv.tx.has_chunk())
                 return "R|" + std::to_string(hv.tx.id) + "|" + hv.txGuid + "|" + hv.txSrc + "|" + hv.tx.frame();
         }
@@ -2661,6 +2695,12 @@ struct ClientState
     uint64_t txHash64 = 0;
     std::string lastAckedGuid;
     uint64_t lastAckedHash64 = 0;
+    // Payload of the upload in flight, and the newest one the Host acked (with the Host it was acked by). The
+    // acked copy outlives restores and is the only record of this character a Host that answers "empty" can
+    // be corrected with.
+    std::string txPayload;
+    std::string ownRecord;
+    std::string ownRecordPeerId;
     uint64_t noopSeq = 0;
     double noopUntil = 0;
     int lastPeerSessions = -1;
@@ -2708,6 +2748,8 @@ struct ClientState
     double archiveAt = 0;
     int restoresOk = 0, uploadsOk = 0;
 } C;
+
+std::string client_cur_cid();
 
 const std::string &client_key()
 {
@@ -3015,6 +3057,7 @@ void client_start_upload(uint64_t seq, const std::string &hguid, const char *why
     C.noopUntil = 0;
     x0::logf("vault.upload act=start trigger=%s seq=%llu save=%s worn=%d pack=%d money=%lld bytes=%zu chunks=%zu", why,
              (unsigned long long)C.tx.id, sub8(C.txGuid).c_str(), wn, pn, money, payload.size(), C.tx.chunks.size());
+    C.txPayload = std::move(payload);
 }
 
 void client_start_stash_upload(const std::string &payload)
@@ -3541,6 +3584,8 @@ void client_in_va(std::string_view val)
             ++C.uploadsOk;
             C.lastAckedGuid = C.txGuid;
             C.lastAckedHash64 = C.txHash64;
+            C.ownRecord = C.txPayload;
+            C.ownRecordPeerId = x0::peer().id;
             x0::logf("vault.upload ok=1 seq=%llu save=%s chunks=%zu", (unsigned long long)seq, sub8(C.txGuid).c_str(),
                      nChunks);
         }
@@ -3552,8 +3597,50 @@ void client_in_va(std::string_view val)
         uint64_t seq = std::strtoull(f[1].c_str(), nullptr, 10);
         if (C.rs != RState::requesting || C.rSeq != seq)
             return;
-        C.rRx.set_ack(seq, 0, now, 1.5);
         std::string hg = C.rGuid;
+        // "|c" marks a Host that withheld the record on purpose (the loaded save predates this character). Any
+        // other empty answer only says the Host holds nothing: a client the Host already acked an upload from
+        // keeps that character rather than adopting the Host's own equipment as its record.
+        const bool hostWithheld = f.size() >= 4 && f[3] == "c";
+        if (!hostWithheld && !C.ownRecord.empty() && C.ownRecordPeerId == x0::peer().id)
+        {
+            std::string ownCid, loadedCid = client_cur_cid();
+            int ownKh = -1;
+            (void)parse_v1_embedded_timeline(C.ownRecord, ownCid, ownKh);
+            if (ownCid.empty() || loadedCid.empty() || ownCid == loadedCid)
+            {
+                if (client_apply_payload(C.ownRecord))
+                {
+                    C.rRx.set_ack(seq, 0, now, 1.5);
+                    x0::logf("vault.restore act=keep_own why=empty_serve_after_ack save=%s bytes=%zu", sub8(hg).c_str(),
+                             C.ownRecord.size());
+                    client_finish_restore(true);
+                    C.vsForceUntil = now + 2.0;
+                    client_arm_vs_sync();
+                    // The Host holds nothing for this save: hand it the record that was just re-applied.
+                    auto chunks = chunk_str(C.ownRecord);
+                    if ((int)chunks.size() <= kMaxChunks)
+                    {
+                        C.txPayload = C.ownRecord;
+                        C.txGuid = tok_ok(hg, 40) ? hg : std::string("latest");
+                        C.txHash64 = nola::hash::xxh64(C.txPayload.data(), C.txPayload.size());
+                        C.tx.start(++C.nextSeq, std::move(chunks), now);
+                        x0::logf("vault.upload act=start trigger=keep_own seq=%llu save=%s bytes=%zu chunks=%zu",
+                                 (unsigned long long)C.tx.id, sub8(C.txGuid).c_str(), C.txPayload.size(),
+                                 C.tx.chunks.size());
+                    }
+                }
+                else
+                {
+                    // Pawn or item layer not ready: stay in the request; the Host repeats the empty answer until
+                    // it times out, and each repeat retries.
+                    x0::logf(x0::LogLevel::Warn, "vault.restore act=keep_own ok=0 why=apply_fail save=%s",
+                             sub8(hg).c_str());
+                }
+                return;
+            }
+        }
+        C.rRx.set_ack(seq, 0, now, 1.5);
         x0::logf("vault.restore act=first_join_seed save=%s", sub8(hg).c_str());
         client_finish_restore(true);
         C.vsForceUntil = now + 2.0;
@@ -4657,6 +4744,7 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
         np.legacy_v1_payload = payload;
         if (saveReply)
             (void)meta::apply_v1_loadout(payload, np);
+        const bool exactSave = tok_ok(hguid, 40) && !ieq_ascii(hguid, "latest") && ieq_ascii(hguid, H.curGuid);
         if (kh >= 0)
         {
             if (np.first_kh < 0)
@@ -4673,6 +4761,8 @@ void host_save_payload(int view, const std::string &hguid, const std::string &ck
         }
         firstKh = np.first_kh;
         latestKh = np.latest_kh;
+        if (exactSave)
+            saved_players_put_locked(hguid, ckey, np);
         ++H.savedN;
     }
     x0::logf("vault.save ok=1 view=%d ckey=%s save=%s bytes=%zu recs=%d store=envelope first_kh=%d latest_kh=%d", view,
@@ -4955,6 +5045,7 @@ void host_on_load(const std::string &hguid)
                     meta::EnvWorld legacyW;
                     import_legacy_world_readonly(legacyW);
                     size_t dropped = 0;
+                    size_t kept = 0;
                     {
                         std::lock_guard<std::mutex> lk(g_shadowMu);
                         H.cachedCurGuid = H.curGuid;
@@ -4985,9 +5076,22 @@ void host_on_load(const std::string &hguid)
                                 H.shadow.erase(dit);
                             }
                         }
+                        // The records this Host stored for exactly this save are its own timeline: keep them.
+                        for (const auto &sp : H.savedPlayers)
+                        {
+                            if (!ieq_ascii(sp.guid, hguid) || sp.players.empty())
+                                continue;
+                            H.shadow[cidKey] = sp.players;
+                            H.cachedMetaGuid = hguid;
+                            kept = sp.players.size();
+                            break;
+                        }
                     }
-                    x0::logf("vault.timeline act=shadow_clear why=no_nola_meta save=%s players=%zu",
-                             sub8(hguid).c_str(), dropped);
+                    x0::logf("vault.timeline act=shadow_clear why=no_nola_meta save=%s players=%zu kept=%zu",
+                             sub8(hguid).c_str(), dropped, kept);
+                    if (kept > 0)
+                        x0::logf("vault.timeline act=shadow_restore why=saved_this_session save=%s players=%zu",
+                                 sub8(hguid).c_str(), kept);
                 }
 
                 // Queue background pre-index of Data\<hguid>.sav so FastCDC deltas work immediately after load
@@ -5100,6 +5204,8 @@ void host_on_save(const std::string &hguid, double fileWriteTime)
     {
         std::lock_guard<std::mutex> lk(g_shadowMu);
         H.cachedCurGuid = H.curGuid;
+        // A slot GUID is reused when the game overwrites a save: records kept for the older version are stale.
+        saved_players_forget_locked(H.curGuid);
     }
     if (tok_ok(hguid, 40))
     {

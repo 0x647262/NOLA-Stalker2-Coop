@@ -1,0 +1,29 @@
+# registry at its limit: the entries left behind by players who moved away go first, the drops next to a player stay
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all flag idropmax 4
+@all me 5000 100 0
+@c1 myinv Medkit 10
+@c1 vis 1
+run 1
+@c1 dropitem d1 Medkit 1 5110 100 0
+run 1.5
+@c1 dropitem d2 Medkit 1 5120 100 0
+run 1.5
+@c1 dropitem d3 Medkit 1 5130 100 0
+run 1.5
+@c1 dropitem d4 Medkit 1 5140 100 0
+run 1.5
+mark filled
+@h dstat
+@all me 70000 100 0
+run 1
+@c1 dropitem d5 Medkit 1 70100 100 0
+run 4
+mark overflow
+@h dstat

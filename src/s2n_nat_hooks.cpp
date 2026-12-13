@@ -2270,12 +2270,14 @@ auto dd_read_seh(const uint8_t *d, DRaw *r) -> bool
 }
 auto dd_ent_seh(UObject *a, uint32_t *id) -> uintptr_t
 {
+    // A body from a world being torn down (a host load) is still a registered object but its entity slot holds
+    // stale bytes; only a live, not-destroyed actor is worth the dereference chain below.
+    if (!a || !idx_actor_live(a))
+        return 0;
     __try
     {
-        if (!a)
-            return 0;
         uintptr_t e = *reinterpret_cast<uintptr_t *>(reinterpret_cast<uint8_t *>(a) + s2n::off::kObjData);
-        if (e < s2n::off::kMinValidPtr)
+        if (e < s2n::off::kMinValidPtr || (e & 7) != 0)
             return 0;
         if (id)
             *id = *reinterpret_cast<uint32_t *>(e + s2n::off::kObjEntId);

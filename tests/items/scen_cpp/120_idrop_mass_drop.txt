@@ -1,0 +1,85 @@
+# a whole inventory dropped at once (70 stacks, more than the old 60-entry limit): every drop stays registered on the host, no entry is evicted
+nodes 2
+@all flag idrop 1
+@all flag ground 1
+@all flag taken 1
+@all flag itake 1
+@all flag mcitems 1
+@all nodeapply 1
+@all me 5000 100 0
+@c1 myinv Medkit 70
+@c1 vis 1
+run 1
+@c1 dropitem d1 Medkit 1 5104 100 0
+@c1 dropitem d2 Medkit 1 5108 100 0
+@c1 dropitem d3 Medkit 1 5112 100 0
+@c1 dropitem d4 Medkit 1 5116 100 0
+@c1 dropitem d5 Medkit 1 5120 100 0
+@c1 dropitem d6 Medkit 1 5124 100 0
+@c1 dropitem d7 Medkit 1 5128 100 0
+@c1 dropitem d8 Medkit 1 5132 100 0
+@c1 dropitem d9 Medkit 1 5136 100 0
+@c1 dropitem d10 Medkit 1 5140 100 0
+@c1 dropitem d11 Medkit 1 5144 100 0
+@c1 dropitem d12 Medkit 1 5148 100 0
+@c1 dropitem d13 Medkit 1 5152 100 0
+@c1 dropitem d14 Medkit 1 5156 100 0
+@c1 dropitem d15 Medkit 1 5160 100 0
+@c1 dropitem d16 Medkit 1 5164 100 0
+@c1 dropitem d17 Medkit 1 5168 100 0
+@c1 dropitem d18 Medkit 1 5172 100 0
+@c1 dropitem d19 Medkit 1 5176 100 0
+@c1 dropitem d20 Medkit 1 5180 100 0
+@c1 dropitem d21 Medkit 1 5184 100 0
+@c1 dropitem d22 Medkit 1 5188 100 0
+@c1 dropitem d23 Medkit 1 5192 100 0
+@c1 dropitem d24 Medkit 1 5196 100 0
+@c1 dropitem d25 Medkit 1 5200 100 0
+@c1 dropitem d26 Medkit 1 5204 100 0
+@c1 dropitem d27 Medkit 1 5208 100 0
+@c1 dropitem d28 Medkit 1 5212 100 0
+@c1 dropitem d29 Medkit 1 5216 100 0
+@c1 dropitem d30 Medkit 1 5220 100 0
+@c1 dropitem d31 Medkit 1 5224 100 0
+@c1 dropitem d32 Medkit 1 5228 100 0
+@c1 dropitem d33 Medkit 1 5232 100 0
+@c1 dropitem d34 Medkit 1 5236 100 0
+@c1 dropitem d35 Medkit 1 5240 100 0
+@c1 dropitem d36 Medkit 1 5244 100 0
+@c1 dropitem d37 Medkit 1 5248 100 0
+@c1 dropitem d38 Medkit 1 5252 100 0
+@c1 dropitem d39 Medkit 1 5256 100 0
+@c1 dropitem d40 Medkit 1 5260 100 0
+@c1 dropitem d41 Medkit 1 5264 100 0
+@c1 dropitem d42 Medkit 1 5268 100 0
+@c1 dropitem d43 Medkit 1 5272 100 0
+@c1 dropitem d44 Medkit 1 5276 100 0
+@c1 dropitem d45 Medkit 1 5280 100 0
+@c1 dropitem d46 Medkit 1 5284 100 0
+@c1 dropitem d47 Medkit 1 5288 100 0
+@c1 dropitem d48 Medkit 1 5292 100 0
+@c1 dropitem d49 Medkit 1 5296 100 0
+@c1 dropitem d50 Medkit 1 5300 100 0
+@c1 dropitem d51 Medkit 1 5304 100 0
+@c1 dropitem d52 Medkit 1 5308 100 0
+@c1 dropitem d53 Medkit 1 5312 100 0
+@c1 dropitem d54 Medkit 1 5316 100 0
+@c1 dropitem d55 Medkit 1 5320 100 0
+@c1 dropitem d56 Medkit 1 5324 100 0
+@c1 dropitem d57 Medkit 1 5328 100 0
+@c1 dropitem d58 Medkit 1 5332 100 0
+@c1 dropitem d59 Medkit 1 5336 100 0
+@c1 dropitem d60 Medkit 1 5340 100 0
+@c1 dropitem d61 Medkit 1 5344 100 0
+@c1 dropitem d62 Medkit 1 5348 100 0
+@c1 dropitem d63 Medkit 1 5352 100 0
+@c1 dropitem d64 Medkit 1 5356 100 0
+@c1 dropitem d65 Medkit 1 5360 100 0
+@c1 dropitem d66 Medkit 1 5364 100 0
+@c1 dropitem d67 Medkit 1 5368 100 0
+@c1 dropitem d68 Medkit 1 5372 100 0
+@c1 dropitem d69 Medkit 1 5376 100 0
+@c1 dropitem d70 Medkit 1 5380 100 0
+run 8
+mark dropped
+@h dstat

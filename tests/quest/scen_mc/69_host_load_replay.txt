@@ -1,0 +1,34 @@
+# host world load: stage-start nodes of the loaded quest state fire again; events the loaded state already holds are not logged twice, a rolled-back event and a repeat after the boot window still are
+role host
+flag qsync 1
+flag qrollback 1
+pawn 1
+t 2
+gs 100
+run 1
+s2q W SQ10_C01_SpawnDeadBody_Sever
+s2q W SQ10_C01_ItemAdd_BunchOfKeysSPO
+s2q W SQ10_C01_Spawn_ScaryDeadSnork
+# load: new pawn, the game clock is the save's, the same nodes fire again plus one new node
+t 20
+gs 105
+pawn 2
+run 1
+s2q W SQ10_C01_SpawnDeadBody_Sever
+s2q W SQ10_C01_ItemAdd_BunchOfKeysSPO
+s2q W SQ10_C01_Spawn_ScaryDeadSnork
+s2q W SQ10_C01_Spawn_Squad_NewZombie1
+out
+# a repeat once the boot window is over is a real event
+t 80
+gs 165
+run 1
+s2q W SQ10_C01_ItemAdd_BunchOfKeysSPO
+out
+# rollback to a save older than the logged event: the log still holds it until it is cut, the replay is legitimate
+t 100
+gs 90
+pawn 3
+run 1
+s2q W SQ10_C01_Spawn_Squad_NewZombie1
+out

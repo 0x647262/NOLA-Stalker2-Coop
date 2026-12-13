@@ -291,6 +291,50 @@ const DTake *dTake(const std::string &id)
             return &t;
     return nullptr;
 }
+// Registry size limit. One #IDS entry is about 64 bytes (+ about 15 for a moved item's #P row), so a full registry is
+// ~16 KB, well inside the per-datagram budget the net layer reports (headroom_b). It has to hold a whole inventory
+// dropped at once (117 drops measured live), hence the default well above one pack's worth of stacks.
+static long long dropCap()
+{
+    return FI("idropmax", 200);
+}
+// The registry hit its limit. A live drop a peer can see must not vanish, so only an entry beyond spawn range of
+// every known player position may go (the farthest first); npos when no entry qualifies and the newcomer is refused.
+// Player positions known to the host: its own pawn and, per remote owner, that owner's newest drop.
+static size_t dropEvictPick(const Drop &D, const std::string &keepId)
+{
+    std::vector<V3> anchors;
+    V3 pp;
+    Obj pw = E().pawn();
+    if (VAL(pw) && E().loc(pw, pp))
+        anchors.push_back(pp);
+    std::map<int, V3> newest;
+    for (const auto &e : D.ents)
+        if (e.owner > 0)
+            newest[e.owner] = V3{e.x, e.y, e.z};
+    for (const auto &kv : newest)
+        anchors.push_back(kv.second);
+    if (anchors.empty())
+        return std::string::npos;
+    const double rng = F("idropspawn", 4000);
+    size_t best = std::string::npos;
+    double bestD = rng;
+    for (size_t i = 0; i < D.ents.size(); ++i)
+    {
+        const DEnt &e = D.ents[i];
+        if (e.id == keepId)
+            continue;
+        double dmin = 1e30;
+        for (const V3 &a : anchors)
+            dmin = std::min(dmin, dDist(V3{e.x, e.y, e.z}, a));
+        if (dmin > bestD)
+        {
+            bestD = dmin;
+            best = i;
+        }
+    }
+    return best;
+}
 std::string dropHostAdd(int owner, long long seq, const std::string &tok, const std::string &sid,
                         const std::string &mesh, long long n, double x, double y, double z, const std::string &st)
 {
@@ -319,16 +363,29 @@ std::string dropHostAdd(int owner, long long seq, const std::string &tok, const 
            sid.c_str(), n, mesh.c_str(), x, y, z, (int)D.ents.size()));
     if (!st.empty())
         LOG("drop.reg_state id=" + id + " state=" + lf_q(st));
-    long long mx = FI("idropmax", 60);
-    if (D.ents.size() >= 50 && NOW() - D.nearCapAt >= 10.0)
+    const long long mx = dropCap();
+    if ((long long)D.ents.size() >= mx - mx / 6 && NOW() - D.nearCapAt >= 10.0)
     {
         D.nearCapAt = NOW();
         LOGW(sf("drop.registry_near_cap count=%d cap=%lld", (int)D.ents.size(), mx));
     }
     while ((long long)D.ents.size() > mx)
     {
-        LOGW("drop.reg_drop why=registry_full id=" + D.ents.front().id);
-        D.ents.erase(D.ents.begin());
+        const size_t v = dropEvictPick(D, id);
+        if (v == std::string::npos)
+        {
+            // Every entry is still in play: keep what peers show and refuse the newcomer.
+            LOGW("drop.reg_drop why=registry_full act=refuse id=" + id);
+            for (size_t i = D.ents.size(); i-- > 0;)
+                if (D.ents[i].id == id)
+                {
+                    D.ents.erase(D.ents.begin() + (long)i);
+                    break;
+                }
+            break;
+        }
+        LOGW("drop.reg_drop why=registry_full act=evict_far id=" + D.ents[v].id);
+        D.ents.erase(D.ents.begin() + (long)v);
     }
     return id;
 }
@@ -1890,7 +1947,7 @@ void dropSync(Obj pw, double now)
                 continue;
             if (dDist(V3{e.x, e.y, e.z}, pp) > rng)
                 continue;
-            const long long cap = FI("idropmax", 60);
+            const long long cap = dropCap();
             if ((long long)D.loc.size() >= cap)
             {
                 size_t evict = D.loc.size();

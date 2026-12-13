@@ -1,0 +1,29 @@
+h LOG drop.tbl ok=1 meshes=333 items=612
+h LOG drop.ui_state state=hidden
+c1 LOG drop.tbl ok=1 meshes=333 items=612
+c1 LOG drop.ui_state state=visible
+c1 LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5110,100,0
+c1 LOG drop.send seq=1 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5110,100,0
+h LOG drop.reg_add id=1.0.1 pid=1 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5110,100,0 total=1
+h STUB spawnitem Medkit 5110 100 30
+h LOG drop.bind id=1.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 LOG drop.local_id seq=1 id=1.0.1
+c1 LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5120,100,0
+c1 LOG drop.send seq=2 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5120,100,0
+h LOG drop.reg_add id=1.0.2 pid=1 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5120,100,0 total=2
+h STUB spawnitem Medkit 5120 100 30
+h LOG drop.bind id=1.0.2 actor=BP_StaticItemContainer_C_s2 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 LOG drop.local_id seq=2 id=1.0.2
+c1 LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5130,100,0
+c1 LOG drop.send seq=3 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5130,100,0
+h LOG drop.reg_add id=1.0.3 pid=1 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5130,100,0 total=3
+h LOG drop.registry_near_cap count=3 cap=3
+h STUB spawnitem Medkit 5130 100 30
+h LOG drop.bind id=1.0.3 actor=BP_StaticItemContainer_C_s3 mesh=SM_cns_healthbox_03 mesh_match=1 dist_cm=0
+c1 LOG drop.local_id seq=3 id=1.0.3
+c1 LOG drop.seen sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5140,100,0
+c1 LOG drop.send seq=4 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5140,100,0
+h LOG drop.reg_add id=1.0.4 pid=1 sid=Medkit n=1 mesh=SM_cns_healthbox_03 pos=5140,100,0 total=4
+h LOG drop.reg_drop why=registry_full act=refuse id=1.0.4
+MARK t=full
+h DSTAT items role=host taken=0 mine=0 run=0 itSent=0 itApplied=0 lock=- denies=0 grants=0 ledger=0 canon=0 cb=0 art2=0 invGuard=0 qitem_eff=0 clammo_eff=0 tkcid= idrop: reg=3 loc=3 claims=0 pre=0 registered=4 spawned=3 took=0 lost=0 fixed=0 mc: pid=0 views=1 kh=0 gh=0 co=0 clh=0 goff=0 gdup=0 uIn=0 yIn=0 grIn=0 ur=0 yr=0 gr=0

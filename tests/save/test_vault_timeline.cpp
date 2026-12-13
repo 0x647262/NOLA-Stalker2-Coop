@@ -1170,6 +1170,81 @@ int main()
         G.flagsI["sharedstash"] = 0;
     }
 
+    // An empty serve after an acked upload: the client keeps its own record instead of adopting the host's gear.
+    reset_env(root);
+    {
+        const std::string g1 = "3A3A3A3A3A3A3A3A3A3A3A3A3A3A3A3A";
+        const std::string g2 = "3B3B3B3B3B3B3B3B3B3B3B3B3B3B3B3B";
+        G.isHost = false;
+        G.isClient = true;
+        G.roleCb("host", "client");
+        G.mockPawnReady = true;
+        s2x_is::Inst med;
+        med.st.sid = "Medkit";
+        med.n = 2;
+        G.mockPawnItems = {med};
+        x0::Snap sn;
+        G.vaConsumer("Q|201|latest", sn);
+        check(G.vbProducer().rfind("S|201|latest|", 0) == 0, "keep-own: setup uploads the client's own record");
+        G.vaConsumer("A|201|0", sn);
+
+        auto requestSeq = [&](const std::string &g) {
+            G.mockPawnReady = false;
+            s2m_vault::client_on_host_save_loaded(g, 1, 1);
+            G.mockPawnReady = true;
+            G.nowS += 1.0;
+            G.vaultTick();
+            G.nowS += 1.0;
+            G.vaultTick();
+            const std::string req = G.vbProducer();
+            const size_t b1 = req.find('|');
+            const size_t b2 = b1 != std::string::npos ? req.find('|', b1 + 1) : std::string::npos;
+            return (req.rfind("G|", 0) == 0 && b2 != std::string::npos) ? req.substr(b1 + 1, b2 - b1 - 1)
+                                                                        : std::string();
+        };
+        auto created = [&](const char *sid) {
+            for (const auto &it : G.createdItems)
+                if (std::get<0>(it) == sid)
+                    return true;
+            return false;
+        };
+
+        // The load left the host's gear on the pawn; the host answers "empty".
+        s2x_is::Inst hostGear;
+        hostGear.st.sid = "HostRifle";
+        hostGear.n = 1;
+        G.mockPawnItems = {hostGear};
+        const std::string seq1 = requestSeq(g1);
+        check(!seq1.empty(), "keep-own: the restore request is a #VB G|");
+        vault_clear_logs();
+        G.createdItems.clear();
+        G.vaConsumer("E|" + seq1 + "|" + g1, sn);
+        check(vault_log_has("vault.restore act=keep_own why=empty_serve_after_ack") &&
+                  !vault_log_has("act=first_join_seed") && created("Medkit") && !created("HostRifle"),
+              "keep-own: an empty serve after an acked upload re-applies the client's own record");
+        check(vault_log_has("vault.upload act=start trigger=keep_own") && G.vbProducer().rfind("K|", 0) == 0,
+              "keep-own: the host is acked and handed the client's own record, not the host copy");
+
+        // A host that withholds on purpose (the save predates this character) still seeds from the host copy.
+        const std::string seq2 = requestSeq(g2);
+        vault_clear_logs();
+        G.createdItems.clear();
+        G.vaConsumer("E|" + seq2 + "|" + g2 + "|c", sn);
+        check(vault_log_has("vault.restore act=first_join_seed") && !vault_log_has("act=keep_own"),
+              "keep-own: a deliberate empty answer (|c) keeps the first-join seed");
+
+        // A different host never inherits the previous host's record.
+        G.peers[0].id = "otherHost";
+        const std::string seq3 = requestSeq(g1);
+        vault_clear_logs();
+        G.vaConsumer("E|" + seq3 + "|" + g1, sn);
+        check(vault_log_has("vault.restore act=first_join_seed") && !vault_log_has("act=keep_own"),
+              "keep-own: an acked record from another host is never re-applied");
+        G.peers[0].id.clear();
+        G.mockPawnReady = false;
+        G.mockPawnItems.clear();
+    }
+
     // Track 11E: Quickslot stack_count=15 + missing-SID skip + 0x2f1fcd2 host_on_enqueue_save & #VS Host.shadow
     reset_env(root);
     {
@@ -3117,6 +3192,33 @@ int main()
             check(accepted() && s2m_vault::host_env_player_snapshot(g, ckey, money, fk, lk) && money == 500 &&
                       takenNow().find("loot_SAVE") != std::string::npos,
                   "meta-persist: loading that GUID restores the shadow without shadow_clear");
+        }
+
+        // 2b. The record a client uploaded for a save survives a load of exactly that save when no usable
+        // .nola_meta exists; a later write of the same slot forgets it.
+        {
+            const std::string g = "5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D5D";
+            const std::string gear = "V1|700|100;I|2|KeepSid";
+            freshTimeline();
+            putSav(g, "SAV_D_CONTENT");
+            s2m_vault::host_on_save(g);
+            send_vb("S|51|" + g + "|" + ckey + "|0/1|" + gear);
+            send_vb("S|52|latest|" + ckey + "|0/1|V1|1|100;I|1|LaterSid"); // newer than the save
+            check(!fs::exists(metaPathOf(g)), "no-meta-keep: setup has no envelope for the save");
+            loadChecked(g);
+            std::string out, src;
+            check(sawLog("vault.timeline act=shadow_restore why=saved_this_session save=5D5D5D5D players=1") &&
+                      !sawLog("vault.meta_load ok=1") && s2m_vault::host_load_payload(g, ckey, out, src) &&
+                      out == gear && src == "exact",
+                  "no-meta-keep: loading the just-saved GUID without a .nola_meta serves the record stored at save");
+
+            Sleep(20);
+            putSav(g, "SAV_D_REWRITTEN");
+            s2m_vault::host_on_save(g); // the slot was overwritten and no client has answered for it yet
+            loadChecked(g);
+            check(!sawLog("act=shadow_restore") && sawLog("vault.timeline act=shadow_clear why=no_nola_meta") &&
+                      !s2m_vault::host_load_payload(g, ckey, out, src),
+                  "no-meta-keep: an overwritten slot never restores the older version's record");
         }
 
         // 3. Stamp after the .sav lands + #VS rewrite keeps the original identity.
