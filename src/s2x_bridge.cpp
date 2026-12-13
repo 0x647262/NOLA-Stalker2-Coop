@@ -61,13 +61,13 @@ std::string x1_strip(std::string_view x1, const std::set<std::string> &tags, boo
     size_t cur = 0;
     if (strip_lead)
         cur = lead;
-    for (auto &t : x1_tags(x1))
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, kEnd))
     {
-        if (!tags.count(std::string(t.tag)))
+        if (!tags.count(std::string(f.tag)))
             continue;
-        if (t.begin > cur)
-            o.append(x1.substr(cur, t.begin - cur));
-        cur = std::max(cur, t.end);
+        if (f.begin > cur)
+            o.append(x1.substr(cur, f.begin - cur));
+        cur = std::max(cur, f.end);
     }
     if (cur < x1.size())
         o.append(x1.substr(cur));

@@ -2164,6 +2164,15 @@ void split_x1_lanes(std::string_view x1, const std::unordered_map<std::string, u
     }
 }
 
+// True when split_x1_lanes would put at least one frame on the fast lane. Same frames and same lane rule, no copies.
+bool x1_has_lane0_frame(std::string_view x1, const std::unordered_map<std::string, uint8_t> *tag_lanes)
+{
+    for (const nola::x1::Frame &f : nola::x1::frames(x1, kLaneEnd))
+        if (f.tag == "H" || lookup_tag_lane(f.tag, tag_lanes) == 0)
+            return true;
+    return false;
+}
+
 std::string pack_x1_lane(uint8_t typ, uint32_t seq, std::string_view body)
 {
     const bool zcomp = body.size() >= 256;

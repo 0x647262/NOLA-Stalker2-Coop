@@ -622,13 +622,10 @@ struct WireGate
 };
 
 // True when a relayed x1 carries a tag that belongs on the fast lane. The world prefix before the first tag is
-// steady-state data and does not count.
+// steady-state data and does not count. Reads frames with the lane splitter's end rule.
 inline bool x1_has_urgent_tag(std::string_view relayed, const std::unordered_map<std::string, uint8_t> *tag_lanes)
 {
-    std::string p0;
-    std::vector<std::pair<std::string, std::string>> p1, p2;
-    proto::split_x1_lanes(relayed, tag_lanes, p0, p1, p2);
-    return p0.size() > nola::x1::lead(relayed, nola::x1::End::any_hash).size();
+    return proto::x1_has_lane0_frame(relayed, tag_lanes);
 }
 
 // Byte budget for fast-lane T_PEER frames from one source to one recipient. The fast lane drains ahead of everything
@@ -689,6 +686,13 @@ struct Hub
         double peer_at_to[proto::MAXV] = {-1e9, -1e9, -1e9, -1e9};
         uint64_t peer_n_to[proto::MAXV] = {};
         PeerLane peer_lane_from[proto::MAXV];
+        // Empties the P1/P2 queues. The queue position each source's newest P1 frame held goes with it.
+        void reset_lanes()
+        {
+            lanes.reset();
+            for (PeerLane &l : peer_lane_from)
+                l.p1_ord = -1;
+        }
         uint64_t rx = 0;
         uint64_t tx_n = 0, tx_max = 0, tx_big = 0, rx_max = 0;
         uint64_t dg_n[proto::DG_TYPES] = {}, dg_max[proto::DG_TYPES] = {};
@@ -827,6 +831,18 @@ struct Hub
         return -1;
     }
 
+    // Clears everything the other connections keep per source or recipient slot `i`, so a peer that takes the slot next
+    // starts from scratch. Conn::peer_at_to, peer_n_to and peer_lane_from are the only such tables.
+    void forget_slot(int i)
+    {
+        for (Conn &m : c)
+        {
+            m.peer_at_to[i] = -1e9;
+            m.peer_n_to[i] = 0;
+            m.peer_lane_from[i] = PeerLane{};
+        }
+    }
+
     void admit(int i, const sockaddr_in &from, const std::string &ak, const std::string &peer_sid, double now)
     {
         Conn &k = c[(size_t)i];
@@ -846,7 +862,7 @@ struct Hub
         k.peer_bundle = false;
         k.peer_lanes = false;
         k.bin_enc.reset(bin_str.epoch());
-        k.lanes.reset();
+        k.reset_lanes();
         k.lanes.token_bucket = true;
         k.lane_tx[0].lane = 1;
         k.lane_tx[0].reset();
@@ -857,16 +873,7 @@ struct Hub
         k.metrics.is_loopback = is_loopback_addr(from);
         k.metrics.lan_addr = direct_lan_addr(from);
         k.sx_cursor.reset();
-        for (int m = 0; m < proto::MAXV; ++m)
-        {
-            k.peer_at_to[m] = -1e9;
-            k.peer_n_to[m] = 0;
-            if (m < (int)c.size())
-            {
-                c[(size_t)m].peer_at_to[i] = -1e9;
-                c[(size_t)m].peer_n_to[i] = 0;
-            }
-        }
+        forget_slot(i);
         by_addr[ak] = i;
         refused.erase(ak);
         roster_dirty = true;
@@ -887,11 +894,7 @@ struct Hub
         note_leave(ak);
         k = Conn{};
         k.last_sid = ls;
-        for (int m = 0; m < (int)c.size(); ++m)
-        {
-            c[(size_t)m].peer_at_to[i] = -1e9;
-            c[(size_t)m].peer_n_to[i] = 0;
-        }
+        forget_slot(i);
         roster_dirty = true;
         say(fmt("net.hub act=drop why=%s pid=%d sid=%s addr=%s players=%d max=%d", lf_q(why).c_str(), pid,
                 peer_sid.empty() ? "-" : peer_sid.c_str(), ak.c_str(), count(), max));
@@ -1322,7 +1325,7 @@ struct Hub
                     if (new_pnb != k.peer_netbin)
                     {
                         k.peer_netbin = new_pnb;
-                        k.lanes.reset();
+                        k.reset_lanes();
                         if (new_pnb)
                             k.bin_enc.reset(bin_str.epoch());
                     }
@@ -1354,7 +1357,7 @@ struct Hub
                             say(fmt("net.hub act=new_sid pid=%d sid=%s prev_sid=%s", k.pid, peer_sid.c_str(),
                                     k.sid.c_str()));
                             k.bin_enc.reset(bin_str.epoch());
-                            k.lanes.reset();
+                            k.reset_lanes();
                             k.lane_tx[0].reset();
                             k.lane_tx[1].reset();
                             k.sx_cursor.reset();
@@ -1619,7 +1622,7 @@ struct Hub
                     if (k.used)
                     {
                         k.bin_enc.reset(bin_str.epoch());
-                        k.lanes.reset();
+                        k.reset_lanes();
                         k.lane_tx[0].reset();
                         k.lane_tx[1].reset();
                     }
@@ -1629,7 +1632,7 @@ struct Hub
                 for (auto &k : c)
                     if (k.used)
                     {
-                        k.lanes.reset();
+                        k.reset_lanes();
                         k.lane_tx[0].reset();
                         k.lane_tx[1].reset();
                     }
@@ -1737,7 +1740,7 @@ struct Hub
                 if (k.used)
                 {
                     k.bin_enc.reset(bin_str.epoch());
-                    k.lanes.reset();
+                    k.reset_lanes();
                     k.lane_tx[0].reset();
                     k.lane_tx[1].reset();
                 }

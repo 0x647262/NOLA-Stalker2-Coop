@@ -352,6 +352,8 @@ bool unpack_x1_lane(std::string_view dg, uint8_t &typ, uint32_t &seq, std::strin
 void split_x1_lanes(std::string_view x1, const std::unordered_map<std::string, uint8_t> *tag_lanes, std::string &p0_out,
                     std::vector<std::pair<std::string, std::string>> &p1_out,
                     std::vector<std::pair<std::string, std::string>> &p2_out);
+// True when split_x1_lanes would put a frame on the fast lane (P0); the lead text does not count.
+bool x1_has_lane0_frame(std::string_view x1, const std::unordered_map<std::string, uint8_t> *tag_lanes);
 
 struct LinkMetrics
 {

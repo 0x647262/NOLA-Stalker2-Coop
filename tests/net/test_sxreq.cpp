@@ -175,10 +175,31 @@ static void x1_frame_rules()
     check(assembled_str("#CD:2#AB:1") == "#H:h#AB:1#CD:2", "x1 assembler: sorted by tag");
     check(assembled_str("#AB:1#AB:2") == "#H:h#AB:2", "x1 assembler: last duplicate wins");
 
-    // Urgency compares the relayed lead (cut at the first '#') with the lane-0 text (cut at the first header).
-    check(s2r::x1_has_urgent_tag("a#b#K:1", nullptr) && s2r::x1_has_urgent_tag("a#b", nullptr) &&
-              s2r::x1_has_urgent_tag("#H:x", nullptr) && !s2r::x1_has_urgent_tag("a#K:1", nullptr),
-          "x1 urgency: lead text with a stray '#' counts as lane-0 text");
+    // Urgency reads frames with the lane splitter's end rule: the lead (cut at the first header, so a stray '#' stays
+    // in it) never counts, only a frame on the fast lane does.
+    check(lanes_str("a#b#K:1") == "p0[a#b] p1[K=1]", "x1 lanes: a stray '#' stays in the lead");
+    check(!s2r::x1_has_urgent_tag("a#b#K:1", nullptr) && !s2r::x1_has_urgent_tag("a#b", nullptr) &&
+              s2r::x1_has_urgent_tag("#H:x", nullptr) && !s2r::x1_has_urgent_tag("a#K:1", nullptr) &&
+              s2r::x1_has_urgent_tag("a#b#H:x", nullptr) && !s2r::x1_has_urgent_tag("", nullptr),
+          "x1 urgency: a stray '#' in the lead is not a fast-lane frame");
+    {
+        // Urgent exactly when the lane splitter puts a frame, rather than lead text, on the fast lane.
+        const std::unordered_map<std::string, uint8_t> lanes{{"AB", 0}, {"CD", 2}};
+        const char *const inputs[] = {"",           "x",         "a#b",         "a#b#K:1",  "a#b#H:",
+                                      "#H:x",       "a#K:1",     "a#b#AB:1",    "#AB:",     "#AB:1#K:2",
+                                      "#K:1#AB:y",  "a#AB#AB:1", "#K:1#b#AB:1", "a#b#CD:1", "a#b#c#CD:1#K:2",
+                                      "#K:1#H:x#b", "#:x#AB:1",  "a##AB:1",     "#ab:1#AB", "lead#K:1#CD:2#"};
+        for (const auto *m : {static_cast<const std::unordered_map<std::string, uint8_t> *>(nullptr), &lanes})
+            for (const char *in : inputs)
+            {
+                std::string p0;
+                std::vector<std::pair<std::string, std::string>> p1, p2;
+                proto::split_x1_lanes(in, m, p0, p1, p2);
+                const bool want = p0.size() > nola::x1::lead(in, nola::x1::End::next_header).size();
+                check(s2r::x1_has_urgent_tag(in, m) == want,
+                      (std::string("x1 urgency matches the lane split: [") + in + "]" + (m ? " lanes" : "")).c_str());
+            }
+    }
 }
 
 int main()
@@ -2530,6 +2551,73 @@ int main()
             int c3[3] = {};
             drain(2, now + 0.01, c3);
             check(c3[0] == 1, "T15q: once P1 is empty an urgent frame is promoted again");
+        }
+        // A recipient's per-source state must not outlive the source's slot: the next peer in that slot starts with a
+        // full fast-lane budget and no queued position.
+        {
+            ph.say = [](const std::string &) {};
+            auto reseat = [&](int slot) {
+                auto &k = ph.c[(size_t)slot];
+                k.used = k.up = k.peer_bundle = k.peer_lanes = true;
+            };
+            auto empty_all = [&](double now) {
+                int junk[3] = {};
+                drain(0, now, junk);
+                drain(1, now, junk);
+                drain(2, now, junk);
+            };
+            double t = 60.0;
+            for (int i = 0; i < 200; ++i)
+            {
+                t += 0.002;
+                feed(0, "head#MV:1", t);
+                ph.fan_out(t);
+            }
+            empty_all(t);
+            t += 0.01;
+            feed(0, "head#MV:1", t);
+            ph.fan_out(t);
+            int spent[3] = {};
+            drain(2, t, spent);
+            check(spent[0] == 0 && spent[1] == 1, "T15q: the source's fast-lane budget is spent");
+            ph.drop(0, "gone");
+            reseat(0);
+            t += 0.01;
+            feed(0, "head#MV:1", t);
+            ph.fan_out(t);
+            int fresh[3] = {};
+            drain(2, t, fresh);
+            check(fresh[0] == 1 && fresh[1] == 0,
+                  "T15q: a peer taking over a dropped slot gets a fresh fast-lane budget");
+
+            t += 5.0;
+            feed(0, "head#K:1", t);
+            ph.fan_out(t);
+            check(ph.c[2].lanes.queued(bin::kLaneP1) == 1, "T15q: the old peer's frame waits in P1");
+            ph.drop(0, "gone");
+            reseat(0);
+            t += 0.01;
+            feed(0, "head#MV:1", t);
+            ph.fan_out(t);
+            int taken[3] = {};
+            drain(2, t, taken);
+            check(taken[0] == 1, "T15q: a peer taking over a dropped slot does not queue behind its predecessor");
+            empty_all(t);
+
+            // Resetting a recipient's queues forgets the P1 positions its sources held.
+            t += 5.0;
+            feed(0, "head#K:1", t);
+            ph.fan_out(t);
+            ph.c[2].reset_lanes();
+            t += 0.01;
+            feed(1, "head#K:1", t);
+            ph.fan_out(t);
+            t += 0.01;
+            feed(0, "head#MV:1", t);
+            ph.fan_out(t);
+            int after[3] = {};
+            drain(2, t, after);
+            check(after[0] == 1, "T15q: an urgent frame is not held back by a P1 frame a lane reset discarded");
         }
         check(s2r::x1_has_urgent_tag("head#K:1", &pc.tag_lanes) == false &&
                   s2r::x1_has_urgent_tag("head", &pc.tag_lanes) == false &&
