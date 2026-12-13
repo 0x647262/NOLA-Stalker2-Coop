@@ -117,7 +117,7 @@ Every row says honestly how far it has been checked.
 | Feature | What it does | Status |
 |---|---|---|
 | NOLA logo in the main menu | A small NOLA logo sits next to the game's logo, in the bottom corner beside the Cost of Hope badge. | ✅ |
-| Menu & UI texts in 17 languages + community overlays | All 131 UI strings (`data/nola_texts.tsv`) translated into 17 built-in languages (`en`, `uk`, `ar`, `cs`, `fr`, `de`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `sr`, `zh-Hans`, `zh-Hant`, `es`, `tr`) with single-pass `{named}` placeholders, `lang` override, and runtime `texts\<tag>.tsv` community translation overlays. | ✅ |
+| Menu & UI texts in 17 languages + community overlays | All 134 UI strings (`data/nola_texts.tsv`) translated into 17 built-in languages (`en`, `uk`, `ar`, `cs`, `fr`, `de`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `sr`, `zh-Hans`, `zh-Hant`, `es`, `tr`) with single-pass `{named}` placeholders, `lang` override, and runtime `texts\<tag>.tsv` community translation overlays. | ✅ |
 
 ## Mods, performance & diagnostics
 
