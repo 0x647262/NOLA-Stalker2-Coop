@@ -502,6 +502,97 @@ def check_nat_abilities_tsv(path):
     return errs
 
 
+# Tables in s2x_data.rc that schema_for() leaves to the full-replace default on purpose:
+# positional or wire-indexed rows, or rows of mixed shape, where a per-key merge would be wrong.
+OVERLAY_FULL_REPLACE = frozenset(
+    (
+        "revive_items.tsv",
+        "s2u_artspawn.tsv",
+        "s2u_lockbehind.tsv",
+        "s2u_qitems.tsv",
+        "s2u_qobj.tsv",
+        "s2u_qpick.tsv",
+    )
+)
+RC_TABLE_RE = re.compile(r'^\w+\s+RCDATA\s+"(?:[^"]*\\\\)?([^"\\]+)"', re.MULTILINE)
+SCHEMA_FN_RE = re.compile(r"inline Schema schema_for\(.*?\n\}\n", re.DOTALL)
+SCHEMA_NAME_RE = re.compile(r'low == "([^"]+)"')
+
+
+def check_overlay_schema(rc_path, header_path, exempt=OVERLAY_FULL_REPLACE):
+    """Every table embedded by s2x_data.rc has a schema_for() entry or a listed full-replace reason."""
+    missing = [f"missing {p}" for p in (rc_path, header_path) if not os.path.isfile(p)]
+    if missing:
+        return missing
+    with open(rc_path, encoding="utf-8", errors="replace") as f:
+        tables = {m.group(1).lower() for m in RC_TABLE_RE.finditer(f.read())}
+    with open(header_path, encoding="utf-8", errors="replace") as f:
+        m = SCHEMA_FN_RE.search(f.read())
+    if not m or not tables:
+        return [f"{header_path}: schema_for() or {rc_path}: RCDATA tables not found"]
+    body = re.sub(r"//[^\n]*", "", m.group(0))
+    known = set(SCHEMA_NAME_RE.findall(body))
+    errs = [
+        f"{rc_path}: table {t!r} has no schema_for() entry in {os.path.basename(header_path)}; "
+        "add it or list it in OVERLAY_FULL_REPLACE"
+        for t in sorted(tables)
+        if t not in known and t not in exempt
+    ]
+    errs.extend(
+        f"OVERLAY_FULL_REPLACE lists {t!r}, which is not an embedded table"
+        for t in sorted(exempt - tables)
+    )
+    errs.extend(
+        f"OVERLAY_FULL_REPLACE lists {t!r}, which schema_for() already handles"
+        for t in sorted(exempt & known)
+    )
+    if not errs:
+        print(
+            f"PASS overlay schema: {len(tables)} embedded tables covered "
+            f"({len(exempt)} full-replace by design)"
+        )
+    return errs
+
+
+def check_flags_hc_marks(tsv_path, md_path):
+    """FLAGS.md marks a setting with the link icon exactly when flags.tsv sends it from the host (hc=1)."""
+    missing = [f"missing {p}" for p in (tsv_path, md_path) if not os.path.isfile(p)]
+    if missing:
+        return missing
+    hc_ix = FLAGS_COLS.index("hc")
+    with open(tsv_path, encoding="utf-8") as f:
+        hc = {
+            r[0]: r[hc_ix]
+            for r in (ln.rstrip("\r\n").split("\t") for ln in f.read().splitlines()[1:])
+            if len(r) > hc_ix
+        }
+    errs = []
+    checked = 0
+    with open(md_path, encoding="utf-8") as f:
+        for lineno, ln in enumerate(f, 1):
+            if not ln.startswith("|"):
+                continue
+            cell = ln.split("|", 2)[1]
+            marked = "\U0001f517" in cell
+            for key in re.findall(r"`([^`]+)`", cell):
+                if key not in hc:
+                    continue
+                checked += 1
+                if marked and hc[key] != "1":
+                    errs.append(
+                        f"{md_path}:{lineno} {key!r} is marked as host-controlled but flags.tsv has hc={hc[key]}"
+                    )
+                elif not marked and hc[key] == "1":
+                    errs.append(
+                        f"{md_path}:{lineno} {key!r} has hc=1 in flags.tsv but is not marked as host-controlled"
+                    )
+    if not errs:
+        print(
+            f"PASS FLAGS.md host-controlled marks: {checked} documented settings agree with hc"
+        )
+    return errs
+
+
 def check_gen_x0_data():
     script = os.path.join(TOOLS, "gen_x0_data.py")
     r = subprocess.run(
@@ -632,6 +723,102 @@ def check_alternatename_pragmas(src_dir=None):
     return errs
 
 
+BUILDCHK_INC_ROW = re.compile(
+    r'^\s*\{R"\(([^)]*)\)", 0x([0-9a-f]+), "([^"]*)", (true|false)\},$'
+)
+
+
+def _tsv_rows(text):
+    """``(header, rows)`` of a tab table: ``#exe`` fields as a dict, data rows as lists."""
+    head, rows = {}, []
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        if not line:
+            continue
+        cells = line.split("\t")
+        if line.startswith("#"):
+            if cells[0] == "#exe":
+                head = dict(c.split("=", 1) for c in cells[1:] if "=" in c)
+            continue
+        if cells[0] != "name":
+            rows.append(cells)
+    return head, rows
+
+
+def check_buildchk_tsv(hooks_text, buildchk_text, inc_text):
+    """data/buildchk.tsv and src/s2x_buildchk_tab.inc must carry every data/hooks.tsv row.
+
+    The generator needs the game executable, so CI cannot rerun it; this compares the
+    committed hooks table with the committed outputs instead and catches a hooks.tsv edit
+    that was never regenerated.
+    """
+    errs = []
+    hooks_head, hooks = _tsv_rows(hooks_text)
+    bc_head, bc = _tsv_rows(buildchk_text)
+    for key in ("ts", "build"):
+        if key in hooks_head and hooks_head[key] != bc_head.get(key):
+            errs.append(
+                f"buildchk.tsv {key}={bc_head.get(key)} differs from hooks.tsv {key}={hooks_head[key]}"
+            )
+    want = []
+    for r in hooks:
+        r = r + [""] * (12 - len(r))
+        want.append((r[0], int(r[2], 16), int(r[3] or r[2], 16), r[4].split(), r[11]))
+    got = [
+        (r[0], int(r[1], 16), int(r[2], 16), r[4].split(), r[3][len("manifest:") :])
+        for r in bc
+        if r[3].startswith("manifest:")
+    ]
+    if [w[:3] + (w[4],) for w in want] != [g[:3] + (g[4],) for g in got]:
+        only_h = sorted({w[0] for w in want} - {g[0] for g in got})
+        only_b = sorted({g[0] for g in got} - {w[0] for w in want})
+        errs.append(
+            "buildchk.tsv manifest rows differ from hooks.tsv "
+            f"(missing {only_h[:5]}, stale {only_b[:5]}); rerun tools/gen_buildchk.py"
+        )
+    else:
+        for w, g in zip(want, got, strict=True):
+            if len(w[3]) != len(g[3]) or any(
+                b not in (h, "??") for h, b in zip(w[3], g[3], strict=True)
+            ):
+                errs.append(
+                    f"buildchk.tsv pattern of {w[0]} differs from hooks.tsv; rerun tools/gen_buildchk.py"
+                )
+    inc = [
+        m.groups()
+        for m in (BUILDCHK_INC_ROW.match(ln) for ln in inc_text.split("\n"))
+        if m
+    ]
+    if [(n, int(a, 16), p, t == "true") for n, a, p, t in inc] != [
+        (r[0], int(r[2], 16), r[4], r[3].startswith("manifest:")) for r in bc
+    ]:
+        errs.append(
+            "s2x_buildchk_tab.inc differs from buildchk.tsv; rerun tools/gen_buildchk.py"
+        )
+    for const, key in (("kBcTs", "ts"), ("kBcBuild", "build")):
+        m = re.search(rf"\b{const}(?:\[\])? = (?:0x)?\"?([0-9a-f]+)\"?;", inc_text)
+        if bc_head.get(key) and (m is None or m.group(1) != bc_head[key]):
+            errs.append(f"s2x_buildchk_tab.inc {const} differs from buildchk.tsv {key}")
+    return errs
+
+
+def check_buildchk_files(data_dir=None, src_dir=None):
+    data_dir = data_dir or DATA
+    src_dir = src_dir or os.path.join(ROOT, "src")
+    texts = []
+    for path in (
+        os.path.join(data_dir, "hooks.tsv"),
+        os.path.join(data_dir, "buildchk.tsv"),
+        os.path.join(src_dir, "s2x_buildchk_tab.inc"),
+    ):
+        try:
+            with open(path, encoding="utf-8", newline="") as f:
+                texts.append(f.read())
+        except OSError as exc:
+            return [f"{path}: {exc}"]
+    return check_buildchk_tsv(*texts)
+
+
 def main():
     errs = []
     errs.extend(check_flags_tsv(os.path.join(DATA, "flags.tsv")))
@@ -644,6 +831,19 @@ def main():
     errs.extend(check_artspawn_tsv(os.path.join(DATA, "s2u_artspawn.tsv")))
     errs.extend(check_detector_tsv(os.path.join(DATA, "s2u_detector.tsv")))
     errs.extend(check_nat_abilities_tsv(os.path.join(DATA, "nat_abilities.tsv")))
+    errs.extend(
+        check_flags_hc_marks(
+            os.path.join(DATA, "flags.tsv"), os.path.join(ROOT, "FLAGS.md")
+        )
+    )
+    errs.extend(
+        check_overlay_schema(
+            os.path.join(ROOT, "src", "s2x_data.rc"),
+            os.path.join(ROOT, "src", "s2x_overlay_logic.h"),
+        )
+    )
+    errs.extend(check_buildchk_files())
+    # Add further table and source drift checks here, before the generator checks.
     errs.extend(check_gen_x0_data())
     errs.extend(check_gen_texts())
     errs.extend(check_logfmt_lint())

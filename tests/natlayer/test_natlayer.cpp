@@ -28,10 +28,6 @@ extern "C" bool s2x_nd_send_ok_view(int)
 {
     return true;
 }
-extern "C" bool s2x_nd_send_ok()
-{
-    return s2x_nd_send_ok_view(0);
-}
 extern "C" bool s2x_nd_apply_ok()
 {
     return true;
@@ -244,6 +240,51 @@ static void test_pushout_math()
     expect("interaction_on handles nullptr safely", interaction_on(nullptr) == 0);
 }
 
+static uint64_t fake_stance_tramp(void **)
+{
+    return 0x1200;
+}
+
+// The stance override scans its table only while a stance_set() is fresh; a set that never
+// refreshed the timestamp would silently stop forcing stances.
+static void test_stance_fast_out()
+{
+    s2nat_impl::C.natstance = 1;
+    s2nat_impl::g_stTramp = reinterpret_cast<uint64_t>(&fake_stance_tramp);
+    alignas(16) static uint8_t aiBuf[16];
+    UObject *ai = reinterpret_cast<UObject *>(aiBuf);
+    void *ctx[1] = {aiBuf};
+    expect("stance passes through with no entry", (s2nat_impl::st_detour(ctx) & 0xff) == 0);
+    s2nat_impl::stance_set(ai, 3);
+    expect("stance_set refreshes the fast-out stamp", GetTickCount64() - s2nat_impl::g_stLast.load() <= 1000);
+    expect("stance forced to the set value after stance_set", (s2nat_impl::st_detour(ctx) & 0xff) == 3);
+    s2nat_impl::g_stLast.store(GetTickCount64() - 5000);
+    expect("stale stamp skips the table scan", (s2nat_impl::st_detour(ctx) & 0xff) == 0);
+    s2nat_impl::C.natstance = 0;
+}
+
+// th_detour skips its table scan while g_thCount is zero, so the count has to follow every mark.
+static void test_thr_count()
+{
+    s2nat_impl::thr_clear_all();
+    expect("thr count starts at zero", s2nat_impl::g_thCount.load() == 0);
+    alignas(16) static uint8_t a[16], b[16];
+    s2nat_impl::thr_mark(a, true);
+    s2nat_impl::thr_mark(a, true, 2);
+    s2nat_impl::thr_mark(b, true);
+    expect("thr count tracks distinct keys", s2nat_impl::g_thCount.load() == 2);
+    uint8_t want = 0;
+    expect("thr_want finds a marked key", s2nat_impl::thr_want(a, want) && want == 2);
+    s2nat_impl::thr_mark(a, false);
+    s2nat_impl::thr_mark(a, false);
+    expect("thr count drops once per removed key", s2nat_impl::g_thCount.load() == 1);
+    s2nat_impl::thr_mark(nullptr, false);
+    s2nat_impl::thr_mark(nullptr, true);
+    expect("null key never changes the thr count", s2nat_impl::g_thCount.load() == 1);
+    s2nat_impl::thr_clear_all();
+    expect("thr_clear_all zeroes the count", s2nat_impl::g_thCount.load() == 0);
+}
+
 int main()
 {
     s2nat_impl::set_base_module_for_test(&fake_module);
@@ -251,6 +292,8 @@ int main()
     test_feed();
     test_clown();
     test_pushout_math();
+    test_stance_fast_out();
+    test_thr_count();
     test_ag_bad_bytes();
     test_ag_good_bytes();
     std::printf("natlayer %d pass, %d fail\n", g_pass, g_fail);

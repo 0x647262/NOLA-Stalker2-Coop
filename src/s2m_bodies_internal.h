@@ -506,7 +506,6 @@ struct St
     int niN = 0;
     Abg abg;
     Offt offt;
-    bool afOff = false;
     bool pmVelLog = false;
     m01::tplg::FarLookLru<std::vector<LookE>> farLookByPid;
     SelfLook self;
@@ -1056,8 +1055,6 @@ void abp_guard();
 void pup_ctl();
 
 void pup_ai();
-
-void anim_fix();
 
 void off_tick();
 

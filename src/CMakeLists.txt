@@ -109,7 +109,7 @@ if(NOLA_MODS_DIR)
             revive_items.tsv revive_heal.tsv s2u_cont.tsv
             s2u_vendor.tsv s2u_trade.tsv s2u_cine.tsv
             s2u_triggers.tsv s2u_lockbehind.tsv
-            s2u_qitems.tsv s2u_questitems.txt s2u_qevent.tsv s2u_qbranch.tsv s2u_qbranch_cov.tsv
+            s2u_qitems.tsv s2u_questitems.txt s2u_qevent.tsv s2u_qbranch.tsv
             s2u_qcatch.tsv s2u_qobj.tsv s2u_qspeaker.tsv qmute_client.txt s2u_b164.tsv s2u_lootsp.tsv s2u_qpick.tsv
             s2u_artspawn.tsv s2u_anomaly.tsv s2u_destruct.tsv nat_classes.tsv nat_abilities.tsv
         )

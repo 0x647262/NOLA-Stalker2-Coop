@@ -1,6 +1,5 @@
 # QS1 client: a rollback order drops every earlier client step from the digest, a new pawn drops steps from before the load, and trigger detection waits for the join teleport (trigjoin)
 role client
-flag qcondre 999
 flag qdmir 1
 flag qdroll1 1
 flag trigjoin 1

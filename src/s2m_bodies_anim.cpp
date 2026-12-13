@@ -1926,16 +1926,6 @@ void abp_guard()
     }
 }
 
-void anim_fix()
-{
-    St &s = S();
-    double fx = FL("pupanimfix", 0);
-    if (fx != 0 && !s.afOff)
-    {
-        s.afOff = true;
-        LOG("body.animfix_skip why=deprecated val=" + lf_quote(FS("pupanimfix")));
-    }
-}
 lg::AcTx g_acTx;
 double g_lastRvAt = -1.0;
 double g_fallSince = -1.0;

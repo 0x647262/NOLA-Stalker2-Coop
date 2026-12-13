@@ -540,7 +540,7 @@ inline Schema schema_for(std::string_view name)
     if (low == "weapons_main.tsv" || low == "diff_weapon_mult_main.tsv" || low == "revive_heal.tsv" ||
         low == "s2u_choice.tsv" || low == "nat_classes.tsv" || low == "nat_abilities.tsv" || low == "s2u_cine.tsv" ||
         low == "s2u_actions.tsv" || low == "s2u_anomaly.tsv" || low == "s2u_destruct.tsv" || low == "s2u_wshot.tsv" ||
-        low == "s2u_qevent.tsv" || low == "s2u_qdrop.tsv")
+        low == "s2u_qevent.tsv" || low == "s2u_qdrop.tsv" || low == "revive_dot.tsv" || low == "revive_immune.tsv")
         return {Mode::D1Eav, 0, true};
 
     // Mode 2a: Keyed TSV (1 key col, headerless).
@@ -556,7 +556,8 @@ inline Schema schema_for(std::string_view name)
 
     // Mode 2c: Keyed TSV (2 key cols, with header). pup_actions.tsv keys on (match, fam) so per-family
     // rows for the same montage stack instead of overwriting each other.
-    if (low == "pup_actions.tsv")
+    // s2u_qspeaker.tsv keys on (guid, quest): one speaker guid appears once per quest that uses it.
+    if (low == "pup_actions.tsv" || low == "s2u_qspeaker.tsv")
         return {Mode::KeyedTsv, 2, true};
 
     // Mode 2d: Keyed TSV (2 key cols, headerless).
@@ -572,7 +573,8 @@ inline Schema schema_for(std::string_view name)
         return {Mode::AppendIndexed, 0, true};
 
     // Mode 4b: Full replace (positional / wire-indexed / multi-row tables, and safe default).
-    // Explicitly covers: s2u_qitems.tsv, revive_items.tsv, s2u_artspawn.tsv, s2u_lockbehind.tsv, s2u_qobj.tsv.
+    // Explicitly covers: s2u_qitems.tsv, revive_items.tsv, s2u_artspawn.tsv, s2u_lockbehind.tsv, s2u_qobj.tsv,
+    // s2u_qpick.tsv (headerless rows of three different shapes: native, ground, listen).
     return {Mode::FullReplace, 0, false};
 }
 

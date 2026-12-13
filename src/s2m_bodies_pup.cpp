@@ -5458,7 +5458,6 @@ void tick1000()
         pup_ctl();
         pup_ai();
     }
-    anim_fix();
     off_tick();
     publish_keep_uids();
     {

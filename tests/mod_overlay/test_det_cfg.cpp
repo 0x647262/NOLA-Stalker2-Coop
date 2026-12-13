@@ -216,10 +216,27 @@ void staleCases()
     check(!overlay_stale("vanilla", true), "stale: vanilla with a hit does not warn");
     check(!overlay_stale("", false), "stale: empty sig does not warn");
 }
+
+// Embedded tables the overlay must merge per key instead of replacing whole: a pack that ships one
+// row of them must not drop every other row.
+void schemaCases()
+{
+    auto is = [](const char *name, Mode mode, int keyCols, bool header) {
+        const Schema s = schema_for(name);
+        return s.mode == mode && s.key_cols == keyCols && s.has_header == header;
+    };
+    check(is("revive_dot.tsv", Mode::D1Eav, 0, true), "schema: revive_dot.tsv is a D1 EAV table");
+    check(is("revive_immune.tsv", Mode::D1Eav, 0, true), "schema: revive_immune.tsv is a D1 EAV table");
+    check(is("REVIVE_IMMUNE.TSV", Mode::D1Eav, 0, true), "schema: table names match case-insensitively");
+    check(is("s2u_qspeaker.tsv", Mode::KeyedTsv, 2, true), "schema: s2u_qspeaker.tsv keys on (guid, quest)");
+    check(is("s2u_qpick.tsv", Mode::FullReplace, 0, false), "schema: s2u_qpick.tsv stays full replace");
+    check(is("s2u_lockbrk.tsv", Mode::KeyedTsv, 1, false), "schema: s2u_lockbrk.tsv stays a keyed loose override");
+}
 } // namespace
 
 int main()
 {
+    schemaCases();
     parseCases();
     pathCases();
     precedenceCases();

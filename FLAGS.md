@@ -62,7 +62,7 @@ NOLA automatically detects active Steam (`steam_api64.dll` / `SteamAppId` / `ste
 | `lockbrk` 🔗 | `1` | A padlock that one player breaks is broken for the others too. Uses dynamic UE reflection at runtime (no static `s2u_lockbrk.tsv` table needed). | Each player has to break the padlock themselves. |
 | `dobj` 🔗 | `1` | Breakable objects (props you can smash) that one player breaks are broken for the others too (including pre-destruction hooks). | Smashed objects are not copied. Each player sees them broken only on the PC where they were smashed. (This works together with `dobjgen`, which also needs to stay `1`.) |
 | `ien` 🔗 | `1` | Switches, levers and other things you can use are copied between players. | They are no longer copied, so one player can switch something and the others do not see it. |
-| `pwpsync` 🔗 | `1` | Syncs custom PDA map waypoints across players (`sWP`). | Players keep their own PDA custom waypoints locally. |
+| `pwpsync` | `1` | Syncs custom PDA map waypoints across players (`sWP`). | Players keep their own PDA custom waypoints locally. |
 | `pcompass` | `1` | Shows each other player as a marker on your HUD compass at any distance. | No teammate markers on your compass. |
 | `pcompmark` 🔗 | `30` | HUD compass marker icon ID for connected teammates. | Uses the selected marker icon ID (`0`–`35`). |
 | `pmapmark` | `0` | Optional dedicated PDA world-map marker icon ID for teammates (`0` = off, `1`–`35` = icon). | `0` (default) = HUD compass marker only, no extra PDA map marker. |
@@ -234,7 +234,7 @@ These are `internal`-scope entries in `data/flags.tsv`, the table whose defaults
 | `qsceneblind` | `90` | Longest, in seconds, an open host video scene whose player was never observed keeps joiners frozen and hidden; `0` uses `qscenecap`. |
 | `thrfresh` | `1` | Seconds after a throw ended during which a receiving player who never saw its flight still plays the landing or explosion; `0` = off. |
 | `natphantom` | `1` | Summoned clones and psy phantoms are marked on the host and removed on joiners the moment they die or vanish; `0` treats them as ordinary mutants. |
-| `nabil` | `1` | Bit mask. When a mutant roars, or a psy-striking human such as Faust strikes, at a joiner's stand-in on the host, the host tells that joiner. `1` = the joiner applies the non-damage effects the ability's variants share (concussion, psy points, camera shake, slow-down) if they are in range and not downed or spawn-protected, and, for a psy strike or a roar that cannot see through walls, can be seen from the caster. `2` (or `3`) = also the damage effects (left out by default because the stand-in's damage already reaches the joiner through the damage relay). `0` = nothing is sent. Host setting. |
+| `nabil` 🔗 | `1` | Bit mask. When a mutant roars, or a psy-striking human such as Faust strikes, at a joiner's stand-in on the host, the host tells that joiner. `1` = the joiner applies the non-damage effects the ability's variants share (concussion, psy points, camera shake, slow-down) if they are in range and not downed or spawn-protected, and, for a psy strike or a roar that cannot see through walls, can be seen from the caster. `2` (or `3`) = also the damage effects (left out by default because the stand-in's damage already reaches the joiner through the damage relay). `0` = nothing is sent. Host setting. |
 | `nateqhold` | `1` | The host keeps publishing an armed NPC's weapon slot through the short zero reading during idle animations; `0` publishes the raw slot. |
 | `natfixlook` | `1` | The host also sends the look of fixed rows (vendors, unique NPCs), so a joiner's fallback copy of one is dressed correctly. |
 | `natfdq` | `0` | When `1`, quest NPCs found dead that the host never saw alive are listed for joiners too. |
@@ -243,7 +243,7 @@ These are `internal`-scope entries in `data/flags.tsv`, the table whose defaults
 | `qhostpick` 🔗 | `1` | The host collects the scripted quest pickups listed in `s2u_qpick.tsv` itself; a joiner's take of them is not hidden, saved or shared. |
 | `clsid` | `Nola_LootBody` | Class used when a client spawns its local loot body (`Nola_RemoteTarget` is the automatic fallback when that prototype is missing). |
 
-Retired keys such as `ionly1` and `ssremove` no longer exist and are skipped silently if they are still in `flags.txt`. The two historically replaced keys (`net`, `hostcoopsave`) log `flags.deprecated key=<k> action=ignored` once per session.
+Retired keys that old `flags.txt` files may still carry (`net`, `hostcoopsave`, `pupanimfix`, `qbkeypulse`, `qcondre`) are ignored and log `flags.deprecated key=<k> action=ignored` once per session. Any other key NOLA does not know (a typo, or a key retired earlier such as `ionly1`) is ignored too and logs `flags.unknown key=<k>` once per session, with the closest known key when there is one.
 
 ## If something goes wrong
 

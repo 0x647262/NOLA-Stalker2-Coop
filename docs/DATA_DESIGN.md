@@ -31,7 +31,7 @@ Every runtime table is compiled directly into `main.dll` as a raw UTF-8 `RCDATA`
 Where live UE5 reflection or existing native structs expose authoritative data without adding fragile EXE offsets, NOLA replaces or supplements static tables dynamically:
 
 ### 2.1 Breakable Lock Replay (`src/s2x_ref.cpp`, `src/s2m_world.cpp`)
-- **Implementation**: `x0::find_brk_event()` (`src/s2x_ref.cpp:541-599`) walks `UClass::ForEachFunctionInChain()` on the target actor's class (cached per `UClass*`) to find `BndEvt__*OnDamageAccumulated*` delegates.
+- **Implementation**: `x0::find_brk_event()` (`src/s2x_ref.cpp`) walks `UClass::ForEachFunctionInChain()` on the target actor's class (cached per `UClass*`) to find `BndEvt__*OnDamageAccumulated*` delegates.
 - **Safety gate (`brk_fn_callable`)**: Rejects any `UFunction` with `PropertiesSize > 0x600` or non-POD parameter properties (`StrProperty`, `ArrayProperty`, `MapProperty`, `SetProperty`, `TextProperty`) so zero-filled parameter buffers never corrupt heap-owning UE types.
 - **3-class safety rule**:
   1. `BP_Trap_Grenade_C` — explicitly skipped (must not be remotely detonated through generic lock-break replay).
@@ -40,7 +40,7 @@ Where live UE5 reflection or existing native structs expose authoritative data w
 - **Result**: Eliminated `data/s2u_lockbrk.tsv` (removed in `b820cd4`; `World::brk_event` retains a dormant fallback lookup if a loose override is ever supplied).
 
 ### 2.2 Unlisted / Modded Anomaly Trigger Bounds (`src/s2m_world_x0.cpp`, `src/s2m_world.cpp`)
-- **Implementation**: When an anomaly Blueprint class is not listed in `data/s2u_anomaly.tsv`, `XEnv::anom_shape_bounds()` (`src/s2m_world_x0.cpp:516-590`) queries `K2_GetComponentsByClass` for `/Script/Engine.SphereComponent`, `/Script/Engine.CapsuleComponent`, and `/Script/Engine.BoxComponent`, takes the maximum scaled horizontal radius and half-height, clamps them (`r ∈ [50, 1200]` cm, `h ∈ [20, 800]` cm), and caches the result per class name.
+- **Implementation**: When an anomaly Blueprint class is not listed in `data/s2u_anomaly.tsv`, `XEnv::anom_shape_bounds()` (`src/s2m_world_x0.cpp`) queries `K2_GetComponentsByClass` for `/Script/Engine.SphereComponent`, `/Script/Engine.CapsuleComponent`, and `/Script/Engine.BoxComponent`, takes the maximum scaled horizontal radius and half-height, clamps them (`r ∈ [50, 1200]` cm, `h ∈ [20, 800]` cm), and caches the result per class name.
 - **Why not `AActor::GetActorBounds`**: Anomaly Niagara VFX plumes vastly exceed collision triggers and cause false remote activations.
 - **Why `data/s2u_anomaly.tsv` is still kept**: Provides tuned runtime overrides for vanilla anomalies (e.g., Clicker/Steam/Psy/arch-anomalies) and preserves the **4-class `cd == 0` continuous skip** (`BP_ChemicalAnomaly_C`, `BP_FlycatcherAnomaly_C`, `BP_LavaLampAnomaly_C`, `BP_RazorAnomaly_C` in `src/s2m_world.cpp:2644`) so always-active ambient anomalies do not spam `#AN`.
 
@@ -48,7 +48,7 @@ Where live UE5 reflection or existing native structs expose authoritative data w
 - **Implementation**: `syncableSid()` (`src/s2m_items_inv.cpp`) allows non-vanilla/modded item SIDs to sync automatically whenever `istate=1` (`isOn()`) and `s2x_is::sidOk(s)` pass, without needing to edit `data/loot_sids.tsv`.
 - **Protection layers**:
   - `isBuiltinNonLoot()` (`src/s2m_items_inv.cpp`): Denylist for intrinsic/non-loot SIDs (`Bolt`, `PDA`, `Flashlight`, `Knife`, `EmptyHand`, `Empty`, `None`, `Default`, `Gun_SkifGun_HG`, `EchoE01`) and `Template*`/`Test_*`/`Debug_*` prefixes.
-  - `isLiveQuest()` (`src/s2m_items_x0.cpp:215,531,937-946`): Captures the native quest-item bit (`(*(uint8_t*)(rec + 0x41) & 0x02) != 0`, stored in `NatRaw::q`) during native container enumeration into `liveQuestSids_` (cleared on `local_world_epoch()` change), combined with `s2m_quest::is_quest_item()`. This prevents modded quest items from being stripped or duplicated as ordinary loot.
+  - `isLiveQuest()` (`src/s2m_items_x0.cpp`): Captures the native quest-item bit (`(*(uint8_t*)(rec + 0x41) & 0x02) != 0`, stored in `NatRaw::q`) during native container enumeration into `liveQuestSids_` (cleared on `local_world_epoch()` change), combined with `s2m_quest::is_quest_item()`. This prevents modded quest items from being stripped or duplicated as ordinary loot.
 - **Fallback**: `data/loot_sids.tsv` remains embedded as the fallback allowlist when `istate=0` or when native inventory enumeration is unavailable.
 
 ### 2.4 Optional `data/s2u_drop.tsv` Under `istate=1` (`src/s2m_items_drop.cpp`)
@@ -63,7 +63,7 @@ Do not attempt to replace the following tables with live runtime reflection with
 | Table(s) | Why It Must Stay Static |
 |---|---|
 | `s2u_cont.tsv`, `s2u_contk.tsv` | World Partition streams containers in and out by cell. Container lock keys, stash classification, and allowed-loot sets (`ST3`) must be known globally before actors load or before a remote peer opens a container in another cell. |
-| `s2u_destruct.tsv` | Maps `OriginalMesh` short names to `DestructibleObjectPrototypes` metadata (`kind`, `phases`, `nm`, `fx`, `au`, `sx`). Individual `StaticMeshActor` instances do not expose their multi-phase destruction table via UProperty reflection before destruction; crucially, `phases > 1` is how `src/s2m_world.cpp:1125` distinguishes loot crates (`dobj_hide` + VFX/SFX replay, suppressing duplicate loot). |
+| `s2u_destruct.tsv` | Maps `OriginalMesh` short names to `DestructibleObjectPrototypes` metadata (`kind`, `phases`, `nm`, `fx`, `au`, `sx`). Individual `StaticMeshActor` instances do not expose their multi-phase destruction table via UProperty reflection before destruction; crucially, `phases > 1` is how `World::dg_apply` / `World::dg_replay` in `src/s2m_world.cpp` distinguish loot crates (`dobj_hide` + VFX/SFX replay, suppressing duplicate loot). |
 | `s2u_equip.tsv`, `pup_armor_gen.tsv` | Equipment slot/kind/ammo classification and puppet armor `MeshGenerator` SIDs live in `ItemPrototypes`/`ObjPrototypes`/`MeshGeneratorPrototypes` `.cfg` data, not on remote puppet actors. |
 | `nat_classes.tsv` | Maps `BP_AI_*` class names, agent prototypes, and montage capabilities needed by `s2n_nat_host.cpp` before an NPC spawns or when host/client spawn streams diverge. |
 | `nat_abilities.tsv` | Ability montage to ability, type, effect SIDs and range (one row per montage and ability pair), plus the summon templates whose clones are never real species. The DLL cannot read ability config at run time; the host marks clones from the template rows and the ability relay applies effects from the montage rows. |
@@ -101,7 +101,7 @@ All 22 `.cfg` generators import `tools/s2cfg.py`, which resolves GameData in ord
 | `tools/gen_lockbehind.py` | `data/s2u_lockbehind.tsv` |
 | `tools/gen_loot_sids.py` | `data/loot_sids.tsv` |
 | `tools/gen_nat_classes.py` | `data/nat_classes.tsv`, `data/nat_abilities.tsv` |
-| `tools/gen_qbranch.py` | `data/s2u_qbranch.tsv`, `data/s2u_qbranch_cov.tsv` |
+| `tools/gen_qbranch.py` | `data/s2u_qbranch.tsv`, plus the coverage file `tests/quest/s2u_qbranch_cov.tsv` (not shipped) |
 | `tools/gen_qcatch.py` | `data/s2u_qcatch.tsv` |
 | `tools/gen_qdist.py` | Appends `_CondDist` rows into `data/s2u_triggers.tsv` |
 | `tools/gen_qevent.py` | `data/s2u_qevent.tsv` |

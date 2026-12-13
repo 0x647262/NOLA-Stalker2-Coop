@@ -4312,6 +4312,23 @@ static void t_flags_unknown_key()
     check(count_substr(logs, "flags.unknown key=natnpx") == 1, "unknown key re-arms after flags_reset()");
 }
 
+// Keys retired from flags.tsv stay in old flags.txt files; they are ignored with the deprecation note,
+// never reported as unknown.
+static void t_flags_retired_keys()
+{
+    flags_reset();
+    flags_poll(0, true);
+    std::vector<std::string> logs;
+    flags().apply_text("pupanimfix=1\nqbkeypulse=0.15\nqcondre=5\n", &logs, false);
+    for (const char *k : {"pupanimfix", "qbkeypulse", "qcondre"})
+    {
+        check(count_substr(logs, std::string("flags.deprecated key=") + k + " action=ignored") == 1,
+              std::string("retired key logged once as deprecated: ") + k);
+        check(flag(k).k == Val::nil, std::string("retired key never stored: ") + k);
+    }
+    check(count_substr(logs, "flags.unknown") == 0, "retired keys are not reported as unknown");
+}
+
 static void t_flags_private()
 {
     flags_reset();
@@ -4395,6 +4412,7 @@ int main(int argc, char **argv)
     log_sink().out = [](const std::string &l) { g_log.push_back(l); };
     t_flags_poll(dir);
     t_flags_unknown_key();
+    t_flags_retired_keys();
     t_flags_private();
     t_role(dir);
     t_hc_local(dir);

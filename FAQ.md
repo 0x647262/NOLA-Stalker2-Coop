@@ -3,7 +3,7 @@
 [← Back to the overview](README.md)
 
 **Is it safe for my saves?**
-Co-op saves default to their own `SaveGamesNOLA\` folder on both host (`hostcoopsave=1`) and joiners (`coopsaves=1`), seeded once from your normal saves on first setup (`csaveseed=1`) so solo campaigns are kept separate (set `hostcoopsave=0` in [Settings](FLAGS.md) only if you want hosting to read/write normal `SaveGames\` directly). Either way, NOLA is still in active development: back up your saves first.
+Co-op saves default to their own `SaveGamesNOLA\` folder for both hosting and joining (`coopsaves=1`), seeded once from your normal saves on first setup (`csaveseed=1`) so solo campaigns are kept separate (set `coopsaves=0` in [Settings](FLAGS.md) only if you want co-op to read/write normal `SaveGames\` directly). Either way, NOLA is still in active development: back up your saves first.
 
 **Do all players need the DLC?**
 The mod was built and tested on the build that includes the Cost of Hope DLC. Setups without it have not been tested.

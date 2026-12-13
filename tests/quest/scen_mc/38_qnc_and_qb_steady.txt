@@ -1,4 +1,4 @@
-# Track 10D: qcondre split to non-NetRel #QNC + #QB steady latched output
+# Non-NetRel #QNC plus #QB steady latched output
 role client
 pawn 1
 t 5

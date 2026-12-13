@@ -104,12 +104,12 @@ Detector beeps and player campfire guitar audio are synchronized via a single na
 - **Native bit replication**: `is_zombie_seh()` reads the native zombie flag `(entity+0x81) & 0x80` (where `entity = *(actor + 0x650)`). Host packs this into bit 14 (`kHostZombie = 1u << 14`) of NPC sync flags, and clients apply it via `set_zombie_seh()`.
 - **`StealthKill` death path**: Ordinary gunfire damage (`BriefDamageData[0x21] = 2`) only knocks zombies down so they stand back up. `kill_gun()` detects zombified NPCs (`forceZombie || is_zombie_seh(a)`) and sends `ReceiveDamageStruct` with `BriefDamageData[0x21] = 46` (`StealthKill`). On fallback retry, `kill_copy()` clears the zombie bit (`set_zombie_seh(a, false)`) before fallback kill.
 
-### 5.3 Loot Crates (`src/s2m_world.cpp:1082, 1125-1183`)
+### 5.3 Loot Crates (`World::dg_apply`, `World::dg_replay` in `src/s2m_world.cpp`)
 - Destructibles whose `data/s2u_destruct.tsv` entry has `phases > 1` are flagged as `loot_crate`.
 - On remote break replay (`dg_apply`), `loot_crate` bypasses `StartDestructActions` (which would locally spawn a duplicate crate loot drop) and directly runs `dg_replay()` — playing the crate's Niagara VFX and Wwise SFX (rate-limited by `dobjfxmax=4/s`) and hiding/disabling collision via `dobj_hide()`. The authoritative items arrive exclusively through the ground-loot channel.
 
 ### 5.4 Post-Death & Hidden NPC Audio Silence
-Implemented across `src/s2n_nat_client.cpp`, `src/s2m_pop_x0.cpp:197-250`, and `src/s2m_bodies_pup.cpp`:
+Implemented across `src/s2n_nat_client.cpp`, `src/s2m_pop_x0.cpp`, and `src/s2m_bodies_pup.cpp`:
 - **`mute_ak` / `quietAudio`**: Enumerates existing `UAkComponent`s via `K2_GetComponentsByClass` (never `StopActor`), setting `SetOutputBusVolume(0.0f)` + `Stop` on mute and restoring tick/active/volume `1.0f` on unmute **only if `IsAlive()` (`alive_of`) is true**.
 - **`Mesh->bPauseAnims`**: Stops AnimNotify footsteps/foley on hidden A-Life NPCs via `bPauseAnims = true` (never `StopLogic`) and explicitly resets `bPauseAnims = false` on unhide, AI handoff, and puppet adoption.
 - **`silentCorpse`**: Suppresses loud death-FX playback when killing newly-adopted or still-hidden copies (`now - e.takeAt < 0.5 || !e.shown`).
@@ -126,7 +126,7 @@ Implemented across `src/s2n_nat_client.cpp`, `src/s2m_pop_x0.cpp:197-250`, and `
 - **`StartDestructActions` pre-hook (`post=false`) & `dobjexp=1`**: `dobj_hook_pre()` captures `{ref, name, key, loc, pre_p, pre_m, watched, movable}` before UE5 tears down instant-destroyed destructibles so `dobj_tick()` immediately replicates `why=hook_gone` / `hook_hide` / `hook_sig`, and `dobjexp=1` enables remote `StartDestructActions` replay for explosive barrels/destructibles.
 
 ### 5.7 Host & Companion Compass Marker Cleanup (`src/s2m_pcompass.cpp`, `src/s2m_strip.cpp`)
-- **Save stripping (`src/s2m_strip.cpp:2060`)**: Strips both synthetic `PartyLeader` markers (`pcomp::synthetic`) and synthetic `DeadBody` markers (`pcomp::is_dead_synthetic`) from `S_Marker` when preparing world-package saves so stale markers never bake into client saves.
+- **Save stripping (`src/s2m_strip.cpp`)**: Strips both synthetic `PartyLeader` markers (`pcomp::synthetic`) and synthetic `DeadBody` markers (`pcomp::is_dead_synthetic`) from `S_Marker` when preparing world-package saves so stale markers never bake into client saves.
 - **Live deduplication, 2-parity UIDs & open-map defer (`src/s2m_pcompass.cpp`, `src/s2m_pcompass_logic.h`)**:
   - `find_recs()` detects and deletes duplicate synthetic `PartyLeader` records per view across both rotating UID parities (`pcomp::mark_uid`, `pcomp::is_any_synthetic`).
   - `s2m_pcompass_before_save()` is guarded to the game thread and holds marker creation for `kSaveHold = 2.0 s` across saves.

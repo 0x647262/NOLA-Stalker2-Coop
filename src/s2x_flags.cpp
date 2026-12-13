@@ -401,7 +401,7 @@ static Val coerce(const Val &cur, const Val &def, bool has_def, const std::strin
 
 static bool is_deprecated_flag(std::string_view k)
 {
-    return k == "net" || k == "hostcoopsave";
+    return k == "net" || k == "hostcoopsave" || k == "pupanimfix" || k == "qbkeypulse" || k == "qcondre";
 }
 
 static std::set<std::string> g_unk_seen;

@@ -810,7 +810,6 @@ pupais	i	90			internal	0	0
 pupammo	i	1			internal	0	0
 pupanim	i	1			internal	0	0
 pupanimbp	i	1			internal	0	0
-pupanimfix	i	1			internal	0	0
 puparmor	i	1			internal	0	0
 pupback	i	60			internal	0	0
 pupcmoff	i	1			internal	0	0
@@ -869,7 +868,6 @@ qbgate	i	1			internal	0	0
 qbhold	i	120			internal	0	0
 qbholddlg	i	300			internal	0	0
 qbkeep	i	900			internal	0	0
-qbkeypulse	f	0.15			internal	0	0
 qbmaxhz	i	16			internal	0	0
 qbmirror	i	1			internal	0	0
 qbn	i	48			internal	0	0
@@ -894,7 +892,6 @@ qcatchtry	i	3			internal	0	0
 qcatchup	i	60			internal	0	0
 qcatchwait	i	25			internal	0	0
 qclivendonly	i	0		1	internal	0	0
-qcondre	f	5			internal	0	0
 qcondtrig	i	1			internal	0	0
 qcopyr	i	1			internal	0	0
 qcopyv	i	1			internal	0	0

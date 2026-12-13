@@ -1,6 +1,5 @@
 # QS1 client with qdroll1=0 trigjoin=0: old behaviour, steps survive the rollback and the load, triggers fire at the stale save position
 role client
-flag qcondre 999
 flag qdmir 1
 flag qdroll1 0
 flag trigjoin 0

@@ -815,10 +815,6 @@ extern "C" bool s2x_nd_send_ok_view(int v)
 {
     return !x0::port(x0::Mod::damage) || s2m::damage::nd_send_allowed(v);
 }
-extern "C" bool s2x_nd_send_ok()
-{
-    return s2x_nd_send_ok_view(0);
-}
 extern "C" bool s2x_nd_apply_ok()
 {
     return !x0::port(x0::Mod::damage) || s2m::damage::nd_apply_allowed();

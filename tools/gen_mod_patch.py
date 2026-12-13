@@ -49,6 +49,8 @@ D1_EAV_TABLES = frozenset(
         "weapons_main.tsv",
         "diff_weapon_mult_main.tsv",
         "revive_heal.tsv",
+        "revive_dot.tsv",
+        "revive_immune.tsv",
         "s2u_choice.tsv",
         "nat_classes.tsv",
         "nat_abilities.tsv",
@@ -88,7 +90,7 @@ KEYED_1_HDR = frozenset(
     )
 )
 
-KEYED_2_HDR = frozenset(("pup_actions.tsv",))
+KEYED_2_HDR = frozenset(("pup_actions.tsv", "s2u_qspeaker.tsv"))
 
 KEYED_2_NOHDR = frozenset(
     (

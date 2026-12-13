@@ -2440,6 +2440,159 @@ class TestCheckCiDataPragmasAndTags(unittest.TestCase):
         self.assertTrue(any("T1" in e and "broadcast own_tag" in e for e in errs), errs)
 
 
+class TestCheckCiDataBuildchk(unittest.TestCase):
+    """check_ci_data: buildchk.tsv and s2x_buildchk_tab.inc must carry every hooks.tsv row."""
+
+    HOOKS = (
+        "#exe\tbuild=7\tts=0000abcd\n"
+        "name\tkind\trva\tat\taob\tpro\tvia\tval\tfn\tuse\tbuild\tfeature\n"
+        "a.one\tcall\t1000\t\t56 48 83 EC\t\t\t\t\t\t7\tf1\n"
+        "a.two\tread\t2000\t1100\t48 8B 05 ?? ?? ?? ??\t\trip:3:7\t\t\t\t7\tf2\n"
+    )
+    BUILDCHK = (
+        "#exe\tts=0000abcd\ttextvs=1\tver=1.0.0.0\tbuild=7\n"
+        "name\trva\tat\tsrc\tpattern\n"
+        "a.one\t1000\t1000\tmanifest:f1\t56 48 83 EC\n"
+        "a.two\t2000\t1100\tmanifest:f2\t48 8B 05 ?? ?? ?? ??\n"
+        "s2x_src\t3000\t3000\ts2x_src.cpp\t90 90 90 90\n"
+    )
+    INC = (
+        "static const uint32_t kBcTs = 0x0000abcd;\n"
+        "static const uint32_t kBcTextVs = 0x1;\n"
+        'static const char kBcVer[] = "1.0.0.0";\n'
+        'static const char kBcBuild[] = "7";\n'
+        "static const bchk::Sig kBcSigs[] = {\n"
+        '    {R"(a.one)", 0x1000, "56 48 83 EC", true},\n'
+        '    {R"(a.two)", 0x1100, "48 8B 05 ?? ?? ?? ??", true},\n'
+        '    {R"(s2x_src)", 0x3000, "90 90 90 90", false},\n'
+        "};\n"
+    )
+
+    def errs(self, hooks=None, buildchk=None, inc=None):
+        return cci.check_buildchk_tsv(
+            self.HOOKS if hooks is None else hooks,
+            self.BUILDCHK if buildchk is None else buildchk,
+            self.INC if inc is None else inc,
+        )
+
+    def test_consistent_tables_pass(self):
+        self.assertEqual(self.errs(), [])
+
+    def test_hooks_row_without_regeneration_rejected(self):
+        extra = self.HOOKS + "a.new\tcall\t4000\t\t90 90\t\t\t\t\t\t7\tf3\n"
+        errs = self.errs(hooks=extra)
+        self.assertTrue(any("a.new" in e for e in errs), errs)
+
+    def test_edited_hooks_pattern_rejected(self):
+        errs = self.errs(hooks=self.HOOKS.replace("56 48 83 EC", "56 48 83 ED"))
+        self.assertTrue(any("a.one" in e and "pattern" in e for e in errs), errs)
+
+    def test_stale_inc_and_header_rejected(self):
+        errs = self.errs(inc=self.INC.replace("0x1100", "0x1101"))
+        self.assertTrue(any("tab.inc differs" in e for e in errs), errs)
+        errs = self.errs(hooks=self.HOOKS.replace("ts=0000abcd", "ts=0000abce"))
+        self.assertTrue(any("ts=" in e for e in errs), errs)
+
+
+class TestCheckCiDataOverlayAndFlagMarks(unittest.TestCase):
+    """check_ci_data: embedded tables need a schema_for() entry, FLAGS.md marks follow the hc column."""
+
+    RC = (
+        'FOO_TSV RCDATA "..\\\\data\\\\foo.tsv"\n'
+        'BAR_TSV RCDATA "..\\\\data\\\\bar.tsv"\n'
+        'FLAGS_TSV RCDATA "..\\\\data\\\\flags.tsv"\n'
+    )
+    HEADER = (
+        "inline Schema schema_for(std::string_view name)\n"
+        "{\n"
+        "    std::string low = ascii_lower(name);\n"
+        "    // bar.tsv is mentioned here only in a comment\n"
+        '    if (low == "flags.tsv" || low == "foo.tsv")\n'
+        "        return {Mode::Deny, 0, false};\n"
+        "    return {Mode::FullReplace, 0, false};\n"
+        "}\n"
+    )
+
+    def _write(self, td, name, text):
+        path = os.path.join(td, name)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        return path
+
+    def _schema_errs(self, header, exempt=frozenset()):
+        with tempfile.TemporaryDirectory() as td:
+            rc = self._write(td, "s2x_data.rc", self.RC)
+            hdr = self._write(td, "s2x_overlay_logic.h", header)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return cci.check_overlay_schema(rc, hdr, exempt)
+
+    def test_embedded_table_without_schema_entry_rejected(self):
+        errs = self._schema_errs(self.HEADER)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("'bar.tsv'", errs[0])
+
+    def test_comment_mention_is_not_an_entry(self):
+        errs = self._schema_errs(self.HEADER.replace('foo.tsv"', 'qux.tsv"'))
+        self.assertTrue(any("'bar.tsv'" in e for e in errs), errs)
+        self.assertTrue(any("'foo.tsv'" in e for e in errs), errs)
+
+    def test_listed_full_replace_table_passes_and_stale_exemptions_fail(self):
+        self.assertEqual(self._schema_errs(self.HEADER, frozenset(("bar.tsv",))), [])
+        errs = self._schema_errs(self.HEADER, frozenset(("bar.tsv", "gone.tsv")))
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("'gone.tsv'", errs[0])
+        errs = self._schema_errs(self.HEADER, frozenset(("bar.tsv", "foo.tsv")))
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("'foo.tsv'", errs[0])
+
+    def test_real_tree_tables_are_all_covered(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            errs = cci.check_overlay_schema(
+                os.path.join(REPO, "src", "s2x_data.rc"),
+                os.path.join(REPO, "src", "s2x_overlay_logic.h"),
+            )
+        self.assertEqual(errs, [])
+
+    FLAGS_HEAD = "key\ttype\tdefault\trole_host\trole_client\tscope\thc\tprivate\n"
+    LINK = "\U0001f517"
+
+    def _mark_errs(self, rows, doc):
+        with tempfile.TemporaryDirectory() as td:
+            tsv = self._write(
+                td,
+                "flags.tsv",
+                self.FLAGS_HEAD
+                + "".join(f"{k}\ti\t1\t\t\tuser\t{hc}\t0\n" for k, hc in rows),
+            )
+            md = self._write(td, "FLAGS.md", doc)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return cci.check_flags_hc_marks(tsv, md)
+
+    def test_unmarked_host_controlled_flag_rejected(self):
+        errs = self._mark_errs([("aaa", 1)], "| `aaa` | `1` | text |\n")
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("'aaa'", errs[0])
+
+    def test_marked_local_flag_rejected(self):
+        errs = self._mark_errs([("bbb", 0)], f"| `bbb` {self.LINK} | `1` | text |\n")
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("'bbb'", errs[0])
+
+    def test_mark_in_description_cell_does_not_count(self):
+        doc = (
+            f"| `ccc` | `1` | sends the {self.LINK} settings |\n"
+            f"| `ddd` {self.LINK} | `1` | text |\n"
+        )
+        self.assertEqual(self._mark_errs([("ccc", 0), ("ddd", 1)], doc), [])
+
+    def test_real_tree_marks_match_hc(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            errs = cci.check_flags_hc_marks(
+                os.path.join(REPO, "data", "flags.tsv"), os.path.join(REPO, "FLAGS.md")
+            )
+        self.assertEqual(errs, [])
+
+
 class TestBuildParity(unittest.TestCase):
     """tests/test_build.py: MSVC flag parity, opt-in coverage flags, clang ASan lookup."""
 
