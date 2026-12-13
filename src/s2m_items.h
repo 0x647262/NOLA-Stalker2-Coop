@@ -62,6 +62,11 @@ class Env
     }
     virtual double now() = 0;
     virtual bool host() = 0;
+    // True when the caller is on the game thread; save hooks can fire elsewhere.
+    virtual bool onGameThread()
+    {
+        return true;
+    }
     virtual double fnum(const char *key, double def) = 0;
     virtual bool fhas(const char *key) = 0;
     virtual std::string fstr(const char *key, const std::string &def) = 0;

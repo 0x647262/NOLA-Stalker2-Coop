@@ -7,6 +7,7 @@
 #include "nola_parse.h"
 #include "nola_time.h"
 #include "s2m_items_a4_logic.h"
+#include "s2m_items_saveflush_logic.h"
 
 #include "s2m_items_internal.h"
 
@@ -267,6 +268,8 @@ bool apDropPendingArtifact(Obj o, const V3 &q)
     }
     return false;
 }
+// Set when the pre-save restore has run; any later parking (below) invalidates it.
+saveflush::Gate g_saveFlush;
 V3 apParkPos(const V3 &orig, double parkOffset)
 {
     return V3{orig.x + parkOffset, orig.y + parkOffset, orig.z + parkOffset};
@@ -279,6 +282,7 @@ bool apRetireActor(Ap &P, const std::string &nm, Obj o, double parkOffset, V3 *o
 {
     if (!VAL(o))
         return false;
+    g_saveFlush.invalidate();
     gHide(o);
     E().setArtifactPhysics(o, false);
     apSilence(P, nm, o, true);
@@ -681,6 +685,7 @@ void apTick()
     if (now < P.at)
         return;
     P.at = now + 1;
+    g_saveFlush.invalidate();
     Obj pw = E().pawn();
     if (!VAL(pw))
         return;
@@ -1170,6 +1175,7 @@ double apMinPlayerDist(const V3 &ppv, bool hasPp, const V3 &q, double now)
 void apHostAuthTick()
 {
     Ap &P = apInit();
+    g_saveFlush.invalidate();
     dropTbl();
     const uint64_t ep = E().localEpoch();
     const std::string wk = E().worldKey();
@@ -2089,9 +2095,15 @@ void apBeforeSave()
 {
     if (!g_env || !g_st)
         return;
+    if (!E().onGameThread())
+        return;
     Ap &P = g_st->ap;
     if (P.origPos.empty() && P.authParked.empty())
         return;
+    const double now = NOW();
+    if (!g_saveFlush.due(now))
+        return;
+    g_saveFlush.done(now);
     int restored = 0;
     for (const auto &kv : P.origPos)
     {

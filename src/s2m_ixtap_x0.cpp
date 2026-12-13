@@ -67,6 +67,8 @@ PLH::x64Detour *g_skipCineDet = nullptr;
 bool g_tried = false;
 bool g_extraTried = false;
 std::atomic<s2m_ixtap::Probe> g_probe{nullptr};
+std::atomic<s2m_ixtap::TapObserver> g_observer{nullptr};
+std::atomic<uint64_t> g_holdPressMs{0};
 s2m_ixtap::GateList g_gates;
 std::atomic<s2m_ixtap::Gate> g_skipGate{nullptr};
 std::mutex g_mu;
@@ -144,36 +146,47 @@ bool tap_seh(int64_t ipu)
     }
 }
 
-void note()
+// Records the tap target the probe names; empty when the tap has none.
+std::string note()
 {
     auto probe = g_probe.load(std::memory_order_acquire);
     if (!probe)
-        return;
+        return std::string();
     std::string a = probe();
     if (a.empty())
-        return;
+        return a;
     InterlockedIncrement64(&g_taps);
     std::lock_guard<std::mutex> g(g_mu);
     g_act = a;
     g_lastAct = a;
     g_pend = true;
     ++g_seq;
+    return a;
 }
 
+// The game function behind this detour takes the input unit in rcx only and returns nothing: it reads the unit's
+// press time, picks the first active interaction component of the interacted actor and acts on it. Its caller (the
+// unit's tick) passes no other argument and ignores the result, so the detour forwards the one argument.
 void __fastcall tap_detour(int64_t ipu)
 {
     InterlockedIncrement64(&g_calls);
+    std::string target;
     if (tap_seh(ipu))
     {
         if (g_gates.any())
             return;
-        note();
+        target = note();
     }
+    auto obs = target.empty() ? nullptr : g_observer.load(std::memory_order_acquire);
+    if (obs)
+        obs(false, target);
     uint64_t tr = g_tramp.load(std::memory_order_acquire);
     if (!tr)
         tr = g_trampRaw;
     if (tr)
         reinterpret_cast<TapFn>(tr)(ipu);
+    if (obs)
+        obs(true, target);
 }
 
 void __fastcall hold_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
@@ -184,6 +197,8 @@ void __fastcall hold_detour(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
         log_block_rate(g_lastHoldLogMs, "HoldIPU", n);
         return;
     }
+    if ((a2 & 1) == 0)
+        g_holdPressMs.store(GetTickCount64(), std::memory_order_relaxed);
     uint64_t tr = g_holdTramp.load(std::memory_order_acquire);
     if (!tr)
         tr = g_holdTrampRaw;
@@ -311,6 +326,21 @@ void install_extra_ipus(uintptr_t singleFn)
 
 namespace s2m_ixtap
 {
+bool installed()
+{
+    return g_det != nullptr;
+}
+
+void set_observer(TapObserver o)
+{
+    g_observer.store(o, std::memory_order_release);
+}
+
+uint64_t last_hold_press_ms()
+{
+    return g_holdPressMs.load(std::memory_order_relaxed);
+}
+
 bool install(Probe p)
 {
     g_probe.store(p, std::memory_order_release);

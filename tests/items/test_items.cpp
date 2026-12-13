@@ -3,6 +3,8 @@
 #include "../../src/s2m_items_a4_logic.h"
 #include "../../src/s2m_items_ground_logic.h"
 #include "../../src/s2m_items_internal.h"
+#include "../../src/s2m_items_saveflush_logic.h"
+#include "../../src/s2m_items_tapdiag_logic.h"
 #include "../../src/s2n_nat_api.h"
 
 extern "C" void s2m_items_before_save();
@@ -129,6 +131,11 @@ class Fake : public Env
     double now() override
     {
         return t;
+    }
+    bool gameThread = true;
+    bool onGameThread() override
+    {
+        return gameThread;
     }
     bool host() override
     {
@@ -3262,6 +3269,62 @@ static int lootAndArtifactRegressions()
               "A1-#7g: waking previously sky-parked artifact restores it cleanly to placeZ");
     }
 
+    // Pre-save flush gate: a burst flushes once, park activity re-arms it, and off-thread calls do nothing.
+    {
+        s2m_items::saveflush::Gate g;
+        check(g.due(10.0), "saveflush: a fresh gate is due");
+        g.done(10.0);
+        check(!g.due(10.0) && !g.due(10.9), "saveflush: calls inside the grace window are skipped");
+        check(g.due(11.0), "saveflush: due again once the grace window has elapsed");
+        check(g.due(9.0), "saveflush: due when the clock moved backwards");
+        g.invalidate();
+        check(g.due(10.1), "saveflush: park activity re-arms the gate inside the grace window");
+    }
+    {
+        R31World w;
+        w.isHost = false;
+        w.fl["artsync"] = FlagV{true, 2, ""};
+        w.fl["artmute"] = FlagV{true, 1, ""};
+        w.files["s2u_artspawn.tsv"] = "AA55AA55\tgrav\t5000\t300\t100\n";
+        w.acts[0].pos = {5000, 300, 100};
+
+        int art = w.item(8000, "ArtMesh", "Artifact");
+        Obj oa = w.objOf(art);
+        w.coll[oa] = true;
+        w.acts[art].pos = {8000, 300, 120};
+        w.parts["AL"] = "1";
+        w.step(2.0);
+        check(std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3, "saveflush-a: taken artifact is parked before the save");
+
+        s2m_items_before_save();
+        check(std::fabs(w.acts[art].pos.z - 120.0) < 1e-3, "saveflush-b: first flush restores the artifact");
+
+        // Second save call of the same burst: nothing re-parked it, so it is skipped.
+        w.acts[art].pos.z = 50120.0;
+        s2m_items_before_save();
+        check(std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3, "saveflush-c: a second flush inside the burst is skipped");
+
+        // A tick that re-parks inside the grace window re-arms the flush.
+        w.acts[art].pos.z = 120.0;
+        S().ap.at = 2.3;
+        w.step(2.5);
+        check(std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3, "saveflush-d: the tick re-parks the artifact");
+        s2m_items_before_save();
+        check(std::fabs(w.acts[art].pos.z - 120.0) < 1e-3,
+              "saveflush-e: a flush after the tick re-parked the artifact restores it again");
+
+        // Off the game thread the flush does nothing.
+        w.step(5.0);
+        check(std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3,
+              "saveflush-f: artifact is parked again after the grace window");
+        w.gameThread = false;
+        s2m_items_before_save();
+        check(std::fabs(w.acts[art].pos.z - 50120.0) < 1e-3, "saveflush-g: no flush off the game thread");
+        w.gameThread = true;
+        s2m_items_before_save();
+        check(std::fabs(w.acts[art].pos.z - 120.0) < 1e-3, "saveflush-h: the flush runs on the game thread");
+    }
+
     // H1.1a: host lootTickRun with cloot=1 clears L.corpses and skips E().all("Pawn"),
     // and toggling cloot=0 dynamically resumes scanning immediately.
     {
@@ -6168,6 +6231,101 @@ static int artifactFleeAndRetireFixes()
     }
 
     std::printf("artifact/drop/loot regression fixes: %s\n", fails > before ? "FAIL" : "ok");
+    return fails - before;
+}
+
+static int corpseTapDiagLogic()
+{
+    int before = fails;
+    namespace td = s2m_items::tapdiag;
+    using td::Comp;
+    using td::Fired;
+
+    // The corpse the joiner log showed at the tap: search first and active, the hold and the item container
+    // switched on by the mod. Every component is named with its role, activity and place in the walk.
+    const std::vector<Comp> armed{{"DeadBody", "search", true},
+                                  {"DeadBodyHoldComponent", "drag", true},
+                                  {"ItemContainerInteractionComponent", "other", true}};
+    check(td::describe(armed) == "DeadBody:search:1:0,DeadBodyHoldComponent:drag:1:1,"
+                                 "ItemContainerInteractionComponent:other:1:2",
+          "tapdiag: components are listed as class:role:active:index in walk order");
+    check(td::describe({}) == "-", "tapdiag: a corpse without interaction components is described as -");
+    check(td::describe(std::vector<Comp>{Comp{"", "", false}}) == "-:other:0:0",
+          "tapdiag: an unnamed component keeps its slot");
+
+    // The first active component in the game's order claims the tap, whatever the roles are.
+    check(td::firstName(armed) == "DeadBody", "tapdiag: first is the first active component");
+    check(td::firstActive(armed) == 0, "tapdiag: first active index is its place in the walk");
+    {
+        const std::vector<Comp> holdFirst{{"DeadBodyHoldComponent", "drag", true},
+                                          {"DeadBody", "search", true},
+                                          {"ItemContainerInteractionComponent", "other", false}};
+        check(td::firstName(holdFirst) == "DeadBodyHoldComponent" && td::firstActive(holdFirst) == 0,
+              "tapdiag: an active hold ahead of the search is reported first");
+        const std::vector<Comp> searchOff{{"DeadBody", "search", false},
+                                          {"DeadBodyHoldComponent", "drag", true},
+                                          {"ItemContainerInteractionComponent", "other", true}};
+        check(td::firstName(searchOff) == "DeadBodyHoldComponent" && td::firstActive(searchOff) == 1,
+              "tapdiag: an inactive search is skipped when picking first");
+        const std::vector<Comp> allOff{{"DeadBody", "search", false}, {"DeadBodyHoldComponent", "drag", false}};
+        check(td::firstName(allOff) == "-" && td::firstActive(allOff) == -1,
+              "tapdiag: first is - when no component is active");
+        check(td::firstName({}) == "-" && td::firstActive({}) == -1, "tapdiag: first is - without components");
+    }
+
+    // Outcome: a picked-up body and an open loot window are results; the interacted component is the fallback.
+    {
+        td::Evidence e;
+        check(td::classify(e).fired == Fired::Unknown && std::string(td::classify(e).src) == "none" &&
+                  !td::conclusive(e),
+              "tapdiag: no signal at all is unknown");
+        e.interacted = Fired::Search;
+        check(td::classify(e).fired == Fired::Search && std::string(td::classify(e).src) == "ic" && !td::conclusive(e),
+              "tapdiag: the interacted component decides only as a fallback and does not end the poll");
+        e.windowOpen = true;
+        check(td::classify(e).fired == Fired::Search && std::string(td::classify(e).src) == "window" &&
+                  td::conclusive(e),
+              "tapdiag: an open loot window is a search");
+        e.interacted = Fired::Hold;
+        check(td::classify(e).fired == Fired::Search, "tapdiag: an open window outranks the interacted component");
+        e.dragging = true;
+        check(td::classify(e).fired == Fired::Hold && std::string(td::classify(e).src) == "carry" && td::conclusive(e),
+              "tapdiag: a picked-up body is a hold and outranks everything else");
+        td::Evidence o;
+        o.interacted = Fired::Other;
+        check(td::classify(o).fired == Fired::Other, "tapdiag: an item container interaction is other");
+    }
+    check(td::firedOfRole("search") == Fired::Search && td::firedOfRole("drag") == Fired::Hold &&
+              td::firedOfRole("npc") == Fired::Other && td::firedOfRole("other") == Fired::Other,
+          "tapdiag: component roles map to what the tap did");
+    check(std::string(td::firedName(Fired::Search)) == "search" && std::string(td::firedName(Fired::Hold)) == "hold" &&
+              std::string(td::firedName(Fired::Other)) == "other" &&
+              std::string(td::firedName(Fired::Unknown)) == "unknown",
+          "tapdiag: fired names");
+
+    // The full line, as the live check reads it.
+    {
+        td::Report r;
+        r.actor = "BP_AI_Human_C_2147460658";
+        r.comps = armed;
+        r.touchS = 0.84;
+        r.forcedOrder = true;
+        r.verdict = {Fired::Hold, "carry"};
+        r.holdPress = true;
+        r.ic = "DeadBodyHoldComponent";
+        check(td::line(r) == "loot.tap_diag actor=BP_AI_Human_C_2147460658 "
+                             "comps=DeadBody:search:1:0,DeadBodyHoldComponent:drag:1:1,"
+                             "ItemContainerInteractionComponent:other:1:2 first=DeadBody fired=hold nola_touch_s=0.8 "
+                             "forced_order=1 src=carry hold_press=1 ic=DeadBodyHoldComponent",
+              "tapdiag: the line carries every field in order");
+        td::Report n;
+        n.actor = "BP_AI_Human_C_1";
+        check(td::line(n) == "loot.tap_diag actor=BP_AI_Human_C_1 comps=- first=- fired=unknown nola_touch_s=-1.0 "
+                             "forced_order=0 src=none hold_press=0 ic=-",
+              "tapdiag: a never-touched corpse with nothing observed reads -1.0 and unknown");
+    }
+
+    std::printf("corpse tap diagnostic logic: %s\n", fails > before ? "FAIL" : "ok");
     return fails - before;
 }
 
@@ -9126,9 +9284,11 @@ int main(int argc, char **argv)
     int dc = detectorChaseFixes();
     int ld = lootDropArtifactFixes();
     int ci = corpseInteractionFixes();
+    int tdg = corpseTapDiagLogic();
     int ws = worldStashThrowAndInvWidgets();
     int dd = dropDeltasFixes();
-    return u || r || g || gx || gsp || cm || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || ws || dd
+    return u || r || g || gx || gsp || cm || a || r4 || r31 || t8a || t9a || r12 || r13 || dc || ld || ci || tdg ||
+                   ws || dd
                ? 1
                : 0;
 }

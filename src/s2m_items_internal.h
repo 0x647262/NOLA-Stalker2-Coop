@@ -1098,6 +1098,8 @@ std::string meshOf(Obj o);
 std::optional<std::string> contSidOfId(const std::string &id);
 void rmP(const std::string &sid, long long n);
 int invWidgetState();
+// Address of the actor the player's open inventory/loot window is bound to; nullopt while no window is open.
+std::optional<uint64_t> clOpenAddr(Obj lp);
 std::string isShow(const std::vector<s2x_is::IState> &v);
 long long isPutN(Obj o, InvWhere where, const std::string &sid, long long n, std::vector<s2x_is::IState> &sts,
                  std::vector<std::string> &lg);

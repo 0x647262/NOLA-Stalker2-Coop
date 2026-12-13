@@ -10,6 +10,8 @@
 #include "s2n_equip_raw.h"
 #include "s2m_items.h"
 #include "s2m_items_internal.h"
+#include "s2m_items_tapdiag_logic.h"
+#include "s2m_ixtap.h"
 #include "s2m_text.h"
 #include "s2m_bodies.h"
 #include "s2m_damage.h"
@@ -489,6 +491,10 @@ class XEnv : public Env
     double now() override
     {
         return x0::now();
+    }
+    bool onGameThread() override
+    {
+        return x0::on_game_thread();
     }
     bool host() override
     {
@@ -1019,11 +1025,10 @@ class XEnv : public Env
         return m.valid() &&
                x0::Call(m, L"SetVisibility").b(L"bNewVisibility", on).b(L"bPropagateToChildren", true).run();
     }
-    int setInteractionImpl(Obj o, bool on, bool allowDeadBody, bool forceOrder = false)
+    // The interaction components of an actor in the order the game walks them; an NPC without any carries its
+    // talk component only as a property.
+    std::vector<x0::Ref> interList(const x0::Ref &a)
     {
-        x0::Ref a = to_x(o);
-        if (!a.valid())
-            return 0;
         std::vector<x0::Ref> list = compsX(a, L"/Script/Stalker2.InteractionComponent");
         if (list.empty())
         {
@@ -1031,6 +1036,170 @@ class XEnv : public Env
             if (x0::prop<x0::Ref>(a, "NPCComponent", c) && c.valid())
                 list.push_back(c);
         }
+        return list;
+    }
+    struct InterInfo
+    {
+        std::string cls;
+        pure::InterRole role = pure::InterRole::Other;
+        bool active = false;
+    };
+    InterInfo interInfo(const x0::Ref &c)
+    {
+        InterInfo i;
+        i.cls = x0::class_name(c);
+        if (i.cls.empty())
+            i.cls = x0::obj_name(c);
+        x0::prop<bool>(c, "bIsInteractionActive", i.active);
+        i.role = pure::interRole(i.cls);
+        if (i.role == pure::InterRole::Other)
+        {
+            // Blueprint subclasses may not carry the native class token in their name; fall
+            // back to the verified interaction class hierarchy.
+            if (x0::is_a(c, L"DeadBody"))
+                i.role = pure::InterRole::Search;
+            else if (x0::is_a(c, L"HoldComponent"))
+                i.role = pure::InterRole::Drag;
+            else if (x0::is_a(c, L"NPCComponent"))
+                i.role = pure::InterRole::LiveNpc;
+        }
+        return i;
+    }
+    // The mod's last change to one actor's interactions, for the corpse tap diagnostic.
+    struct InterTouch
+    {
+        double at = 0.0;
+        bool forced = false;
+    };
+    std::unordered_map<uint64_t, InterTouch> interTouch_;
+    void noteInterTouch(const x0::Ref &a, bool forced)
+    {
+        if (interTouch_.size() > 256)
+            interTouch_.clear();
+        interTouch_[static_cast<uint64_t>(a.address())] = {x0::now(), forced};
+    }
+    // Corpse tap diagnostic (`loot.tap_diag`). A tap on a corpse is recorded just before the game acts on it
+    // (components in the game's order, the mod's last touch) and just after (the pawn's interacted component). The
+    // tap's result is then polled: the corpse picked up (the pawn is dragging it) or the loot window opened on it.
+    // The line is written at the first such outcome or after kTapDiagWaitS, whichever comes first.
+    static constexpr double kTapDiagWaitS = 1.5;
+    static constexpr uint64_t kTapDiagHoldPressMs = 600;
+    struct TapDiag
+    {
+        bool open = false;
+        uint64_t addr = 0;
+        double at = 0.0;
+        uint64_t tickMs = 0;
+        bool dragPre = false;
+        bool windowPre = false;
+        tapdiag::Fired ic = tapdiag::Fired::Unknown;
+        tapdiag::Report rep;
+    } tapDiag_;
+    bool tapDiagDragging(const x0::Ref &pawn, uint64_t addr)
+    {
+        x0::Call c(pawn, L"GetDraggingCorpse");
+        if (c.run())
+        {
+            x0::Ref r = c.ro();
+            return r.valid() && static_cast<uint64_t>(r.address()) == addr;
+        }
+        bool b = false;
+        return x0::prop<bool>(pawn, "bDragDeadBody", b) && b;
+    }
+    bool tapDiagWindow(const x0::Ref &pawn, uint64_t addr)
+    {
+        auto open = s2m_items::detail::clOpenAddr(to_s(pawn));
+        return open && *open == addr;
+    }
+    void tapDiagEmit(const tapdiag::Evidence &ev)
+    {
+        TapDiag &d = tapDiag_;
+        d.rep.verdict = tapdiag::classify(ev);
+        const uint64_t pressMs = s2m_ixtap::last_hold_press_ms();
+        d.rep.holdPress = pressMs != 0 && pressMs + kTapDiagHoldPressMs >= d.tickMs;
+        x0::log(x0::LogLevel::Info, tapdiag::line(d.rep));
+        d.open = false;
+    }
+    tapdiag::Evidence tapDiagEvidence()
+    {
+        tapdiag::Evidence ev;
+        ev.interacted = tapDiag_.ic;
+        x0::Ref pw = pawnRef();
+        if (pw.valid())
+        {
+            ev.dragging = !tapDiag_.dragPre && tapDiagDragging(pw, tapDiag_.addr);
+            ev.windowOpen = !tapDiag_.windowPre && tapDiagWindow(pw, tapDiag_.addr);
+        }
+        return ev;
+    }
+    void tapDiagBegin()
+    {
+        if (tapDiag_.open)
+            tapDiagEmit(tapDiagEvidence());
+        tapDiag_ = TapDiag{};
+        x0::Ref pw = pawnRef();
+        if (!pw.valid())
+            return;
+        x0::Ref a = x0::call_o(pw, L"GetInteractedActor");
+        if (!a.valid() || x0::call_b(a, L"IsAlive", true))
+            return;
+        TapDiag &d = tapDiag_;
+        d.addr = static_cast<uint64_t>(a.address());
+        d.rep.actor = x0::obj_name(a);
+        for (const x0::Ref &c : interList(a))
+        {
+            if (!c.valid())
+                continue;
+            const InterInfo info = interInfo(c);
+            d.rep.comps.push_back({info.cls, pure::interRoleName(info.role), info.active});
+        }
+        d.at = x0::now();
+        d.tickMs = GetTickCount64();
+        auto it = interTouch_.find(d.addr);
+        if (it != interTouch_.end())
+        {
+            d.rep.touchS = d.at - it->second.at;
+            d.rep.forcedOrder = it->second.forced;
+        }
+        d.dragPre = tapDiagDragging(pw, d.addr);
+        d.windowPre = tapDiagWindow(pw, d.addr);
+        d.open = true;
+    }
+    void tapDiagAfter()
+    {
+        if (!tapDiag_.open)
+            return;
+        x0::Ref pw = pawnRef();
+        if (!pw.valid())
+            return;
+        x0::Ref ic = x0::call_o(pw, L"GetInteractedComponent");
+        if (!ic.valid())
+            return;
+        const InterInfo info = interInfo(ic);
+        tapDiag_.rep.ic = info.cls;
+        tapDiag_.ic = tapdiag::firedOfRole(pure::interRoleName(info.role));
+    }
+    void tapDiagTick()
+    {
+        if (!tapDiag_.open)
+            return;
+        const tapdiag::Evidence ev = tapDiagEvidence();
+        if (tapdiag::conclusive(ev) || x0::now() - tapDiag_.at >= kTapDiagWaitS)
+            tapDiagEmit(ev);
+    }
+    void tapDiagObserve(bool post)
+    {
+        if (post)
+            tapDiagAfter();
+        else
+            tapDiagBegin();
+    }
+    int setInteractionImpl(Obj o, bool on, bool allowDeadBody, bool forceOrder = false)
+    {
+        x0::Ref a = to_x(o);
+        if (!a.valid())
+            return 0;
+        std::vector<x0::Ref> list = interList(a);
         if (!allowDeadBody)
         {
             int n = 0;
@@ -1047,6 +1216,8 @@ class XEnv : public Env
                         n += 1;
                 }
             }
+            if (n > 0)
+                noteInterTouch(a, false);
             return n;
         }
         // A corpse has separate search and hold interaction components. Whichever one is
@@ -1062,27 +1233,11 @@ class XEnv : public Env
         {
             if (!c.valid())
                 continue;
-            std::string cls = x0::class_name(c);
-            if (cls.empty())
-                cls = x0::obj_name(c);
-            bool act = false;
-            x0::prop<bool>(c, "bIsInteractionActive", act);
-            pure::InterRole role = pure::interRole(cls);
-            if (role == pure::InterRole::Other)
-            {
-                // Blueprint subclasses may not carry the native class token in their name; fall
-                // back to the verified interaction class hierarchy.
-                if (x0::is_a(c, L"DeadBody"))
-                    role = pure::InterRole::Search;
-                else if (x0::is_a(c, L"HoldComponent"))
-                    role = pure::InterRole::Drag;
-                else if (x0::is_a(c, L"NPCComponent"))
-                    role = pure::InterRole::LiveNpc;
-            }
+            const InterInfo info = interInfo(c);
             comps.push_back(c);
-            classes.push_back(cls.empty() ? std::string("-") : cls);
-            roles.push_back(role);
-            active.push_back(act);
+            classes.push_back(info.cls.empty() ? std::string("-") : info.cls);
+            roles.push_back(info.role);
+            active.push_back(info.active);
         }
         int ok = 0;
         std::string order;
@@ -1134,6 +1289,8 @@ class XEnv : public Env
             order += classes[op.slot];
             order += op.on ? ":1" : ":0";
         }
+        if (ok > 0)
+            noteInterTouch(a, forceOrder || lost);
         // The plan enabled the search but the game left it off: the engine refuses the prompt on this body.
         if (on && searchOffBefore > 0)
         {
@@ -2110,7 +2267,14 @@ X0_MODULE(items)
     x0::every(x0::Mod::items, "itemsT100", x0::Rate::t100, [] {
         X0_ASSERT_GAME_THREAD_AT("items.t100");
         if (on())
+        {
             s2m_items::tick100();
+            g_env.tapDiagTick();
+        }
+    });
+    s2m_ixtap::set_observer([](bool post, const std::string &) {
+        if (on())
+            g_env.tapDiagObserve(post);
     });
     x0::every(x0::Mod::items, "itemsT1000", x0::Rate::t1000, [] {
         g_env.prune();
