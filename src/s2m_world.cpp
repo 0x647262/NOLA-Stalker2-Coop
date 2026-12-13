@@ -1,5 +1,6 @@
 #include "s2m_world.h"
 #include "nola_diag.h"
+#include "nola_fmt.h"
 #include "nola_strmap.h"
 #include "nola_time.h"
 #include "s2m_digest_logic.h"
@@ -23,59 +24,14 @@ namespace s2m
 namespace
 {
 
-std::string fmt(const char *f, ...)
-{
-    char buf[1024];
-    va_list ap;
-    va_start(ap, f);
-    int n = std::vsnprintf(buf, sizeof buf, f, ap);
-    va_end(ap);
-    if (n < 0)
-        return std::string();
-    if (n < (int)sizeof buf)
-        return std::string(buf, (size_t)n);
-    std::string s((size_t)n + 1, '\0');
-    va_start(ap, f);
-    std::vsnprintf(&s[0], s.size(), f, ap);
-    va_end(ap);
-    s.resize((size_t)n);
-    return s;
-}
+using nola::fmt;
 
 const char *tf(bool v)
 {
     return v ? "true" : "false";
 }
 
-std::string lf_quote(const std::string &s)
-{
-    bool need = s.empty();
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string out;
-    out.reserve(s.size() + 2);
-    out += '"';
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            out += '\\';
-            out += (char)c;
-        }
-        else if (c < 0x20)
-            out += ' ';
-        else
-            out += (char)c;
-    }
-    out += '"';
-    return out;
-}
+using nola::lf_q;
 
 std::string anom_dbg_sfx(double now, const char *src)
 {
@@ -669,7 +625,7 @@ std::string dg_mesh_of(Env &env, Ref o, int &mesh_null)
         {
             std::string tail = last_segment(env.full_name(o));
             env.log(fmt("world.meshsafe why=null_mesh prop=StaticMeshComponent.StaticMesh n=%d actor=%s", n,
-                        tail.empty() ? "unknown" : lf_quote(tail).c_str()));
+                        tail.empty() ? "unknown" : lf_q(tail).c_str()));
         }
     }
     return std::string();
@@ -1364,7 +1320,7 @@ void World::door_tick()
                 door_reset(D, vm_o_);
                 aux.door_hasScanPos = false;
                 aux.door_activeUntil = now + 4.0;
-                env_.log("world.door_reset why=level_changed level=" + lf_quote(lvl.substr(0, 60)));
+                env_.log("world.door_reset why=level_changed level=" + lf_q(lvl.substr(0, 60)));
             }
             aux.door_level = lvl;
         }
@@ -1867,7 +1823,7 @@ void World::door_leaf(Ref o, const std::string &k, double y, double now, bool fa
         ++s.refused;
         env_.log(fmt("world.door_refused key=%s want=%d yaw=%.0f n=%d", k.c_str(), s.tgt_open ? 1 : 0, y, s.refused));
         if (s.refused >= kDoorRefuseTrip && D.autod.insert(k).second)
-            env_.log(fmt("world.door_auto key=%s why=refused cls=%s", k.c_str(), lf_quote(env_.class_name(o)).c_str()));
+            env_.log(fmt("world.door_auto key=%s why=refused cls=%s", k.c_str(), lf_q(env_.class_name(o)).c_str()));
         return;
     }
     const bool open = open_of(y);
@@ -1898,7 +1854,7 @@ void World::door_leaf(Ref o, const std::string &k, double y, double now, bool fa
         }
         if (++s.untapped_n >= kDoorAutoTrip && D.autod.insert(k).second)
             env_.log(fmt("world.door_auto key=%s why=untapped_flips n=%d window_s=%.0f cls=%s", k.c_str(), s.untapped_n,
-                         kDoorAutoWindow, lf_quote(env_.class_name(o)).c_str()));
+                         kDoorAutoWindow, lf_q(env_.class_name(o)).c_str()));
     }
     if (!tapped && !env_.is_host() && D.autod.count(k))
     {
@@ -2573,7 +2529,7 @@ void World::dobj_evaluate(std::map<std::string, DSeen> &cur, double now, const V
                 if (ph != p.p || ms != p.m || dobj_hidden(v->second.ref))
                     env_.log(fmt(
                         "world.dobj_sda_check ok=1 effect=sig key=%s phase_from=%d phase_to=%d mesh_from=%s mesh_to=%s",
-                        p.k.c_str(), p.p, ph, lf_quote(p.m).c_str(), lf_quote(ms).c_str()));
+                        p.k.c_str(), p.p, ph, lf_q(p.m).c_str(), lf_q(ms).c_str()));
                 else
                 {
                     DCls c = dg_info(v->second.ref, name);
@@ -2623,7 +2579,7 @@ void World::dobj_evaluate(std::map<std::string, DSeen> &cur, double now, const V
                     B.broken.insert(ent);
                     dg_report(ent, now,
                               fmt("why=sig phase_from=%d phase_to=%d mesh_from=%s mesh_to=%s", old.p, v.p,
-                                  lf_quote(old.m).c_str(), lf_quote(v.m).c_str()));
+                                  lf_q(old.m).c_str(), lf_q(v.m).c_str()));
                 }
             }
         }
@@ -2955,7 +2911,7 @@ void World::dobj_tick()
     {
         B.level = lvl;
         dobj_reset();
-        env_.log("world.dobj_reset why=level_changed level=" + lf_quote(lvl.substr(0, 60)));
+        env_.log("world.dobj_reset why=level_changed level=" + lf_q(lvl.substr(0, 60)));
     }
     dobj_receive(now);
     auto &aux = aux_of(this);
@@ -2995,7 +2951,7 @@ void World::dobj_tick()
                     ++aux.dobj_hook_reports;
                     dg_report(ent, now,
                               fmt("why=hook_sig phase_from=%d phase_to=%d mesh_from=%s mesh_to=%s", old.p, out_p,
-                                  lf_quote(old.m).c_str(), lf_quote(out_m).c_str()));
+                                  lf_q(old.m).c_str(), lf_q(out_m).c_str()));
                 }
             }
         };
@@ -3371,7 +3327,7 @@ std::string World::ien_apply_act(Ref o, const std::string &cls, bool target)
         joined += steps[i];
     }
     env_.log(fmt("world.ien_tab cls=%s from=%d to=%d via=%s now=%s", cls.c_str(), cur ? 1 : 0, target ? 1 : 0,
-                 lf_quote(joined).c_str(), nows.c_str()));
+                 lf_q(joined).c_str(), nows.c_str()));
     return (have_now && nw == target) ? "ok" : "miss";
 }
 
@@ -3500,7 +3456,7 @@ void World::ien_receive(double now)
         if (is_hub_autodoor(env_, hit))
         {
             if (I.qmiss.insert("A" + k).second)
-                env_.log("world.ien_skip why=hub_autodoor key=" + k + " cls=" + lf_quote(env_.class_name(hit)));
+                env_.log("world.ien_skip why=hub_autodoor key=" + k + " cls=" + lf_q(env_.class_name(hit)));
             continue;
         }
         bool cur_val = false;
@@ -3575,8 +3531,8 @@ void World::ien_receive(double now)
                 if (env_.call(hit, "PauseSkeletalComponent", {Arg::boolean(false)}))
                     how += "+Unpause";
             }
-            env_.log(fmt("world.ien_apply ok=%d act=%s want=%d key=%s", ok ? 1 : 0,
-                         lf_quote(how + "+StateChange").c_str(), st == '1' ? 1 : 0, k.c_str()));
+            env_.log(fmt("world.ien_apply ok=%d act=%s want=%d key=%s", ok ? 1 : 0, lf_q(how + "+StateChange").c_str(),
+                         st == '1' ? 1 : 0, k.c_str()));
         }
         I.seen[k] = want;
         IenApp a;
@@ -3879,7 +3835,7 @@ void World::ien_tick()
                 ien_reset(I, vm_p_);
                 aux.ien_hasScanPos = false;
                 aux.ien_activeUntil = now + 4.0;
-                env_.log("world.ien_reset why=level_changed level=" + lf_quote(lvl.substr(0, 60)));
+                env_.log("world.ien_reset why=level_changed level=" + lf_q(lvl.substr(0, 60)));
             }
             aux.ien_level = lvl;
         }
@@ -4042,7 +3998,7 @@ void World::qobj_tick(double now)
         std::string cls = env_.class_name(hit);
         env_.log(fmt("world.objstate cls=%s key=%s vis=%d active=%d broken=%d state=%d", cls.c_str(), k.c_str(),
                      after.hid ? 0 : 1, after.en ? 1 : 0, after.br ? 1 : 0, after.st) +
-                 (how.empty() ? std::string(" match=host") : " via=" + lf_quote(how) + " host=" + qobj::enc(want)));
+                 (how.empty() ? std::string(" match=host") : " via=" + lf_q(how) + " host=" + qobj::enc(want)));
     }
 }
 
@@ -4915,7 +4871,7 @@ void World::anom_move_wake(Ref actor, const std::string &cls, double now)
             ++A.stats.move_wake;
         if (A.moveWakeLogged.insert(aid).second || ok)
             env_.log(fmt("world.anom_move_wake cls=%s comp=%s vis=%d act=%d ok=%d", cls.c_str(),
-                         c.name.empty() ? "-" : lf_quote(c.name).c_str(), vis ? 1 : 0, act ? 1 : 0, ok ? 1 : 0));
+                         c.name.empty() ? "-" : lf_q(c.name).c_str(), vis ? 1 : 0, act ? 1 : 0, ok ? 1 : 0));
         if (ok)
             break;
     }

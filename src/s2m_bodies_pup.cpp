@@ -50,35 +50,6 @@ bool multi()
 {
     return x0::max_clients() > 1;
 }
-std::string lf_quote(std::string_view s)
-{
-    bool need = s.empty();
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string out;
-    out.reserve(s.size() + 2);
-    out += '"';
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            out += '\\';
-            out += (char)c;
-        }
-        else if (c < 0x20)
-            out += ' ';
-        else
-            out += (char)c;
-    }
-    out += '"';
-    return out;
-}
 void LOG(x0::LogLevel lvl, const std::string &s)
 {
     if (g_inv && multi() && s.find(" pid=") == std::string::npos)
@@ -1322,7 +1293,7 @@ bool body_gate()
             G.tp.on_teleport(now, FL("bodywait", 5), destroyedAddrs);
         else
             G.tp.clear();
-        LOG(fmt("body.gate_drop why=%s destroy=%d had=%d", lf_quote(why).c_str(), destroy ? 1 : 0, had ? 1 : 0));
+        LOG(fmt("body.gate_drop why=%s destroy=%d had=%d", lf_q(why).c_str(), destroy ? 1 : 0, had ? 1 : 0));
     };
     if (key != G.key)
     {
@@ -1391,7 +1362,7 @@ bool body_gate()
                 const bool dok = destroy_actor(o);
                 G.tp.note_late_kill();
                 LOG(fmt("body.tpkill_late ok=%d killed=%d sid=%s hp=%.0f name=%s", dok ? 1 : 0, G.tp.lateKilled,
-                        sidOk ? lf_quote(sidBuf).c_str() : "-", mh, lf_quote(x0::obj_name(o)).c_str()));
+                        sidOk ? lf_q(sidBuf).c_str() : "-", mh, lf_q(x0::obj_name(o)).c_str()));
             }
         }
     }
@@ -2580,8 +2551,7 @@ bool pup_recycle(const char *why)
     }
     if (P.path)
         P.bad.insert(*P.path);
-    LOG(fmt("body.pup_recycle ok=%d why=%s actor=%s how=%s", ok ? 1 : 0, lf_quote(why).c_str(), name.c_str(),
-            how.c_str()));
+    LOG(fmt("body.pup_recycle ok=%d why=%s actor=%s how=%s", ok ? 1 : 0, lf_q(why).c_str(), name.c_str(), how.c_str()));
     P.pawn.reset();
     P.path.reset();
     P.state.reset();
@@ -3354,7 +3324,7 @@ void pup_art(Body &P, const std::string &spec)
             }
         }
     }
-    LOG(fmt("body.puppet_art ok=1 meshes=%d vfx=%d sock=%s sock_exists=%d", nMesh, nVfx, lf_quote(sock).c_str(),
+    LOG(fmt("body.puppet_art ok=1 meshes=%d vfx=%d sock=%s sock_exists=%d", nMesh, nVfx, lf_q(sock).c_str(),
             hasSock ? 1 : 0));
 }
 
@@ -3364,7 +3334,7 @@ void pup_det(Body &P, const std::string &det)
     Ref da = asset(path);
     if (!valid(da))
     {
-        LOG("body.puppet_det ok=0 why=no_mesh path=" + lf_quote(path));
+        LOG("body.puppet_det ok=0 why=no_mesh path=" + lf_q(path));
         return;
     }
     Ref mesh = pref(P.pawn, "Mesh");
@@ -3416,7 +3386,7 @@ void pup_gun(Body &P, const std::string &x1)
     Ref wa = asset(wp.pth);
     if (!valid(wa))
     {
-        LOG("body.puppet_wpn ok=0 why=no_mesh path=" + lf_quote(wp.pth));
+        LOG("body.puppet_wpn ok=0 why=no_mesh path=" + lf_q(wp.pth));
         return;
     }
     Ref mesh = pref(P.pawn, "Mesh");
@@ -3677,7 +3647,7 @@ void pup_down(Body &P, bool down, const char *why, double now)
         double mh = 0;
         bool hpOk = max_hp(P.pawn, mh) && Call(P.pawn, L"ForceSetHP").i(L"HP", (int64_t)mh).run();
         bool god = P.wdGod ? pup_god(P, false) : true;
-        LOG(fmt("body.puppet_down_end why=%s hp=%.0f hp_ok=%d god_off_ok=%d heal=%d", lf_quote(why).c_str(), mh,
+        LOG(fmt("body.puppet_down_end why=%s hp=%.0f hp_ok=%d god_off_ok=%d heal=%d", lf_q(why).c_str(), mh,
                 hpOk ? 1 : 0, god ? 1 : 0, P.wdHealed ? 1 : 0));
     }
     if (!P.wdOut)
@@ -4108,9 +4078,9 @@ std::string eq_str()
         if (logKey != s.eqLogged)
         {
             s.eqLogged = logKey;
-            LOG(fmt("body.armor_local eq=%s list=%s sent=%d parts=%s", lf_quote(out).c_str(),
-                    s.eqPicks.stable.empty() ? "-" : lf_quote(s.eqPicks.stable).c_str(), listOn ? 1 : 0,
-                    lf_quote(pawn_parts_str(pawn)).c_str()));
+            LOG(fmt("body.armor_local eq=%s list=%s sent=%d parts=%s", lf_q(out).c_str(),
+                    s.eqPicks.stable.empty() ? "-" : lf_q(s.eqPicks.stable).c_str(), listOn ? 1 : 0,
+                    lf_q(pawn_parts_str(pawn)).c_str()));
         }
     return s.eqCached;
 }
@@ -4133,7 +4103,7 @@ void pup_armor(Body &P)
     if (!res.mapped)
     {
         P.eqStr = eqs;
-        LOG(fmt("body.armor_unmapped eq=%s table=%zu", lf_quote(eqs).c_str(), gmap.size()));
+        LOG(fmt("body.armor_unmapped eq=%s table=%zu", lf_q(eqs).c_str(), gmap.size()));
         return;
     }
     const std::string wantKey = dress.key();
@@ -4165,18 +4135,17 @@ void pup_armor(Body &P)
         int mAfter = (int)comps(P.pawn, L"/Script/Engine.SkeletalMeshComponent").size();
         LOG(fmt("body.armor_redress ok=1 noop=%d eq=%s gen=%s helmet=%s picks=%s list=%s meshes_before=%d "
                 "meshes_after=%d",
-                noop, lf_quote(eqs).c_str(), lf_quote(res.suitGen).c_str(),
-                res.helmetMesh.empty() ? "-" : lf_quote(res.helmetMesh).c_str(),
-                picksBuf[0] ? lf_quote(picksBuf).c_str() : "-",
-                dress.picks.empty() ? "-" : lf_quote(dress.picks).c_str(), mBefore, mAfter));
+                noop, lf_q(eqs).c_str(), lf_q(res.suitGen).c_str(),
+                res.helmetMesh.empty() ? "-" : lf_q(res.helmetMesh).c_str(), picksBuf[0] ? lf_q(picksBuf).c_str() : "-",
+                dress.picks.empty() ? "-" : lf_q(dress.picks).c_str(), mBefore, mAfter));
     }
     else
     {
         P.armorFails++;
         P.armorTryAt = now + (P.armorFails < 5 ? 0.5 : 5.0);
         if (P.armorFails <= 3 || P.armorFails % 10 == 0)
-            LOG(fmt("body.armor_redress ok=0 eq=%s gen=%s helmet=%s try=%d", lf_quote(eqs).c_str(),
-                    lf_quote(res.suitGen).c_str(), res.helmetMesh.empty() ? "-" : lf_quote(res.helmetMesh).c_str(),
+            LOG(fmt("body.armor_redress ok=0 eq=%s gen=%s helmet=%s try=%d", lf_q(eqs).c_str(),
+                    lf_q(res.suitGen).c_str(), res.helmetMesh.empty() ? "-" : lf_q(res.helmetMesh).c_str(),
                     P.armorFails));
     }
 }
@@ -4257,7 +4226,7 @@ void pup_parts(Body &P)
         LOG(fmt("body.puppet_parts chk=%d act=%s src=%s picks=%d shown=%d hidden=%d bare=%d lack=%d reshow=%d "
                 "redress=%d list=%s",
                 P.parts.chk, lg::part_act_name(act), P.armorList.empty() ? "gen" : "list", plan.picks, plan.shown,
-                plan.hidden, plan.bare, plan.lack, n, P.parts.redress, lf_quote(list).c_str()));
+                plan.hidden, plan.bare, plan.lack, n, P.parts.redress, lf_q(list).c_str()));
     }
 }
 
@@ -4751,7 +4720,7 @@ void dup_hide(const Ref &o, const char *kind, const std::string &obj = std::stri
         std::string msg =
             std::string("body.dup_hide ok=") + tf(ok) + " kind=" + kind + " handoff=" + (V().far.handoff ? "1" : "0");
         if (!obj.empty())
-            msg += " obj=" + lf_quote(obj);
+            msg += " obj=" + lf_q(obj);
         if (maxhp >= 0)
             msg += " maxhp=" + num(maxhp);
         msg += " n=" + lg::inum(s.dgN);
@@ -5105,8 +5074,7 @@ bool body_remove(Body &B, const char *what)
         how = "destroy_model_offline";
         ok = destroy_model(*B.uid);
     }
-    std::string msg =
-        std::string("body.remove ok=") + tf(ok) + " role=" + what + " obj=" + lf_quote(name) + " how=" + how;
+    std::string msg = std::string("body.remove ok=") + tf(ok) + " role=" + what + " obj=" + lf_q(name) + " how=" + how;
     if (B.uid && *B.uid > 0)
         msg += " uid=" + lg::inum(*B.uid);
     LOG(msg);
@@ -5117,7 +5085,7 @@ void view_gone(const char *why)
     Pl &p = V();
     bool had = has(p.pup.pawn) || has(p.tgt.pawn) || has(p.far.actor) || p.pup.spawnAt || p.tgt.spawnAt;
     if (had)
-        LOG(std::string("body.view_gone why=") + lf_quote(why));
+        LOG(std::string("body.view_gone why=") + lf_q(why));
     body_remove(p.tgt, "target");
     body_remove(p.pup, "puppet");
     if (valid(p.far.actor))
@@ -5318,7 +5286,7 @@ void pup_ctl()
         std::string j;
         for (size_t i = 0; i < r.size(); i++)
             j += (i ? " " : "") + r[i];
-        LOG("body.pupnoai obj=" + lf_quote(nm(P.pawn)) + " ctl=" + lf_quote(nm(c)) + " " + j);
+        LOG("body.pupnoai obj=" + lf_q(nm(P.pawn)) + " ctl=" + lf_q(nm(c)) + " " + j);
     }
 }
 
@@ -5355,7 +5323,7 @@ void pup_ai()
         if (now - Wp.logAt.value_or(-1e9) >= 5 || Wp.n <= 20)
         {
             Wp.logAt = now;
-            LOG(fmt("body.pupai_threat threat=%s obj=%s n=%d", tf(thr), lf_quote(name).c_str(), Wp.n));
+            LOG(fmt("body.pupai_threat threat=%s obj=%s n=%d", tf(thr), lf_q(name).c_str(), Wp.n));
         }
     }
     if (!thr)
@@ -5378,7 +5346,7 @@ void pup_ai()
         if (!Wp.capAt || now - *Wp.capAt > 600)
         {
             Wp.capAt = now;
-            LOG(fmt("body.pupai_cap obj=%s dur_s=%.0f n=%d win_s=600", lf_quote(name).c_str(), now - *Wp.t0,
+            LOG(fmt("body.pupai_cap obj=%s dur_s=%.0f n=%d win_s=600", lf_q(name).c_str(), now - *Wp.t0,
                     (int)q.size()));
         }
         return;
@@ -5406,7 +5374,7 @@ void pup_ai()
     }
     if (!full.empty())
         P.bad.insert(full);
-    LOG(fmt("body.pupai_recycle ok=%s obj=%s dur_s=%.0f how=%s n=%d cap=%d win_s=600", tf(ok), lf_quote(name).c_str(),
+    LOG(fmt("body.pupai_recycle ok=%s obj=%s dur_s=%.0f how=%s n=%d cap=%d win_s=600", tf(ok), lf_q(name).c_str(),
             now - *Wp.t0, how.c_str(), (int)Wp.kill.size(), (int)cap));
     P.pawn.reset();
     P.path.reset();
@@ -5497,7 +5465,7 @@ void off_tick()
             }
             auto fmtv = [](const CvSaved &c) { return c.isint ? lg::inum((int64_t)c.v) : num(c.v); };
             LOG(fmt("body.offtick_save mid=%s far=%s rate=%s want=%d", fmtv(O.sv[lg::kOfftCv[0].name]).c_str(),
-                    fmtv(O.sv[lg::kOfftCv[1].name]).c_str(), lf_quote(FS("offtick")).c_str(), want));
+                    fmtv(O.sv[lg::kOfftCv[1].name]).c_str(), lf_q(FS("offtick")).c_str(), want));
         }
         bool allOk = true;
         for (const auto &cv : lg::kOfftCv)
@@ -5619,7 +5587,7 @@ std::string det_find(const Ref &pawn)
             }
         }
         if (found != g_detPath || !g_detOn)
-            LOG("body.local_det on=1 mesh=" + (found.empty() ? std::string("default") : lf_quote(found)));
+            LOG("body.local_det on=1 mesh=" + (found.empty() ? std::string("default") : lf_q(found)));
         g_detPath = found;
         g_detAt = now + 2;
     }
@@ -5808,7 +5776,7 @@ bool art_find(const Ref &pawn)
                     break;
             }
             g_artSpec = lg::art_encode(vis);
-            LOG(fmt("body.local_art on=1 actor=%s meshes=%d vfx=%d", lf_quote(x0::obj_name(act)).c_str(),
+            LOG(fmt("body.local_art on=1 actor=%s meshes=%d vfx=%d", lf_q(x0::obj_name(act)).c_str(),
                     (int)vis.meshes.size(), (int)vis.vfx.size()));
         }
         g_artAt = now + 0.2;
@@ -6040,7 +6008,7 @@ std::string weapon_str()
         else
             c.at = now + FL("pwscan", 3);
         if (!(hadOld && old == c.str))
-            LOG("body.local_wpn part=" + lf_quote(lead_at(part)) + " statics=" + lg::inum((int64_t)statics.size()) +
+            LOG("body.local_wpn part=" + lf_q(lead_at(part)) + " statics=" + lg::inum((int64_t)statics.size()) +
                 " bytes_b=" + lg::inum((int64_t)c.str.size()));
     }
     std::string ws = c.str + dt;
@@ -6237,7 +6205,7 @@ bool pend_body(const x0::Ref &r)
             {
                 Q->pendSeen = full;
                 LOG(std::string("body.pend_seen role=") + (isPup ? "puppet" : "target") +
-                    " obj=" + lf_quote(leaf_dot(full)) + " maxhp=" + num(mh));
+                    " obj=" + lf_q(leaf_dot(full)) + " maxhp=" + num(mh));
             }
             return true;
         }

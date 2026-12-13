@@ -1,3 +1,5 @@
+#include "nola_fmt.h"
+#include "nola_loglevel.h"
 #include "s2x_log_sink.h"
 
 #include <Windows.h>
@@ -736,6 +738,80 @@ static void test_secret_tiers(const fs::path &root)
     assert(read_all(sink2.active_wpath()).find("SharedBox01") == std::string::npos);
 }
 
+static void test_lf_q_table()
+{
+    using nola::lf_q;
+    struct Row
+    {
+        std::string in, want;
+    };
+    const Row rows[] = {
+        {"", "\"\""},
+        {"abc", "abc"},
+        {"p/x.y-z_1:2,3", "p/x.y-z_1:2,3"},
+        {"a b", "\"a b\""},
+        {" ", "\" \""},
+        {"a=b", "\"a=b\""},
+        {"=", "\"=\""},
+        {"a\"b", "\"a\\\"b\""},
+        {"a\\b", "\"a\\\\b\""},
+        {"a\nb", "\"a\\nb\""},
+        {"a\rb", "\"a\\rb\""},
+        {"a\tb", "\"a\\tb\""},
+        {std::string("a\x01"
+                     "b"),
+         std::string("\"a\x01"
+                     "b\"")},
+        {std::string("a\x1f"
+                     "b"),
+         std::string("\"a\x1f"
+                     "b\"")},
+        {std::string("a\x7f"
+                     "b"),
+         std::string("\"a\x7f"
+                     "b\"")},
+        {"caf\xc3\xa9", "\"caf\xc3\xa9\""},
+        {"\xff", "\"\xff\""},
+        {std::string("a\0b", 3), std::string("\"a\0b\"", 5)},
+        {"say \"hi\" = x\\y", "\"say \\\"hi\\\" = x\\\\y\""},
+    };
+    for (const Row &r : rows)
+    {
+        const std::string got = lf_q(r.in);
+        if (got != r.want)
+        {
+            std::fprintf(stderr, "lf_q mismatch for %zu-byte input: got %zu bytes, want %zu bytes\n", r.in.size(),
+                         got.size(), r.want.size());
+            std::abort();
+        }
+    }
+}
+
+static std::string via_vfmt(const char *f, ...)
+{
+    va_list ap;
+    va_start(ap, f);
+    std::string out = nola::vfmt(f, ap);
+    va_end(ap);
+    return out;
+}
+
+static void test_fmt()
+{
+    assert(nola::fmt("").empty());
+    assert(nola::fmt("%%") == "%");
+    assert(nola::fmt("a=%d b=%s c=%.2f", 7, "x", 1.5) == "a=7 b=x c=1.50");
+    for (size_t len : {size_t(1023), size_t(1024), size_t(1025), size_t(5000), size_t(70000)})
+    {
+        const std::string big(len, 'q');
+        const std::string got = nola::fmt("<%s|%d>", big.c_str(), 42);
+        assert(got.size() == len + 5);
+        assert(got == "<" + big + "|42>");
+        assert(via_vfmt("<%s|%d>", big.c_str(), 42) == got);
+    }
+    assert(via_vfmt("").empty());
+}
+
 int main()
 {
     fs::path tmp = fs::temp_directory_path() / L"nola_log_test_tmp";
@@ -743,6 +819,8 @@ int main()
     fs::remove_all(tmp, ec);
     fs::create_directories(tmp);
 
+    test_lf_q_table();
+    test_fmt();
     test_boot_flags_parser();
     test_sink_lifecycle_and_hot_reattach(tmp);
     test_logkeep_pruning(tmp);

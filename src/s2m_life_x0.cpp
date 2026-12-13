@@ -573,41 +573,7 @@ bool ind_offset(const Lib &b, int ind, uint32_t &off)
            rd_seh(reinterpret_cast<void *>(p + L.indOff), &off, 4);
 }
 
-std::string lf_quote(const std::string &s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 bool kh_machine(const x0::Ref &cls, int &machine, int &outState, std::string *diag = nullptr)
 {
@@ -646,7 +612,7 @@ bool kh_machine(const x0::Ref &cls, int &machine, int &outState, std::string *di
         if (machine >= 0 || !arr_at(m + L.smStates, st))
         {
             addm(machine >= 0 ? "(dup)" : "(unreadable)");
-            add("machines=" + lf_quote(mlist));
+            add("machines=" + lf_q(mlist));
             return false;
         }
         machine = i;
@@ -662,7 +628,7 @@ bool kh_machine(const x0::Ref &cls, int &machine, int &outState, std::string *di
         }
         addm("}");
     }
-    add("machines=" + lf_quote(mlist));
+    add("machines=" + lf_q(mlist));
     ok = (machine >= 0 && outState >= 0);
     return ok;
 }
@@ -853,7 +819,7 @@ extern "C" int s2m_life_kdhold(uint64_t pawn, int on)
     if (!why.empty())
     {
         if (why != KH.fail)
-            x0::logf(x0::LogLevel::Warn, "life.kdhold act=patch ok=0 why=%s", lf_quote(why).c_str());
+            x0::logf(x0::LogLevel::Warn, "life.kdhold act=patch ok=0 why=%s", lf_q(why).c_str());
         KH.fail = why;
         return -3;
     }

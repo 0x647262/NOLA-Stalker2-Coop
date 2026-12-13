@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "nola_fmt.h"
 
 namespace s2m_throw::lg
 {
@@ -47,33 +48,6 @@ inline double wire_vz(const Ent &e)
     if (e.st == 'f' || e.age < 0)
         return e.vz;
     return -1.0 - std::round(std::min(e.age, 600.0) * 10.0);
-}
-
-inline std::string fmt_line(const char *f, ...)
-{
-    char b[1024];
-    va_list a, a2;
-    va_start(a, f);
-    va_copy(a2, a);
-    int n = std::vsnprintf(b, sizeof b, f, a);
-    va_end(a);
-    if (n < 0)
-    {
-        va_end(a2);
-        return std::string();
-    }
-    if (static_cast<size_t>(n) < sizeof b)
-    {
-        va_end(a2);
-        return std::string(b, static_cast<size_t>(n));
-    }
-    std::string out(static_cast<size_t>(n), '\0');
-    int n2 = std::vsnprintf(out.data(), out.size() + 1, f, a2);
-    va_end(a2);
-    if (n2 < 0)
-        return std::string();
-    out.resize(static_cast<size_t>(std::min(n2, n)));
-    return out;
 }
 
 inline bool path_ok(const std::string &p)

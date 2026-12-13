@@ -19,10 +19,10 @@ c1 LOG loot.ls_loaded count=1 total=1
 h LOG items.lock_rel key=BP_Box_C@520,30,1
 h LOG items.ptake_noop sid=60E63E8B813B51B0
 h LOG items.istate_put sid=60E63E8B813B51B0 state="{GunAK74_ST dur=0.3500 upg=Upg_AK74_Barrel1 att=Scope_PSO ammo=17xAmmo_545x39}"
-h LOG items.taken_add key=cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~aScope_PSO~r17.Ammo_545x39 total=2
+h LOG items.taken_add key="cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~aScope_PSO~r17.Ammo_545x39" total=2
 h LOG items.cdeposit_put sid=60E63E8B813B51B0 items=GunAK74_STx1
 h LOG items.mc_rel kind=container pid=0 key=BP_Box_C@520,30,1 held_s=1.5
-c1 LOG items.taken_add key=cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~aScope_PSO~r17.Ammo_545x39 total=2
+c1 LOG items.taken_add key="cput@60E63E8B813B51B0;h1001;GunAK74_STx1;is=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~aScope_PSO~r17.Ammo_545x39" total=2
 c1 LOG items.taken_sync count=1 total=2
 MARK t=host-put
 c1 INSTS BP_Box_C_1 | A012A x30 | GunAK74_ST

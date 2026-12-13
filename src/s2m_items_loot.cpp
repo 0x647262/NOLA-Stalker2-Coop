@@ -65,7 +65,7 @@ void lootHotIn(Loot &L)
         else if (s[0] == 'k')
             L.qkeep.insert(v);
     }
-    LOG(sf("items.hot_keep ok=1 seq=%lld keys=%d", L.seq, (int)k.keys.size()));
+    LOG(fmt("items.hot_keep ok=1 seq=%lld keys=%d", L.seq, (int)k.keys.size()));
 }
 
 void lootHotOut(Loot &L)
@@ -82,7 +82,7 @@ void lootHotOut(Loot &L)
         keys.push_back("k" + q);
     std::string p = x0::hot::logic::pack(L.seq, keys);
     if (!x0::hot::logic::keep("LOOT", p))
-        LOGW(sf("items.hot_keep ok=0 why=env_limit_trunc len_b=%d", (int)p.size()));
+        LOGW(fmt("items.hot_keep ok=0 why=env_limit_trunc len_b=%d", (int)p.size()));
 }
 
 void lootTickRun();
@@ -103,8 +103,8 @@ void tkXIntake(State &st, Loot &L, double now)
         {
             if (st.tk.peerEpoch > 0 && epoch != st.tk.peerEpoch)
             {
-                LOG(sf("items.taken_resync act=host_gen_changed prev=%llu cur=%llu",
-                       (unsigned long long)st.tk.peerEpoch, (unsigned long long)epoch));
+                LOG(fmt("items.taken_resync act=host_gen_changed prev=%llu cur=%llu",
+                        (unsigned long long)st.tk.peerEpoch, (unsigned long long)epoch));
                 st.tk.set.clear();
                 st.tk.list.clear();
                 st.tk.born.clear();
@@ -121,7 +121,7 @@ void tkXIntake(State &st, Loot &L, double now)
         L.tkLogBatch += tkAdded;
     if (L.tkLogBatch > 0 && now - L.tkLogAt >= 1.0)
     {
-        LOG(sf("items.taken_sync count=%d total=%zu", L.tkLogBatch, st.tk.list.size()));
+        LOG(fmt("items.taken_sync count=%d total=%zu", L.tkLogBatch, st.tk.list.size()));
         L.tkLogAt = now;
         L.tkLogBatch = 0;
     }
@@ -173,7 +173,7 @@ void lootTickRun()
                         V3 q;
                         E().loc(o, q);
                         if (sq(q.x - lpos.x) + sq(q.y - lpos.y) < sq(3000))
-                            r.push_back(sf("%s@%.0f,%.0f,%.0f", nm->c_str(), q.x, q.y, q.z));
+                            r.push_back(fmt("%s@%.0f,%.0f,%.0f", nm->c_str(), q.x, q.y, q.z));
                     }
                 }
             }
@@ -194,7 +194,7 @@ void lootTickRun()
                 if (tIn(k, -1))
                     ++tkAdded;
         if (tkAdded > 0)
-            LOG(sf("items.taken_sync count=%d total=%zu", tkAdded, st.tk.list.size()));
+            LOG(fmt("items.taken_sync count=%d total=%zu", tkAdded, st.tk.list.size()));
         std::string q;
         if (PART("Q", q))
         {
@@ -239,8 +239,8 @@ void lootTickRun()
                         else
                             takenAdd(corpseKey(o));
                         L.replyQ.push_back(LootReply{sqn, id, join(items, "|"), std::nullopt});
-                        LOG(sf("loot.req ok=1 corpse=%s seq=%lld items=%d dt_ms=%.1f list=%s", id.c_str(), sqn,
-                               (int)items.size(), (NOW() - t0) * 1000.0, lf_q(join(items, " ")).c_str()));
+                        LOG(fmt("loot.req ok=1 corpse=%s seq=%lld items=%d dt_ms=%.1f list=%s", id.c_str(), sqn,
+                                (int)items.size(), (NOW() - t0) * 1000.0, lf_q(join(items, " ")).c_str()));
                         nola::diag::note("A3|reply|" + id, "reply", NOW(), [&] {
                             return "loot.reply act=counts_only corpse=" + id + " seq=" + lld(sqn) +
                                    " items=" + std::to_string(items.size()) +
@@ -272,7 +272,7 @@ void lootTickRun()
                     {
                         bool ok = E().closeLoot(E().controller());
                         NOLA_CEN_EV("lootclose", "body_given", *nm);
-                        LOG(sf("loot.close ok=%d why=body_given corpse=%s", ok ? 1 : 0, nm->c_str()));
+                        LOG(fmt("loot.close ok=%d why=body_given corpse=%s", ok ? 1 : 0, nm->c_str()));
                         nola::diag::note("A3|host|" + *nm, ok ? "loot-close-ok" : "loot-close-failed", now, [&] {
                             return std::string("loot.close_diag ok=") + (ok ? "1" : "0") +
                                    " why=body_given corpse=" + *nm;
@@ -318,15 +318,15 @@ void lootTickRun()
             {
                 L.seq += 1;
                 L.req = LootReq{L.seq, near->first, now + 3};
-                LOG(sf("loot.req_send seq=%lld corpse=%s dist_cm=%.0f", L.seq, near->first.c_str(), near->second));
+                LOG(fmt("loot.req_send seq=%lld corpse=%s dist_cm=%.0f", L.seq, near->first.c_str(), near->second));
                 nola::diag::note("A3|req|" + near->first, "request", now, [&] {
-                    return sf("loot.req_diag seq=%lld corpse=%s dist_cm=%.1f", L.seq, near->first.c_str(),
-                              near->second);
+                    return fmt("loot.req_diag seq=%lld corpse=%s dist_cm=%.1f", L.seq, near->first.c_str(),
+                               near->second);
                 });
             }
             else
-                LOG(sf("loot.req_none why=out_of_range rad_cm=%.0f host_list=%s", F("lootr", 700),
-                       lf_q(hasC ? cs : std::string("nil")).c_str()));
+                LOG(fmt("loot.req_none why=out_of_range rad_cm=%.0f host_list=%s", F("lootr", 700),
+                        lf_q(hasC ? cs : std::string("nil")).c_str()));
         }
         std::string r;
         if (PART("R", r))
@@ -359,7 +359,7 @@ void lootTickRun()
                                 E().count(lp, sid, af);
                             else
                                 ++S().invGuard;
-                            got.push_back(sf("%s+%lld(%lld->%lld,ok=%d)", sid.c_str(), n, b4, af, ok ? 1 : 0));
+                            got.push_back(fmt("%s+%lld(%lld->%lld,ok=%d)", sid.c_str(), n, b4, af, ok ? 1 : 0));
                         }
                         LOG("loot.got seq=" + lld((long long)seq) + " corpse=" + id + " items=" + lf_q(join(got, ";")));
                         nola::diag::note("A3|got|" + id, "applied", now, [&] {
@@ -507,13 +507,13 @@ std::string lootOutI()
                     h->at = now;
             }
             if (h)
-                s += sf("#R:%lld;%s;%s", h->seq, h->id.c_str(), h->str.c_str());
+                s += fmt("#R:%lld;%s;%s", h->seq, h->id.c_str(), h->str.c_str());
         }
     }
     else
     {
         if (L.req && now < L.req->untilT)
-            s += sf("#Q:%lld;%s", L.req->seq, L.req->id.c_str());
+            s += fmt("#Q:%lld;%s", L.req->seq, L.req->id.c_str());
         if (st.tOut)
         {
             st.tList.push_back(TOut{st.tOut->id, now + F("resend", 6)});
@@ -606,8 +606,8 @@ Ls &lsScan()
                     if (m != L.mine.end())
                         LOGD("loot.ls_canon act=diff_from_mine sid=" + sid + " list=" + lf_q(lst));
                 }
-                LOGD(sf("loot.ls_canon act=%s sid=%s list=%s", L.done.count(sid) ? "already_match" : "will_sync",
-                        sid.c_str(), lf_q(lst).c_str()));
+                LOGD(fmt("loot.ls_canon act=%s sid=%s list=%s", L.done.count(sid) ? "already_match" : "will_sync",
+                         sid.c_str(), lf_q(lst).c_str()));
             }
         }
         else if (HOST())
@@ -626,7 +626,7 @@ Ls &lsScan()
         }
     }
     if (loaded > 0)
-        LOG(sf("loot.ls_loaded count=%d total=%zu", loaded, L.canon.size()));
+        LOG(fmt("loot.ls_loaded count=%d total=%zu", loaded, L.canon.size()));
     return L;
 }
 Counts lsTarget(const std::string &sid, std::vector<std::string> &keys)
@@ -695,8 +695,8 @@ bool lsFix(const std::string &sid, Obj o)
     L.done.insert(sid);
     std::sort(add.begin(), add.end());
     std::sort(rm.begin(), rm.end());
-    LOG(sf("loot.ls_sync sid=%s uid=%s takes=%d add=%s rm=%s", sid.c_str(), uidStr(uid).c_str(), (int)keys.size(),
-           lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
+    LOG(fmt("loot.ls_sync sid=%s uid=%s takes=%d add=%s rm=%s", sid.c_str(), uidStr(uid).c_str(), (int)keys.size(),
+            lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
     return true;
 }
 const std::map<std::string, CkRow> &lsCrows();
@@ -776,7 +776,7 @@ void lsOpen(const std::string &id, Obj pw)
         takenAdd("lsc@" + *sid + ";" + Ls_);
     else
         S().tList.push_back(TOut{"lsl@" + *sid + ";c;" + Ls_, NOW() + F("resend", 6)});
-    LOG(sf("loot.ls_open sid=%s role=%s list=%s", sid->c_str(), ROLE(), lf_q(Ls_).c_str()));
+    LOG(fmt("loot.ls_open sid=%s role=%s list=%s", sid->c_str(), ROLE(), lf_q(Ls_).c_str()));
     if (dep && !L.crd)
         L.crd = LsRead{*sid, id, NOW() + F("lsctake", 0.3), true};
 }
@@ -789,7 +789,7 @@ bool lsNoG(Obj o)
     V3 q;
     E().loc(o, q);
     Ls &L = S().ls;
-    std::string key = sf("%.0f,%.0f,%.0f", q.x / 100, q.y / 100, q.z / 100);
+    std::string key = fmt("%.0f,%.0f,%.0f", q.x / 100, q.y / 100, q.z / 100);
     auto f = L.nog.find(key);
     if (f == L.nog.end())
     {
@@ -1144,8 +1144,8 @@ bool lsEqWin(const char *what, const std::string &name, Obj w, const Counts &cur
         isFix(name, w, InvWhere::Container, iwant, ilg);
     if (!ilg.empty())
     {
-        LOG(sf("items.istate_win where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), name.c_str(),
-               lf_q(join(ilg, " ")).c_str()));
+        LOG(fmt("items.istate_win where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), name.c_str(),
+                lf_q(join(ilg, " ")).c_str()));
         if (add.empty() && rm.empty())
             E().natRefresh(w);
     }
@@ -1154,7 +1154,7 @@ bool lsEqWin(const char *what, const std::string &name, Obj w, const Counts &cur
         std::vector<std::string> pre;
         for (auto &kv : K.cpre)
             pre.push_back(kv.first + "x" + lld(kv.second));
-        LOG(sf("items.cdeposit_keep sid=%s items=%s", name.c_str(), lf_q(join(pre, " ")).c_str()));
+        LOG(fmt("items.cdeposit_keep sid=%s items=%s", name.c_str(), lf_q(join(pre, " ")).c_str()));
     }
     if (!add.empty() || !rm.empty())
         E().natRefresh(w);
@@ -1162,8 +1162,8 @@ bool lsEqWin(const char *what, const std::string &name, Obj w, const Counts &cur
         S().pt.applied.insert(k);
     std::sort(add.begin(), add.end());
     std::sort(rm.begin(), rm.end());
-    LOG(sf("loot.ls_win kind=%s where=%s sid=%s takes=%d add=%s rm=%s", what, inv_where_name(InvWhere::Container),
-           name.c_str(), (int)keys.size(), lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
+    LOG(fmt("loot.ls_win kind=%s where=%s sid=%s takes=%d add=%s rm=%s", what, inv_where_name(InvWhere::Container),
+            name.c_str(), (int)keys.size(), lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
     return ok;
 }
 Counts lsCtgt(const std::string &sid, const std::string &list, std::vector<std::string> &keys)
@@ -1230,15 +1230,15 @@ void lsGenNew(const std::string &sid, Obj w, const Counts &cur)
         rm.push_back(kv.first + "x" + lld(n) + (r ? "" : "(err)"));
     }
     if (!ilg.empty())
-        LOG(sf("items.istate_rm where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), sid.c_str(),
-               lf_q(join(ilg, " ")).c_str()));
+        LOG(fmt("items.istate_rm where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), sid.c_str(),
+                lf_q(join(ilg, " ")).c_str()));
     if (!rm.empty())
         E().natRefresh(w);
     for (auto &k : keys)
         st.pt.applied.insert(k);
     std::sort(rm.begin(), rm.end());
-    LOG(sf("loot.ls_cont_reopen where=%s sid=%s takes=%d rm=%s", inv_where_name(InvWhere::Container), sid.c_str(),
-           (int)keys.size(), lf_q(join(rm, " ")).c_str()));
+    LOG(fmt("loot.ls_cont_reopen where=%s sid=%s takes=%d rm=%s", inv_where_name(InvWhere::Container), sid.c_str(),
+            (int)keys.size(), lf_q(join(rm, " ")).c_str()));
 }
 bool lsPend(const std::string &sid)
 {
@@ -1460,7 +1460,7 @@ void lsThrowDiff(const std::string &sid, const std::string &mine, const Lock &K,
     std::string thrown = join(parts, ",");
     ++L.throwSeq;
     std::string key =
-        sf("ctake@%s;t%d:%llu;%s", sid.c_str(), E().myPid(), (unsigned long long)L.throwSeq, thrown.c_str());
+        fmt("ctake@%s;t%d:%llu;%s", sid.c_str(), E().myPid(), (unsigned long long)L.throwSeq, thrown.c_str());
     State &st = S();
     st.pt.applied.insert(key);
     if (HOST())
@@ -1521,8 +1521,8 @@ void lsCreadDep(const LsRead &R, Obj w, const Counts &cur)
             }
             else
                 st.tList.push_back(TOut{"lsl@" + R.sid + ";c;" + Lst, NOW() + F("resend", 6)});
-            LOG(sf("loot.ls_cont_open sid=%s role=%s cdeposit_back=%d list=%s", R.sid.c_str(), ROLE(), mk,
-                   lf_q(Lst).c_str()));
+            LOG(fmt("loot.ls_cont_open sid=%s role=%s cdeposit_back=%d list=%s", R.sid.c_str(), ROLE(), mk,
+                    lf_q(Lst).c_str()));
         }
     }
     auto c = L.canon.find(R.sid);
@@ -1595,7 +1595,7 @@ void lsCread()
         else
         {
             bool r = lsFix(R.sid, interacted(E().pawn()));
-            LOGW(sf("loot.ls_nonat ok=%d kind=body sid=%s act=node_fallback", r ? 1 : 0, R.sid.c_str()));
+            LOGW(fmt("loot.ls_nonat ok=%d kind=body sid=%s act=node_fallback", r ? 1 : 0, R.sid.c_str()));
         }
         L.done.insert(R.sid);
         return;
@@ -1652,7 +1652,7 @@ void lsCread()
         }
         else
             st.tList.push_back(TOut{"lsl@" + R.sid + ";c;" + Lst, NOW() + F("resend", 6)});
-        LOG(sf("loot.ls_cont_open sid=%s role=%s list=%s", R.sid.c_str(), ROLE(), lf_q(Lst).c_str()));
+        LOG(fmt("loot.ls_cont_open sid=%s role=%s list=%s", R.sid.c_str(), ROLE(), lf_q(Lst).c_str()));
     }
     auto c = L.canon.find(R.sid);
     std::string tl = c != L.canon.end() ? c->second : L.mine[R.sid];
@@ -1724,8 +1724,8 @@ bool lsCfill(const std::string &sid, const std::string &newL, const std::optiona
     L.cb[sid] = newL;
     std::sort(add.begin(), add.end());
     std::sort(rm.begin(), rm.end());
-    LOG(sf("loot.ls_cont_fill act=%s sid=%s takes=%d add=%s rm=%s", oldL ? "fix_to_host" : "fill_canon", sid.c_str(),
-           (int)keys.size(), lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
+    LOG(fmt("loot.ls_cont_fill act=%s sid=%s takes=%d add=%s rm=%s", oldL ? "fix_to_host" : "fill_canon", sid.c_str(),
+            (int)keys.size(), lf_q(join(add, " ")).c_str(), lf_q(join(rm, " ")).c_str()));
     return true;
 }
 void lsCsync()
@@ -1786,7 +1786,7 @@ void ssRewrite()
 {
     std::string out;
     for (auto &h : S().ss.hist)
-        out += sf("%.1f\t%s\n", h.t, h.op.c_str());
+        out += fmt("%.1f\t%s\n", h.t, h.op.c_str());
     E().writeText("stash_ledger.txt", out);
 }
 Ss &ssInit()
@@ -1826,7 +1826,7 @@ void ssRecord(Ss &Sx, const std::string &op)
         return;
     double gt = E().gameSecs().value_or(0);
     Sx.hist.push_back(SsHist{gt, op});
-    E().appendText("stash_ledger.txt", sf("%.1f\t%s\n", gt, op.c_str()));
+    E().appendText("stash_ledger.txt", fmt("%.1f\t%s\n", gt, op.c_str()));
     Sx.yl.reset();
 }
 void ssQueue(const std::string &prefix, const std::string &sid, long long n)
@@ -1957,7 +1957,7 @@ void ssTick()
                     keep.push_back(h);
                     ssOps(Sx.led, h.op);
                 }
-            LOGW(sf("stash.rollback why=older_host_save dropped=%d", (int)(Sx.hist.size() - keep.size())));
+            LOGW(fmt("stash.rollback why=older_host_save dropped=%d", (int)(Sx.hist.size() - keep.size())));
             Sx.hist = keep;
             ssRewrite();
             Sx.yl.reset();
@@ -2055,7 +2055,7 @@ void ssTick()
             Sx.out.push_back(
                 ItOutE{now, lld(Sx.seq) + "," + op + (opened.guid ? (".@" + *opened.guid) : std::string())});
         }
-        LOG(sf("stash.close ops=%s ghost_rm=%lld", ops.empty() ? "none" : lf_q(join(ops, " ")).c_str(), ghost));
+        LOG(fmt("stash.close ops=%s ghost_rm=%lld", ops.empty() ? "none" : lf_q(join(ops, " ")).c_str(), ghost));
     }
     if (now - Sx.pruneAt.value_or(-10) >= 1)
     {
@@ -2141,7 +2141,7 @@ void ssTick()
             M.yIn += 1;
             if (HOST())
                 M.yr.push_back(McRel{now, yi.tok + "," + ev});
-            LOG(sf("stash.peer_op pid=%d seq=%s", yi.pid, ev.substr(0, cm).c_str()));
+            LOG(fmt("stash.peer_op pid=%d seq=%s", yi.pid, ev.substr(0, cm).c_str()));
         }
         else
         {
@@ -2167,7 +2167,7 @@ void ssTick()
         }
         if (boxDirty)
             boxSave();
-        LOG(sf("stash.apply_op op=%s", lf_q(op).c_str()));
+        LOG(fmt("stash.apply_op op=%s", lf_q(op).c_str()));
     }
     if (!HOST() && E().lookOn())
     {
@@ -2231,7 +2231,7 @@ void ssTick()
                 }
                 if (boxDirty)
                     boxSave();
-                LOG(sf("stash.fill items=%lld kinds=%lld", n, kinds));
+                LOG(fmt("stash.fill items=%lld kinds=%lld", n, kinds));
             }
         }
     }
@@ -2255,7 +2255,7 @@ const std::map<std::string, EqRow> &eqTab()
             st.eq[std::move(row.sid)] = std::move(r);
             ++nList;
         });
-    LOG(sf("items.equip_load ok=%d file=s2u_equip.tsv items=%d", st.eq.empty() ? 0 : 1, nList));
+    LOG(fmt("items.equip_load ok=%d file=s2u_equip.tsv items=%d", st.eq.empty() ? 0 : 1, nList));
     if (st.eq.empty())
         LOGW("loot.cl_noequip ok=0 why=missing_or_empty file=s2u_equip.tsv");
     return st.eq;
@@ -2346,8 +2346,8 @@ Cl &clSt()
     if (st.cl && st.cl->wk != wk)
     {
         if (st.cl->B.size() + st.cl->K.size() > 0)
-            LOG(sf("loot.cl_world_clear why=world_changed bodies=%d host_bodies=%d", (int)st.cl->B.size(),
-                   (int)st.cl->K.size()));
+            LOG(fmt("loot.cl_world_clear why=world_changed bodies=%d host_bodies=%d", (int)st.cl->B.size(),
+                    (int)st.cl->K.size()));
         if (!st.cl->gcLast.empty() && st.cl->gcLast != "0")
             E().gcFeed(0, {});
         E().setDeadMarkers({});
@@ -2639,7 +2639,7 @@ void clDrop(Cl &C, const std::string &hid, double now, const char *why)
 }
 std::string addrKey(uint64_t ad, const std::string &nm, const char *sep)
 {
-    return sf("%llu", (unsigned long long)ad) + sep + nm;
+    return fmt("%llu", (unsigned long long)ad) + sep + nm;
 }
 bool clNatOn()
 {
@@ -2787,8 +2787,8 @@ bool clAdopt(Cl &C, const std::string &hid, const ClW &W, Obj o, double now)
     C.s.nat += 1;
     C.s.rmv += r.first;
     if (FON("cllog"))
-        LOG(sf("loot.cl_nat_bind ok=1 hid=%s uid=%s actor=%s rm=%lld add=%lld list=%s", hid.c_str(),
-               uidStr(B.uid).c_str(), B.nm.c_str(), r.first, r.second, lf_q(W.str).c_str()));
+        LOG(fmt("loot.cl_nat_bind ok=1 hid=%s uid=%s actor=%s rm=%lld add=%lld list=%s", hid.c_str(),
+                uidStr(B.uid).c_str(), B.nm.c_str(), r.first, r.second, lf_q(W.str).c_str()));
     if (r.first + r.second > 0)
         clXEval(hid, o);
     return true;
@@ -2827,8 +2827,8 @@ bool clRebindNative(Cl &C, const std::string &hid, const ClW &W, double now)
     if (pUid)
         E().destroyModel(*pUid);
     if (FON("cllog"))
-        LOG(sf("loot.cl_nat_rebind hid=%s proxy=%s actor=%s", hid.c_str(), po ? pNm.c_str() : "gone",
-               C.B[hid].nm.c_str()));
+        LOG(fmt("loot.cl_nat_rebind hid=%s proxy=%s actor=%s", hid.c_str(), po ? pNm.c_str() : "gone",
+                C.B[hid].nm.c_str()));
     return true;
 }
 // True while the corpse at `ad` is open in the loot UI or has takes in flight:
@@ -2937,8 +2937,8 @@ void clNatStep(Cl &C, const std::string &hid, ClB &B, double now)
         B.interArmed = true;
     }
     if (FON("cllog"))
-        LOG(sf("loot.cl_ready mode=native hid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(), B.nm.c_str(),
-               B.hstr != B.wstr ? 1 : 0, lf_q(B.hstr).c_str(), lf_q(B.wstr).c_str()));
+        LOG(fmt("loot.cl_ready mode=native hid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(), B.nm.c_str(),
+                B.hstr != B.wstr ? 1 : 0, lf_q(B.hstr).c_str(), lf_q(B.wstr).c_str()));
 }
 void clGone(Cl &C, const std::string &hid, double now)
 {
@@ -3018,7 +3018,7 @@ void clGone(Cl &C, const std::string &hid, double now)
     C.R.erase(hid);
     C.fail[hid] = now + 1e9;
     C.s.gone += 1;
-    LOG(sf("loot.cl_gone hid=%s removed=%d", hid.c_str(), n));
+    LOG(fmt("loot.cl_gone hid=%s removed=%d", hid.c_str(), n));
 }
 void clGcFeed(Cl &C, double now)
 {
@@ -3064,7 +3064,7 @@ void clGcFeed(Cl &C, double now)
     std::sort(keep.begin(), keep.end());
     std::string k = "2";
     for (uint64_t a : keep)
-        k += sf(",%llx", (unsigned long long)a);
+        k += fmt(",%llx", (unsigned long long)a);
     if (k == C.gcLast)
         return;
     C.gcLast = k;
@@ -3127,8 +3127,8 @@ void clFillLog(Cl &C, const std::string &hid, ClB &B, ClPend &P)
         return;
     C.s.hold += 1;
     if (FON("cllog"))
-        LOG(sf("loot.cl_held hid=%s held=%s over=%s", hid.c_str(), lf_q(clEnc(B.held)).c_str(),
-               lf_q(clEnc(over)).c_str()));
+        LOG(fmt("loot.cl_held hid=%s held=%s over=%s", hid.c_str(), lf_q(clEnc(B.held)).c_str(),
+                lf_q(clEnc(over)).c_str()));
 }
 void clFill1(Cl &C, ClPend &P, ClB &B, double now)
 {
@@ -3186,8 +3186,8 @@ void clStep(Cl &C, Obj lp, double now)
             int nt = ++C.tries[hid];
             C.fail[hid] = nt >= 3 ? now + 1e9 : now + 10;
             C.s.fail += 1;
-            LOGW(sf("loot.cl_spawn_timeout ok=0 hid=%s wait_s=6 tries=%d giveup=%d clsid=%s", hid.c_str(), nt,
-                    nt >= 3 ? 1 : 0, lf_q(E().fstr("clsid", "Nola_LootBody")).c_str()));
+            LOGW(fmt("loot.cl_spawn_timeout ok=0 hid=%s wait_s=6 tries=%d giveup=%d clsid=%s", hid.c_str(), nt,
+                     nt >= 3 ? 1 : 0, lf_q(E().fstr("clsid", "Nola_LootBody")).c_str()));
             if (F("cllate", 1) == 1)
             {
                 if (!C.late)
@@ -3340,9 +3340,9 @@ void clStep(Cl &C, Obj lp, double now)
             }
         }
         if (FON("cllog"))
-            LOG(sf("loot.cl_ready mode=proxy hid=%s uid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(),
-                   uidStr(B.uid).c_str(), B.nm.c_str(), B.hstr != Pc.str ? 1 : 0, lf_q(B.hstr).c_str(),
-                   lf_q(Pc.str).c_str()));
+            LOG(fmt("loot.cl_ready mode=proxy hid=%s uid=%s actor=%s partial=%d list=%s want=%s", hid.c_str(),
+                    uidStr(B.uid).c_str(), B.nm.c_str(), B.hstr != Pc.str ? 1 : 0, lf_q(B.hstr).c_str(),
+                    lf_q(Pc.str).c_str()));
     }
 }
 void clRecount(Cl &C, const std::string &hid, double now, const char *why)
@@ -3370,8 +3370,8 @@ void clRecount(Cl &C, const std::string &hid, double now, const char *why)
         E_.ver += 1;
         E_.emptyRead = true;
         if (FON("cllog"))
-            LOG(sf("loot.cl_recount why=%s hid=%s ver=%lld list=%s", lf_q(why).c_str(), hid.c_str(), E_.ver,
-                   lf_q(s).c_str()));
+            LOG(fmt("loot.cl_recount why=%s hid=%s ver=%lld list=%s", lf_q(why).c_str(), hid.c_str(), E_.ver,
+                    lf_q(s).c_str()));
     }
     else if (s == "-" && !E_.emptyRead)
     {
@@ -3379,8 +3379,8 @@ void clRecount(Cl &C, const std::string &hid, double now, const char *why)
         E_.ver += 1;
         E_.emptyRead = true;
         if (FON("cllog"))
-            LOG(sf("loot.cl_recount why=%s hid=%s ver=%lld list=%s confirmed=1", lf_q(why).c_str(), hid.c_str(), E_.ver,
-                   lf_q(s).c_str()));
+            LOG(fmt("loot.cl_recount why=%s hid=%s ver=%lld list=%s confirmed=1", lf_q(why).c_str(), hid.c_str(),
+                    E_.ver, lf_q(s).c_str()));
     }
 }
 bool clTakeNat(Cl &C, const std::string &hid, ClE &E_, const std::string &list)
@@ -3429,8 +3429,8 @@ bool clTakeNat(Cl &C, const std::string &hid, ClE &E_, const std::string &list)
     C.s.tin += 1;
     C.s.hrm += rm;
     if (FON("cllog"))
-        LOG(sf("loot.cl_take_nat ok=1 hid=%s rm=%lld add=%lld ver=%lld list=%s", hid.c_str(), rm, add, E_.ver,
-               lf_q(clEnc(clAdd(t, q))).c_str()));
+        LOG(fmt("loot.cl_take_nat ok=1 hid=%s rm=%lld add=%lld ver=%lld list=%s", hid.c_str(), rm, add, E_.ver,
+                lf_q(clEnc(clAdd(t, q))).c_str()));
     if (rm + add > 0)
         clXEval(hid, o);
     return true;
@@ -3447,8 +3447,8 @@ void clTake(Cl &C, const std::string &hid, long long ver, const std::string &lis
     if (f == C.K.end() || ver != f->second.ver)
     {
         C.s.trej += 1;
-        LOGW(sf("loot.cl_take ok=0 why=%s hid=%s ver=%lld host_ver=%s", f == C.K.end() ? "no_body" : "ver_mismatch",
-                hid.c_str(), ver, f != C.K.end() ? lld(f->second.ver).c_str() : "none"));
+        LOGW(fmt("loot.cl_take ok=0 why=%s hid=%s ver=%lld host_ver=%s", f == C.K.end() ? "no_body" : "ver_mismatch",
+                 hid.c_str(), ver, f != C.K.end() ? lld(f->second.ver).c_str() : "none"));
         return;
     }
     ClE &E_ = f->second;
@@ -3483,7 +3483,7 @@ void clTake(Cl &C, const std::string &hid, long long ver, const std::string &lis
         LOG("loot.cl_swap hid=" + hid + " act=proxy_fallback");
     }
     if (FON("cllog"))
-        LOG(sf("loot.cl_take ok=1 hid=%s ver=%lld list=%s", hid.c_str(), E_.ver, lf_q(E_.str).c_str()));
+        LOG(fmt("loot.cl_take ok=1 hid=%s ver=%lld list=%s", hid.c_str(), E_.ver, lf_q(E_.str).c_str()));
 }
 void clClosed(Cl &C, double now, const std::string &hid, const std::string &kind)
 {
@@ -3530,8 +3530,8 @@ void clClosed(Cl &C, double now, const std::string &hid, const std::string &kind
             B.ver = E_.ver;
         }
         if (FON("cllog"))
-            LOG(sf("loot.cl_host_take hid=%s ver=%s list=%s", hid.c_str(),
-                   ef != C.K.end() ? lld(ef->second.ver).c_str() : "?", lf_q(s).c_str()));
+            LOG(fmt("loot.cl_host_take hid=%s ver=%s list=%s", hid.c_str(),
+                    ef != C.K.end() ? lld(ef->second.ver).c_str() : "?", lf_q(s).c_str()));
     }
     else
     {
@@ -3547,8 +3547,8 @@ void clClosed(Cl &C, double now, const std::string &hid, const std::string &kind
         B.ver += 1;
         C.s.take += 1;
         if (FON("cllog"))
-            LOG(sf("loot.cl_client_take hid=%s id=%s ver=%lld list=%s", hid.c_str(), tk.id.c_str(), tk.ver,
-                   lf_q(s).c_str()));
+            LOG(fmt("loot.cl_client_take hid=%s id=%s ver=%lld list=%s", hid.c_str(), tk.id.c_str(), tk.ver,
+                    lf_q(s).c_str()));
     }
 }
 bool clByClient(const Cl &C, const std::string &hid)
@@ -3624,7 +3624,7 @@ void clLight(Cl &C, Obj lp, double now)
             {
                 double rx, ry, rr;
                 bool hasR = E().remoteV(v, rx, ry, rr);
-                co = E().lkHold(sf("rco%d", pid), co, hasR ? now - rr : 1e9, F("cllease", 3), F("clholdmax", 120));
+                co = E().lkHold(fmt("rco%d", pid), co, hasR ? now - rr : 1e9, F("cllease", 3), F("clholdmax", 120));
             }
             if (!co.empty())
                 claims.push_back({pid, co});
@@ -3860,8 +3860,8 @@ bool clNatEmpty(Cl &C, const std::string &hk, Obj o, const std::string &hid)
     if (C.left.size() > 512)
         C.left.erase(C.left.begin());
     if (C.left.insert(hk).second)
-        LOG(sf("loot.cl_not_empty where=%s nat=%d hid=%s rem=%s", inv_where_name(InvWhere::Pawn), ok ? 1 : 0,
-               hid.c_str(), ok ? lf_q(clEnc(c)).c_str() : "unreadable"));
+        LOG(fmt("loot.cl_not_empty where=%s nat=%d hid=%s rem=%s", inv_where_name(InvWhere::Pawn), ok ? 1 : 0,
+                hid.c_str(), ok ? lf_q(clEnc(c)).c_str() : "unreadable"));
     return false;
 }
 void clHostScan(Cl &C, Obj lp, double now)
@@ -3932,7 +3932,7 @@ void clHostScan(Cl &C, Obj lp, double now)
                          .emplace(
                              lk,
                              has(full, "BP_AI_Human_C") &&
-                                 lsBody(sf("BP_AI_Human_C@%.0f,%.0f,%.0f", q.x / 10, q.y / 10, q.z / 10)).has_value())
+                                 lsBody(fmt("BP_AI_Human_C@%.0f,%.0f,%.0f", q.x / 10, q.y / 10, q.z / 10)).has_value())
                          .first;
             if (lb->second)
                 continue;
@@ -3947,7 +3947,7 @@ void clHostScan(Cl &C, Obj lp, double now)
             nNew += 1;
             C.s.rc += 1;
             if (FON("cllog") && e.str != "-")
-                LOG(sf("loot.cl_list hid=%s uid=%lld list=%s", hid.c_str(), e.uid, lf_q(e.str).c_str()));
+                LOG(fmt("loot.cl_list hid=%s uid=%lld list=%s", hid.c_str(), e.uid, lf_q(e.str).c_str()));
         }
         ClE &E_ = f->second;
         E_.x = q.x;
@@ -4137,8 +4137,8 @@ void clBodies(Cl &C, Obj lp, double now)
             auto r = clNatApply(o, B, W->str, false, bad);
             C.s.rmv += r.first;
             if (FON("cllog"))
-                LOG(sf("loot.cl_nat_sync hid=%s rm=%lld add=%lld list=%s", hid.c_str(), r.first, r.second,
-                       lf_q(W->str).c_str()));
+                LOG(fmt("loot.cl_nat_sync hid=%s rm=%lld add=%lld list=%s", hid.c_str(), r.first, r.second,
+                        lf_q(W->str).c_str()));
             if (r.first + r.second > 0)
                 clXEval(hid, o);
             continue;
@@ -4183,8 +4183,8 @@ void clBodies(Cl &C, Obj lp, double now)
                     if (cur != B.hstr)
                     {
                         if (FON("cllog"))
-                            LOG(sf("loot.cl_passive_take hid=%s from=%s to=%s", hid.c_str(), lf_q(B.hstr).c_str(),
-                                   lf_q(cur).c_str()));
+                            LOG(fmt("loot.cl_passive_take hid=%s from=%s to=%s", hid.c_str(), lf_q(B.hstr).c_str(),
+                                    lf_q(cur).c_str()));
                         clClosed(C, now, hid, "b");
                     }
                 }
@@ -4406,7 +4406,7 @@ void clCopy(Cl &C, Obj lp, [[maybe_unused]] double now)
                 E().setInteraction(hit, false);
                 C.cp[hid] = "twin";
                 C.s.copy += 1;
-                LOG(sf("loot.cl_local_bind hid=%s uid=%lld actor=%s", hid.c_str(), R.uid, E().name(hit).c_str()));
+                LOG(fmt("loot.cl_local_bind hid=%s uid=%lld actor=%s", hid.c_str(), R.uid, E().name(hit).c_str()));
                 continue;
             }
         }
@@ -4448,7 +4448,7 @@ void clCopy(Cl &C, Obj lp, [[maybe_unused]] double now)
             }
             C.cp[hid] = story ? "story" : "killed";
             C.s.copy += 1;
-            LOG(sf("loot.cl_local_inert hid=%s uid=%lld story=%d", hid.c_str(), R.uid, story ? 1 : 0));
+            LOG(fmt("loot.cl_local_inert hid=%s uid=%lld story=%d", hid.c_str(), R.uid, story ? 1 : 0));
         }
         else if (R.cpTry >= 3)
             C.cp[hid] = "none";
@@ -4502,9 +4502,9 @@ void clSweep(Cl &C)
     }
     C.s.inert += n;
     if (n > 0 && F("clsweepdel", 1) == 1)
-        LOG(sf("loot.cl_sweep inert=%lld destroyed=%lld", n, k));
+        LOG(fmt("loot.cl_sweep inert=%lld destroyed=%lld", n, k));
     else if (n > 0)
-        LOG(sf("loot.cl_sweep inert=%lld destroyed=0", n));
+        LOG(fmt("loot.cl_sweep inert=%lld destroyed=0", n));
 }
 void clLate(Cl &C, double now)
 {
@@ -4549,7 +4549,7 @@ void clLate(Cl &C, double now)
                 auto u = E().guid(o);
                 if (u)
                     E().destroyModel(*u);
-                LOG(sf("loot.cl_late_inert hid=%s actor=%s maxhp=%s", e.hid.c_str(), nm.c_str(), luaF(mh).c_str()));
+                LOG(fmt("loot.cl_late_inert hid=%s actor=%s maxhp=%s", e.hid.c_str(), nm.c_str(), luaF(mh).c_str()));
                 break;
             }
         }
@@ -4616,13 +4616,13 @@ void clStats(Cl &C, double now)
     ClStat &s = C.s;
     if (FON("cllog") &&
         (s.spawn + s.drop + s.take + s.tin + s.trej + s.deny + s.copy + s.inert + s.fail > 0 || !C.B.empty()))
-        LOG(sf("loot.cl_stat10 role=%s entries=%d bodies=%d spawn=%lld live=%lld drop=%lld fail=%lld take=%lld "
-               "tin=%lld trej=%lld rc=%lld deny=%lld copy=%lld inert=%lld dur_ms=%.1f",
-               ROLE(), (int)(HOST() ? C.K.size() : C.R.size()), (int)C.B.size(), s.spawn, s.live, s.drop, s.fail,
-               s.take, s.tin, s.trej, s.rc, s.deny, s.copy, s.inert, s.ms) +
+        LOG(fmt("loot.cl_stat10 role=%s entries=%d bodies=%d spawn=%lld live=%lld drop=%lld fail=%lld take=%lld "
+                "tin=%lld trej=%lld rc=%lld deny=%lld copy=%lld inert=%lld dur_ms=%.1f",
+                ROLE(), (int)(HOST() ? C.K.size() : C.R.size()), (int)C.B.size(), s.spawn, s.live, s.drop, s.fail,
+                s.take, s.tin, s.trej, s.rc, s.deny, s.copy, s.inert, s.ms) +
             (s.nat + s.rmv + s.gone + s.hrm > 0 || !C.M.empty() || !C.X.empty()
-                 ? sf(" nat=%lld rm=%lld hrm=%lld gone=%lld kept=%d clx=%d gc=%s", s.nat, s.rmv, s.hrm, s.gone,
-                      (int)C.M.size(), (int)C.X.size(), lf_q(E().gcStat()).c_str())
+                 ? fmt(" nat=%lld rm=%lld hrm=%lld gone=%lld kept=%d clx=%d gc=%s", s.nat, s.rmv, s.hrm, s.gone,
+                       (int)C.M.size(), (int)C.X.size(), lf_q(E().gcStat()).c_str())
                  : std::string()));
     C.s = ClStat();
     C.s.at = now;
@@ -4714,7 +4714,7 @@ std::string clOutI()
             int o = (C.open && *C.open == hid && hk) ? 1 : 0;
             std::string list = b164on() ? clEnc(clAdd(e.canon, e.q)) : e.str;
             std::string row =
-                sf("%s,%.0f,%.0f,%.0f,%lld,%lld,%d,%s", hid.c_str(), e.x, e.y, e.z, e.uid, e.ver, o, list.c_str());
+                fmt("%s,%.0f,%.0f,%.0f,%lld,%lld,%d,%s", hid.c_str(), e.x, e.y, e.z, e.uid, e.ver, o, list.c_str());
             if (e.ver > 1 || !e.acks.empty())
                 row += "," + (e.acks.empty() ? std::string("-") : join(e.acks, "+"));
             t.push_back(row);
@@ -4738,7 +4738,7 @@ std::string clOutI()
     {
         std::vector<std::string> t;
         for (auto &tk : C.T)
-            t.push_back(sf("%s,%s,%lld,%s", tk.id.c_str(), tk.hid.c_str(), tk.ver, tk.str.c_str()));
+            t.push_back(fmt("%s,%s,%lld,%s", tk.id.c_str(), tk.hid.c_str(), tk.ver, tk.str.c_str()));
         s += "#CLT:" + join(t, ";");
     }
     return s;
@@ -4993,8 +4993,8 @@ std::string idropNow(const std::string &sid, long long n)
         done += take;
         left -= take;
     }
-    LOG(sf("drop.dev_drop sid=%s n=%lld want=%lld", sid.c_str(), done, n));
-    return sf("idropnow: dropped %lld of %lld %s", done, n, sid.c_str());
+    LOG(fmt("drop.dev_drop sid=%s n=%lld want=%lld", sid.c_str(), done, n));
+    return fmt("idropnow: dropped %lld of %lld %s", done, n, sid.c_str());
 }
 } // namespace s2m_items
 

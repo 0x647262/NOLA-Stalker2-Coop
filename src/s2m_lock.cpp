@@ -3,6 +3,7 @@
 #include "s2m_mq_logic.h"
 #include "s2m_pop.h"
 #include "nola_diag.h"
+#include "nola_fmt.h"
 
 #include <algorithm>
 #include <array>
@@ -24,24 +25,7 @@ using namespace detail;
 
 namespace
 {
-std::string sf(const char *fmt, ...)
-{
-    char buf[1024];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = std::vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    if (n < 0)
-        return {};
-    if (n < (int)sizeof(buf))
-        return std::string(buf, n);
-    std::string big(n + 1, '\0');
-    va_start(ap, fmt);
-    std::vsnprintf(big.data(), big.size(), fmt, ap);
-    va_end(ap);
-    big.resize(n);
-    return big;
-}
+using nola::fmt;
 
 using nola::lf_q;
 
@@ -407,8 +391,8 @@ struct Engine::Impl
                 ++nu;
         tab.nuse = nu;
         tab.state = 1;
-        x0::log(sf("lock.table ok=1 ver=%s npcs=%d resolved=%d usables=%d trigs=%d", lf_q(tab.version).c_str(),
-                   (int)npc.size(), (int)tab.list.size(), nu, (int)tab.trig.size()));
+        x0::log(fmt("lock.table ok=1 ver=%s npcs=%d resolved=%d usables=%d trigs=%d", lf_q(tab.version).c_str(),
+                    (int)npc.size(), (int)tab.list.size(), nu, (int)tab.trig.size()));
         out = &tab;
         return true;
     }
@@ -493,8 +477,8 @@ struct Engine::Impl
         }
         if (lo)
         {
-            x0::log(sf("lock.mc_free pid=%d seq=%d why=%s dur_s=%.1f", lo->pid, lo->r.seq, lf_q(lo->r.why).c_str(),
-                       now - lo->since));
+            x0::log(fmt("lock.mc_free pid=%d seq=%d why=%s dur_s=%.1f", lo->pid, lo->r.seq, lf_q(lo->r.why).c_str(),
+                        now - lo->since));
             lo.reset();
         }
         int best = -1;
@@ -504,8 +488,8 @@ struct Engine::Impl
         if (best < 0)
             return;
         lo = McLead{best, cl[best], now};
-        x0::log(
-            sf("lock.mc_grant pid=%d seq=%d why=%s reqs=%d", best, lo->r.seq, lf_q(lo->r.why).c_str(), (int)cl.size()));
+        x0::log(fmt("lock.mc_grant pid=%d seq=%d why=%s reqs=%d", best, lo->r.seq, lf_q(lo->r.why).c_str(),
+                    (int)cl.size()));
     }
 
     std::string lo_out()
@@ -513,7 +497,7 @@ struct Engine::Impl
         if (fint("lead", 0) != 1 || !ld_mc() || !x0::is_host() || !lo || ld_mine())
             return {};
         const RawLock &r = lo->r;
-        return sf("#LO:%d,%d,%lld,%s,%.0f,%.0f,%.0f", lo->pid, r.seq, (long long)r.ts, r.why.c_str(), r.x, r.y, r.z);
+        return fmt("#LO:%d,%d,%lld,%s,%.0f,%.0f,%.0f", lo->pid, r.seq, (long long)r.ts, r.why.c_str(), r.x, r.y, r.z);
     }
 
     int ld_owner_pid()
@@ -582,8 +566,8 @@ struct Engine::Impl
             return;
         Mine m = *mine;
         mine.reset();
-        x0::log(sf("lock.free seq=%d why=%s kind=%s dur_s=%.1f", m.seq, lf_q(why).c_str(), lf_q(m.why).c_str(),
-                   x0::now() - m.at));
+        x0::log(fmt("lock.free seq=%d why=%s kind=%s dur_s=%.1f", m.seq, lf_q(why).c_str(), lf_q(m.why).c_str(),
+                    x0::now() - m.at));
     }
 
     bool ld_stale()
@@ -594,7 +578,7 @@ struct Engine::Impl
         double lim = fnum("ldwatchs", 600);
         if (!(age > lim))
             return false;
-        ld_free(sf("watchdog_timeout_%ds", (int)lim));
+        ld_free(fmt("watchdog_timeout_%ds", (int)lim));
         return true;
     }
 
@@ -639,7 +623,7 @@ struct Engine::Impl
         if (ld_peer(p))
         {
             ld_log("seg" + why,
-                   sf("lock.hold act=%s peer_why=%s peer_seq=%d", lf_q(why).c_str(), lf_q(p.why).c_str(), p.seq));
+                   fmt("lock.hold act=%s peer_why=%s peer_seq=%d", lf_q(why).c_str(), lf_q(p.why).c_str(), p.seq));
             return false;
         }
         if (ld_mine())
@@ -668,7 +652,7 @@ struct Engine::Impl
         m.timed = has_dur;
         m.until = has_dur ? now + dur : 0;
         mine = m;
-        x0::log(sf("lock.take seq=%d why=%s x=%.0f y=%.0f z=%.0f", seq, lf_q(why).c_str(), x, y, z));
+        x0::log(fmt("lock.take seq=%d why=%s x=%.0f y=%.0f z=%.0f", seq, lf_q(why).c_str(), x, y, z));
         return true;
     }
 
@@ -677,8 +661,8 @@ struct Engine::Impl
         if (!ld_mine())
             return false;
         ++deny;
-        ld_log("d" + what, sf("lock.deny act=%s seq=%d why=%s count=%d", lf_q(what).c_str(), mine->seq,
-                              lf_q(mine->why).c_str(), deny));
+        ld_log("d" + what, fmt("lock.deny act=%s seq=%d why=%s count=%d", lf_q(what).c_str(), mine->seq,
+                               lf_q(mine->why).c_str(), deny));
         return true;
     }
 
@@ -690,7 +674,7 @@ struct Engine::Impl
         Vec3 q;
         W.npc_pos(best, q);
         if (!(pk && now < pk->until))
-            x0::log(sf("lock.kill_lead ok=1 guid=%s dur_s=%s", lf_q(g).c_str(), fstr("ldkill", 3).c_str()));
+            x0::log(fmt("lock.kill_lead ok=1 guid=%s dur_s=%s", lf_q(g).c_str(), fstr("ldkill", 3).c_str()));
         pk = PeerKill{q.x, q.y, q.z, now + fnum("ldkill", 3)};
         return false;
     }
@@ -721,12 +705,12 @@ struct Engine::Impl
         else if (has_av)
         {
             bool ok = W.set_answers_vis(vw, av);
-            x0::log(sf("lock.dlg_hide act=restore ok=%d why=%s", ok ? 1 : 0, lf_q(why).c_str()));
+            x0::log(fmt("lock.dlg_hide act=restore ok=%d why=%s", ok ? 1 : 0, lf_q(why).c_str()));
             if (nola::diag::enabled())
                 nola::diag::note("L2|hide|" + std::to_string(vw.address()),
                                  std::string("off/av=") + std::to_string(av) + (ok ? "/ok" : "/fail"), x0::now(), [&] {
-                                     return sf("lock.dlg_hide act=restore ok=%d why=%s av=%d", ok ? 1 : 0,
-                                               lf_q(why).c_str(), av);
+                                     return fmt("lock.dlg_hide act=restore ok=%d why=%s av=%d", ok ? 1 : 0,
+                                                lf_q(why).c_str(), av);
                                  });
             has_av = false;
         }
@@ -794,7 +778,7 @@ struct Engine::Impl
             ds_head = (ds_head + 1) % ds_ring.size();
         }
         ds_tail_until = now + fnum("dstail", 2.0);
-        x0::log(sf("lock.ds_tx seq=%d npc=%u phrase=%s", nextSeq, npc, lf_q(std::string(phrase_sid)).c_str()));
+        x0::log(fmt("lock.ds_tx seq=%d npc=%u phrase=%s", nextSeq, npc, lf_q(std::string(phrase_sid)).c_str()));
     }
 
     std::string ds_out()
@@ -808,7 +792,7 @@ struct Engine::Impl
             ds_clear_mine();
             return {};
         }
-        std::string out = sf("#DS:%d,%lld;", x0::my_pid(), static_cast<long long>(ds_ep));
+        std::string out = fmt("#DS:%d,%lld;", x0::my_pid(), static_cast<long long>(ds_ep));
         const size_t keep = std::min<size_t>(ds_count, 8);
         const size_t start = ds_count - keep;
         for (size_t i = 0; i < keep; ++i)
@@ -816,7 +800,7 @@ struct Engine::Impl
             const DsEntry &e = ds_ring[(ds_head + start + i) % ds_ring.size()];
             if (i > 0)
                 out += '|';
-            out += sf("%d,%u,%s", e.seq, e.npc, e.phrase.c_str());
+            out += fmt("%d,%u,%s", e.seq, e.npc, e.phrase.c_str());
         }
         return out;
     }
@@ -910,8 +894,8 @@ struct Engine::Impl
             if (W.qb_pick_phrase(e.phrase))
             {
                 ds_mark_done(key);
-                x0::log(sf("lock.ds_rx act=pick pid=%d seq=%d npc=%u phrase=%s", pid, e.seq, localNpc,
-                           lf_q(e.phrase).c_str()));
+                x0::log(fmt("lock.ds_rx act=pick pid=%d seq=%d npc=%u phrase=%s", pid, e.seq, localNpc,
+                            lf_q(e.phrase).c_str()));
             }
             return true;
         }
@@ -960,9 +944,9 @@ struct Engine::Impl
                              (d.mode.empty() ? std::string("nil") : d.mode) + "/cur=" + std::to_string(cur) +
                                  "/av=" + (has_av ? std::to_string(av) : std::string("-")),
                              now, [&] {
-                                 return sf("lock.dlg_mode mode=%s vis=%d av=%s held_s=%.1f",
-                                           d.mode.empty() ? "nil" : lf_q(d.mode).c_str(), cur,
-                                           has_av ? std::to_string(av).c_str() : "nil", now - d.held_at);
+                                 return fmt("lock.dlg_mode mode=%s vis=%d av=%s held_s=%.1f",
+                                            d.mode.empty() ? "nil" : lf_q(d.mode).c_str(), cur,
+                                            has_av ? std::to_string(av).c_str() : "nil", now - d.held_at);
                              });
         }
         if (d.mode.empty() && fint("qscene", 1) == 1 && W.scene_take())
@@ -1008,7 +992,7 @@ struct Engine::Impl
                 d.mode = "held";
                 d.held_at = now;
                 d.ds_owner_pid = ld_owner_pid();
-                x0::log(sf("lock.dlg_open mode=held peer_why=%s peer_seq=%d", lf_q(p.why).c_str(), p.seq));
+                x0::log(fmt("lock.dlg_open mode=held peer_why=%s peer_seq=%d", lf_q(p.why).c_str(), p.seq));
             }
             else if (!x0::is_host() && fint("qbranch", 1) == 1 && fint("qclivendonly", 0) == 1)
             {
@@ -1060,8 +1044,8 @@ struct Engine::Impl
                 if (nola::diag::enabled())
                     nola::diag::note(
                         "L2|dlg", "released-no-close/av=" + (has_av ? std::to_string(av) : std::string("-")), now, [&] {
-                            return sf("lock.dlg_release why=peer_released vis=%d av=%s", W.answers_vis(vw),
-                                      has_av ? std::to_string(av).c_str() : "nil");
+                            return fmt("lock.dlg_release why=peer_released vis=%d av=%s", W.answers_vis(vw),
+                                       has_av ? std::to_string(av).c_str() : "nil");
                         });
                 ld_hide(vw, false, "peer_released");
                 d.ds_sh = false;
@@ -1094,12 +1078,12 @@ struct Engine::Impl
                 ++d.tries;
                 bool ok = W.close_dialog(vw);
                 if (d.tries == 1)
-                    x0::log(sf("lock.dlg_close ok=%d act=ui_close", ok ? 1 : 0));
+                    x0::log(fmt("lock.dlg_close ok=%d act=ui_close", ok ? 1 : 0));
                 if (nola::diag::enabled())
                     nola::diag::note("L2|close|" + std::to_string(vw.address()), ok ? "close-ok" : "close-fail", now,
                                      [&] {
-                                         return sf("lock.dlg_close ok=%d act=ui_close tries=%d mode=%s", ok ? 1 : 0,
-                                                   d.tries, lf_q(d.mode).c_str());
+                                         return fmt("lock.dlg_close ok=%d act=ui_close tries=%d mode=%s", ok ? 1 : 0,
+                                                    d.tries, lf_q(d.mode).c_str());
                                      });
             }
         }
@@ -1112,8 +1096,8 @@ struct Engine::Impl
         if (!ld_mine())
             return {};
         const Mine &m = *mine;
-        return sf("#LK:%s,%d,%d,%s,%.0f,%.0f,%.0f", x0::is_host() ? "h" : "c", m.seq, (int)m.ts, m.why.c_str(), m.x,
-                  m.y, m.z);
+        return fmt("#LK:%s,%d,%d,%s,%.0f,%.0f,%.0f", x0::is_host() ? "h" : "c", m.seq, (int)m.ts, m.why.c_str(), m.x,
+                   m.y, m.z);
     }
 
     void ld_tick()
@@ -1157,15 +1141,15 @@ struct Engine::Impl
         {
             if (!x0::is_host() && p.pid > 0)
             {
-                x0::log(sf("lock.tie winner=peer pid=%d seq=%d why=%s", p.pid, mine->seq, lf_q(mine->why).c_str()));
+                x0::log(fmt("lock.tie winner=peer pid=%d seq=%d why=%s", p.pid, mine->seq, lf_q(mine->why).c_str()));
                 mine.reset();
                 if (dlg && dlg->mode == "lead")
                     dlg->mode.clear();
             }
             else if (!x0::is_host())
             {
-                x0::log(sf("lock.tie winner=host my_seq=%d my_why=%s host_seq=%d host_why=%s", mine->seq,
-                           lf_q(mine->why).c_str(), p.seq, lf_q(p.why).c_str()));
+                x0::log(fmt("lock.tie winner=host my_seq=%d my_why=%s host_seq=%d host_why=%s", mine->seq,
+                            lf_q(mine->why).c_str(), p.seq, lf_q(p.why).c_str()));
                 mine.reset();
                 if (dlg && dlg->mode == "lead")
                     dlg->mode.clear();
@@ -1174,8 +1158,8 @@ struct Engine::Impl
             {
                 has_tie = true;
                 tie_seq = p.seq;
-                x0::log(sf("lock.tie winner=host cli_seq=%d cli_why=%s host_seq=%d host_why=%s", p.seq,
-                           lf_q(p.why).c_str(), mine->seq, lf_q(mine->why).c_str()));
+                x0::log(fmt("lock.tie winner=host cli_seq=%d cli_why=%s host_seq=%d host_why=%s", p.seq,
+                            lf_q(p.why).c_str(), mine->seq, lf_q(mine->why).c_str()));
             }
         }
         ld_dlg(now);
@@ -1228,8 +1212,8 @@ struct Engine::Impl
         off.clear();
         off_pos.clear();
         off_ref.clear();
-        x0::log(sf("lock.blk_free why=%s restored=%d gone=%d failed=%d pending=%d", lf_q(why).c_str(), n, gone, failed,
-                   (int)blk_pend.size()));
+        x0::log(fmt("lock.blk_free why=%s restored=%d gone=%d failed=%d pending=%d", lf_q(why).c_str(), n, gone, failed,
+                    (int)blk_pend.size()));
     }
 
     void blk_pend_tick()
@@ -1270,7 +1254,7 @@ struct Engine::Impl
             it = done ? blk_pend.erase(it) : std::next(it);
         }
         if (restored > 0 || expired > 0)
-            x0::log(sf("lock.blk_retry restored=%d expired=%d pending=%d", restored, expired, (int)blk_pend.size()));
+            x0::log(fmt("lock.blk_retry restored=%d expired=%d pending=%d", restored, expired, (int)blk_pend.size()));
     }
 
     void ld_blk_tick()
@@ -1358,12 +1342,12 @@ struct Engine::Impl
             lg_note('N', s.ref);
         }
         if (n > 0)
-            x0::log(sf("lock.blk_apply count=%d total=%d peer_why=%s peer_seq=%d", n, (int)off.size(),
-                       lf_q(p.why).c_str(), p.seq));
+            x0::log(fmt("lock.blk_apply count=%d total=%d peer_why=%s peer_seq=%d", n, (int)off.size(),
+                        lf_q(p.why).c_str(), p.seq));
         if (back > 0)
-            x0::log(sf("lock.blk_dead restored=%d", back));
+            x0::log(fmt("lock.blk_dead restored=%d", back));
         if (unblk > 0)
-            x0::log(sf("lock.blk_vend restored=%d", unblk));
+            x0::log(fmt("lock.blk_vend restored=%d", unblk));
     }
 
     void led_load()
@@ -1507,10 +1491,10 @@ struct Engine::Impl
             W.beds(beds, bedOff);
         if (npcFix + useFix > 0)
             led_save();
-        x0::log(sf("lock.ldsave tag=%s npcs=%d npc_off=%d npc_led=%d npc_fix=%d use_off=%d use_led=%d use_fix=%d "
-                   "beds=%d bed_off=%d bed_blocked=%d led_n=%d led_u=%d",
-                   lf_q(tag).c_str(), npc, npcOff, npcLed, npcFix, useOff, useLed, useFix, bed_blocked ? -1 : beds,
-                   bed_blocked ? -1 : bedOff, bed_blocked ? 1 : 0, (int)led_n.size(), (int)led_u.size()));
+        x0::log(fmt("lock.ldsave tag=%s npcs=%d npc_off=%d npc_led=%d npc_fix=%d use_off=%d use_led=%d use_fix=%d "
+                    "beds=%d bed_off=%d bed_blocked=%d led_n=%d led_u=%d",
+                    lf_q(tag).c_str(), npc, npcOff, npcLed, npcFix, useOff, useLed, useFix, bed_blocked ? -1 : beds,
+                    bed_blocked ? -1 : bedOff, bed_blocked ? 1 : 0, (int)led_n.size(), (int)led_u.size()));
     }
 
     void lg_tick()
@@ -1539,7 +1523,7 @@ struct Engine::Impl
             wv = x0::Val::I(8);
         std::string first = wv.str();
         std::string second = wv.k == x0::Val::i ? std::to_string(wv.iv + 25) : x0::Val::F(wv.num() + 25).str();
-        lg_scan(fint("ldsave", 1) >= 1, sf("pawn%d_+%ss", led_loads, (!led_passes.empty() ? first : second).c_str()));
+        lg_scan(fint("ldsave", 1) >= 1, fmt("pawn%d_+%ss", led_loads, (!led_passes.empty() ? first : second).c_str()));
     }
 
     bool guid_cand_match(const Ref &best, const std::string &hex)
@@ -1628,7 +1612,7 @@ struct Engine::Impl
         if (nm.empty())
             nm = "?";
         ch_log("k" + g,
-               sf("lock.choice_deny act=shot guid=%s npc=%s count=%d", lf_q(g).c_str(), lf_q(nm).c_str(), c_shots));
+               fmt("lock.choice_deny act=shot guid=%s npc=%s count=%d", lf_q(g).c_str(), lf_q(nm).c_str(), c_shots));
         return true;
     }
 
@@ -1647,8 +1631,8 @@ struct Engine::Impl
         if (fint("lead", 0) == 1)
             return ld_deny("trig:" + s + ":" + q);
         ++c_trig;
-        ch_log("t" + s, sf("lock.choice_deny act=trig sid=%s seq=%s tier=%d count=%d", lf_q(s).c_str(), lf_q(q).c_str(),
-                           tier, c_trig));
+        ch_log("t" + s, fmt("lock.choice_deny act=trig sid=%s seq=%s tier=%d count=%d", lf_q(s).c_str(),
+                            lf_q(q).c_str(), tier, c_trig));
         return true;
     }
 
@@ -1684,7 +1668,7 @@ struct Engine::Impl
             return ld_deny("use:" + k);
         ++c_use;
         ch_log("u" + k,
-               sf("lock.choice_deny act=use key=%s guid=%s count=%d", lf_q(k).c_str(), lf_q(hx).c_str(), c_use));
+               fmt("lock.choice_deny act=use key=%s guid=%s count=%d", lf_q(k).c_str(), lf_q(hx).c_str(), c_use));
         return true;
     }
 
@@ -1715,7 +1699,7 @@ struct Engine::Impl
         }
         int left = (int)offk.size();
         if (n > 0)
-            x0::log(sf("lock.use_restore count=%d far_left=%d", n, left));
+            x0::log(fmt("lock.use_restore count=%d far_left=%d", n, left));
         return false;
     }
 
@@ -1762,8 +1746,8 @@ struct Engine::Impl
             if (n > 0)
             {
                 ++c_blk;
-                ch_log("b" + u.key, sf("lock.choice_block act=use key=%s guid=%s prompts=%d count=%d",
-                                       lf_q(u.key).c_str(), lf_q(u.hex).c_str(), n, c_blk));
+                ch_log("b" + u.key, fmt("lock.choice_block act=use key=%s guid=%s prompts=%d count=%d",
+                                        lf_q(u.key).c_str(), lf_q(u.hex).c_str(), n, c_blk));
             }
         }
     }
@@ -1773,7 +1757,7 @@ struct Engine::Impl
         if (!vt.has_av || !has(vw))
             return;
         bool ok = W.set_answers_vis(vw, vt.av);
-        x0::log(sf("lock.vend_restore ok=%d why=%s", ok ? 1 : 0, lf_q(why).c_str()));
+        x0::log(fmt("lock.vend_restore ok=%d why=%s", ok ? 1 : 0, lf_q(why).c_str()));
         vt.has_av = false;
     }
 
@@ -1847,9 +1831,9 @@ struct Engine::Impl
                 if (row || near15)
                     nola::diag::note("SYNC|vend|near", row ? "match" : "outside-vendtr", now, [&] {
                         const s2m_pop::VendHit &h = row ? *row : vh15;
-                        return sf("lock.vend_near ok=%d why=%s kind=%s obj=%s dist_cm=%.0f vendtr_cm=%.0f", row ? 1 : 0,
-                                  row ? "matched" : "outside_vendtr", lf_q(h.kind).c_str(), lf_q(h.obj).c_str(), h.dist,
-                                  vr);
+                        return fmt("lock.vend_near ok=%d why=%s kind=%s obj=%s dist_cm=%.0f vendtr_cm=%.0f",
+                                   row ? 1 : 0, row ? "matched" : "outside_vendtr", lf_q(h.kind).c_str(),
+                                   lf_q(h.obj).c_str(), h.dist, vr);
                     });
             }
             if (!row)
@@ -1858,8 +1842,8 @@ struct Engine::Impl
             // medic's counter is matched to the row by nearness alone and must still get its trade window.
             if (row->dist <= kSvcMatchCm && vend_keeps_dialog(row->kind))
             {
-                x0::log(sf("lock.vend_open act=skip why=service_answers kind=%s obj=%s dist_cm=%.0f",
-                           lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist));
+                x0::log(fmt("lock.vend_open act=skip why=service_answers kind=%s obj=%s dist_cm=%.0f",
+                            lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist));
                 vt.st = "svc";
                 vt.gone_at = 0;
                 return;
@@ -1869,8 +1853,8 @@ struct Engine::Impl
             std::string fn = tech ? "UIDialogOpenUpgrade" : "UIDialogOpenTrade";
             if (fint("vendtrade", 0) != 1)
             {
-                x0::log(sf("lock.vend_open act=dry_run kind=%s obj=%s dist_cm=%.0f hint=%d fn=%s",
-                           lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist, hint, fn.c_str()));
+                x0::log(fmt("lock.vend_open act=dry_run kind=%s obj=%s dist_cm=%.0f hint=%d fn=%s",
+                            lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist, hint, fn.c_str()));
                 return;
             }
             int cur = W.answers_vis(vw);
@@ -1881,8 +1865,8 @@ struct Engine::Impl
                 W.set_answers_vis(vw, 1);
             }
             bool ok = W.open_trade(vw, tech);
-            x0::log(sf("lock.vend_open ok=%d kind=%s obj=%s dist_cm=%.0f hint=%d fn=%s", ok ? 1 : 0,
-                       lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist, hint, fn.c_str()));
+            x0::log(fmt("lock.vend_open ok=%d kind=%s obj=%s dist_cm=%.0f hint=%d fn=%s", ok ? 1 : 0,
+                        lf_q(row->kind).c_str(), lf_q(row->obj).c_str(), row->dist, hint, fn.c_str()));
             if (!ok)
             {
                 // No trade view will follow: put the dialog's answers back now instead of waiting out the 3 s
@@ -1901,7 +1885,7 @@ struct Engine::Impl
             if (!has(vw))
             {
                 vt.st = "trade";
-                x0::log(sf("lock.vend_state act=trade_opened dur_s=%.1f", now - vt.t1));
+                x0::log(fmt("lock.vend_state act=trade_opened dur_s=%.1f", now - vt.t1));
             }
             else if (now - vt.t1 >= 3)
             {
@@ -1917,7 +1901,7 @@ struct Engine::Impl
                 bool ok = W.close_dialog(vw);
                 vt.st = "closing";
                 vt.t1 = now;
-                x0::log(sf("lock.vend_state ok=%d act=trade_close_dlg", ok ? 1 : 0));
+                x0::log(fmt("lock.vend_state ok=%d act=trade_close_dlg", ok ? 1 : 0));
             }
             else if (!W.interacted_actor(nullptr))
             {
@@ -1933,14 +1917,14 @@ struct Engine::Impl
                 vt.on = false;
                 vt.st = "svc";
                 vt.gone_at = 0;
-                x0::log(sf("lock.vend_state act=manual_trade_closed dur_s=%.1f", now - vt.t1));
+                x0::log(fmt("lock.vend_state act=manual_trade_closed dur_s=%.1f", now - vt.t1));
             }
             else if (!W.interacted_actor(nullptr))
             {
                 vt.on = false;
                 vt.st.clear();
                 vt.gone_at = 0;
-                x0::log(sf("lock.vend_state act=manual_trade_closed_dlg_gone dur_s=%.1f", now - vt.t1));
+                x0::log(fmt("lock.vend_state act=manual_trade_closed_dlg_gone dur_s=%.1f", now - vt.t1));
             }
         }
         else if (vt.st == "closing")
@@ -1948,7 +1932,7 @@ struct Engine::Impl
             if (!has(vw))
             {
                 vt.on = false;
-                x0::log(sf("lock.vend_state act=dlg_closed dur_s=%.1f", now - vt.t1));
+                x0::log(fmt("lock.vend_state act=dlg_closed dur_s=%.1f", now - vt.t1));
             }
             else if (now - vt.t1 >= 2)
             {
@@ -2322,10 +2306,10 @@ int mq_flag(bool episode_on, bool sleeping, bool dialog, MqEpisode &ep)
     {
         ep.on = true;
         if (sleeping)
-            x0::log(sf("lock.mq kind=%s why=sleeping", dialog ? "dialog" : "cinematic"));
+            x0::log(fmt("lock.mq kind=%s why=sleeping", dialog ? "dialog" : "cinematic"));
         else
-            x0::log(sf("lock.mq kind=%s sid=%s age_s=%.1f", dialog ? "dialog" : "cinematic", lf_q(g_mq.sid).c_str(),
-                       now - g_mq.at));
+            x0::log(fmt("lock.mq kind=%s sid=%s age_s=%.1f", dialog ? "dialog" : "cinematic", lf_q(g_mq.sid).c_str(),
+                        now - g_mq.at));
     }
     return ep.on ? 1 : 0;
 }
@@ -2481,12 +2465,12 @@ std::string hex_of_guid(const Ref &o)
         return {};
     if (!a && !b && !c && !d)
         return {};
-    return sf("%08X%08X%08X%08X", (uint32_t)a, (uint32_t)b, (uint32_t)c, (uint32_t)d);
+    return fmt("%08X%08X%08X%08X", (uint32_t)a, (uint32_t)b, (uint32_t)c, (uint32_t)d);
 }
 
 std::string door_key(const Vec3 &q)
 {
-    return sf("%.0f,%.0f,%.0f", q.x / 10, q.y / 10, q.z / 10);
+    return fmt("%.0f,%.0f,%.0f", q.x / 10, q.y / 10, q.z / 10);
 }
 
 struct ProdWorld : World
@@ -2886,18 +2870,18 @@ void vend_tap_flush(double now)
         return;
     const bool endOpen = static_cast<bool>(dialog_on_screen(0.05));
     const std::string st = nola::time::st(x0::wall_ms());
-    x0::log(sf("lock.vend_tap actor=%s uid=%s alive=%d own=%d x=%.0f y=%.0f z=%.0f npc_int=%d ic_act=%d ic_tot=%d "
-               "vend15=%s vendtr_cm=%.0f vend_in=%d dlg_open=%d dlg_at_ms=%d dlg_end=%d hint=%d ans=%d peer_lead=%d "
-               "qmuteact=%d vendtrade=%d ldblk=%d%s",
-               lf_q(g_vtd.actor).c_str(), g_vtd.uid.empty() ? "-" : lf_q(g_vtd.uid).c_str(), g_vtd.alive, g_vtd.own,
-               g_vtd.pos.x, g_vtd.pos.y, g_vtd.pos.z, g_vtd.npcInt, g_vtd.icAct, g_vtd.icTot,
-               lf_q(g_vtd.vend15).c_str(), g_vtd.vendTr, g_vtd.vendIn, g_vtd.dlgOpen, g_vtd.dlgAtMs, endOpen ? 1 : 0,
-               g_vtd.hint, g_vtd.ans, g_vtd.peerLead, g_vtd.fQmute, g_vtd.fVtrade, g_vtd.fLdblk, st.c_str()));
+    x0::log(fmt("lock.vend_tap actor=%s uid=%s alive=%d own=%d x=%.0f y=%.0f z=%.0f npc_int=%d ic_act=%d ic_tot=%d "
+                "vend15=%s vendtr_cm=%.0f vend_in=%d dlg_open=%d dlg_at_ms=%d dlg_end=%d hint=%d ans=%d peer_lead=%d "
+                "qmuteact=%d vendtrade=%d ldblk=%d%s",
+                lf_q(g_vtd.actor).c_str(), g_vtd.uid.empty() ? "-" : lf_q(g_vtd.uid).c_str(), g_vtd.alive, g_vtd.own,
+                g_vtd.pos.x, g_vtd.pos.y, g_vtd.pos.z, g_vtd.npcInt, g_vtd.icAct, g_vtd.icTot,
+                lf_q(g_vtd.vend15).c_str(), g_vtd.vendTr, g_vtd.vendIn, g_vtd.dlgOpen, g_vtd.dlgAtMs, endOpen ? 1 : 0,
+                g_vtd.hint, g_vtd.ans, g_vtd.peerLead, g_vtd.fQmute, g_vtd.fVtrade, g_vtd.fLdblk, st.c_str()));
     if (nola::diag::enabled())
         nola::diag::note("SYNC|vend|tap|" + g_vtd.vend15, g_vtd.dlgOpen ? "open" : "no_dlg", now, [&] {
-            return sf("lock.vend_tap vend=%s uid=%s dlg=%d at_ms=%d hint=%d ans=%d%s", lf_q(g_vtd.vend15).c_str(),
-                      g_vtd.uid.empty() ? "-" : lf_q(g_vtd.uid).c_str(), g_vtd.dlgOpen, g_vtd.dlgAtMs, g_vtd.hint,
-                      g_vtd.ans, st.c_str());
+            return fmt("lock.vend_tap vend=%s uid=%s dlg=%d at_ms=%d hint=%d ans=%d%s", lf_q(g_vtd.vend15).c_str(),
+                       g_vtd.uid.empty() ? "-" : lf_q(g_vtd.uid).c_str(), g_vtd.dlgOpen, g_vtd.dlgAtMs, g_vtd.hint,
+                       g_vtd.ans, st.c_str());
         });
     g_vtd.active = false;
 }
@@ -2966,7 +2950,7 @@ void vend_tap_diag_tick()
             s2m_pop::VendHit vh;
             if (s2m_pop::vendorNear(g_vtd.pos.x, g_vtd.pos.y, g_vtd.pos.z, 1500.0, vh))
             {
-                g_vtd.vend15 = sf("%s:%s@%.0fcm", vh.kind.c_str(), vh.obj.c_str(), vh.dist);
+                g_vtd.vend15 = fmt("%s:%s@%.0fcm", vh.kind.c_str(), vh.obj.c_str(), vh.dist);
                 g_vtd.vendIn = vh.dist <= g_vtd.vendTr ? 1 : 0;
             }
         }

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "s2m_quest.h"
+#include "nola_fmt.h"
 #include "s2m_quest_pickup.h"
 #include "s2m_dlgview.h"
 #include "s2m_evstream.h"
@@ -713,7 +714,7 @@ int nv();
 int qbForce(Qb &B, const std::string &node, const std::string &pin, bool fin, std::string &err);
 s2m_save::QState &SQ();
 std::map<std::string, EvRow> *evTab();
-std::string F(const char *f, ...);
+using nola::fmt;
 std::string asciiLower(std::string_view s);
 std::string join(const std::vector<std::string> &v, const char *sep);
 std::string part(const char *tag);

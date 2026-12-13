@@ -18,6 +18,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include "nola_fmt.h"
 #include "nola_math.h"
 #include "s2m_armor_logic.h"
 
@@ -53,32 +54,7 @@ struct Ctx
     }
 };
 
-inline std::string fmt(const char *f, ...)
-{
-    char b[2048];
-    va_list a, a2;
-    va_start(a, f);
-    va_copy(a2, a);
-    int n = std::vsnprintf(b, sizeof b, f, a);
-    va_end(a);
-    if (n < 0)
-    {
-        va_end(a2);
-        return std::string();
-    }
-    if (static_cast<size_t>(n) < sizeof b)
-    {
-        va_end(a2);
-        return std::string(b, static_cast<size_t>(n));
-    }
-    std::string out(static_cast<size_t>(n), '\0');
-    int n2 = std::vsnprintf(out.data(), out.size() + 1, f, a2);
-    va_end(a2);
-    if (n2 < 0)
-        return std::string();
-    out.resize(static_cast<size_t>(std::min(n2, n)));
-    return out;
-}
+using nola::fmt;
 
 inline std::string num(double v)
 {

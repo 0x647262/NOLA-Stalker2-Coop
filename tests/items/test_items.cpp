@@ -7471,7 +7471,7 @@ static int lootDropArtifactFixes()
             check(ci > 0 && c.acts[ci].hid, "drop tombstone: the drop is retired when the registry loses it");
             check(c.hasLog("drop.local_hide why=gone_from_registry id=1.0.1 actor=" + c.acts[ci].name +
                            " valid_after_destroy=1 retired=1 pos=" +
-                           s2m_items::detail::sf("%.0f,%.0f,%.0f", rest.x, rest.y, rest.z - 50000.0)),
+                           nola::fmt("%.0f,%.0f,%.0f", rest.x, rest.y, rest.z - 50000.0)),
                   "drop tombstone: the retire log names the actor, whether it outlived destroy and where it ended up");
             const Obj o = c.objOf(ci);
             for (int round = 0; round < 2; ++round)

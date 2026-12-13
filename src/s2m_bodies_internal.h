@@ -76,7 +76,7 @@ extern int g_cv;
 extern int g_shN[x0::kMaxClients];
 extern bool g_inv;
 bool multi();
-std::string lf_quote(std::string_view s);
+using nola::lf_q;
 void LOG(x0::LogLevel lvl, const std::string &s);
 void LOG(const std::string &s);
 void LOG_LVL(uint8_t lv, const std::string &s);

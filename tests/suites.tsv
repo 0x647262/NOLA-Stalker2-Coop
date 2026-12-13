@@ -53,6 +53,6 @@ worn	par	10		build worn/build_test
 lockbehind	par	5		py lockbehind/test_gen_lockbehind.py	tools/gen_lockbehind.py;data/s2u_lockbehind.tsv;src/s2m_lockbehind*
 mod_overlay	par	15		py mod_overlay/test_mod_overlay.py ;; build mod_overlay/build_test	tools/mod_overlay.py;tests/mod_overlay/*;tools/check_ci_data.py;src/s2x_overlay_logic.h;src/s2x_data.rc;data/flags.tsv;FLAGS.md
 mod_patch	par	5		py mod_patch/test_gen_mod_patch.py	tools/gen_mod_patch.py;tests/mod_patch/*
-log	par	5		build log/build_test	src/s2x_log_sink.h;src/s2x_lua.cpp;src/s2x_fr.cpp;tests/log/*;tools/log_audit.py
+log	par	5		build log/build_test	src/s2x_log_sink.h;src/s2x_lua.cpp;src/s2x_fr.cpp;tests/log/*;tools/log_audit.py;src/nola_fmt.h;src/nola_loglevel.h
 eos	par	10		build eos/build_test	src/s2r_eos*;tests/eos/*
 wshot	par	20		build wshot/build_test	src/s2m_wshot*;src/s2m_audio_logic.h;src/s2m_wsub_logic.h;src/s2m_wvoice_logic.h;tests/wshot/*

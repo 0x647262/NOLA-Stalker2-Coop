@@ -210,8 +210,8 @@ Ap &apInit()
         maxDet = std::max(maxDet, kv.second);
     P.maxDetWork = maxDet > 0.0 ? maxDet : 10000.0;
     if (ovShow || ovWork)
-        LOG(sf("items.det_cfg_override count=%d show=%d work=%d maxwork=%.0f", (int)detOvs.size(), ovShow, ovWork,
-               P.maxDetWork));
+        LOG(fmt("items.det_cfg_override count=%d show=%d work=%d maxwork=%.0f", (int)detOvs.size(), ovShow, ovWork,
+                P.maxDetWork));
     if (HOST())
     {
         s2m_vault_cloud_ensure_restored();
@@ -528,8 +528,8 @@ void apApplyMirrorStealth(Ap &P, AuthMirror &M, Obj pw, const V3 &ppv, bool hasP
         // The bolt never runs native artifact physics locally.
         E().setArtifactPhysics(M.o, takeable && M.sid != "AArtifactWeirdBolt");
         if (transitioned)
-            LOG(sf("items.art_auth_reveal hostKey=%s sid=%s by=%s", M.hostKey.c_str(), M.sid.c_str(),
-                   M.hostRev ? "host" : "detector"));
+            LOG(fmt("items.art_auth_reveal hostKey=%s sid=%s by=%s", M.hostKey.c_str(), M.sid.c_str(),
+                    M.hostRev ? "host" : "detector"));
     }
     else
     {
@@ -564,7 +564,7 @@ void apSave(Ap &P)
 {
     std::string out;
     for (auto &kv : P.taken)
-        out += sf("%d\t%.0f\t%d\t%d\n", kv.first, kv.second.until, kv.second.count, kv.second.myCount);
+        out += fmt("%d\t%.0f\t%d\t%d\n", kv.first, kv.second.until, kv.second.count, kv.second.myCount);
     E().writeText("art_taken.txt", out);
     if (HOST())
         s2m_vault_cloud_mirror_file("art_taken.txt");
@@ -603,8 +603,8 @@ bool artTaken(int i, const std::string &who)
     apSave(P);
     if (pl.proto == "WeirdKettleArtifactSpawner")
         E().disableMistTeleport();
-    LOG(sf("items.art_empty place=%d sid=%s who=%s n=%d cool_s=%lld", i, pl.sid.substr(0, 8).c_str(), who.c_str(),
-           tk.count, FI("artcool", 5400)));
+    LOG(fmt("items.art_empty place=%d sid=%s who=%s n=%d cool_s=%lld", i, pl.sid.substr(0, 8).c_str(), who.c_str(),
+            tk.count, FI("artcool", 5400)));
     return true;
 }
 std::string apOut()
@@ -676,7 +676,7 @@ void apSilence(Ap &P, const std::string &id, Obj o, bool on)
             }
         }
     }
-    LOG(sf("items.art_mute act=%s id=%s comps=%d", on ? "mute" : "wake", lf_q(id).c_str(), n));
+    LOG(fmt("items.art_mute act=%s id=%s comps=%d", on ? "mute" : "wake", lf_q(id).c_str(), n));
 }
 void apTick()
 {
@@ -771,12 +771,12 @@ void apTick()
         T.done = true;
         if (now < P.quiet)
         {
-            LOG(sf("items.art_skip why=quiet_window place=%d how=%s", *T.place, how));
+            LOG(fmt("items.art_skip why=quiet_window place=%d how=%s", *T.place, how));
             return;
         }
         if (T.pd.value_or(1e9) > F("artreach", 600))
         {
-            LOG(sf("items.art_skip why=out_of_reach place=%d how=%s dist_cm=%.0f", *T.place, how, T.pd.value_or(0)));
+            LOG(fmt("items.art_skip why=out_of_reach place=%d how=%s dist_cm=%.0f", *T.place, how, T.pd.value_or(0)));
             return;
         }
         if (P.hid.count(id))
@@ -794,7 +794,7 @@ void apTick()
             P.myPend[pl] = {expTot, now + 5.0};
             itemSendI("A", std::to_string(pl), "x", "1", true);
         }
-        LOG(sf("items.art_take place=%d how=%s mine=%d", pl, how, P.myCount[pl]));
+        LOG(fmt("items.art_take place=%d how=%s mine=%d", pl, how, P.myCount[pl]));
     };
     struct LiveArt
     {
@@ -1023,8 +1023,8 @@ void apAuthClear(Ap &P, const char *why, bool restoreParked)
         }
     }
     if (!P.authMirrors.empty() || !P.authLive.empty() || !P.authParked.empty())
-        LOG(sf("items.art_auth_clear why=%s mirrors=%d live=%d parked=%d", lf_q(why).c_str(), (int)P.authMirrors.size(),
-               (int)P.authLive.size(), (int)P.authParked.size()));
+        LOG(fmt("items.art_auth_clear why=%s mirrors=%d live=%d parked=%d", lf_q(why).c_str(),
+                (int)P.authMirrors.size(), (int)P.authLive.size(), (int)P.authParked.size()));
     P.authMirrors.clear();
     P.authMirrorObjs.clear();
     P.authClaimedKeys.clear();
@@ -1072,7 +1072,7 @@ void apModeSwitch(Ap &P, int newMode)
         apAuthClear(P, "mode_switch", true);
     }
     P.lastMode = newMode;
-    LOG(sf("items.art_mode from=%d to=%d", oldMode, newMode));
+    LOG(fmt("items.art_mode from=%d to=%d", oldMode, newMode));
 }
 
 std::string apAuthTokForPid(int pid)
@@ -1109,7 +1109,7 @@ bool artAuthClaim(const std::string &hostKey, const std::string &sid, int pid)
         }
         if (a.sid == "AArtifactWeirdKettle")
             E().disableMistTeleport();
-        LOG(sf("items.art_auth_win hostKey=%s pid=%d sid=%s", hostKey.c_str(), pid, a.sid.c_str()));
+        LOG(fmt("items.art_auth_win hostKey=%s pid=%d sid=%s", hostKey.c_str(), pid, a.sid.c_str()));
         return true;
     }
     auto wit = P.authWinners.find(hostKey);
@@ -1118,8 +1118,8 @@ bool artAuthClaim(const std::string &hostKey, const std::string &sid, int pid)
     long long rseq = ++P.authRevSeq;
     std::string tok = apAuthTokForPid(pid);
     P.authRevokes.push_back(AuthRevoke{rseq, pid, tok, hostKey, sid, now});
-    LOG(sf("items.art_auth_lose hostKey=%s pid=%d tok=%s sid=%s rev=%lld", hostKey.c_str(), pid, tok.c_str(),
-           sid.c_str(), rseq));
+    LOG(fmt("items.art_auth_lose hostKey=%s pid=%d tok=%s sid=%s rev=%lld", hostKey.c_str(), pid, tok.c_str(),
+            sid.c_str(), rseq));
     return true;
 }
 
@@ -1133,9 +1133,9 @@ std::string apAuthOutAR()
     {
         const AuthArt &a = kv.second;
         if (a.revealed)
-            items.push_back(sf("%s;%s;%.0f;%.0f;%.0f", a.hostKey.c_str(), a.sid.c_str(), a.pos.x, a.pos.y, a.pos.z));
+            items.push_back(fmt("%s;%s;%.0f;%.0f;%.0f", a.hostKey.c_str(), a.sid.c_str(), a.pos.x, a.pos.y, a.pos.z));
         else
-            items.push_back(sf("%s;%s;%.0f;%.0f;%.0f;0", a.hostKey.c_str(), a.sid.c_str(), a.pos.x, a.pos.y, a.pos.z));
+            items.push_back(fmt("%s;%s;%.0f;%.0f;%.0f;0", a.hostKey.c_str(), a.sid.c_str(), a.pos.x, a.pos.y, a.pos.z));
     }
     return items.empty() ? std::string("#AR:-") : "#AR:" + join(items, "|");
 }
@@ -1154,7 +1154,7 @@ std::string apAuthOutAL()
         if (now - r.t >= win)
             continue;
         keep.push_back(r);
-        items.push_back(sf("%lld;%d;%s;%s;%s", r.seq, r.pid, r.tok.c_str(), r.hostKey.c_str(), r.sid.c_str()));
+        items.push_back(fmt("%lld;%d;%s;%s;%s", r.seq, r.pid, r.tok.c_str(), r.hostKey.c_str(), r.sid.c_str()));
     }
     P.authRevokes = std::move(keep);
     return items.empty() ? std::string() : "#AL:" + join(items, "|");
@@ -1347,9 +1347,9 @@ void apHostAuthTick()
                     const pure::ArtMove mv = pure::artMoveOf(A.sid, natMove);
                     if (dDist(q, A.moveLogPos) > 15.0 && now - A.moveLogAt >= pure::artMoveLogGap(mv))
                     {
-                        LOG(sf("items.art_auth_move hostKey=%s sid=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
-                               A.hostKey.c_str(), A.sid.c_str(), A.moveLogPos.x, A.moveLogPos.y, A.moveLogPos.z, q.x,
-                               q.y, q.z));
+                        LOG(fmt("items.art_auth_move hostKey=%s sid=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
+                                A.hostKey.c_str(), A.sid.c_str(), A.moveLogPos.x, A.moveLogPos.y, A.moveLogPos.z, q.x,
+                                q.y, q.z));
                         A.moveLogPos = q;
                         A.moveLogAt = now;
                     }
@@ -1362,7 +1362,7 @@ void apHostAuthTick()
             if (sid.empty())
             {
                 if (P.authSkippedActors.insert(name).second)
-                    LOG(sf("items.art_auth_skip why=no_sid actor=%s cls=%s", lf_q(name).c_str(), lf_q(cls).c_str()));
+                    LOG(fmt("items.art_auth_skip why=no_sid actor=%s cls=%s", lf_q(name).c_str(), lf_q(cls).c_str()));
                 continue;
             }
             bool detReq = true;
@@ -1413,8 +1413,8 @@ void apHostAuthTick()
             A.fleeLeft = weird ? 0 : (2 + (int)(fhash % 7u));
             P.authLive[hk] = std::move(A);
             P.authByActor[name] = hk;
-            LOG(sf("items.art_auth_reg hostKey=%s sid=%s rev=%d pos=%.0f,%.0f,%.0f", hk.c_str(), sid.c_str(),
-                   rev ? 1 : 0, q.x, q.y, q.z));
+            LOG(fmt("items.art_auth_reg hostKey=%s sid=%s rev=%d pos=%.0f,%.0f,%.0f", hk.c_str(), sid.c_str(),
+                    rev ? 1 : 0, q.x, q.y, q.z));
         }
         for (auto it = P.authParked.begin(); it != P.authParked.end();)
         {
@@ -1497,8 +1497,8 @@ void apHostAuthTick()
                         a.detByHost = false;
                         a.hidByUs = true;
                         E().ioUrgent("ar");
-                        LOG(sf("items.art_auth_hide hostKey=%s sid=%s why=out_of_range", a.hostKey.c_str(),
-                               a.sid.c_str()));
+                        LOG(fmt("items.art_auth_hide hostKey=%s sid=%s why=out_of_range", a.hostKey.c_str(),
+                                a.sid.c_str()));
                     }
                 }
                 continue;
@@ -1513,8 +1513,8 @@ void apHostAuthTick()
                 E().setInteraction(a.o, true);
                 E().setArtifactPhysics(a.o, true);
                 E().ioUrgent("ar");
-                LOG(sf("items.art_auth_reveal hostKey=%s sid=%s by=remote_detector view=%d", a.hostKey.c_str(),
-                       a.sid.c_str(), v));
+                LOG(fmt("items.art_auth_reveal hostKey=%s sid=%s by=remote_detector view=%d", a.hostKey.c_str(),
+                        a.sid.c_str(), v));
             };
             // A re-hidden artifact must come back for the host's own detector too.
             // Throttled: the native state can lag our reveal by a few ticks.
@@ -1596,8 +1596,8 @@ void apHostAuthTick()
                             a.fleeAt = now;
                             a.fleeLeft -= 1;
                             E().ioUrgent("ar");
-                            LOG(sf("items.art_flee hostKey=%s sid=%s view=%d left=%d to=%.0f,%.0f,%.0f",
-                                   a.hostKey.c_str(), a.sid.c_str(), v, a.fleeLeft, tgt.x, tgt.y, tgt.z));
+                            LOG(fmt("items.art_flee hostKey=%s sid=%s view=%d left=%d to=%.0f,%.0f,%.0f",
+                                    a.hostKey.c_str(), a.sid.c_str(), v, a.fleeLeft, tgt.x, tgt.y, tgt.z));
                             break;
                         }
                         if (dist <= showRad)
@@ -1650,8 +1650,8 @@ void apHostAuthTick()
                     P.authClaimedKeys.erase(f[3]);
                     mirrorInv0.erase(f[3]);
                 }
-                LOG(sf("items.art_auth_revoke hostKey=%s sid=%s ok=%d rm=%lld", f[3].c_str(), f[4].c_str(), ok ? 1 : 0,
-                       rm));
+                LOG(fmt("items.art_auth_revoke hostKey=%s sid=%s ok=%d rm=%lld", f[3].c_str(), f[4].c_str(), ok ? 1 : 0,
+                        rm));
             }
         }
         for (auto it = P.authRevSeen.begin(); it != P.authRevSeen.end();)
@@ -1672,7 +1672,7 @@ void apHostAuthTick()
         E().ioUrgent("item_claim");
         if (std::string(sid) == "AArtifactWeirdKettle")
             E().disableMistTeleport();
-        LOG(sf("items.art_auth_claim hostKey=%s sid=%s", M.hostKey.c_str(), sid));
+        LOG(fmt("items.art_auth_claim hostKey=%s sid=%s", M.hostKey.c_str(), sid));
     };
     for (auto it = P.authMirrors.begin(); it != P.authMirrors.end();)
     {
@@ -1804,8 +1804,8 @@ void apHostAuthTick()
                 mirrorInv0.erase(M.hostKey);
         }
         apApplyMirrorStealth(P, M, pw, ppv, hasPp, true, now);
-        LOG(sf("items.art_auth_bind hostKey=%s sid=%s actor=%s rev=%d dist_cm=%.0f", M.hostKey.c_str(), M.sid.c_str(),
-               E().name(found).c_str(), M.revealed ? 1 : 0, bd));
+        LOG(fmt("items.art_auth_bind hostKey=%s sid=%s actor=%s rev=%d dist_cm=%.0f", M.hostKey.c_str(), M.sid.c_str(),
+                E().name(found).c_str(), M.revealed ? 1 : 0, bd));
         return true;
     };
 
@@ -2133,7 +2133,7 @@ void apBeforeSave()
         }
     }
     if (restored > 0)
-        LOG(sf("items.art_before_save restored=%d", restored));
+        LOG(fmt("items.art_before_save restored=%d", restored));
 }
 
 } // namespace detail

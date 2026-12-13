@@ -58,25 +58,6 @@ namespace detail
 {
 Env *g_env = nullptr;
 
-std::string sf(const char *fmt, ...)
-{
-    char b[4096];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = vsnprintf(b, sizeof b, fmt, ap);
-    va_end(ap);
-    if (n < 0)
-        return std::string();
-    if (n < (int)sizeof b)
-        return std::string(b, (size_t)n);
-    std::string r((size_t)n + 1, '\0');
-    va_start(ap, fmt);
-    vsnprintf(&r[0], r.size(), fmt, ap);
-    va_end(ap);
-    r.resize((size_t)n);
-    return r;
-}
-
 bool isW(char c)
 {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -218,12 +199,12 @@ std::string bstr(bool b)
 std::string luaF(double v)
 {
     if (std::floor(v) == v && std::fabs(v) < 1e15)
-        return sf("%.1f", v);
-    return sf("%.14g", v);
+        return fmt("%.1f", v);
+    return fmt("%.14g", v);
 }
 std::string lld(long long v)
 {
-    return sf("%lld", v);
+    return fmt("%lld", v);
 }
 std::string uidStr(const std::optional<long long> &u)
 {
@@ -310,7 +291,7 @@ bool PARTV(const char *tag, std::string &out, int v)
 }
 std::string vTok(int v)
 {
-    return sf("%d.%d", E().viewPid(v), E().viewSessions(v));
+    return fmt("%d.%d", E().viewPid(v), E().viewSessions(v));
 }
 int tokPid(const std::string &t)
 {
@@ -785,7 +766,7 @@ std::set<std::string> &mineSet()
                 out += k + "\n";
             }
         E().writeText(mineFile(), out);
-        LOG(sf("items.taken_migrate ok=1 file=%s from=taken.txt keys=%d", mineFile(), n));
+        LOG(fmt("items.taken_migrate ok=1 file=%s from=taken.txt keys=%d", mineFile(), n));
     }
     return T.mine;
 }
@@ -930,7 +911,7 @@ void tkReset(const std::string &why)
     st.ap.taken.clear();
     st.ap.myCount.clear();
     st.ap.myPend.clear();
-    LOG(sf("items.taken_reset why=%s dropped=%d", lf_q(why).c_str(), (int)n));
+    LOG(fmt("items.taken_reset why=%s dropped=%d", lf_q(why).c_str(), (int)n));
 }
 std::string tkTag(const std::string &s, std::vector<std::string> &keys, uint64_t &epoch)
 {
@@ -953,7 +934,7 @@ std::string corpseKey(Obj o)
 {
     V3 q;
     E().loc(o, q);
-    return sf("corpse@%.0f,%.0f", q.x / 100, q.y / 100);
+    return fmt("corpse@%.0f,%.0f", q.x / 100, q.y / 100);
 }
 Obj findPawnByName(const std::string &id)
 {
@@ -998,7 +979,7 @@ std::string gPos(double x, double y, double z)
 {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
         return {};
-    return sf("%.0f,%.0f,%.0f", x, y, z);
+    return fmt("%.0f,%.0f,%.0f", x, y, z);
 }
 constexpr double G_RADIUS = 15;
 constexpr double G_MARGIN = 3;
@@ -1235,7 +1216,7 @@ GMatch gPickBest(const std::vector<GMatch> &copies, const V3 &at, const std::str
         if (now - G.unblockAt >= 10.0)
         {
             G.unblockAt = now;
-            LOG(sf("items.ground_unblock key=%s dist_cm=%.1f total=%lld", lf_q(key).c_str(), first, G.unblockN));
+            LOG(fmt("items.ground_unblock key=%s dist_cm=%.1f total=%lld", lf_q(key).c_str(), first, G.unblockN));
         }
     }
     return best;
@@ -1701,7 +1682,7 @@ void mcArb(std::vector<McHold> &H, std::vector<std::pair<int, std::string>> clai
         if (still)
             keep.push_back(h);
         else
-            LOG(sf("items.mc_rel kind=%s pid=%d key=%s held_s=%.1f", what, h.pid, lf_q(h.key).c_str(), now - h.since));
+            LOG(fmt("items.mc_rel kind=%s pid=%d key=%s held_s=%.1f", what, h.pid, lf_q(h.key).c_str(), now - h.since));
     }
     H = keep;
     for (auto &c : claims)
@@ -1726,22 +1707,22 @@ void mcArb(std::vector<McHold> &H, std::vector<std::pair<int, std::string>> clai
         {
             if (!(hostWins && c.first == 0))
                 continue;
-            LOG(sf("items.mc_steal kind=%s why=lockfirst_off from_pid=%d to_pid=0 key=%s", what, other->pid,
-                   lf_q(c.second).c_str()));
+            LOG(fmt("items.mc_steal kind=%s why=lockfirst_off from_pid=%d to_pid=0 key=%s", what, other->pid,
+                    lf_q(c.second).c_str()));
             other->pid = 0;
             other->key = c.second;
             other->since = now;
             continue;
         }
         H.push_back(McHold{c.first, c.second, now});
-        LOG(sf("items.mc_grant kind=%s pid=%d key=%s", what, c.first, lf_q(c.second).c_str()));
+        LOG(fmt("items.mc_grant kind=%s pid=%d key=%s", what, c.first, lf_q(c.second).c_str()));
     }
 }
 std::string mcHoldOut(const std::vector<McHold> &H)
 {
     std::vector<std::string> t;
     for (auto &h : H)
-        t.push_back(sf("%d:%s", h.pid, h.key.c_str()));
+        t.push_back(fmt("%d:%s", h.pid, h.key.c_str()));
     return join(t, "|");
 }
 std::vector<McHold> mcHoldIn(const std::string &s)
@@ -1799,7 +1780,7 @@ std::string mcRelIn(const char *tag)
         if (!q.empty() && !M.hqHeld)
         {
             M.hqHeld = true;
-            LOG(sf("items.mc_hold why=world_not_open tag=%s", tag));
+            LOG(fmt("items.mc_hold why=world_not_open tag=%s", tag));
         }
         return {};
     }
@@ -1812,7 +1793,7 @@ std::string mcRelIn(const char *tag)
         for (auto &kv : M.hq)
             n += (long long)kv.second.size();
         M.hqParked += n;
-        LOG(sf("items.mc_flush act=world_open events=%lld", n));
+        LOG(fmt("items.mc_flush act=world_open events=%lld", n));
     }
     std::string out = join(q, "|");
     q.clear();
@@ -1869,8 +1850,8 @@ bool mcGOwnTake(int pid, double x, double y, double z, const std::string &cls, c
         if (owner->pid == pid)
             return true;
         M.gdup += 1;
-        LOGW(sf("items.ground_dup ok=0 pid=%d winner_pid=%d age_s=%.1f key=%s", pid, owner->pid, now - owner->t,
-                lf_q(ent).c_str()));
+        LOGW(fmt("items.ground_dup ok=0 pid=%d winner_pid=%d age_s=%.1f key=%s", pid, owner->pid, now - owner->t,
+                 lf_q(ent).c_str()));
         return false;
     }
     M.gown.push_back(McGOwn{pid, x, y, z, now, cls, mesh, current.local});
@@ -1983,7 +1964,7 @@ void groundTick()
             G.seq += 1;
             std::string mesh = cc.mesh.value_or("?");
             gRemember(gKey(cc.x, cc.y, cc.z, cc.cls, mesh), cc.cls, mesh, GMatch{0, cc.local, V3{cc.x, cc.y, cc.z}});
-            std::string e = sf("%lld;%.0f,%.0f,%.0f;%s;%s", G.seq, cc.x, cc.y, cc.z, cc.cls.c_str(), mesh.c_str());
+            std::string e = fmt("%lld;%.0f,%.0f,%.0f;%s;%s", G.seq, cc.x, cc.y, cc.z, cc.cls.c_str(), mesh.c_str());
             G.out.insert(G.out.begin(), GOut{e, now + 4});
             while (G.out.size() > 8)
                 G.out.pop_back();
@@ -1993,13 +1974,13 @@ void groundTick()
             while (G.takes.size() > 8)
                 G.takes.pop_back();
             LOG("items.ground_take act=local key=" + lf_q(e) + ST());
-            S().qg.g.emplace_back(sf("g%.0f,%.0f,%.0f", cc.x / 100, cc.y / 100, cc.z / 100), now);
+            S().qg.g.emplace_back(fmt("g%.0f,%.0f,%.0f", cc.x / 100, cc.y / 100, cc.z / 100), now);
             while (S().qg.g.size() > 8)
                 S().qg.g.erase(S().qg.g.begin());
             if (MC() && HOST())
                 mcGOwnTake(0, cc.x, cc.y, cc.z, cc.cls, mesh, e);
             if (FON("taken") && HOST())
-                takenAdd(sf("item@%.0f,%.0f,%.0f;%s;%s", cc.x, cc.y, cc.z, cc.cls.c_str(), mesh.c_str()), true);
+                takenAdd(fmt("item@%.0f,%.0f,%.0f;%s;%s", cc.x, cc.y, cc.z, cc.cls.c_str(), mesh.c_str()), true);
         }
         else if (now - c.t > 3)
             it = G.cand.erase(it);
@@ -2075,7 +2056,7 @@ void groundTick()
                 takenLoad();
             if (takenHas(tkey))
             {
-                LOGW(sf("items.ground_take ok=0 why=already_taken pid=%d key=%s", gi.pid, lf_q(tkey).c_str()));
+                LOGW(fmt("items.ground_take ok=0 why=already_taken pid=%d key=%s", gi.pid, lf_q(tkey).c_str()));
                 continue;
             }
         }
@@ -2084,7 +2065,7 @@ void groundTick()
         else if (gi.pid > 0)
         {
             S().mc.grIn += 1;
-            LOG(sf("items.ground_take act=relay pid=%d key=%s", gi.pid, lf_q(ent).c_str()));
+            LOG(fmt("items.ground_take act=relay pid=%d key=%s", gi.pid, lf_q(ent).c_str()));
         }
         GPend p;
         p.x = numOr(xyz[0], 0);
@@ -2123,15 +2104,15 @@ void groundTick()
             std::string e = p.e;
             G.pend.erase(G.pend.begin() + (long)i);
             if (m.o && !m.spot.empty())
-                LOG(sf("items.ground_got ok=1 actor=%s dist_cm=%.0f spot=%s actor_mesh=%s key=%s",
-                       E().name(m.o).c_str(), m.d, m.spot.c_str(),
-                       lf_q(m.otherMesh.empty() ? p.mesh : m.otherMesh).c_str(), lf_q(e).c_str()));
+                LOG(fmt("items.ground_got ok=1 actor=%s dist_cm=%.0f spot=%s actor_mesh=%s key=%s",
+                        E().name(m.o).c_str(), m.d, m.spot.c_str(),
+                        lf_q(m.otherMesh.empty() ? p.mesh : m.otherMesh).c_str(), lf_q(e).c_str()));
             else if (m.o && !m.otherMesh.empty())
-                LOG(sf("items.ground_got ok=1 actor=%s dist_cm=%.0f xmesh=1 actor_mesh=%s key=%s",
-                       E().name(m.o).c_str(), m.d, lf_q(m.otherMesh).c_str(), lf_q(e).c_str()));
+                LOG(fmt("items.ground_got ok=1 actor=%s dist_cm=%.0f xmesh=1 actor_mesh=%s key=%s",
+                        E().name(m.o).c_str(), m.d, lf_q(m.otherMesh).c_str(), lf_q(e).c_str()));
             else if (m.o)
-                LOG(sf("items.ground_got ok=1 actor=%s dist_cm=%.0f key=%s", E().name(m.o).c_str(), m.d,
-                       lf_q(e).c_str()));
+                LOG(fmt("items.ground_got ok=1 actor=%s dist_cm=%.0f key=%s", E().name(m.o).c_str(), m.d,
+                        lf_q(e).c_str()));
         }
         else if (now > p.untilT)
         {
@@ -2140,17 +2121,17 @@ void groundTick()
             const std::string e = t.e;
             const double farDist = hasPpPend ? std::hypot(t.x - ppPend.x, t.y - ppPend.y) : 0.0;
             if (FON("taken") && hasPpPend && farDist > 15000.0)
-                LOG(sf("items.ground_got act=far_deferred dist_cm=%.0f key=%s", farDist, lf_q(e).c_str()));
+                LOG(fmt("items.ground_got act=far_deferred dist_cm=%.0f key=%s", farDist, lf_q(e).c_str()));
             else
             {
                 GFindDiag diag;
                 gFind(t.x, t.y, t.z, t.cls, t.mesh, nullptr, &diag);
-                LOGW(sf("items.ground_got ok=0 why=timeout wait_s=60 key=%s n_cls=%d mesh_rej=%d dist_rej=%d "
-                        "best_d=%.0f best_mesh=%s best_rej=%s spot=%s spot_cands=%d",
-                        lf_q(e).c_str(), diag.nCls, diag.nMeshRej, diag.nDistRej, diag.bestDist,
-                        lf_q(diag.bestMesh.empty() ? "-" : diag.bestMesh).c_str(),
-                        lf_q(diag.bestRej.empty() ? "-" : diag.bestRej).c_str(),
-                        diag.spot.empty() ? "-" : diag.spot.c_str(), diag.nSpotCands));
+                LOGW(fmt("items.ground_got ok=0 why=timeout wait_s=60 key=%s n_cls=%d mesh_rej=%d dist_rej=%d "
+                         "best_d=%.0f best_mesh=%s best_rej=%s spot=%s spot_cands=%d",
+                         lf_q(e).c_str(), diag.nCls, diag.nMeshRej, diag.nDistRej, diag.bestDist,
+                         lf_q(diag.bestMesh.empty() ? "-" : diag.bestMesh).c_str(),
+                         lf_q(diag.bestRej.empty() ? "-" : diag.bestRej).c_str(),
+                         diag.spot.empty() ? "-" : diag.spot.c_str(), diag.nSpotCands));
             }
         }
     }
@@ -2277,8 +2258,8 @@ void groundTick()
                         if (m.o || G.used.find(sk.body) == G.used.end())
                             gRemember(sk.body, sk.cls, sk.mesh, m, &idx);
                         if (m.o)
-                            LOG(sf("items.ground_sweep actor=%s dist_cm=%.0f%s%s key=%s", E().name(m.o).c_str(), m.d,
-                                   m.spot.empty() ? "" : " spot=", m.spot.c_str(), lf_q(sk.raw).c_str()));
+                            LOG(fmt("items.ground_sweep actor=%s dist_cm=%.0f%s%s key=%s", E().name(m.o).c_str(), m.d,
+                                    m.spot.empty() ? "" : " spot=", m.spot.c_str(), lf_q(sk.raw).c_str()));
                     }
                 }
             }
@@ -2326,7 +2307,7 @@ void mcGoffClear(const char *why)
     {
         if (VAL(f.o))
             E().setInteraction(f.o, true);
-        LOG(sf("items.ground_rel why=%s key=%s", lf_q(why).c_str(), lf_q(f.key).c_str()));
+        LOG(fmt("items.ground_rel why=%s key=%s", lf_q(why).c_str(), lf_q(f.key).c_str()));
     }
     M.goff.clear();
     M.ghRaw.clear();
@@ -2445,13 +2426,13 @@ void mcGroundTick()
                 continue;
             if (cown && busyIs(o, cls, h.key))
             {
-                LOG(sf("items.ground_cown act=skip why=owned_by_cbusy pid=%d key=%s", h.pid, lf_q(h.key).c_str()));
+                LOG(fmt("items.ground_cown act=skip why=owned_by_cbusy pid=%d key=%s", h.pid, lf_q(h.key).c_str()));
                 break;
             }
             int n = E().setInteraction(o, false);
             M.goff.push_back(McOff{o, h.key});
-            LOG(sf("items.ground_hold pid=%d actor=%s comps=%d key=%s", h.pid, E().name(o).c_str(), n,
-                   lf_q(h.key).c_str()));
+            LOG(fmt("items.ground_hold pid=%d actor=%s comps=%d key=%s", h.pid, E().name(o).c_str(), n,
+                    lf_q(h.key).c_str()));
             break;
         }
     }
@@ -2519,8 +2500,8 @@ std::optional<std::string> contSidXYZ(double x, double y, double z)
     }
     if (row && nola::diag::enabled())
         nola::diag::note("M6|cont|" + *best, row->kind + "/" + row->cls, NOW(), [&] {
-            return sf("items.itake_bind sid=%s kind=%s cls=%s dist_cm=%.1f pos=%.0f,%.0f,%.0f", best->c_str(),
-                      row->kind.c_str(), row->cls.c_str(), std::sqrt(bestD), x, y, z);
+            return fmt("items.itake_bind sid=%s kind=%s cls=%s dist_cm=%.1f pos=%.0f,%.0f,%.0f", best->c_str(),
+                       row->kind.c_str(), row->cls.c_str(), std::sqrt(bestD), x, y, z);
         });
     return best;
 }
@@ -2549,7 +2530,7 @@ bool itQueue(const std::string &kind, const std::string &a, const std::string &b
         long long mx = FI("icmax", 1000);
         if (n > mx)
         {
-            LOGW(sf("items.itake_cap sid=%s want=%lld cap=%lld", b.c_str(), n, mx));
+            LOGW(fmt("items.itake_cap sid=%s want=%lld cap=%lld", b.c_str(), n, mx));
             n = mx;
         }
         for (long long k = 0; k < n; ++k)
@@ -2574,15 +2555,15 @@ bool itQueue(const std::string &kind, const std::string &a, const std::string &b
 bool itemRemoveI(const std::string &kind, const std::string &a, const std::string &b, const std::string &c, bool hasC)
 {
     bool ok = itQueue(kind, a, b, c, hasC);
-    LOGD(sf("items.itake_local ok=%d kind=%s a=%s b=%s c=%s queued=%d", ok ? 1 : 0, kind.c_str(), lf_q(a).c_str(),
-            lf_q(b).c_str(), hasC ? lf_q(c).c_str() : "nil", (int)S().it.run.size()));
+    LOGD(fmt("items.itake_local ok=%d kind=%s a=%s b=%s c=%s queued=%d", ok ? 1 : 0, kind.c_str(), lf_q(a).c_str(),
+             lf_q(b).c_str(), hasC ? lf_q(c).c_str() : "nil", (int)S().it.run.size()));
     return ok;
 }
 void rmC(const std::string &sid, const std::string &it, long long n)
 {
     if (!isSid(it))
     {
-        LOG(sf("items.itake_defer why=modded_sid sid=%s n=%lld cont=%s", it.c_str(), n, sid.c_str()));
+        LOG(fmt("items.itake_defer why=modded_sid sid=%s n=%lld cont=%s", it.c_str(), n, sid.c_str()));
         return;
     }
     itemRemoveI("C", sid, it, lld(n), true);
@@ -2612,8 +2593,8 @@ void rmP(const std::string &sid, long long n)
                         rem -= done;
                 }
                 if (rem < n)
-                    LOG(sf("items.itake_rmp where=%s sid=%s rm=%lld left=%lld", inv_where_name(InvWhere::Pawn),
-                           sid.c_str(), n - rem, rem));
+                    LOG(fmt("items.itake_rmp where=%s sid=%s rm=%lld left=%lld", inv_where_name(InvWhere::Pawn),
+                            sid.c_str(), n - rem, rem));
                 if (rem <= 0)
                     return;
                 n = rem;
@@ -2906,8 +2887,8 @@ void isFix(const std::string &name, Obj o, InvWhere where, const std::vector<s2x
     for (auto &c : p.create)
         lg.push_back("?{" + s2x_is::show(c) + "}");
     if (!p.create.empty())
-        LOG(sf("items.istate_miss where=%s cont=%s missing=%d", inv_where_name(where), name.c_str(),
-               (int)p.create.size()));
+        LOG(fmt("items.istate_miss where=%s cont=%s missing=%d", inv_where_name(where), name.c_str(),
+                (int)p.create.size()));
 }
 bool itemSendI(const std::string &kind, const std::string &a, const std::string &b, const std::string &c, bool hasC)
 {
@@ -2987,8 +2968,8 @@ void itIn()
             if (ok)
                 I.applied += 1;
             M.uIn += 1;
-            LOG(sf("items.itake_recv ok=%d pid=%d seq=%s ev=%s queued=%d", ok ? 1 : 0, pid, at(0).c_str(),
-                   lf_q(ev).c_str(), (int)I.run.size()));
+            LOG(fmt("items.itake_recv ok=%d pid=%d seq=%s ev=%s queued=%d", ok ? 1 : 0, pid, at(0).c_str(),
+                    lf_q(ev).c_str(), (int)I.run.size()));
             return true;
         };
         if (HOST())
@@ -3041,8 +3022,8 @@ void itIn()
             bool ok = f.size() >= 2 && itQueue(at(1), at(2), at(3), at(4), f.size() >= 5, singlePid);
             if (ok)
                 I.applied += 1;
-            LOG(sf("items.itake_recv ok=%d seq=%lld ev=%s queued=%d", ok ? 1 : 0, (long long)*seq, lf_q(ev).c_str(),
-                   (int)I.run.size()));
+            LOG(fmt("items.itake_recv ok=%d seq=%lld ev=%s queued=%d", ok ? 1 : 0, (long long)*seq, lf_q(ev).c_str(),
+                    (int)I.run.size()));
         }
         else if (seq)
             I.seen[*seq] = now;
@@ -3108,7 +3089,7 @@ std::optional<std::string> contKeyI(const std::string &id)
         h ^= c;
         h *= 1099511628211ULL;
     }
-    return sf("%016llX", (unsigned long long)h);
+    return fmt("%016llX", (unsigned long long)h);
 }
 void ptakeTick()
 {
@@ -3267,7 +3248,7 @@ int busyKindProbe(Obj a, const std::string &cls, bool logCls)
         if (M.kcls.size() > 512)
             M.kcls.clear();
         M.kcls[cls] = k;
-        LOG(sf("items.cbusy_cls cls=%s kind=%s", cls.c_str(), k == 1 ? "container" : k == 2 ? "body" : "other"));
+        LOG(fmt("items.cbusy_cls cls=%s kind=%s", cls.c_str(), k == 1 ? "container" : k == 2 ? "body" : "other"));
     }
     return k;
 }
@@ -3343,7 +3324,7 @@ void busyRestore(McOff &f, const char *why)
 {
     if (f.n > 0 && VAL(f.o))
         E().setInteraction(f.o, true);
-    LOG(sf("items.cbusy_free why=%s comps=%d key=%s", lf_q(why).c_str(), VAL(f.o) ? f.n : 0, lf_q(f.key).c_str()));
+    LOG(fmt("items.cbusy_free why=%s comps=%d key=%s", lf_q(why).c_str(), VAL(f.o) ? f.n : 0, lf_q(f.key).c_str()));
 }
 void busyClear(const char *why)
 {
@@ -3399,7 +3380,7 @@ void busyApplyTick()
     std::string raw;
     for (auto &h : H)
         if (h.pid != me)
-            raw += sf("%d:", h.pid) + h.key + "|";
+            raw += fmt("%d:", h.pid) + h.key + "|";
     if (raw == M.kbRaw && now - M.kbAt < 2)
         return;
     M.kbRaw = raw;
@@ -3432,8 +3413,8 @@ void busyApplyTick()
                 continue;
             int n = E().setInteraction(o, false);
             M.koff.push_back(McOff{o, h.key, n, h.pid});
-            LOG(sf("items.cbusy_hold pid=%d actor=%s comps=%d key=%s", h.pid, E().name(o).c_str(), n,
-                   lf_q(h.key).c_str()));
+            LOG(fmt("items.cbusy_hold pid=%d actor=%s comps=%d key=%s", h.pid, E().name(o).c_str(), n,
+                    lf_q(h.key).c_str()));
             break;
         }
     }
@@ -3468,7 +3449,7 @@ void mcKTick()
         {
             bool live = false;
             for (auto &c : claims)
-                if (sf("%d|", c.first) + c.second == *it)
+                if (fmt("%d|", c.first) + c.second == *it)
                     live = true;
             if (live)
                 ++it;
@@ -3476,7 +3457,7 @@ void mcKTick()
                 it = M.kexp.erase(it);
         }
         claims.erase(std::remove_if(claims.begin(), claims.end(),
-                                    [&](const auto &c) { return M.kexp.count(sf("%d|", c.first) + c.second) != 0; }),
+                                    [&](const auto &c) { return M.kexp.count(fmt("%d|", c.first) + c.second) != 0; }),
                      claims.end());
     }
     const std::vector<McHold> prevKh = M.kh;
@@ -3488,8 +3469,8 @@ void mcKTick()
                 ++it;
                 continue;
             }
-            LOG(sf("items.cont_release why=peer_loading pid=%d held_s=%.1f key=%s", pid, NOW() - it->since,
-                   lf_q(it->key).c_str()));
+            LOG(fmt("items.cont_release why=peer_loading pid=%d held_s=%.1f key=%s", pid, NOW() - it->since,
+                    lf_q(it->key).c_str()));
             it = M.kh.erase(it);
         }
     mcArb(M.kh, claims, !FON("lockfirst") && !busy, "container");
@@ -3509,9 +3490,9 @@ void mcKTick()
         }
         for (auto &c : claims)
             if (c.first == it->pid && keyClose(c.second, it->key, FON("keyfix"), FI("keytol", 1)))
-                M.kexp.insert(sf("%d|", c.first) + c.second);
-        LOGW(sf("items.cbusy_expire why=over_cbusymax pid=%d held_s=%.0f key=%s", it->pid, now - it->since,
-                lf_q(it->key).c_str()));
+                M.kexp.insert(fmt("%d|", c.first) + c.second);
+        LOGW(fmt("items.cbusy_expire why=over_cbusymax pid=%d held_s=%.0f key=%s", it->pid, now - it->since,
+                 lf_q(it->key).c_str()));
         it = M.kh.erase(it);
     }
     if (!sameHolds(prevKh, M.kh))
@@ -3604,8 +3585,8 @@ void depSample()
                 done = done + sg * kk;
                 if (!ilg.empty())
                 {
-                    LOG(sf("items.istate_key where=%s sid=%s key=%s ops=%s", inv_where_name(InvWhere::Container),
-                           K.psid->c_str(), lf_q(k.substr(0, 24)).c_str(), lf_q(join(ilg, " ")).c_str()));
+                    LOG(fmt("items.istate_key where=%s sid=%s key=%s ops=%s", inv_where_name(InvWhere::Container),
+                            K.psid->c_str(), lf_q(k.substr(0, 24)).c_str(), lf_q(join(ilg, " ")).c_str()));
                     ilg.clear();
                 }
                 if (r && done != 0)
@@ -3622,8 +3603,8 @@ void depSample()
         if (any)
             E().natRefresh(w);
         if (!ch.empty())
-            LOG(sf("items.cdeposit_apply where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), K.psid->c_str(),
-                   lf_q(join(ch, " ")).c_str()));
+            LOG(fmt("items.cdeposit_apply where=%s sid=%s ops=%s", inv_where_name(InvWhere::Container), K.psid->c_str(),
+                    lf_q(join(ch, " ")).c_str()));
     }
     Counts c;
     if (E().natItems(w, inv_where_id(InvWhere::Container), false, c))
@@ -3779,7 +3760,7 @@ void lockTick()
         K.denied = id;
         bool ok = E().closeLoot(pw);
         NOLA_CEN_EV("lootclose", "taken_deny", *id);
-        LOG(sf("items.taken_deny ok=%d why=already_taken key=%s", ok ? 1 : 0, lf_q(*id).c_str()));
+        LOG(fmt("items.taken_deny ok=%d why=already_taken key=%s", ok ? 1 : 0, lf_q(*id).c_str()));
     }
     else if (id && (!K.mine || *id != *K.mine) && !K.denied)
     {
@@ -3789,7 +3770,7 @@ void lockTick()
             K.denies += 1;
             bool ok = E().closeLoot(pw);
             NOLA_CEN_EV("lootclose", "lock_deny", *id);
-            LOGW(sf("items.lock_deny ok=%d why=held_by_peer key=%s", ok ? 1 : 0, lf_q(*id).c_str()));
+            LOGW(fmt("items.lock_deny ok=%d why=held_by_peer key=%s", ok ? 1 : 0, lf_q(*id).c_str()));
             notifyLootLocked(NOW());
         }
         else
@@ -3798,7 +3779,7 @@ void lockTick()
             K.grants += 1;
             E().ioUrgent("item_claim");
             LOG("items.lock_req key=" + lf_q(*id));
-            LOG(sf("items.lock_grant conflict=%d key=%s", held ? 1 : 0, lf_q(*id).c_str()));
+            LOG(fmt("items.lock_grant conflict=%d key=%s", held ? 1 : 0, lf_q(*id).c_str()));
             K.psid = contKey(*id);
             K.psnap.reset();
             K.wornSnap.clear();
@@ -3907,7 +3888,7 @@ void lockTick()
                 {
                     std::vector<s2x_is::IState> ts = isTake(igain, items, {});
                     std::string key =
-                        sf("ctake@%s;%c%d;%s", K.psid->c_str(), ROLE()[0], E().random(1, 999999), items.c_str()) +
+                        fmt("ctake@%s;%c%d;%s", K.psid->c_str(), ROLE()[0], E().random(1, 999999), items.c_str()) +
                         isSeg(ts);
                     if (!ts.empty())
                         LOG("items.istate_take sid=" + *K.psid + " state=" + lf_q(isShow(ts)));
@@ -3945,7 +3926,7 @@ void lockTick()
                     }
                     std::vector<s2x_is::IState> ps = isTake(ilost, put, s2x_is::expand(K.winst, true));
                     std::string key =
-                        sf("cput@%s;%c%d;%s", K.psid->c_str(), ROLE()[0], E().random(1, 999999), put.c_str()) +
+                        fmt("cput@%s;%c%d;%s", K.psid->c_str(), ROLE()[0], E().random(1, 999999), put.c_str()) +
                         isSeg(ps);
                     if (!ps.empty())
                         LOG("items.istate_put sid=" + *K.psid + " state=" + lf_q(isShow(ps)));
@@ -4012,8 +3993,8 @@ void t100_flush(double now)
         const T100Sec &s = kv.second;
         if (!s.n)
             continue;
-        parts.push_back(sf("%s:%.3f/%.3f/%llu", kv.first.c_str(), (s.sum / (double)s.n) / 1000.0, s.max / 1000.0,
-                           (unsigned long long)s.n));
+        parts.push_back(fmt("%s:%.3f/%.3f/%llu", kv.first.c_str(), (s.sum / (double)s.n) / 1000.0, s.max / 1000.0,
+                            (unsigned long long)s.n));
     }
     std::sort(parts.begin(), parts.end());
     std::string d = "items.perf60 window_s=60 steps_ms=" + lf_q(join(parts, ","));
@@ -4034,7 +4015,7 @@ template <class Fn> void guarded(const char *name, int &errs, Fn fn)
         {
             errs += 1;
             if (errs <= 5)
-                LOGE(sf("items.tick_err ok=0 step=%s err=%s", name, lf_q(e.what()).c_str()));
+                LOGE(fmt("items.tick_err ok=0 step=%s err=%s", name, lf_q(e.what()).c_str()));
         }
         return;
     }
@@ -4048,7 +4029,7 @@ template <class Fn> void guarded(const char *name, int &errs, Fn fn)
     {
         errs += 1;
         if (errs <= 5)
-            LOGE(sf("items.tick_err ok=0 step=%s err=%s", name, lf_q(e.what()).c_str()));
+            LOGE(fmt("items.tick_err ok=0 step=%s err=%s", name, lf_q(e.what()).c_str()));
     }
     auto us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
     t100_record(name, us);
@@ -4195,11 +4176,11 @@ void catchupInI()
         if (bn && nlog < *bn)
         {
             stale = true;
-            LOG(sf("items.catchup_old log_ev=%lld host_ev=%lld", nlog, *bn));
+            LOG(fmt("items.catchup_old log_ev=%lld host_ev=%lld", nlog, *bn));
         }
         else if (cid && Q.apCid && *cid != *Q.apCid && have > 0)
         {
-            LOGW(sf("items.csave_reset why=campaign_mismatch from_cid=%s to_cid=%s", Q.apCid->c_str(), cid->c_str()));
+            LOGW(fmt("items.csave_reset why=campaign_mismatch from_cid=%s to_cid=%s", Q.apCid->c_str(), cid->c_str()));
             ap.clear();
             Q.csAhead.reset();
         }
@@ -4207,7 +4188,7 @@ void catchupInI()
             rolled = true;
         else if (have > nlog + cutRows)
         {
-            LOGW(sf("items.csave_reset why=other_campaign have=%lld host_ev=%lld", have, nlog));
+            LOGW(fmt("items.csave_reset why=other_campaign have=%lld host_ev=%lld", have, nlog));
             ap.clear();
             Q.csAhead.reset();
         }
@@ -4270,7 +4251,7 @@ void catchupInI()
     Q.cuDone = true;
     cuKey = key;
     Q.rx += okN + skip + had;
-    LOG(sf("items.catchup_apply applied=%d skip=%d had=%d host_ev=%s", okN, skip, had, n.c_str()));
+    LOG(fmt("items.catchup_apply applied=%d skip=%d had=%d host_ev=%s", okN, skip, had, n.c_str()));
     if (Q.rbWait)
         E().cuRbDone("catchup_replayed");
 }
@@ -4400,17 +4381,17 @@ std::vector<XItem> starItems(const std::string &s)
 }
 std::string fmt0(double v)
 {
-    return sf("%.0f", v);
+    return fmt("%.0f", v);
 }
 std::string numStr(double v)
 {
     if (std::floor(v) == v && std::fabs(v) < 9.2e18)
-        return sf("%lld", (long long)v);
-    return sf("%.14g", v);
+        return fmt("%lld", (long long)v);
+    return fmt("%.14g", v);
 }
 std::string lockId(const std::string &c, double x, double y, double z)
 {
-    return sf("%s@%.0f,%.0f,%.0f", c.c_str(), x / 10, y / 10, z / 10);
+    return fmt("%s@%.0f,%.0f,%.0f", c.c_str(), x / 10, y / 10, z / 10);
 }
 std::string invDelta(const Counts &a, const Counts &b)
 {
@@ -4737,7 +4718,7 @@ void roleChanged()
     st.qg.mine.clear();
     st.qg.pAddr.reset();
     qgReset("role_changed");
-    LOG(sf("items.taken_role act=reload role=%s", ROLE()));
+    LOG(fmt("items.taken_role act=reload role=%s", ROLE()));
     if (F("rolereset", 1) != 1)
         return;
     struct RoleState
@@ -4761,7 +4742,7 @@ void roleChanged()
         r.reset(S());
         names += std::string(names.empty() ? "" : ",") + r.name;
     }
-    LOG(sf("items.role_reload act=reset role=%s subs=%s", ROLE(), names.c_str()));
+    LOG(fmt("items.role_reload act=reset role=%s subs=%s", ROLE(), names.c_str()));
 }
 
 void campaignRotated()
@@ -5172,9 +5153,9 @@ void frameTick()
                 const pure::ArtMove mv = pure::artMoveOf(a.sid, d);
                 if (dDist(q, a.moveLogPos) > 15.0 && now - a.moveLogAt >= pure::artMoveLogGap(mv))
                 {
-                    LOG(sf("items.art_auth_move hostKey=%s sid=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
-                           a.hostKey.c_str(), a.sid.c_str(), a.moveLogPos.x, a.moveLogPos.y, a.moveLogPos.z, q.x, q.y,
-                           q.z));
+                    LOG(fmt("items.art_auth_move hostKey=%s sid=%s from=%.0f,%.0f,%.0f to=%.0f,%.0f,%.0f",
+                            a.hostKey.c_str(), a.sid.c_str(), a.moveLogPos.x, a.moveLogPos.y, a.moveLogPos.z, q.x, q.y,
+                            q.z));
                     a.moveLogPos = q;
                     a.moveLogAt = now;
                 }
@@ -5407,27 +5388,28 @@ std::string status()
     if (!g_env)
         return "items: sem env";
     State &st = S();
-    std::string s = sf("items role=%s taken=%d mine=%d run=%d itSent=%lld itApplied=%lld lock=%s denies=%lld "
-                       "grants=%lld ledger=%d canon=%d cb=%d art2=%d invGuard=%lld qitem_eff=%lld clammo_eff=%lld",
-                       ROLE(), (int)st.tk.list.size(), (int)st.tk.mine.size(), (int)st.it.run.size(), st.it.sent,
-                       st.it.applied, st.lock.mine.value_or("-").c_str(), st.lock.denies, st.lock.grants,
-                       (int)st.ss.led.size(), (int)st.ls.canon.size(), (int)st.ls.cb.size(), (int)st.ap.taken.size(),
-                       st.invGuard, FI("qitem", 0), FI("clammo", 0));
+    std::string s = fmt("items role=%s taken=%d mine=%d run=%d itSent=%lld itApplied=%lld lock=%s denies=%lld "
+                        "grants=%lld ledger=%d canon=%d cb=%d art2=%d invGuard=%lld qitem_eff=%lld clammo_eff=%lld",
+                        ROLE(), (int)st.tk.list.size(), (int)st.tk.mine.size(), (int)st.it.run.size(), st.it.sent,
+                        st.it.applied, st.lock.mine.value_or("-").c_str(), st.lock.denies, st.lock.grants,
+                        (int)st.ss.led.size(), (int)st.ls.canon.size(), (int)st.ls.cb.size(), (int)st.ap.taken.size(),
+                        st.invGuard, FI("qitem", 0), FI("clammo", 0));
     s += " tkcid=" + (HOST() ? E().campaign() : st.tk.cid.value_or("-"));
     if (st.cl)
-        s += sf(" cl: K=%d R=%d B=%d T=%d pend=%s", (int)st.cl->K.size(), (int)st.cl->R.size(), (int)st.cl->B.size(),
-                (int)st.cl->T.size(), st.cl->pend ? st.cl->pend->hid.c_str() : "-");
+        s += fmt(" cl: K=%d R=%d B=%d T=%d pend=%s", (int)st.cl->K.size(), (int)st.cl->R.size(), (int)st.cl->B.size(),
+                 (int)st.cl->T.size(), st.cl->pend ? st.cl->pend->hid.c_str() : "-");
     if (FON("idrop"))
     {
         const Drop &D = st.drop;
-        s += sf(" idrop: reg=%d loc=%d claims=%d pre=%d registered=%lld spawned=%lld took=%lld lost=%lld fixed=%lld",
-                (int)D.ents.size(), (int)D.loc.size(), (int)D.cl.size(), (int)D.pre.size(), D.nReg, D.nSpawn, D.nTake,
-                D.nLose, D.nFix);
+        s += fmt(" idrop: reg=%d loc=%d claims=%d pre=%d registered=%lld spawned=%lld took=%lld lost=%lld fixed=%lld",
+                 (int)D.ents.size(), (int)D.loc.size(), (int)D.cl.size(), (int)D.pre.size(), D.nReg, D.nSpawn, D.nTake,
+                 D.nLose, D.nFix);
     }
     if (MC())
     {
         const Mc &M = st.mc;
-        s += sf(" mc: pid=%d views=%d kh=%d gh=%d co=%d clh=%d goff=%d gdup=%lld uIn=%lld yIn=%lld grIn=%lld ur=%d "
+        s +=
+            fmt(" mc: pid=%d views=%d kh=%d gh=%d co=%d clh=%d goff=%d gdup=%lld uIn=%lld yIn=%lld grIn=%lld ur=%d "
                 "yr=%d gr=%d",
                 E().myPid(), E().views(), (int)M.kh.size(), (int)M.gh.size(), (int)M.co.size(), (int)M.clh.size(),
                 (int)M.goff.size(), M.gdup, M.uIn, M.yIn, M.grIn, (int)M.ur.size(), (int)M.yr.size(), (int)M.gr.size());
@@ -5436,7 +5418,7 @@ std::string status()
             long long n = 0;
             for (auto &kv : M.hq)
                 n += (long long)kv.second.size();
-            s += sf(" h1held=%d h1wait=%lld h1done=%lld", M.hqHeld ? 1 : 0, n, M.hqParked);
+            s += fmt(" h1held=%d h1wait=%lld h1done=%lld", M.hqHeld ? 1 : 0, n, M.hqParked);
         }
     }
     return s;
@@ -5446,7 +5428,7 @@ std::string statusExtra()
     if (!g_env)
         return "";
     const Loot &L = S().loot;
-    return sf(" xBatch=%lld xSupp=%lld xPeak=%zu", L.xBatches, L.xSuppressed, L.xPeakBytes);
+    return fmt(" xBatch=%lld xSupp=%lld xPeak=%zu", L.xBatches, L.xSuppressed, L.xPeakBytes);
 }
 #if defined(S2X_DEVCMD)
 void census(std::vector<cen::Row> &out)

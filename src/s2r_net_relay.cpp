@@ -18,61 +18,6 @@ uint64_t sid_hash_xxh64(std::string_view sid)
     return sid.empty() ? 0 : nola::hash::xxh64(sid.data(), sid.size());
 }
 
-std::string lf_quote(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
-
-std::string fmt(const char *f, ...)
-{
-    char buf[2048];
-    va_list ap;
-    va_start(ap, f);
-    int n = std::vsnprintf(buf, sizeof(buf), f, ap);
-    va_end(ap);
-    if (n < 0)
-        return {};
-    if (n < (int)sizeof(buf))
-        return std::string(buf, (size_t)n);
-    std::string big((size_t)n + 1, '\0');
-    va_start(ap, f);
-    std::vsnprintf(big.data(), big.size(), f, ap);
-    va_end(ap);
-    big.resize((size_t)n);
-    return big;
-}
-
 double clock_s()
 {
     return sock::clock_s();
@@ -1928,7 +1873,7 @@ Unpack unpack(std::string_view data, uint8_t &typ, V &obj, std::string &err)
             std::string().swap(tl_raw);
         if (nola::diag::enabled())
             nola::diag::note("P1|net|inflate|fail", "fail", p1_now(), [&] {
-                return "net.diag act=inflate_fail err=" + lf_quote(zerr) + " wire_b=" + std::to_string(data.size());
+                return "net.diag act=inflate_fail err=" + lf_q(zerr) + " wire_b=" + std::to_string(data.size());
             });
         err = "error('Error -3 while decompressing data: " + zerr + "')";
         return Unpack::corrupt;

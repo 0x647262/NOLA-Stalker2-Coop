@@ -78,13 +78,15 @@ inline bool parse_log_level(std::string_view s, LogLevel &out)
     return false;
 }
 
+// Quotes a logfmt value when it is empty or holds a space or control byte, a byte >= 0x7F, '"', '\\' or '='. Inside the
+// quotes '"' and '\\' are backslash-escaped and newline, carriage return and tab become \n, \r and \t.
 inline std::string lf_q(std::string_view s)
 {
     if (s.empty())
         return "\"\"";
     bool need = false;
     for (unsigned char c : s)
-        if (c <= 0x20 || c == 0x7F || c == '"' || c == '\\')
+        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
         {
             need = true;
             break;

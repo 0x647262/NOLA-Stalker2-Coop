@@ -102,41 +102,7 @@ void say_lvl(uint8_t lv, const std::string &s)
     x0::post([lv, s] { x0::log(static_cast<x0::LogLevel>(lv), s); });
 }
 
-std::string lf_quote(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 std::string status_locked()
 {
@@ -175,7 +141,7 @@ void note(SteamNote n)
     if (g_menu)
         g_menu(n);
     else
-        x0::logf("steam.note ok=0 why=no_menu_handler kind=%d name=%s", (int)n.kind, lf_quote(n.name).c_str());
+        x0::logf("steam.note ok=0 why=no_menu_handler kind=%d name=%s", (int)n.kind, lf_q(n.name).c_str());
 }
 
 steam::Link *link_ready()
@@ -245,8 +211,7 @@ void handle(const steam::Event &e)
         l->set_relay_port(lp);
         n.port = l->port();
         x0::logf("steam.join_ready ok=1 lobby=%llu peer=%llu name=%s n=%d max=%d port=%d relay_port=%d",
-                 (unsigned long long)n.lobby, (unsigned long long)n.id, lf_quote(n.name).c_str(), n.n, n.max, n.port,
-                 lp);
+                 (unsigned long long)n.lobby, (unsigned long long)n.id, lf_q(n.name).c_str(), n.n, n.max, n.port, lp);
         note(n);
         return;
     }
@@ -331,17 +296,17 @@ void restart()
     {
         int started = nola_eos_c_auto_start();
         if (started)
-            x0::logf("steam.route mode=eos why=%s active=1", lf_quote(why).c_str());
+            x0::logf("steam.route mode=eos why=%s active=1", lf_q(why).c_str());
         else
-            x0::logf("steam.route mode=eos why=%s fallback=ip", lf_quote(why).c_str());
+            x0::logf("steam.route mode=eos why=%s fallback=ip", lf_q(why).c_str());
         return;
     }
     if (r == steam::Net::ip)
     {
-        x0::logf("steam.route mode=ip why=%s", lf_quote(why).c_str());
+        x0::logf("steam.route mode=ip why=%s", lf_q(why).c_str());
         return;
     }
-    x0::logf("steam.route mode=steam why=%s", lf_quote(why).c_str());
+    x0::logf("steam.route mode=steam why=%s", lf_q(why).c_str());
     Config c = x0_config();
     steam::Config sc;
     sc.role = x0::role();

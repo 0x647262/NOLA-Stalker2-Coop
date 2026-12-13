@@ -1,5 +1,7 @@
 #include "s2r_sock.h"
 #include "s2r_steam.h"
+#include "nola_fmt.h"
+#include "nola_loglevel.h"
 
 #include <atomic>
 #include <cstdarg>
@@ -17,60 +19,9 @@ namespace s2r::steam
 {
 namespace
 {
-std::string fmt(const char *f, ...)
-{
-    char buf[1024];
-    va_list ap;
-    va_start(ap, f);
-    int n = std::vsnprintf(buf, sizeof buf, f, ap);
-    va_end(ap);
-    if (n <= 0)
-        return {};
-    if (n < (int)sizeof buf)
-        return std::string(buf, (size_t)n);
-    std::string big((size_t)n + 1, '\0');
-    va_start(ap, f);
-    std::vsnprintf(big.data(), big.size(), f, ap);
-    va_end(ap);
-    big.resize((size_t)n);
-    return big;
-}
+using nola::fmt;
 
-std::string lf_quote(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 constexpr int ENTER_BANNED = 6;
 constexpr int ENTER_CLAN_DISABLED = 8;
@@ -1054,7 +1005,7 @@ struct Link::Impl
         }
         msgs.store(ms);
         const char *pn = api.PersonaName(f);
-        say(fmt("steam.ready user=%s id=%llu app=%u role=%s overlay=%d", lf_quote(pn && *pn ? pn : "?").c_str(),
+        say(fmt("steam.ready user=%s id=%llu app=%u role=%s overlay=%d", lf_q(pn && *pn ? pn : "?").c_str(),
                 (unsigned long long)me, api.AppID(tl), cfg.role.c_str(), api.OverlayEnabled(tl) ? 1 : 0));
         ready.store(true);
         st.store(State::ready);
@@ -1221,7 +1172,7 @@ struct Link::Impl
         {
             --n;
             std::string nm = name_of(x);
-            say(fmt("steam.member_out peer=%llu name=%s n=%d max=%d", (unsigned long long)x, lf_quote(nm).c_str(), n,
+            say(fmt("steam.member_out peer=%llu name=%s n=%d max=%d", (unsigned long long)x, lf_q(nm).c_str(), n,
                     hopt.members));
             Event e;
             e.kind = Event::Kind::member_out;
@@ -1236,7 +1187,7 @@ struct Link::Impl
         {
             ++n;
             std::string nm = name_of(x);
-            say(fmt("steam.member_in peer=%llu name=%s n=%d max=%d", (unsigned long long)x, lf_quote(nm).c_str(), n,
+            say(fmt("steam.member_in peer=%llu name=%s n=%d max=%d", (unsigned long long)x, lf_q(nm).c_str(), n,
                     hopt.members));
             Event e;
             e.kind = Event::Kind::member_in;
@@ -1414,7 +1365,7 @@ struct Link::Impl
                 api.LeaveLobby(mm, r.lobby);
                 lobby_id.store(0);
                 say(fmt("steam.hot_attach ok=0 why=wire_mismatch lobby=%llu local_wire=%s peer_wire=%s",
-                        (unsigned long long)r.lobby, lf_quote(wv).c_str(), lf_quote(pw ? pw : "").c_str()));
+                        (unsigned long long)r.lobby, lf_q(wv).c_str(), lf_q(pw ? pw : "").c_str()));
                 if (hot_retry_on.load())
                 {
                     double now = now_s();
@@ -1681,9 +1632,9 @@ struct Link::Impl
         api.RegisterCallResult(&cbs->enter, h);
         if (from)
             say(fmt("steam.join_start lobby=%llu peer=%llu name=%s via=%s", (unsigned long long)lb,
-                    (unsigned long long)from, lf_quote(name_of(from)).c_str(), lf_quote(joining_via).c_str()));
+                    (unsigned long long)from, lf_q(name_of(from)).c_str(), lf_q(joining_via).c_str()));
         else
-            say(fmt("steam.join_start lobby=%llu via=%s", (unsigned long long)lb, lf_quote(joining_via).c_str()));
+            say(fmt("steam.join_start lobby=%llu via=%s", (unsigned long long)lb, lf_q(joining_via).c_str()));
     }
 
     void do_leave(const char *why)
@@ -1753,7 +1704,7 @@ struct Link::Impl
                     continue;
                 cands.push_back(g.lobby);
                 say(fmt("steam.find_friend peer=%llu name=%s lobby=%llu", (unsigned long long)id,
-                        lf_quote(name_of(id)).c_str(), (unsigned long long)g.lobby));
+                        lf_q(name_of(id)).c_str(), (unsigned long long)g.lobby));
             }
             say(fmt("steam.find_friends friends=%d playing=%d lobbies=%d", n, playing, (int)cands.size()));
         }
@@ -1771,7 +1722,7 @@ struct Link::Impl
                 st.store(State::finding);
                 api.RegisterCallResult(&cbs->listed, h);
                 say(fmt("steam.find_search key=%s val=%s tag=%s", LOBBY_KEY, LOBBY_VAL,
-                        o.tag.empty() ? "-" : lf_quote(o.tag).c_str()));
+                        o.tag.empty() ? "-" : lf_q(o.tag).c_str()));
                 return;
             }
             emit_log(2, "steam.find_search ok=0 why=no_call_handle");
@@ -1806,12 +1757,12 @@ struct Link::Impl
             {
                 ++full_seen;
                 say(fmt("steam.find_skip why=full lobby=%llu name=%s n=%d max=%d", (unsigned long long)lb,
-                        lf_quote(nm && *nm ? nm : "?").c_str(), nmem, lim));
+                        lf_q(nm && *nm ? nm : "?").c_str(), nmem, lim));
                 continue;
             }
             cands.push_back(lb);
             say(fmt("steam.find_hit lobby=%llu name=%s n=%d max=%d", (unsigned long long)lb,
-                    lf_quote(nm && *nm ? nm : "?").c_str(), nmem, lim));
+                    lf_q(nm && *nm ? nm : "?").c_str(), nmem, lim));
         }
         say(fmt("steam.find_done ok=%d count=%u", io ? 0 : 1, n));
         finish_find();
@@ -1909,7 +1860,7 @@ struct Link::Impl
         cur_mem.clear();
         st.store(State::hosting);
         say(fmt("steam.host_open ok=1 lobby=%llu type=%s max=%d tag=%s", (unsigned long long)lb,
-                hopt.open ? "public" : "friends_only", hopt.members, hopt.open ? lf_quote(hopt.tag).c_str() : "-"));
+                hopt.open ? "public" : "friends_only", hopt.members, hopt.open ? lf_q(hopt.tag).c_str() : "-"));
         Event e;
         e.kind = Event::Kind::hosting;
         e.lobby = lb;
@@ -1958,7 +1909,7 @@ struct Link::Impl
                 hot_retry_next = 0;
             }
             emit_log(2, fmt("steam.join_fail ok=0 lobby=%llu code=%d io=%d why=%s", (unsigned long long)joining_id,
-                            code, (int)io, lf_quote(why).c_str()));
+                            code, (int)io, lf_q(why).c_str()));
             join_failed(joining_id, code, why);
             return;
         }
@@ -1968,7 +1919,7 @@ struct Link::Impl
         {
             api.LeaveLobby(mm, lb);
             say(fmt("steam.join_fail ok=0 why=not_nola lobby=%llu val=%s", (unsigned long long)lb,
-                    lf_quote(v ? v : "").c_str()));
+                    lf_q(v ? v : "").c_str()));
             join_failed(lb, ENTER_NOT_NOLA, "not a NOLA co-op lobby");
             return;
         }
@@ -1986,7 +1937,7 @@ struct Link::Impl
             {
                 api.LeaveLobby(mm, lb);
                 emit_log(2, fmt("steam.join_fail ok=0 why=wire_mismatch lobby=%llu local_wire=%s peer_wire=%s",
-                                (unsigned long long)lb, lf_quote(wv).c_str(), lf_quote(pw ? pw : "").c_str()));
+                                (unsigned long long)lb, lf_q(wv).c_str(), lf_q(pw ? pw : "").c_str()));
                 if (hot_retry_on.load())
                 {
                     double now = now_s();
@@ -2052,7 +2003,7 @@ struct Link::Impl
         const bool hr = !(rd && std::strcmp(rd, "0") == 0);
         peer_host_ready.store(hr);
         say(fmt("steam.join_ok ok=1 lobby=%llu peer=%llu name=%s n=%d max=%d via=%s ready=%d", (unsigned long long)lb,
-                (unsigned long long)host, lf_quote(nm).c_str(), n, mx, lf_quote(joining_via).c_str(), hr ? 1 : 0));
+                (unsigned long long)host, lf_q(nm).c_str(), n, mx, lf_q(joining_via).c_str(), hr ? 1 : 0));
         Event e;
         e.kind = Event::Kind::joined;
         e.lobby = lb;
@@ -2106,7 +2057,7 @@ struct Link::Impl
             std::string missing;
             if (!api.load(m, missing))
             {
-                fail("missing_exports", "missing=" + lf_quote(missing));
+                fail("missing_exports", "missing=" + lf_q(missing));
                 return;
             }
             say("steam.dll state=loaded");
@@ -2307,7 +2258,7 @@ struct Link::Impl
                     std::string err;
                     if (!open_loop_sock(m.s, m.port, err))
                     {
-                        warn("msock", "steam.err act=member_sock err=" + lf_quote(err));
+                        warn("msock", "steam.err act=member_sock err=" + lf_q(err));
                         continue;
                     }
                     if (ev != WSA_INVALID_EVENT)
@@ -2659,7 +2610,7 @@ bool Link::start(const Config &c, LogFn log, FailFn on_fail, EventFn on_event)
         std::string missing;
         if (!I.api.load(c.module, missing))
         {
-            I.emit_log(2, "steam.start ok=0 why=missing_exports missing=" + lf_quote(missing));
+            I.emit_log(2, "steam.start ok=0 why=missing_exports missing=" + lf_q(missing));
             return false;
         }
     }
@@ -2680,7 +2631,7 @@ bool Link::start(const Config &c, LogFn log, FailFn on_fail, EventFn on_event)
     std::string err;
     if (!open_loop_sock(t, tp, err))
     {
-        I.emit_log(2, "steam.start ok=0 why=" + lf_quote(err));
+        I.emit_log(2, "steam.start ok=0 why=" + lf_q(err));
         return false;
     }
     I.s = t;

@@ -1,6 +1,7 @@
 #include "s2m_travel.h"
 #include "s2m_hubs.h"
 #include "s2m_mq_logic.h"
+#include "nola_fmt.h"
 
 #include <algorithm>
 #include <cmath>
@@ -21,65 +22,14 @@ namespace s2t
 namespace
 {
 
-std::string fmt(const char *f, ...)
-{
-    char buf[1024];
-    va_list ap;
-    va_start(ap, f);
-    int n = std::vsnprintf(buf, sizeof buf, f, ap);
-    va_end(ap);
-    if (n < 0)
-        return std::string();
-    if (static_cast<size_t>(n) < sizeof buf)
-        return std::string(buf, static_cast<size_t>(n));
-    std::string big(static_cast<size_t>(n) + 1, '\0');
-    va_start(ap, f);
-    std::vsnprintf(&big[0], big.size(), f, ap);
-    va_end(ap);
-    big.resize(static_cast<size_t>(n));
-    return big;
-}
+using nola::fmt;
 
 const char *tf(bool b)
 {
     return b ? "true" : "false";
 }
 
-std::string lfQuote(const std::string &s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 double rad(double deg)
 {
@@ -295,7 +245,7 @@ bool Travel::loadCine(const std::string &tsvText)
     CineTable t;
     if (!parseCineTsv(tsvText, t, err))
     {
-        log("travel.cine_load ok=0 err=" + lfQuote(err) + " file=s2u_cine.tsv");
+        log("travel.cine_load ok=0 err=" + lf_q(err) + " file=s2u_cine.tsv");
         cjLoaded_ = false;
         return false;
     }
@@ -356,7 +306,7 @@ int Travel::mqFlag()
             log(fmt("travel.mq kind=%s why=sleeping", cv_.kind == "d" ? "dialog" : "cinematic"));
         else
             log(fmt("travel.mq kind=%s why=recent_sid sid=%s age_s=%.1f", cv_.kind == "d" ? "dialog" : "cinematic",
-                    lfQuote(mq_.sid).c_str(), now - mq_.at));
+                    lf_q(mq_.sid).c_str(), now - mq_.at));
     }
     return cv_.mqOn ? 1 : 0;
 }
@@ -436,11 +386,11 @@ void Travel::lrSet(const std::string &name, double m, double secs, const std::st
     q.hard = hard;
     q.why = why;
     lr_.req[name] = q;
-    std::string s = fmt("travel.leash_set name=%s req_m=%s", lfQuote(name).c_str(), lrFmt(m).c_str());
+    std::string s = fmt("travel.leash_set name=%s req_m=%s", lf_q(name).c_str(), lrFmt(m).c_str());
     if (hasSecs)
         s += fmt(" dur_s=%g", secs);
     if (!why.empty())
-        s += " why=" + lfQuote(why);
+        s += " why=" + lf_q(why);
     s += " eff_m=" + lrFmt(lrEff(now));
     log(s);
 }
@@ -451,7 +401,7 @@ void Travel::lrDrop(const std::string &name, const std::string &why)
     if (it == lr_.req.end())
         return;
     lr_.req.erase(it);
-    log("travel.leash_drop name=" + lfQuote(name) + " why=" + lfQuote(why) + " eff_m=" + lrFmt(lrEff(env_->now())));
+    log("travel.leash_drop name=" + lf_q(name) + " why=" + lf_q(why) + " eff_m=" + lrFmt(lrEff(env_->now())));
 }
 
 bool Travel::lrPull(const std::string &name, double m, double secs, const std::string &why)
@@ -465,13 +415,13 @@ bool Travel::lrPull(const std::string &name, double m, double secs, const std::s
         if (q.hard && q.m >= 1e9 && (!q.hasUntil || now < q.untilT))
         {
             by = kv.first;
-            detail = "why=paused_by holder=" + lfQuote(kv.first);
+            detail = "why=paused_by holder=" + lf_q(kv.first);
         }
     }
     if (by.empty() && lr_.hasPull && lr_.pullName != name && now < lr_.pullUntil)
     {
         by = lr_.pullName;
-        detail = fmt("why=active_pull holder=%s rem_s=%.0f", lfQuote(lr_.pullName).c_str(), lr_.pullUntil - now);
+        detail = fmt("why=active_pull holder=%s rem_s=%.0f", lf_q(lr_.pullName).c_str(), lr_.pullUntil - now);
     }
     if (!by.empty())
     {
@@ -479,7 +429,7 @@ bool Travel::lrPull(const std::string &name, double m, double secs, const std::s
         if (ref != by)
         {
             ref = by;
-            log("travel.leash_pull ok=0 " + detail + " name=" + lfQuote(name) + " req_m=" + lrFmt(m));
+            log("travel.leash_pull ok=0 " + detail + " name=" + lf_q(name) + " req_m=" + lrFmt(m));
         }
         return false;
     }
@@ -519,7 +469,7 @@ void Travel::lrApply()
         lr_.hasPull = false;
     double e = lrEff(now);
     if (!gone.empty())
-        log("travel.leash_expire names=" + lfQuote(gone) + " eff_m=" + lrFmt(e));
+        log("travel.leash_expire names=" + lf_q(gone) + " eff_m=" + lrFmt(e));
     lr_.last = e;
     lr_.hasLast = true;
 }
@@ -938,7 +888,7 @@ bool Travel::cineRestore(const std::string &why)
         if (!F.god.empty() && !env_->emGodHeld())
             add(std::string("god=") + (env_->unkillableOff(F.god) ? "1" : "0"));
     }
-    log(fmt("travel.cine_unfreeze why=%s dur_s=%.1f%s", lfQuote(why).c_str(), env_->now() - F.at, r.c_str()));
+    log(fmt("travel.cine_unfreeze why=%s dur_s=%.1f%s", lf_q(why).c_str(), env_->now() - F.at, r.c_str()));
     return true;
 }
 
@@ -999,7 +949,7 @@ void Travel::cineFreeze()
         if (fl("cinegod", 1) == 1)
             F.god = env_->unkillableOn();
         log(fmt("travel.cine_freeze act=apply mov=%d input=%s god=%s hp=%s", F.move ? 1 : 0,
-                F.input ? (*F.input ? "1" : "0") : "nil", F.god.empty() ? "nil" : lfQuote(F.god).c_str(),
+                F.input ? (*F.input ? "1" : "0") : "nil", F.god.empty() ? "nil" : lf_q(F.god).c_str(),
                 F.hp ? luaFloat(*F.hp).c_str() : "nil"));
     }
     if (env_->movementMode() != 0)
@@ -1079,7 +1029,7 @@ double Travel::cjBeforeStart(const std::string &sid)
         const int rep = ++st->second.repeats;
         if (rep <= 3 || rep % 20 == 0)
             log(fmt("travel.cjoin ok=0 act=before_start why=repeat gap_s=%.1f n=%d sid=%s", now - prev,
-                    st->second.repeats, lfQuote(sid).c_str()));
+                    st->second.repeats, lf_q(sid).c_str()));
         return 0;
     }
     st->second.repeats = 0;
@@ -1092,7 +1042,7 @@ double Travel::cjBeforeStart(const std::string &sid)
     if (dist3(p, r.x, r.y, r.z) <= fl("cjoinm", 1500))
         return 0;
     bool ok = cjBeside(r.x, r.y, r.z, "cjoin_scene");
-    log(fmt("travel.cjoin ok=%d act=before_start sid=%s", ok ? 1 : 0, lfQuote(sid).c_str()));
+    log(fmt("travel.cjoin ok=%d act=before_start sid=%s", ok ? 1 : 0, lf_q(sid).c_str()));
     return ok ? fl("cjdelay", 0.7) : 0;
 }
 
@@ -1114,15 +1064,15 @@ bool Travel::cjOnRemoteCause(const std::string &cause)
     auto ca = cjCauseAt_.find(cause);
     if (ca != cjCauseAt_.end() && now - ca->second < cd)
     {
-        log(fmt("travel.cjoin ok=0 why=cause_cooldown cause=%s rem_s=%.0f", lfQuote(cause).c_str(),
+        log(fmt("travel.cjoin ok=0 why=cause_cooldown cause=%s rem_s=%.0f", lf_q(cause).c_str(),
                 cd - (now - ca->second)));
         return false;
     }
     const double hold = fl("cjscenehold", 30);
     if (!cjScene_.empty() && it->second.scene == cjScene_ && now - cjSceneAt_ < hold)
     {
-        log(fmt("travel.cjoin ok=0 why=scene_active cause=%s scene=%s rem_s=%.0f", lfQuote(cause).c_str(),
-                lfQuote(cjScene_).c_str(), hold - (now - cjSceneAt_)));
+        log(fmt("travel.cjoin ok=0 why=scene_active cause=%s scene=%s rem_s=%.0f", lf_q(cause).c_str(),
+                lf_q(cjScene_).c_str(), hold - (now - cjSceneAt_)));
         return false;
     }
     Remote r;
@@ -1140,8 +1090,8 @@ bool Travel::cjOnRemoteCause(const std::string &cause)
         cjScene_ = it->second.scene;
         cjSceneAt_ = now;
     }
-    log(fmt("travel.cjoin ok=%d act=remote_cause cause=%s scene=%s", ok ? 1 : 0, lfQuote(cause).c_str(),
-            lfQuote(it->second.scene).c_str()));
+    log(fmt("travel.cjoin ok=%d act=remote_cause cause=%s scene=%s", ok ? 1 : 0, lf_q(cause).c_str(),
+            lf_q(it->second.scene).c_str()));
     return ok;
 }
 
@@ -1236,15 +1186,15 @@ Travel::FitResult Travel::tpfFit(double x, double y, double z, std::optional<dou
             if (!env_->pawnPos(q))
                 q = {c.x, c.y, z + 10};
             log(fmt("travel.tpf_fit ok=1 why=%s try=%d label=%s refused=%d skipped=%d x=%.0f y=%.0f z=%.0f",
-                    lfQuote(why).c_str(), static_cast<int>(n + 1), c.label.c_str(), nt - 1, ns, q.x, q.y, q.z));
+                    lf_q(why).c_str(), static_cast<int>(n + 1), c.label.c_str(), nt - 1, ns, q.x, q.y, q.z));
             return {true, q.x, q.y, q.z, c.label};
         }
     }
     Vec3 q;
     if (!env_->pawnPos(q))
         q = {0, 0, 0};
-    log(fmt("travel.tpf_fit ok=0 why=%s tries=%d skipped=%d x=%.0f y=%.0f z=%.0f", lfQuote(why).c_str(), nt, ns, q.x,
-            q.y, q.z));
+    log(fmt("travel.tpf_fit ok=0 why=%s tries=%d skipped=%d x=%.0f y=%.0f z=%.0f", lf_q(why).c_str(), nt, ns, q.x, q.y,
+            q.z));
     return {false, q.x, q.y, q.z, "stayed"};
 }
 
@@ -1257,7 +1207,7 @@ void Travel::tpfEnd(const char *why)
     if (J.src)
         env_->destroyActor(J.src);
     if (why)
-        log("travel.tpf_end tag=" + lfQuote(J.why) + " why=" + lfQuote(why));
+        log("travel.tpf_end tag=" + lf_q(J.why) + " why=" + lf_q(why));
 }
 
 bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, const std::string &why)
@@ -1266,7 +1216,7 @@ bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, c
         return false;
     if (!env_->inWorld(x, y, z))
     {
-        log("travel.tpf_start ok=0 why=out_of_world tag=" + lfQuote(why));
+        log("travel.tpf_start ok=0 why=out_of_world tag=" + lf_q(why));
         return false;
     }
     ActorRef src = env_->spawnStreamingSource(x, y, z + 500);
@@ -1287,7 +1237,7 @@ bool Travel::tpfStart(double x, double y, double z, std::optional<double> yaw, c
     J.srcY = y;
     J.srcZ = z + 500;
     tpf_.job = J;
-    log(fmt("travel.tpf_start ok=1 tag=%s n=%d x=%.0f y=%.0f z=%.0f", lfQuote(why).c_str(), tpf_.n, x, y, z));
+    log(fmt("travel.tpf_start ok=1 tag=%s n=%d x=%.0f y=%.0f z=%.0f", lf_q(why).c_str(), tpf_.n, x, y, z));
     return true;
 }
 
@@ -1360,7 +1310,7 @@ bool Travel::tpfNow(double ax, double ay, double az, std::optional<double> yaw, 
         tpf_.job = J;
     }
     log(fmt("travel.tpf_now ok=%d why=%s how=%s fly=%d tr=%s x=%.0f y=%.0f z=%.0f peer_z=%.0f dz_cm=%.0f", ok ? 1 : 0,
-            lfQuote(why).c_str(), how.c_str(), fly ? 1 : 0, lfQuote(tr).c_str(), tx, ty, tz, az, tz - az));
+            lf_q(why).c_str(), how.c_str(), fly ? 1 : 0, lf_q(tr).c_str(), tx, ty, tz, az, tz - az));
     return ok;
 }
 
@@ -1454,7 +1404,7 @@ void Travel::tpfStep(TpfJob &J, double now)
         J.stage = "land";
         log(fmt(
             "travel.tpf_step ok=%d why=%s wait_s=%d how=%s fly=%d tr=%s x=%.0f y=%.0f z=%.0f peer_z=%.0f dz_cm=%.0f",
-            ok ? 1 : 0, lfQuote(J.why).c_str(), J.w, how.c_str(), loaded ? 0 : 1, lfQuote(tr).c_str(), tx, ty, tz, J.z,
+            ok ? 1 : 0, lf_q(J.why).c_str(), J.w, how.c_str(), loaded ? 0 : 1, lf_q(tr).c_str(), tx, ty, tz, J.z,
             tz - J.z));
         return;
     }
@@ -1471,7 +1421,7 @@ void Travel::tpfStep(TpfJob &J, double now)
         J.aside = true;
         env_->pawnSetLocation(J.tx, J.ty, J.tz);
         env_->setMovementMode(5);
-        log(fmt("travel.tpf_fall why=%s z_cm=%.0f falls=%d", lfQuote(J.why).c_str(), q.z, J.falls));
+        log(fmt("travel.tpf_fall why=%s z_cm=%.0f falls=%d", lf_q(J.why).c_str(), q.z, J.falls));
         return;
     }
     std::optional<double> g = tpfFloor(q.x, q.y, q.z);
@@ -1600,7 +1550,7 @@ void Travel::tpfStep(TpfJob &J, double now)
         bool hr = env_->remoteIn("tpfloor", r);
         double oz = hr ? r.z : J.z;
         log(fmt("travel.tpf_arrive why=%s dur_s=%.0f z_cm=%.0f peer_z_cm=%.0f dz_cm=%.0f floor=%d same_floor=%d",
-                lfQuote(J.why).c_str(), now - J.t0, q.z, oz, q.z - oz, g.has_value() ? 1 : 0,
+                lf_q(J.why).c_str(), now - J.t0, q.z, oz, q.z - oz, g.has_value() ? 1 : 0,
                 std::fabs(q.z - oz) <= 150 ? 1 : 0));
         tpfEnd(nullptr);
     }
@@ -1852,7 +1802,7 @@ void Travel::ftSend(double now)
     if (C.sid != sid || dd > fl("ftrad", 10000))
     {
         ft_.cand.reset();
-        log("travel.ft_send ok=0 why=left_hub sid=" + lfQuote(C.sid));
+        log("travel.ft_send ok=0 why=left_hub sid=" + lf_q(C.sid));
         return;
     }
     ft_.seq += 1;
@@ -1952,13 +1902,13 @@ void Travel::ftInV(double now, int v, const std::string &sg)
     std::string pidKv = nv > 1 ? fmt(" pid=%d", env_->viewPid(v)) : std::string();
     if (!opid.empty() && !env_->isHost() && fl("mcft", 1) == 1 && std::atoi(opid.c_str()) == env_->myPid())
     {
-        log("travel.ft_in act=echo_skip seq=" + seq + " sid=" + lfQuote(sid));
+        log("travel.ft_in act=echo_skip seq=" + seq + " sid=" + lf_q(sid));
         return;
     }
     long long age = env_->unixTime() - std::strtoll(ts.c_str(), nullptr, 10);
     if (age > fl("ftmaxage", 120))
     {
-        log("travel.ft_in act=stale_skip seq=" + seq + " sid=" + lfQuote(sid) + " age_s=" + std::to_string(age));
+        log("travel.ft_in act=stale_skip seq=" + seq + " sid=" + lf_q(sid) + " age_s=" + std::to_string(age));
         return;
     }
     const std::string *ownSid = nullptr;
@@ -1970,15 +1920,15 @@ void Travel::ftInV(double now, int v, const std::string &sg)
     {
         if (env_->isHost())
         {
-            log("travel.ft_in act=tie_host_wins mine=" + lfQuote(*ownSid) + " peer=" + lfQuote(sid) + pidKv);
+            log("travel.ft_in act=tie_host_wins mine=" + lf_q(*ownSid) + " peer=" + lf_q(sid) + pidKv);
             return;
         }
-        log("travel.ft_in act=tie_follow_host host=" + lfQuote(sid) + " mine=" + lfQuote(*ownSid));
+        log("travel.ft_in act=tie_follow_host host=" + lf_q(sid) + " mine=" + lf_q(*ownSid));
     }
     if (nv > 1 && ft_.pend && ft_.pend->view != v)
     {
         log(fmt("travel.ft_in act=busy_skip%s seq=%s sid=%s active_sid=%s", pidKv.c_str(), seq.c_str(),
-                lfQuote(sid).c_str(), lfQuote(ft_.pend->sid).c_str()));
+                lf_q(sid).c_str(), lf_q(ft_.pend->sid).c_str()));
         return;
     }
     ft_.cand.reset();
@@ -1992,7 +1942,7 @@ void Travel::ftInV(double now, int v, const std::string &sg)
     P.at = now;
     P.view = v;
     ft_.pend = P;
-    log(fmt("travel.ft_in act=follow seq=%s sid=%s%s", seq.c_str(), lfQuote(sid).c_str(), pidKv.c_str()));
+    log(fmt("travel.ft_in act=follow seq=%s sid=%s%s", seq.c_str(), lf_q(sid).c_str(), pidKv.c_str()));
     env_->screen("s2m_travel_ft", "", 4.5);
     if (nv > 1)
     {
@@ -2000,7 +1950,7 @@ void Travel::ftInV(double now, int v, const std::string &sg)
         ft_.ev = fmt("#FT:%d,%s,%s,%s,%s,%s,%d", ft_.seq, sid.c_str(), nums[0].c_str(), nums[1].c_str(),
                      nums[2].c_str(), ts.c_str(), env_->viewPid(v));
         ft_.evUntil = now + fl("ftkeep", 30);
-        log(fmt("travel.ft_relay seq=%d%s sid=%s", ft_.seq, pidKv.c_str(), lfQuote(sid).c_str()));
+        log(fmt("travel.ft_relay seq=%d%s sid=%s", ft_.seq, pidKv.c_str(), lf_q(sid).c_str()));
     }
 }
 
@@ -2053,8 +2003,8 @@ void Travel::ftTpStep(double now)
     {
         bool okF;
         bool ok = go(okF);
-        log(fmt("travel.ft_tp ok=%d fly=%d sid=%s x=%.0f y=%.0f z=%.0f", ok ? 1 : 0, okF ? 1 : 0,
-                lfQuote(T.sid).c_str(), T.x, T.y, T.z));
+        log(fmt("travel.ft_tp ok=%d fly=%d sid=%s x=%.0f y=%.0f z=%.0f", ok ? 1 : 0, okF ? 1 : 0, lf_q(T.sid).c_str(),
+                T.x, T.y, T.z));
     }
     else if (T.stage == "fly")
     {
@@ -2113,7 +2063,7 @@ void Travel::ftFollow(double now)
             ft_.fol.reset();
             if (ft_.pend && Fo.tries >= 3)
             {
-                log("travel.ft_follow ok=0 why=giveup sid=" + lfQuote(ft_.pend->sid) +
+                log("travel.ft_follow ok=0 why=giveup sid=" + lf_q(ft_.pend->sid) +
                     " tries=" + std::to_string(Fo.tries));
                 ft_.pend.reset();
             }
@@ -2130,7 +2080,7 @@ void Travel::ftFollow(double now)
     FtPend &P = *ft_.pend;
     if (now - P.at > fl("ftqmax", 300))
     {
-        log("travel.ft_follow ok=0 why=queue_timeout sid=" + lfQuote(P.sid) + " held=" + lfQuote(P.held));
+        log("travel.ft_follow ok=0 why=queue_timeout sid=" + lf_q(P.sid) + " held=" + lf_q(P.held));
         ft_.pend.reset();
         return;
     }
@@ -2139,13 +2089,13 @@ void Travel::ftFollow(double now)
         if (P.held != ft_.lk)
         {
             P.held = ft_.lk;
-            log("travel.ft_follow act=hold why=" + lfQuote(ft_.lk));
+            log("travel.ft_follow act=hold why=" + lf_q(ft_.lk));
         }
         return;
     }
     if (!P.held.empty())
     {
-        log("travel.ft_follow act=resume prev_held=" + lfQuote(P.held));
+        log("travel.ft_follow act=resume prev_held=" + lf_q(P.held));
         P.held.clear();
     }
     double tx = P.x, ty = P.y, tz = P.z;
@@ -2168,7 +2118,7 @@ void Travel::ftFollow(double now)
     double d = dist3(q, tx, ty, tz);
     if (d <= fl("ftnear", 5000))
     {
-        log(fmt("travel.ft_follow ok=1 why=already_there sid=%s dist_cm=%.0f", lfQuote(P.sid).c_str(), d));
+        log(fmt("travel.ft_follow ok=1 why=already_there sid=%s dist_cm=%.0f", lf_q(P.sid).c_str(), d));
         ft_.pend.reset();
         return;
     }
@@ -2192,7 +2142,7 @@ void Travel::ftFollow(double now)
         Fo.t0 = now;
         Fo.tries = P.tries + 1;
         ft_.fol = Fo;
-        log(fmt("travel.ft_follow act=leash sid=%s leash_m=%s dist_cm=%.0f tries=%d", lfQuote(P.sid).c_str(),
+        log(fmt("travel.ft_follow act=leash sid=%s leash_m=%s dist_cm=%.0f tries=%d", lf_q(P.sid).c_str(),
                 luaNum(leash).c_str(), d, Fo.tries));
     }
     else if (fl("tpfloor", 0) == 1 && tpfStart(tx, ty, tz, std::nullopt, "ft_host_" + P.sid))

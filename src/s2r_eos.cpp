@@ -12,6 +12,8 @@
 #include "s2r_eos.h"
 #include "s2r_eos_abi.h"
 #include "s2r_sock.h"
+#include "nola_fmt.h"
+#include "nola_loglevel.h"
 
 #include <algorithm>
 #include <atomic>
@@ -42,53 +44,9 @@ double now_s()
     return std::chrono::duration<double>(clk::now() - t0).count();
 }
 
-std::string fmt(const char *f, ...)
-{
-    char b[1024];
-    va_list a;
-    va_start(a, f);
-    std::vsnprintf(b, sizeof b, f, a);
-    va_end(a);
-    return std::string(b);
-}
+using nola::fmt;
 
-std::string lf_quote(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-    {
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back(static_cast<char>(c));
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back(static_cast<char>(c));
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 bool open_loop_sock(SOCKET &out, int &port, std::string &err)
 {
@@ -888,7 +846,7 @@ struct Link::Impl
         std::string err;
         if (!open_loop_sock(ms.s, ms.port, err))
         {
-            warn("esock", "eos.err act=member_sock err=" + lf_quote(err));
+            warn("esock", "eos.err act=member_sock err=" + lf_q(err));
             return;
         }
         say(fmt("eos.member_sock act=open puid=%s port=%d relay_port=%d", puid.c_str(), ms.port, relay_port.load()));
@@ -1350,7 +1308,7 @@ struct Link::Impl
     {
         join_in_flight = false;
         st.store(State::ready);
-        emit_log(2, fmt("eos.join_fail ok=0 code=%d why=%s", code, lf_quote(why).c_str()));
+        emit_log(2, fmt("eos.join_fail ok=0 code=%d why=%s", code, lf_q(why).c_str()));
         steam::Event ev;
         ev.kind = wireMismatch ? steam::Event::Kind::wire_mismatch : steam::Event::Kind::join_fail;
         ev.code = code;
@@ -1879,7 +1837,7 @@ bool Link::start(const Config &cfg, LogFn log, EventFn on_ev)
     if (!open_loop_sock(I.main_sock, I.main_port, sockErr))
     {
         I.st.store(State::failed);
-        I.emit_log(2, "eos.start ok=0 why=" + lf_quote(sockErr));
+        I.emit_log(2, "eos.start ok=0 why=" + lf_q(sockErr));
         return false;
     }
 
@@ -1904,7 +1862,7 @@ bool Link::start(const Config &cfg, LogFn log, EventFn on_ev)
     if (!I.api.load(m, missing))
     {
         I.st.store(State::failed);
-        I.emit_log(2, "eos.start ok=0 why=missing_exports missing=" + lf_quote(missing));
+        I.emit_log(2, "eos.start ok=0 why=missing_exports missing=" + lf_q(missing));
         closesocket(I.main_sock);
         I.main_sock = INVALID_SOCKET;
         return false;

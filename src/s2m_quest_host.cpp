@@ -67,30 +67,11 @@ std::string safeZoneQuestPrefix(std::string_view sid)
     return {};
 }
 
-std::string F(const char *f, ...)
-{
-    char b[2048];
-    va_list a;
-    va_start(a, f);
-    int n = std::vsnprintf(b, sizeof b, f, a);
-    va_end(a);
-    if (n < 0)
-        return {};
-    if (static_cast<size_t>(n) < sizeof b)
-        return std::string(b, static_cast<size_t>(n));
-    std::string s(static_cast<size_t>(n) + 1, '\0');
-    va_start(a, f);
-    std::vsnprintf(s.data(), s.size(), f, a);
-    va_end(a);
-    s.resize(static_cast<size_t>(n));
-    return s;
-}
-
 std::string num(double v)
 {
     if (std::isfinite(v) && v == std::floor(v) && std::fabs(v) < 1e15)
-        return F("%lld", static_cast<long long>(v));
-    return F("%.14g", v);
+        return fmt("%lld", static_cast<long long>(v));
+    return fmt("%.14g", v);
 }
 
 const char *tf(bool b)
@@ -393,7 +374,7 @@ bool d1_parse(std::string_view text, std::vector<D1Row> &rows, std::string &err)
         auto c = split_keep(ls[li], '\t');
         if (c.size() != depth + 2)
         {
-            err = F("bad_line_%zu", li + 1);
+            err = fmt("bad_line_%zu", li + 1);
             return false;
         }
         D1Row r;
@@ -501,8 +482,8 @@ QiTab *qiTab()
         T.list.push_back(s);
     g_qit = std::move(T);
     g_qitLoaded = 1;
-    log(F("quest.qitem_load ok=1 items=%d skip=%d pos=%d", static_cast<int>(g_qit.list.size()),
-          static_cast<int>(g_qit.skip.size()), static_cast<int>(g_qit.pos.size())));
+    log(fmt("quest.qitem_load ok=1 items=%d skip=%d pos=%d", static_cast<int>(g_qit.list.size()),
+            static_cast<int>(g_qit.skip.size()), static_cast<int>(g_qit.pos.size())));
     return &g_qit;
 }
 
@@ -718,7 +699,7 @@ bool trSelf(Trig &T, const std::string &sid, const std::string &seq, double t)
     if (sl == T.selfLog.end() || sl->second != at)
     {
         T.selfLog[sid] = at;
-        log(F("quest.qn_skip why=host_entered sid=%s seq=%s age_s=%.1f", sid.c_str(), seq.c_str(), t - at));
+        log(fmt("quest.qn_skip why=host_entered sid=%s seq=%s age_s=%.1f", sid.c_str(), seq.c_str(), t - at));
     }
     return true;
 }
@@ -730,7 +711,7 @@ bool trLate(Trig &T, const std::string &sid, double t)
     auto it = T.fired.find(sid);
     if (it == T.fired.end() || t - it->second > fl("trigre", 30))
         return false;
-    log(F("quest.trig_late sid=%s age_s=%.1f", sid.c_str(), t - it->second));
+    log(fmt("quest.trig_late sid=%s age_s=%.1f", sid.c_str(), t - it->second));
     return true;
 }
 
@@ -750,16 +731,16 @@ void condHold(const std::string &sid, CondIn &c)
     if (r == c.rc)
         return;
     c.rc = r;
-    log(F("quest.qcond act=hold rc=%s sid=%s guid=%s%s", trig_rc_name(r), sid.c_str(), c.guid.c_str(),
-          lf_info(e).c_str()));
+    log(fmt("quest.qcond act=hold rc=%s sid=%s guid=%s%s", trig_rc_name(r), sid.c_str(), c.guid.c_str(),
+            lf_info(e).c_str()));
 }
 
 void condRelease(const std::string &sid, CondIn &c, const char *why)
 {
     std::string e;
     int r = E->trig_enter(c.guid, 2, e);
-    log(F("quest.qcond act=release rc=%s why=%s sid=%s guid=%s%s", trig_rc_name(r), why, sid.c_str(), c.guid.c_str(),
-          lf_info(e).c_str()));
+    log(fmt("quest.qcond act=release rc=%s why=%s sid=%s guid=%s%s", trig_rc_name(r), why, sid.c_str(), c.guid.c_str(),
+            lf_info(e).c_str()));
 }
 
 void condSyncHold(const Trig &T)
@@ -782,7 +763,7 @@ void condEnter(Trig &T, int v, const std::string &sid)
         c.rc = kTrigUnset;
     if (!c.views.insert(v).second)
         return;
-    log(F("quest.qcond act=enter sid=%s%s in=%d", sid.c_str(), vwho(v).c_str(), static_cast<int>(c.views.size())));
+    log(fmt("quest.qcond act=enter sid=%s%s in=%d", sid.c_str(), vwho(v).c_str(), static_cast<int>(c.views.size())));
     condSyncHold(T);
     condHold(sid, c);
 }
@@ -792,8 +773,8 @@ void condLeave(Trig &T, int v, const std::string &sid)
     auto it = T.condIn.find(sid);
     if (it == T.condIn.end() || !it->second.views.erase(v))
         return;
-    log(F("quest.qcond act=leave sid=%s%s in=%d", sid.c_str(), vwho(v).c_str(),
-          static_cast<int>(it->second.views.size())));
+    log(fmt("quest.qcond act=leave sid=%s%s in=%d", sid.c_str(), vwho(v).c_str(),
+            static_cast<int>(it->second.views.size())));
     if (it->second.views.empty())
     {
         CondIn c = it->second;
@@ -823,8 +804,8 @@ void condTick(Trig &T, double t, int NV)
                 ++v;
                 continue;
             }
-            log(F("quest.qcond act=drop why=%s sid=%s%s in=%d", live ? "peer_down" : "flag_off", it->first.c_str(),
-                  vwho(*v).c_str(), static_cast<int>(c.views.size()) - 1));
+            log(fmt("quest.qcond act=drop why=%s sid=%s%s in=%d", live ? "peer_down" : "flag_off", it->first.c_str(),
+                    vwho(*v).c_str(), static_cast<int>(c.views.size()) - 1));
             if (*v >= 0 && *v < 4)
                 T.qncRaw[*v].clear();
             v = c.views.erase(v);
@@ -882,7 +863,7 @@ std::map<std::string, EvRow> *evTab()
         g_ev[r.key[1]] = {w[0], w[1], w[2] == "1"};
     }
     g_evLoaded = 1;
-    log(F("quest.qev_load ok=1 count=%d file=s2u_qevent.tsv", static_cast<int>(g_ev.size())));
+    log(fmt("quest.qev_load ok=1 count=%d file=s2u_qevent.tsv", static_cast<int>(g_ev.size())));
     return &g_ev;
 }
 
@@ -919,7 +900,7 @@ bool evEcho(Trig &T, const std::string &sid, const std::string &seq, double t)
         return false;
     if (r->rep && t - h->second > evReWindow(sid))
         return false;
-    log(F("quest.qev_skip why=host_fired sid=%s seq=%s age_s=%.1f", sid.c_str(), seq.c_str(), t - h->second));
+    log(fmt("quest.qev_skip why=host_fired sid=%s seq=%s age_s=%.1f", sid.c_str(), seq.c_str(), t - h->second));
     return true;
 }
 
@@ -950,7 +931,7 @@ void distFire(const std::string &sid, DistIn &d, double t)
         if (d.rc == kTrigNoUnit)
             return;
         d.rc = kTrigNoUnit;
-        log(nola::LogLevel::Debug, F("quest.qdist act=defer why=world_held node=%s", distNode(sid).c_str()));
+        log(nola::LogLevel::Debug, fmt("quest.qdist act=defer why=world_held node=%s", distNode(sid).c_str()));
         return;
     }
     std::string e;
@@ -959,8 +940,8 @@ void distFire(const std::string &sid, DistIn &d, double t)
     if (r == d.rc)
         return;
     d.rc = r;
-    log(nola::LogLevel::Debug, F("quest.qdist act=end ok=%d node=%s%s", ok ? 1 : 0, distNode(sid).c_str(),
-                                 ok ? "" : (" err=" + lf_q(e)).c_str()));
+    log(nola::LogLevel::Debug, fmt("quest.qdist act=end ok=%d node=%s%s", ok ? 1 : 0, distNode(sid).c_str(),
+                                   ok ? "" : (" err=" + lf_q(e)).c_str()));
 }
 
 void distEnter(Trig &T, int v, const std::string &sid)
@@ -976,8 +957,8 @@ void distEnter(Trig &T, int v, const std::string &sid)
     auto rit = T.bySid.find(sid);
     if (rit != T.bySid.end() && rows[rit->second].dist)
         rad = rows[rit->second].sx;
-    log(nola::LogLevel::Debug, F("quest.qdist act=enter node=%s%s rad_cm=%.0f in=%d", distNode(sid).c_str(),
-                                 vwho(v).c_str(), rad, static_cast<int>(d.views.size())));
+    log(nola::LogLevel::Debug, fmt("quest.qdist act=enter node=%s%s rad_cm=%.0f in=%d", distNode(sid).c_str(),
+                                   vwho(v).c_str(), rad, static_cast<int>(d.views.size())));
     distFire(sid, d, now());
 }
 
@@ -986,8 +967,8 @@ void distLeave(Trig &T, int v, const std::string &sid)
     auto it = T.distIn.find(sid);
     if (it == T.distIn.end() || !it->second.views.erase(v))
         return;
-    log(nola::LogLevel::Debug, F("quest.qdist act=leave node=%s%s in=%d", distNode(sid).c_str(), vwho(v).c_str(),
-                                 static_cast<int>(it->second.views.size())));
+    log(nola::LogLevel::Debug, fmt("quest.qdist act=leave node=%s%s in=%d", distNode(sid).c_str(), vwho(v).c_str(),
+                                   static_cast<int>(it->second.views.size())));
     if (it->second.views.empty())
         T.distIn.erase(it);
 }
@@ -1012,8 +993,8 @@ void distTick(Trig &T, double t, int NV)
                 continue;
             }
             log(nola::LogLevel::Debug,
-                F("quest.qdist act=drop why=%s node=%s%s in=%d", live ? "peer_down" : "flag_off",
-                  distNode(it->first).c_str(), vwho(*v).c_str(), static_cast<int>(d.views.size()) - 1));
+                fmt("quest.qdist act=drop why=%s node=%s%s in=%d", live ? "peer_down" : "flag_off",
+                    distNode(it->first).c_str(), vwho(*v).c_str(), static_cast<int>(d.views.size()) - 1));
             if (*v >= 0 && *v < 4)
                 T.qncRaw[*v].clear();
             v = d.views.erase(v);
@@ -1079,10 +1060,10 @@ void trigPendTick(Trig &T, double t)
         TrigPend &p = T.pend[i];
         if (p.sess >= 0 && p.view >= 0 && E->peer_sessions_v(p.view) != p.sess)
         {
-            log(F("quest.qn_retry act=clear why=session_changed sid=%s seq=%s%s", p.sid.c_str(), p.seq.c_str(),
-                  p.who.c_str()));
+            log(fmt("quest.qn_retry act=clear why=session_changed sid=%s seq=%s%s", p.sid.c_str(), p.seq.c_str(),
+                    p.who.c_str()));
             if (p.held)
-                log(F("quest.qn_pend act=expire why=session sid=%s age_s=%.1f", p.sid.c_str(), t - p.t0));
+                log(fmt("quest.qn_pend act=expire why=session sid=%s age_s=%.1f", p.sid.c_str(), t - p.t0));
             T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
@@ -1102,12 +1083,12 @@ void trigPendTick(Trig &T, double t)
                 const double d = std::sqrt(dx * dx + dy * dy);
                 if (d > kPendLeftCm)
                 {
-                    log(F("quest.qn_pend act=expire why=left sid=%s age_s=%.1f dist_cm=%.0f", p.sid.c_str(), t - p.t0,
-                          d));
+                    log(fmt("quest.qn_pend act=expire why=left sid=%s age_s=%.1f dist_cm=%.0f", p.sid.c_str(), t - p.t0,
+                            d));
                     T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
                     continue;
                 }
-                posNote = F(" pos=ok dist_cm=%.0f", d);
+                posNote = fmt(" pos=ok dist_cm=%.0f", d);
             }
             else
                 posNote = " pos=unk";
@@ -1118,14 +1099,14 @@ void trigPendTick(Trig &T, double t)
         {
             if (p.held)
             {
-                log(F("quest.qn_pend act=fire rc=%s sid=%s age_s=%.1f%s", trig_rc_name(tr), p.sid.c_str(), t - p.t0,
-                      posNote.c_str()));
+                log(fmt("quest.qn_pend act=fire rc=%s sid=%s age_s=%.1f%s", trig_rc_name(tr), p.sid.c_str(), t - p.t0,
+                        posNote.c_str()));
                 // The verdict window and the listener baseline start at the fire, not at the original report.
                 p.qn0 = S.qs.log.size();
                 p.n0 = fl("qhact", 1) == 1 ? haCount(p.sid) : -1;
             }
-            log(F("quest.qn_retry ok=1 rc=%s sid=%s seq=%s%s", trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(),
-                  p.who.c_str()));
+            log(fmt("quest.qn_retry ok=1 rc=%s sid=%s seq=%s%s", trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(),
+                    p.who.c_str()));
             if (tr == kTrigOk && on("cjoin", 0) && E->mq_sid(p.sid))
                 E->cj_cause(p.sid);
             trigQueued(T, p, t, "TriggerManager");
@@ -1136,8 +1117,8 @@ void trigPendTick(Trig &T, double t)
         {
             if (t - p.t0 >= kPendTtl)
             {
-                log(F("quest.qn_pend act=expire why=ttl rc=%s sid=%s age_s=%.1f", trig_rc_name(tr), p.sid.c_str(),
-                      t - p.t0));
+                log(fmt("quest.qn_pend act=expire why=ttl rc=%s sid=%s age_s=%.1f", trig_rc_name(tr), p.sid.c_str(),
+                        t - p.t0));
                 T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
                 continue;
             }
@@ -1151,8 +1132,8 @@ void trigPendTick(Trig &T, double t)
             p.held = true;
             p.tr = tr;
             p.next = t + kPendGap;
-            log(F("quest.qn_pend act=add rc=%s sid=%s seq=%s%s age_s=%.1f", trig_rc_name(tr), p.sid.c_str(),
-                  p.seq.c_str(), p.who.c_str(), t - p.t0));
+            log(fmt("quest.qn_pend act=add rc=%s sid=%s seq=%s%s age_s=%.1f", trig_rc_name(tr), p.sid.c_str(),
+                    p.seq.c_str(), p.who.c_str(), t - p.t0));
             ++i;
             continue;
         }
@@ -1161,8 +1142,8 @@ void trigPendTick(Trig &T, double t)
             p.tries += 1;
             p.tr = tr;
             p.next = t + gap;
-            log(F("quest.qn_retry ok=0 act=retry rc=%s sid=%s seq=%s%s next_try=%d max=%d wait_s=%.1f",
-                  trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.who.c_str(), p.tries + 1, maxTries, gap));
+            log(fmt("quest.qn_retry ok=0 act=retry rc=%s sid=%s seq=%s%s next_try=%d max=%d wait_s=%.1f",
+                    trig_rc_name(tr), p.sid.c_str(), p.seq.c_str(), p.who.c_str(), p.tries + 1, maxTries, gap));
             ++i;
             continue;
         }
@@ -1176,20 +1157,20 @@ void trigPendTick(Trig &T, double t)
             // Leave the graph untouched and let the client copy/recovery own
             // the presentation; the receipt stays deduped so it cannot loop.
             log(tr == kTrigNotLoaded ? nola::LogLevel::Info : nola::LogLevel::Warn,
-                F("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s%s tries=%d", trig_rc_name(tr), p.sid.c_str(),
-                  p.seq.c_str(), p.who.c_str(), p.tries + 1));
+                fmt("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s%s tries=%d", trig_rc_name(tr), p.sid.c_str(),
+                    p.seq.c_str(), p.who.c_str(), p.tries + 1));
             nola::diag::note("B2|trig|" + p.sid, "retry-giveup-" + std::to_string(tr), t, [&] {
-                return F("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), p.sid.c_str(),
-                         p.seq.c_str(), p.view);
+                return fmt("quest.qn_retry ok=0 act=giveup rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr),
+                           p.sid.c_str(), p.seq.c_str(), p.view);
             });
         }
         else
         {
-            log(nola::LogLevel::Warn, F("quest.qn_retry ok=0 act=drop rc=%s sid=%s seq=%s%s", trig_rc_name(tr),
-                                        p.sid.c_str(), p.seq.c_str(), p.who.c_str()));
+            log(nola::LogLevel::Warn, fmt("quest.qn_retry ok=0 act=drop rc=%s sid=%s seq=%s%s", trig_rc_name(tr),
+                                          p.sid.c_str(), p.seq.c_str(), p.who.c_str()));
             nola::diag::note("B2|trig|" + p.sid, "retry-terminal-" + std::to_string(tr), t, [&] {
-                return F("quest.qn_retry ok=0 act=drop rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), p.sid.c_str(),
-                         p.seq.c_str(), p.view);
+                return fmt("quest.qn_retry ok=0 act=drop rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), p.sid.c_str(),
+                           p.seq.c_str(), p.view);
             });
         }
         T.pend.erase(T.pend.begin() + static_cast<std::ptrdiff_t>(i));
@@ -1203,7 +1184,7 @@ const s2m_quest_pickup::Table &qpickTab()
         S.qpickLoaded = 1;
         std::string text;
         if (E->data("s2u_qpick.tsv", text))
-            log(F("quest.qpick_load ok=1 rows=%d file=s2u_qpick.tsv", s2m_quest_pickup::parse(text, S.qpick)));
+            log(fmt("quest.qpick_load ok=1 rows=%d file=s2u_qpick.tsv", s2m_quest_pickup::parse(text, S.qpick)));
         else
             log(nola::LogLevel::Warn, "quest.qpick_load ok=0 why=missing file=s2u_qpick.tsv");
     }
@@ -1291,8 +1272,8 @@ void qnFire(Trig &T, const std::string &sid, const std::string &seq, int v, doub
             tr = E->trig_enter(guid, 0, e);
             ok = tr >= 0;
             firedNow = tr == kTrigOk;
-            log(F("quest.qn_trig ok=%d rc=%s sid=%s seq=%s guid=%s%s%s", ok ? 1 : 0, trig_rc_name(tr), sid.c_str(),
-                  seq.c_str(), guid.c_str(), vwho(v).c_str(), lf_info(e).c_str()));
+            log(fmt("quest.qn_trig ok=%d rc=%s sid=%s seq=%s guid=%s%s%s", ok ? 1 : 0, trig_rc_name(tr), sid.c_str(),
+                    seq.c_str(), guid.c_str(), vwho(v).c_str(), lf_info(e).c_str()));
             e.clear();
         }
         const int maxTries = static_cast<int>(std::max(1.0, fl("qntries", 3)));
@@ -1303,8 +1284,8 @@ void qnFire(Trig &T, const std::string &sid, const std::string &seq, int v, doub
             how = "XEndQuestNodeBySID";
             ok = aaCall("XEndQuestNodeBySID", sid, e);
             firedNow = ok && (fl("qhact", 1) != 1 || n0 > 0);
-            log(F("quest.qn_end ok=%d sid=%s seq=%s%s%s", ok ? 1 : 0, sid.c_str(), seq.c_str(), vwho(v).c_str(),
-                  ok ? "" : (" err=" + lf_q(e)).c_str()));
+            log(fmt("quest.qn_end ok=%d sid=%s seq=%s%s%s", ok ? 1 : 0, sid.c_str(), seq.c_str(), vwho(v).c_str(),
+                    ok ? "" : (" err=" + lf_q(e)).c_str()));
         }
         if (!ok && retry)
         {
@@ -1336,19 +1317,19 @@ void qnFire(Trig &T, const std::string &sid, const std::string &seq, int v, doub
                     for (auto it = T.pend.begin(); it != T.pend.end(); ++it)
                         if (it->t0 < oldest->t0)
                             oldest = it;
-                    log(F("quest.qn_pend act=expire why=cap sid=%s age_s=%.1f", oldest->sid.c_str(), t - oldest->t0));
+                    log(fmt("quest.qn_pend act=expire why=cap sid=%s age_s=%.1f", oldest->sid.c_str(), t - oldest->t0));
                     T.pend.erase(oldest);
                 }
                 T.pend.push_back(p);
                 if (p.held)
-                    log(F("quest.qn_pend act=add rc=%s sid=%s seq=%s%s age_s=0.0", trig_rc_name(tr), sid.c_str(),
-                          seq.c_str(), p.who.c_str()));
-                log(F("quest.qn_retry act=queue rc=%s sid=%s seq=%s view=%d%s max=%d wait_s=%.1f", trig_rc_name(tr),
-                      sid.c_str(), seq.c_str(), v, vwho(v).c_str(), static_cast<int>(std::max(1.0, fl("qntries", 3))),
-                      std::max(0.1, fl("qnretrygap", 1))));
+                    log(fmt("quest.qn_pend act=add rc=%s sid=%s seq=%s%s age_s=0.0", trig_rc_name(tr), sid.c_str(),
+                            seq.c_str(), p.who.c_str()));
+                log(fmt("quest.qn_retry act=queue rc=%s sid=%s seq=%s view=%d%s max=%d wait_s=%.1f", trig_rc_name(tr),
+                        sid.c_str(), seq.c_str(), v, vwho(v).c_str(), static_cast<int>(std::max(1.0, fl("qntries", 3))),
+                        std::max(0.1, fl("qnretrygap", 1))));
                 nola::diag::note("B2|trig|" + sid, "retry-" + std::to_string(tr), t, [&] {
-                    return F("quest.qn_retry act=queue rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), sid.c_str(),
-                             seq.c_str(), v);
+                    return fmt("quest.qn_retry act=queue rc=%s sid=%s seq=%s view=%d", trig_rc_name(tr), sid.c_str(),
+                               seq.c_str(), v);
                 });
             }
         }
@@ -1380,8 +1361,8 @@ void qnFire(Trig &T, const std::string &sid, const std::string &seq, int v, doub
                 haZ(sid);
             if (!ok)
                 nola::diag::note("B2|trig|" + sid, "fail-" + std::to_string(tr), t, [&] {
-                    return F("quest.qn_fail rc=%s sid=%s seq=%s view=%d path=%s", trig_rc_name(tr), sid.c_str(),
-                             seq.c_str(), v, how.empty() ? "none" : how.c_str());
+                    return fmt("quest.qn_fail rc=%s sid=%s seq=%s view=%d path=%s", trig_rc_name(tr), sid.c_str(),
+                               seq.c_str(), v, how.empty() ? "none" : how.c_str());
                 });
         }
         // The cjoin teleport follows a real, loaded trigger fire only: a
@@ -1395,8 +1376,8 @@ void qnFire(Trig &T, const std::string &sid, const std::string &seq, int v, doub
         if (t - T.dupLogAt >= 10.0)
         {
             T.dupLogAt = t;
-            log(F("quest.qn_skip why=cooldown sid=%s seq=%s%s age_s=%.1f", sid.c_str(), seq.c_str(), vwho(v).c_str(),
-                  t - sv->second));
+            log(fmt("quest.qn_skip why=cooldown sid=%s seq=%s%s age_s=%.1f", sid.c_str(), seq.c_str(), vwho(v).c_str(),
+                    t - sv->second));
         }
     }
 }
@@ -1413,12 +1394,12 @@ void qnPickupHold(Trig &T, const std::string &sid, const std::string &seq, int v
         for (auto it = T.pickups.begin(); it != T.pickups.end(); ++it)
             if (it->second.first < oldest->second.first)
                 oldest = it;
-        log(F("quest.qn_pickup act=drop why=cap sid=%s", oldest->first.c_str()));
+        log(fmt("quest.qn_pickup act=drop why=cap sid=%s", oldest->first.c_str()));
         T.pickups.erase(oldest);
     }
     auto [item, count] = qnPickupItem(sid);
-    log(F("quest.qn_pickup act=hold sid=%s seq=%s item=%s count=%d%s", sid.c_str(), seq.c_str(),
-          item.empty() ? "-" : item.c_str(), count, vwho(v).c_str()));
+    log(fmt("quest.qn_pickup act=hold sid=%s seq=%s item=%s count=%d%s", sid.c_str(), seq.c_str(),
+            item.empty() ? "-" : item.c_str(), count, vwho(v).c_str()));
     T.pickups.emplace(sid,
                       TrigPickup{seq, std::move(item), count, v, E->view_pid(v), E->peer_sessions_v(v), rn, t, -1});
 }
@@ -1436,7 +1417,7 @@ void qnPickupTick(Trig &T, double t, Id pawn)
         if (p.view >= views || p.pid != E->view_pid(p.view) || p.session != E->peer_sessions_v(p.view) ||
             !qnIsPickup(sid) || (fl("qhstale", 1) == 1 && fl("qhact", 1) == 1 && haStale(sid, p.rearm)))
         {
-            log(F("quest.qn_pickup act=drop why=stale sid=%s", sid.c_str()));
+            log(fmt("quest.qn_pickup act=drop why=stale sid=%s", sid.c_str()));
             it = T.pickups.erase(it);
             continue;
         }
@@ -1452,12 +1433,12 @@ void qnPickupTick(Trig &T, double t, Id pawn)
             if (t - p.first >= 30.0)
             {
                 if (qnPickupListed(sid))
-                    log(F("quest.qn_pickup act=drop why=timeout sid=%s item=%s count=%d", sid.c_str(), p.item.c_str(),
-                          p.count));
+                    log(fmt("quest.qn_pickup act=drop why=timeout sid=%s item=%s count=%d", sid.c_str(), p.item.c_str(),
+                            p.count));
                 else
                 {
-                    log(F("quest.qn_pickup act=release why=timeout sid=%s seq=%s item=%s count=%d%s", sid.c_str(),
-                          p.seq.c_str(), p.item.c_str(), p.count, vwho(p.view).c_str()));
+                    log(fmt("quest.qn_pickup act=release why=timeout sid=%s seq=%s item=%s count=%d%s", sid.c_str(),
+                            p.seq.c_str(), p.item.c_str(), p.count, vwho(p.view).c_str()));
                     qnFire(T, sid, p.seq, p.view, t);
                 }
                 it = T.pickups.erase(it);
@@ -1474,8 +1455,8 @@ void qnPickupTick(Trig &T, double t, Id pawn)
             ++it;
             continue;
         }
-        log(F("quest.qn_pickup act=release sid=%s seq=%s wait_s=%.1f%s", sid.c_str(), p.seq.c_str(), t - p.first,
-              vwho(p.view).c_str()));
+        log(fmt("quest.qn_pickup act=release sid=%s seq=%s wait_s=%.1f%s", sid.c_str(), p.seq.c_str(), t - p.first,
+                vwho(p.view).c_str()));
         qnFire(T, sid, p.seq, p.view, t);
         it = T.pickups.erase(it);
     }
@@ -1526,9 +1507,9 @@ void trigTick()
         T.qnMaxB = 0;
         if (nola::diag::enabled())
             nola::diag::note("B1|epoch", "reset", t, [&] {
-                return F("quest.trig_epoch from=%llu to=%llu qn=%lld rows=%zu",
-                         static_cast<unsigned long long>(T.worldEpoch), static_cast<unsigned long long>(epoch), T.qn,
-                         T.rows.size());
+                return fmt("quest.trig_epoch from=%llu to=%llu qn=%lld rows=%zu",
+                           static_cast<unsigned long long>(T.worldEpoch), static_cast<unsigned long long>(epoch), T.qn,
+                           T.rows.size());
             });
     }
     if (epoch)
@@ -1572,8 +1553,8 @@ void trigTick()
                                             if (p.view != v)
                                                 return false;
                                             if (p.held)
-                                                log(F("quest.qn_pend act=expire why=session sid=%s age_s=%.1f",
-                                                      p.sid.c_str(), t - p.t0));
+                                                log(fmt("quest.qn_pend act=expire why=session sid=%s age_s=%.1f",
+                                                        p.sid.c_str(), t - p.t0));
                                             return true;
                                         }),
                          T.pend.end());
@@ -1630,24 +1611,24 @@ void trigTick()
                 prog = true;
             if (prog)
             {
-                log(F("quest.qn_verdict ok=1 sid=%s%s via=%s quest=%s dt_s=%.1f", r.sid.c_str(), r.who.c_str(),
-                      r.how.c_str(), r.q.c_str(), t - r.t0));
+                log(fmt("quest.qn_verdict ok=1 sid=%s%s via=%s quest=%s dt_s=%.1f", r.sid.c_str(), r.who.c_str(),
+                        r.how.c_str(), r.q.c_str(), t - r.t0));
                 endRt(r);
                 T.rt.erase(T.rt.begin() + static_cast<std::ptrdiff_t>(i));
                 continue;
             }
             if (t - r.t0 >= fl("qnrwin", 12))
             {
-                log(F("quest.qn_verdict ok=0 why=timeout sid=%s%s via=%s quest=%s dt_s=%.0f", r.sid.c_str(),
-                      r.who.c_str(), r.how.c_str(), r.q.c_str(), t - r.t0));
+                log(fmt("quest.qn_verdict ok=0 why=timeout sid=%s%s via=%s quest=%s dt_s=%.0f", r.sid.c_str(),
+                        r.who.c_str(), r.how.c_str(), r.q.c_str(), t - r.t0));
                 endRt(r);
                 T.rt.erase(T.rt.begin() + static_cast<std::ptrdiff_t>(i));
                 continue;
             }
             if (hOn && fl("qrearm", 1) == 1 && haStale(r.sid, r.h0))
             {
-                log(F("quest.qn_verdict ok=0 why=listener_stale sid=%s%s via=%s", r.sid.c_str(), r.who.c_str(),
-                      r.how.c_str()));
+                log(fmt("quest.qn_verdict ok=0 why=listener_stale sid=%s%s via=%s", r.sid.c_str(), r.who.c_str(),
+                        r.how.c_str()));
                 T.rt.erase(T.rt.begin() + static_cast<std::ptrdiff_t>(i));
                 continue;
             }
@@ -1763,8 +1744,8 @@ void trigTick()
                         else if (fl("qhstale", 1) == 1 && fl("qhact", 1) == 1 && haStale(sid, rn))
                         {
                             S.ha.dropped += 1;
-                            log(F("quest.qn_skip why=stale_listener sid=%s seq=%s%s rn=%d dropped=%d", sid.c_str(),
-                                  seq.c_str(), vwho(v).c_str(), rn, S.ha.dropped));
+                            log(fmt("quest.qn_skip why=stale_listener sid=%s seq=%s%s rn=%d dropped=%d", sid.c_str(),
+                                    seq.c_str(), vwho(v).c_str(), rn, S.ha.dropped));
                         }
                         else if (E->trig_deny(sid, seq))
                             T.seen[sid] = t;
@@ -1789,21 +1770,21 @@ void trigTick()
                             const long long n = T.dupN;
                             T.dupN = 0;
                             nola::diag::note("B2|qseen", "dup", t, [&] {
-                                return F("quest.qn_dup sid=%s seq=%s view=%d count=%lld", sid.c_str(), seq.c_str(), v,
-                                         n);
+                                return fmt("quest.qn_dup sid=%s seq=%s view=%d count=%lld", sid.c_str(), seq.c_str(), v,
+                                           n);
                             });
                         }
                     }
                 }
                 else
-                    log(F("quest.qn_skip why=host_echo sid=%s seq=%s%s", sid.c_str(), seq.c_str(), vwho(v).c_str()));
+                    log(fmt("quest.qn_skip why=host_echo sid=%s seq=%s%s", sid.c_str(), seq.c_str(), vwho(v).c_str()));
             }
         }
         if (nola::diag::enabled() && t - T.qnCacheLogAt >= 60.0 && (T.qnHits || T.qnMisses))
         {
             T.qnCacheLogAt = t;
             log(nola::LogLevel::Debug,
-                F("quest.qn_cache hits=%llu misses=%llu max_b=%zu views=%d", T.qnHits, T.qnMisses, T.qnMaxB, NV));
+                fmt("quest.qn_cache hits=%llu misses=%llu max_b=%zu views=%d", T.qnHits, T.qnMisses, T.qnMaxB, NV));
             T.qnHits = 0;
             T.qnMisses = 0;
             T.qnMaxB = 0;
@@ -1915,8 +1896,8 @@ void trigTick()
                         else
                             T.condPres.erase(r.sid);
                     }
-                    log(nola::LogLevel::Debug, F("quest.trig_cond act=%s sid=%s quest=%s", inside ? "enter" : "leave",
-                                                 r.sid.c_str(), r.q.c_str()));
+                    log(nola::LogLevel::Debug, fmt("quest.trig_cond act=%s sid=%s quest=%s", inside ? "enter" : "leave",
+                                                   r.sid.c_str(), r.q.c_str()));
                 }
                 else if (inside && !host())
                     T.condPres.insert(r.sid);
@@ -1940,8 +1921,8 @@ void trigTick()
                         {
                         }
                     }
-                    log(F("quest.trig_enter sid=%s quest=%s dist_cm=%.0f", r.sid.c_str(), r.q.c_str(),
-                          std::sqrt((r.x - q.x) * (r.x - q.x) + (r.y - q.y) * (r.y - q.y))));
+                    log(fmt("quest.trig_enter sid=%s quest=%s dist_cm=%.0f", r.sid.c_str(), r.q.c_str(),
+                            std::sqrt((r.x - q.x) * (r.x - q.x) + (r.y - q.y) * (r.y - q.y))));
                 }
             }
             T.insideIdx[idx] = inside ? 1 : 0;
@@ -1969,9 +1950,9 @@ std::string trigOut()
         return "";
     std::vector<std::string> q;
     for (auto &e : keep)
-        q.push_back(e.leave    ? F("x,%lld,%s", e.seq, e.sid.c_str())
-                    : e.n >= 0 ? F("c,%lld,%s@%d", e.seq, e.sid.c_str(), e.n)
-                               : F("c,%lld,%s", e.seq, e.sid.c_str()));
+        q.push_back(e.leave    ? fmt("x,%lld,%s", e.seq, e.sid.c_str())
+                    : e.n >= 0 ? fmt("c,%lld,%s@%d", e.seq, e.sid.c_str(), e.n)
+                               : fmt("c,%lld,%s", e.seq, e.sid.c_str()));
     return "#QN:" + join(q, "|");
 }
 
@@ -2013,7 +1994,7 @@ std::string qdJ()
     int c[4] = {0, 0, 0, 0};
     if (!E->journal(c))
         return "-";
-    return F("%d.%d.%d.%d", c[0], c[1], c[2], c[3]);
+    return fmt("%d.%d.%d.%d", c[0], c[1], c[2], c[3]);
 }
 
 std::string qdQuest(const std::string &sid)
@@ -2116,12 +2097,12 @@ void qdRollV(Qd &D, const std::string &sid, const std::set<int> &views, const st
             D.vrn[(size_t)v] += 1;
             D.vrsid[(size_t)v] = sid;
         }
-        who.push_back(F("%d:#%lld", E->view_pid(v), v == 0 ? D.rn : D.vrn[(size_t)v]));
+        who.push_back(fmt("%d:#%lld", E->view_pid(v), v == 0 ? D.rn : D.vrn[(size_t)v]));
     }
     if (who.empty())
         return;
-    log(F("quest.qdiv act=host_win sid=%s quest=%s why=%s targets=%s", sid.c_str(), q.c_str(), lf_q(ev).c_str(),
-          lf_q(join(who, ",")).c_str()));
+    log(fmt("quest.qdiv act=host_win sid=%s quest=%s why=%s targets=%s", sid.c_str(), q.c_str(), lf_q(ev).c_str(),
+            lf_q(join(who, ",")).c_str()));
 }
 
 void qdFix(Qd &D, const std::string &sid, QdPend p, double t)
@@ -2162,16 +2143,16 @@ void qdFix(Qd &D, const std::string &sid, QdPend p, double t)
         {
             D.rep[sid] = t;
             D.nrep += 1;
-            log(F("quest.qdiv act=repair ok=1 sid=%s quest=%s age_s=%.0f%s", sid.c_str(), p.q.c_str(), t - p.stepT,
-                  test ? (" why=" + e).c_str() : ""));
+            log(fmt("quest.qdiv act=repair ok=1 sid=%s quest=%s age_s=%.0f%s", sid.c_str(), p.q.c_str(), t - p.stepT,
+                    test ? (" why=" + e).c_str() : ""));
             return;
         }
         ev = "repeat_failed:" + e;
     }
     if (fl("qdivroll", 1) != 1)
     {
-        log(F("quest.qdiv act=log_only why=qdivroll_off sid=%s quest=%s ev=%s", sid.c_str(), p.q.c_str(),
-              lf_q(ev).c_str()));
+        log(fmt("quest.qdiv act=log_only why=qdivroll_off sid=%s quest=%s ev=%s", sid.c_str(), p.q.c_str(),
+                lf_q(ev).c_str()));
         return;
     }
     if (nv() > 1)
@@ -2183,7 +2164,7 @@ void qdFix(Qd &D, const std::string &sid, QdPend p, double t)
     D.rn += 1;
     D.rsid = sid;
     D.nroll += 1;
-    log(F("quest.qdiv act=host_win sid=%s quest=%s rn=%lld ev=%s", sid.c_str(), p.q.c_str(), D.rn, lf_q(ev).c_str()));
+    log(fmt("quest.qdiv act=host_win sid=%s quest=%s rn=%lld ev=%s", sid.c_str(), p.q.c_str(), D.rn, lf_q(ev).c_str()));
 }
 
 void qdHost(Qd &D, double t)
@@ -2348,8 +2329,8 @@ void qdHost(Qd &D, double t)
                 p.n0 = qdN0(D, stepT, L.size());
                 p.q = qdQuest(sid);
                 pi = D.pend.emplace(sid, p).first;
-                log(F("quest.qdiv act=detect sid=%s quest=%s age_s=%d%s", sid.c_str(), pi->second.q.c_str(),
-                      static_cast<int>(age), vwho(cd.v).c_str()));
+                log(fmt("quest.qdiv act=detect sid=%s quest=%s age_s=%d%s", sid.c_str(), pi->second.q.c_str(),
+                        static_cast<int>(age), vwho(cd.v).c_str()));
             }
             pi->second.views.insert(cd.v);
             if (fl("lead", 0) != 1)
@@ -2412,8 +2393,8 @@ void qdRoll(Qd &D, double t)
         if (!R.held)
         {
             R.held = true;
-            log(F("quest.qdiv act=roll_hold sid=%s rn=%lld dt_s=%.0f gap_s=%.0f", sid.c_str(), R.rn, t - D.rollAt,
-                  gap));
+            log(fmt("quest.qdiv act=roll_hold sid=%s rn=%lld dt_s=%.0f gap_s=%.0f", sid.c_str(), R.rn, t - D.rollAt,
+                    gap));
         }
         R.at = t;
         return;
@@ -2439,7 +2420,7 @@ void qdRoll(Qd &D, double t)
     if (!R.said)
     {
         R.said = true;
-        log(F("quest.qdiv act=roll_start sid=%s rn=%lld", sid.c_str(), R.rn));
+        log(fmt("quest.qdiv act=roll_start sid=%s rn=%lld", sid.c_str(), R.rn));
     }
     double at = R.at;
     bool armed = E->n7_follow();
@@ -2471,8 +2452,8 @@ void qdBuild(Qd &D, double t)
                     if (x.views.count(v))
                         p.push_back(sid);
                 std::sort(p.begin(), p.end());
-                std::string o = F("#QD:h,%s,%lld,%s,%d;%s", j.c_str(), v == 0 ? D.rn : D.vrn[(size_t)v],
-                                  v == 0 ? D.rsid.c_str() : D.vrsid[(size_t)v].c_str(), D.nrep, join(p, "|").c_str());
+                std::string o = fmt("#QD:h,%s,%lld,%s,%d;%s", j.c_str(), v == 0 ? D.rn : D.vrn[(size_t)v],
+                                    v == 0 ? D.rsid.c_str() : D.vrsid[(size_t)v].c_str(), D.nrep, join(p, "|").c_str());
                 if (v == 0)
                     D.out = o;
                 else
@@ -2485,7 +2466,7 @@ void qdBuild(Qd &D, double t)
             for (auto &[sid, x] : D.pend)
                 p.push_back(sid);
             std::sort(p.begin(), p.end());
-            D.out = F("#QD:h,%s,%lld,%s,%d;%s", j.c_str(), D.rn, D.rsid.c_str(), D.nrep, join(p, "|").c_str());
+            D.out = fmt("#QD:h,%s,%lld,%s,%d;%s", j.c_str(), D.rn, D.rsid.c_str(), D.nrep, join(p, "|").c_str());
         }
     }
     else
@@ -2518,8 +2499,8 @@ void qdBuild(Qd &D, double t)
                         if (!S.qc)
                             S.qc.emplace();
                         if (S.qc->divMuted.insert(sid).second)
-                            log(F("quest.qdiv_skip why=host_only sid=%s quest=%s", sid.c_str(),
-                                  (*rows)[tr->second].q.c_str()));
+                            log(fmt("quest.qdiv_skip why=host_only sid=%s quest=%s", sid.c_str(),
+                                    (*rows)[tr->second].q.c_str()));
                         continue;
                     }
                 }
@@ -2532,8 +2513,8 @@ void qdBuild(Qd &D, double t)
         std::vector<std::string> v;
         size_t lim = static_cast<size_t>(std::max(0.0, fl("qdivn", 12)));
         for (size_t i = 0; i < arr.size() && i < lim; ++i)
-            v.push_back(F("%s:%d", arr[i].sid.c_str(), static_cast<int>(std::floor(arr[i].age))));
-        D.out = F("#QD:c,%s,%lld;%s", j.c_str(), D.rnDone, join(v, "|").c_str());
+            v.push_back(fmt("%s:%d", arr[i].sid.c_str(), static_cast<int>(std::floor(arr[i].age))));
+        D.out = fmt("#QD:c,%s,%lld;%s", j.c_str(), D.rnDone, join(v, "|").c_str());
     }
     D.outAt = t;
 }
@@ -2825,8 +2806,8 @@ int qbFire(const std::string &node0, const std::string &pin, bool fin, std::stri
         sub = qbPinS(N, r->pin);
         B.nsub += 1;
         B.done.insert(qbHeldKey(node, sub, fin));
-        log(F("qbranch.sub kind=%s node=%s quest=%s from=%s to=%s", qbKind(N.kind), node.c_str(), N.q.c_str(),
-              qbShow(pin).c_str(), qbShow(sub).c_str()));
+        log(fmt("qbranch.sub kind=%s node=%s quest=%s from=%s to=%s", qbKind(N.kind), node.c_str(), N.q.c_str(),
+                qbShow(pin).c_str(), qbShow(sub).c_str()));
         return 1;
     }
     if (!fin && B.done.count(hk))
@@ -2840,8 +2821,8 @@ int qbFire(const std::string &node0, const std::string &pin, bool fin, std::stri
         h.node = node;
         h.at = t;
         B.nhold += 1;
-        log(F("qbranch.hold kind=%s node=%s quest=%s pin=%s", qbKind(N.kind), node.c_str(), N.q.c_str(),
-              qbShow(pin).c_str()));
+        log(fmt("qbranch.hold kind=%s node=%s quest=%s pin=%s", qbKind(N.kind), node.c_str(), N.q.c_str(),
+                qbShow(pin).c_str()));
     }
     h.n += 1;
     h.pin = qbPinS(N, k);
@@ -2901,7 +2882,7 @@ bool qbAnswer(const std::string &phrase0)
     auto f = B.refAt.find(phrase);
     if (f == B.refAt.end() || t - f->second >= 10)
     {
-        log(F("qbranch.refuse phrase=%s dlg=%s why=host_only", phrase.c_str(), dlg.c_str()));
+        log(fmt("qbranch.refuse phrase=%s dlg=%s why=host_only", phrase.c_str(), dlg.c_str()));
         B.refAt[phrase] = t;
     }
     return false;
@@ -2954,8 +2935,8 @@ void qbOnShow(const std::string &phrase0)
                 B2.nmir += 1;
             else
                 B2.nerr += 1;
-            log(F("qbranch.mirror ok=%d act=immediate phrase=%s dlg=%s%s", ok ? 1 : 0, ph.c_str(), dlg.c_str(),
-                  ok ? "" : (" err=" + lf_q(e)).c_str()));
+            log(fmt("qbranch.mirror ok=%d act=immediate phrase=%s dlg=%s%s", ok ? 1 : 0, ph.c_str(), dlg.c_str(),
+                    ok ? "" : (" err=" + lf_q(e)).c_str()));
         });
         break;
     }
@@ -3044,11 +3025,11 @@ std::string qbOut()
         {
             std::vector<std::string> a, b;
             for (auto &r : B.mine)
-                a.push_back(F("%lld:%08x:%d:%d:%d", r.seq, qcHash(r.node), r.pin, r.fin ? 1 : 0,
-                              static_cast<int>(std::floor(t - r.tp))));
+                a.push_back(fmt("%lld:%08x:%d:%d:%d", r.seq, qcHash(r.node), r.pin, r.fin ? 1 : 0,
+                                static_cast<int>(std::floor(t - r.tp))));
             for (auto &r : B.picks)
-                b.push_back(F("%lld:%08x:%d", r.seq, qcHash(r.node), static_cast<int>(std::floor(t - r.tp))));
-            B.txOut = F("#QB:%lld;%s;%s", B.epoch, join(a, "|").c_str(), join(b, "|").c_str());
+                b.push_back(fmt("%lld:%08x:%d", r.seq, qcHash(r.node), static_cast<int>(std::floor(t - r.tp))));
+            B.txOut = fmt("#QB:%lld;%s;%s", B.epoch, join(a, "|").c_str(), join(b, "|").c_str());
             ++B.txEmit;
         }
         B.txEpoch = B.epoch;
@@ -3091,8 +3072,8 @@ void qdLog(Qd &D, double t)
             bool hasW = Q.rbWait.has_value() || Q.csWait.has_value();
             double wat = Q.rbWait ? Q.rbWait->at : (Q.csWait ? Q.csWait->at : 0);
             if (held > 0)
-                div.push_back(F("held_%d:%s_%.0fs", static_cast<int>(held), Q.rbWait ? "rbWait" : "csWait",
-                                hasW ? (t - wat) : 0.0));
+                div.push_back(fmt("held_%d:%s_%.0fs", static_cast<int>(held), Q.rbWait ? "rbWait" : "csWait",
+                                  hasW ? (t - wat) : 0.0));
             std::optional<long long> hn;
             {
                 std::string b = part("B");
@@ -3109,7 +3090,7 @@ void qdLog(Qd &D, double t)
             int rx = Q.rx;
             if (hn && D.hnLast && held == 0 && *hn - *D.hnLast >= 2 && D.rxLast && rx == *D.rxLast)
             {
-                div.push_back(F("host_ahead_%lld", *hn - *D.hnLast));
+                div.push_back(fmt("host_ahead_%lld", *hn - *D.hnLast));
                 if (fl("qdivfix", 0) == 1 && t >= Q.gapAt && !Q.rbWait)
                 {
                     Q.gapAt = t + 60;
@@ -3126,10 +3107,11 @@ void qdLog(Qd &D, double t)
     std::sort(div.begin(), div.end());
     std::string jd;
     if (D.myJ && D.peerJ && *D.myJ != "-" && *D.peerJ != "-" && *D.myJ != *D.peerJ)
-        jd = F(" j_local=%s j_peer=%s", D.myJ->c_str(), D.peerJ->c_str());
+        jd = fmt(" j_local=%s j_peer=%s", D.myJ->c_str(), D.peerJ->c_str());
     const char *st = !div.empty() ? "diverged" : (fixed > 0 ? "repaired" : "in_sync");
-    log(F("quest.qdiv_stat state=%s interval_s=%d rep=%d roll=%d peer=%d%s%s", st, static_cast<int>(fl("qdivlog", 30)),
-          D.nrep, D.nroll, D.peer ? 1 : 0, div.empty() ? "" : (" div=" + lf_q(join(div, ","))).c_str(), jd.c_str()));
+    log(fmt("quest.qdiv_stat state=%s interval_s=%d rep=%d roll=%d peer=%d%s%s", st,
+            static_cast<int>(fl("qdivlog", 30)), D.nrep, D.nroll, D.peer ? 1 : 0,
+            div.empty() ? "" : (" div=" + lf_q(join(div, ","))).c_str(), jd.c_str()));
 }
 
 void qdTick()
@@ -3221,7 +3203,7 @@ void qlogRewrite()
 {
     std::string s;
     for (auto &x : S.qs.log)
-        s += F("%.1f\t%s\n", x.t, x.e.c_str());
+        s += fmt("%.1f\t%s\n", x.t, x.e.c_str());
     E->write(QLOG, s);
 }
 
@@ -3250,7 +3232,7 @@ std::string campId()
             good = false;
     if (!good)
     {
-        v = F("c%llx%04x", static_cast<long long>(E->unix_time()), E->rnd(0, 65535));
+        v = fmt("c%llx%04x", static_cast<long long>(E->unix_time()), E->rnd(0, 65535));
         E->write("quest_log.id", v + "\n");
         log("quest.camp_id act=create cid=" + lf_q(v));
     }
@@ -3290,8 +3272,8 @@ void rbBumpI(const std::string &why)
         Q.cuv[v].n = Q.log.size();
         Q.cuv[v].until = now() + fl("qrbwindow", 300);
     }
-    log(F("quest.rb_bump why=%s gen=%lld events=%d window_s=%d", lf_q(why).c_str(), *Q.gen,
-          static_cast<int>(Q.log.size()), static_cast<int>(fl("qrbwindow", 300))));
+    log(fmt("quest.rb_bump why=%s gen=%lld events=%d window_s=%d", lf_q(why).c_str(), *Q.gen,
+            static_cast<int>(Q.log.size()), static_cast<int>(fl("qrbwindow", 300))));
 }
 
 void campRotateI(const std::string &why)
@@ -3339,8 +3321,8 @@ void campRotateI(const std::string &why)
     catch (...)
     {
     }
-    log(F("quest.camp_rotate why=%s from=%s to=%s events=%d", lf_q(why).c_str(), old.c_str(), nw.c_str(),
-          static_cast<int>(n)));
+    log(fmt("quest.camp_rotate why=%s from=%s to=%s events=%d", lf_q(why).c_str(), old.c_str(), nw.c_str(),
+            static_cast<int>(n)));
     rbBumpI("new_campaign");
 }
 
@@ -3535,7 +3517,7 @@ void questCmd(std::string_view full)
         if (gt < fl("newgamesecs", 600) && tnow - (Q.ngAt ? *Q.ngAt : -1e9) > 120)
         {
             Q.ngAt = tnow;
-            campRotateI(F("new_game_%.0fs", gt));
+            campRotateI(fmt("new_game_%.0fs", gt));
         }
     }
     // A world load re-runs the stage-start nodes of the loaded quest state. Their events are already in the log (the
@@ -3590,7 +3572,7 @@ void questCmd(std::string_view full)
             Q.log.push_back({gt, e, true});
             if (!zk && !Q.list.empty() && Q.list.back().s == str)
                 Q.list.back().logSeq = Q.log.size();
-            E->append(QLOG, F("%.1f\t%s\n", gt, e.c_str()));
+            E->append(QLOG, fmt("%.1f\t%s\n", gt, e.c_str()));
         }
         if (kind == "J" && t[2] == "-" && t[3] == "Finish")
         {
@@ -3620,10 +3602,10 @@ void qlogFlush()
     for (auto &x : *Q.pend)
     {
         Q.log.push_back({gt, x, true});
-        s += F("%.1f\t%s\n", gt, x.c_str());
+        s += fmt("%.1f\t%s\n", gt, x.c_str());
     }
     E->append(QLOG, s);
-    log(F("quest.log_flush count=%d game_s=%.1f", static_cast<int>(Q.pend->size()), gt));
+    log(fmt("quest.log_flush count=%d game_s=%.1f", static_cast<int>(Q.pend->size()), gt));
     Q.pend.reset();
 }
 
@@ -3640,9 +3622,9 @@ void rwLedgerPrune()
         return;
     std::string txt;
     for (const auto &l : S.rw->ledger)
-        txt += F("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm, l.items.c_str());
+        txt += fmt("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm, l.items.c_str());
     E->write("rw_ledger.txt", txt);
-    log(F("quest.reward_trunc dropped=%zu log=%zu", before - S.rw->ledger.size(), S.qs.log.size()));
+    log(fmt("quest.reward_trunc dropped=%zu log=%zu", before - S.rw->ledger.size(), S.qs.log.size()));
 }
 
 // Save kh of a quest log: the seq of its last event the loaded save holds (non-live), 0 when the save holds none.
@@ -3700,8 +3682,8 @@ void questRollback()
             keep.push_back(x);
     const size_t keptN = keep.size();
     const size_t droppedN = Q.log.size() - keptN;
-    log(F("quest.log_trunc why=older_save game_s=%.0f newest_s=%.0f dropped=%d", gt, newest,
-          static_cast<int>(droppedN)));
+    log(fmt("quest.log_trunc why=older_save game_s=%.0f newest_s=%.0f dropped=%d", gt, newest,
+            static_cast<int>(droppedN)));
     Q.log = keep;
     qlogRewrite();
     for (auto &e : Q.list)
@@ -3839,7 +3821,7 @@ std::string haOut()
         {
             if (!nd.on)
                 continue;
-            active.emplace_back(nd.lastIdx, F("%08x.%d", haFnv(sid), nd.n));
+            active.emplace_back(nd.lastIdx, fmt("%08x.%d", haFnv(sid), nd.n));
         }
         const size_t on = active.size();
         if (active.size() > cap)
@@ -3853,8 +3835,8 @@ std::string haOut()
             v.push_back(std::move(kv.second));
         H.out = v.empty() ? std::string("-") : join(v, "|");
         H.cut = on > v.size() ? static_cast<int>(on - v.size()) : 0;
-        log(F("quest.qh_host active=%d sent=%d cut=%d cap=%d", static_cast<int>(on), static_cast<int>(v.size()), H.cut,
-              static_cast<int>(cap)));
+        log(fmt("quest.qh_host active=%d sent=%d cut=%d cap=%d", static_cast<int>(on), static_cast<int>(v.size()),
+                H.cut, static_cast<int>(cap)));
     }
     return H.out;
 }
@@ -4010,8 +3992,9 @@ std::string cuServe(std::optional<Cu> &cu, size_t cuN, int v)
             C.hashes.push_back(E->look_put("QL" + std::to_string(i + 1) + "~" + chunks[i]));
         cu = C;
         const size_t cut = std::min(cuN, Q.log.size()) - kept;
-        log(F("quest.catchup act=offer events=%d chunks=%d%s%s", static_cast<int>(C.n), static_cast<int>(chunks.size()),
-              v < 0 ? "" : vwho(v).c_str(), cut > 0 ? F(" omitted=%d", static_cast<int>(cut)).c_str() : ""));
+        log(fmt("quest.catchup act=offer events=%d chunks=%d%s%s", static_cast<int>(C.n),
+                static_cast<int>(chunks.size()), v < 0 ? "" : vwho(v).c_str(),
+                cut > 0 ? fmt(" omitted=%d", static_cast<int>(cut)).c_str() : ""));
     }
     Cu &C = *cu;
     size_t nc = C.chunks.size();
@@ -4075,8 +4058,8 @@ std::string catchupOutV(int v)
             C.loads = nl;
         else
             C.loads.reset();
-        log(F("quest.catchup act=open why=new_session%s events=%d window_s=%.0f", vwho(v).c_str(),
-              static_cast<int>(Q.log.size()), fl("qcatchup", 60)));
+        log(fmt("quest.catchup act=open why=new_session%s events=%d window_s=%.0f", vwho(v).c_str(),
+                static_cast<int>(Q.log.size()), fl("qcatchup", 60)));
     }
     std::string nl;
     bool hasN = has_partv(v, "N", nl);
@@ -4102,7 +4085,7 @@ std::string rbOut()
     qlogLoad();
     if (!E->ql_settled())
         return "";
-    return F("#B:%lld,%d,%s", rbGen(), static_cast<int>(cuLogN()), campId().c_str()) + E->n7_b();
+    return fmt("#B:%lld,%d,%s", rbGen(), static_cast<int>(cuLogN()), campId().c_str()) + E->n7_b();
 }
 
 bool rbReadyI()
@@ -4144,8 +4127,8 @@ void rbDoneI(const std::string &why)
             Q.csAt = now();
         }
     }
-    log(F("quest.rb_done why=%s dt_s=%.0f queued=%d applied=%d", lf_q(why).c_str(), now() - Q.rbWait->at,
-          static_cast<int>(n), okN));
+    log(fmt("quest.rb_done why=%s dt_s=%.0f queued=%d applied=%d", lf_q(why).c_str(), now() - Q.rbWait->at,
+            static_cast<int>(n), okN));
     Q.rbWait.reset();
     Q.rbQueue.reset();
 }
@@ -4209,8 +4192,8 @@ void rbTick()
                 for (auto &x : Q.log)
                     if (x.t <= gt)
                         keep.push_back(x);
-                log(F("quest.log_trunc why=host_new_pawn game_s=%.0f newest_s=%.0f dropped=%d", gt, newest,
-                      static_cast<int>(Q.log.size() - keep.size())));
+                log(fmt("quest.log_trunc why=host_new_pawn game_s=%.0f newest_s=%.0f dropped=%d", gt, newest,
+                        static_cast<int>(Q.log.size() - keep.size())));
                 Q.log = keep;
                 qlogRewrite();
                 rwLedgerPrune();
@@ -4256,7 +4239,7 @@ void rbTick()
                     M.csRb = true;
                     M.cuDone = false;
                 }
-                log(F("quest.rb_skip why=no_reload gen=%lld events=%lld", *g, *n));
+                log(fmt("quest.rb_skip why=no_reload gen=%lld events=%lld", *g, *n));
             }
             else if (!M.rbWait)
             {
@@ -4278,8 +4261,8 @@ void rbTick()
                 M.rbQueue.emplace();
                 std::string e;
                 bool ok = E->load_last_save(e);
-                log(F("quest.rb_load ok=%d gen=%lld events=%lld%s", ok ? 1 : 0, *g, *n,
-                      ok ? "" : (" err=" + lf_q(e)).c_str()));
+                log(fmt("quest.rb_load ok=%d gen=%lld events=%lld%s", ok ? 1 : 0, *g, *n,
+                        ok ? "" : (" err=" + lf_q(e)).c_str()));
                 if (!ok)
                     rbDoneI("load_last_save_failed");
             }
@@ -4306,8 +4289,8 @@ void rbTick()
             int had = static_cast<int>(ap.size());
             ap.clear();
             SQ().evApplied.clear();
-            log(F("quest.csave_reset why=campaign_changed from=%s to=%s dropped=%d", M.apCid->c_str(), bcid->c_str(),
-                  had));
+            log(fmt("quest.csave_reset why=campaign_changed from=%s to=%s dropped=%d", M.apCid->c_str(), bcid->c_str(),
+                    had));
             M.apCid = *bcid;
             M.csAhead.reset();
             M.csRb = false;
@@ -4353,7 +4336,7 @@ void qpLocalNode(const std::string &sid)
     auto &e = P.loc[sid];
     e.n += 1;
     e.at = tn;
-    log(F("quest.qpick act=local_node node=%s count=%d", sid.c_str(), e.n));
+    log(fmt("quest.qpick act=local_node node=%s count=%d", sid.c_str(), e.n));
 }
 
 void qpTick()
@@ -4385,12 +4368,12 @@ std::string qiGive(const std::string &sid, int n, const std::string &why, bool m
     int have = qiCount(pw, sid);
     int give = match ? (std::min(n, need) - have) : std::min(n, need - have);
     if (give <= 0)
-        return F("ok=1 why=already_have have=%d need=%d", have, need);
+        return fmt("ok=1 why=already_have have=%d need=%d", have, need);
     std::string e;
     bool ok = E->give(sid, give, e);
     int after = qiCount(pw, sid);
-    return F("ok=%d have=%d after=%d req=%d need=%d via=%s%s", ok ? 1 : 0, have, after, give, need, lf_q(why).c_str(),
-             ok ? "" : (" err=" + lf_q(e)).c_str());
+    return fmt("ok=%d have=%d after=%d req=%d need=%d via=%s%s", ok ? 1 : 0, have, after, give, need, lf_q(why).c_str(),
+               ok ? "" : (" err=" + lf_q(e)).c_str());
 }
 
 template <class T> void hotIn(T &X, const char *name, double t)
@@ -4404,7 +4387,7 @@ template <class T> void hotIn(T &X, const char *name, double t)
     X.seq = std::max(X.seq, k.seq);
     for (auto &s : k.keys)
         X.seen[s] = t;
-    log(F("quest.hot_in name=%s seq=%lld keys=%d", name, X.seq, static_cast<int>(k.keys.size())));
+    log(fmt("quest.hot_in name=%s seq=%lld keys=%d", name, X.seq, static_cast<int>(k.keys.size())));
 }
 
 template <class T> void hotOut(T &X, const char *name)
@@ -4412,7 +4395,7 @@ template <class T> void hotOut(T &X, const char *name)
     std::string p = x0::hot::logic::pack(X.seq, x0::hot::logic::keys_of(X.seen));
     if (!x0::hot::logic::keep(name, p))
         log(nola::LogLevel::Warn,
-            F("quest.hot_out ok=0 why=over_limit name=%s bytes=%d", name, static_cast<int>(p.size())));
+            fmt("quest.hot_out ok=0 why=over_limit name=%s bytes=%d", name, static_cast<int>(p.size())));
 }
 
 void qixIn(Qi &Q)
@@ -4426,8 +4409,8 @@ void qixIn(Qi &Q)
         Q.sent[sid] = {at, n};
     for (auto &[e, has, t] : x.out)
         Q.out.push_back({e, has ? std::optional<double>(t) : std::nullopt});
-    log(F("quest.hot_in name=QIX based=%d sent=%d queued=%d", Q.based ? 1 : 0, static_cast<int>(x.sent.size()),
-          static_cast<int>(x.out.size())));
+    log(fmt("quest.hot_in name=QIX based=%d sent=%d queued=%d", Q.based ? 1 : 0, static_cast<int>(x.sent.size()),
+            static_cast<int>(x.out.size())));
 }
 
 void qixOut(Qi &Q)
@@ -4440,7 +4423,8 @@ void qixOut(Qi &Q)
         x.out.emplace_back(o.e, o.untilT.has_value(), o.untilT.value_or(0.0));
     std::string p = x0::hot::logic::qix_pack(x);
     if (!x0::hot::logic::keep("QIX", p))
-        log(nola::LogLevel::Warn, F("quest.hot_out ok=0 why=over_limit name=QIX bytes=%d", static_cast<int>(p.size())));
+        log(nola::LogLevel::Warn,
+            fmt("quest.hot_out ok=0 why=over_limit name=QIX bytes=%d", static_cast<int>(p.size())));
 }
 
 DeadRes qgDead(Id pw, bool rebase)
@@ -4471,7 +4455,7 @@ void qiFwd(Qi &Q, const std::string &sid, int n, int v, const char *what)
 {
     Q.seq += 1;
     Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-    log(F("quest.qi_fwd mode=%s sid=%s n=%d pid=%d seq=%lld", what, sid.c_str(), n, E->view_pid(v), Q.seq));
+    log(fmt("quest.qi_fwd mode=%s sid=%s n=%d pid=%d seq=%lld", what, sid.c_str(), n, E->view_pid(v), Q.seq));
 }
 
 void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string &seq, double t)
@@ -4481,7 +4465,7 @@ void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string 
         return;
     if (qnHostOwns(sid))
     {
-        log(F("quest.qimirror act=skip why=host_quest_pickup sid=%s seq=%s", sid.c_str(), seq.c_str()));
+        log(fmt("quest.qimirror act=skip why=host_quest_pickup sid=%s seq=%s", sid.c_str(), seq.c_str()));
         return;
     }
     if (qiNotQuest(sid))
@@ -4489,7 +4473,7 @@ void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string 
         // Base kit, weapons and equipment are never copied or removed, whatever target a peer sends.
         Q.pend.erase(sid);
         Q.re.erase(sid);
-        log(F("quest.qimirror act=skip why=base_kit sid=%s target=%d seq=%s", sid.c_str(), tc, seq.c_str()));
+        log(fmt("quest.qimirror act=skip why=base_kit sid=%s target=%d seq=%s", sid.c_str(), tc, seq.c_str()));
         return;
     }
     int have = qiCount(pw, sid);
@@ -4497,8 +4481,8 @@ void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string 
     const int held = E->share_held(sid, have);
     if (held > tc)
     {
-        log(F("quest.qimirror act=keep why=shared_grant sid=%s target=%d held=%d have=%d seq=%s", sid.c_str(), tc, held,
-              have, seq.c_str()));
+        log(fmt("quest.qimirror act=keep why=shared_grant sid=%s target=%d held=%d have=%d seq=%s", sid.c_str(), tc,
+                held, have, seq.c_str()));
         tc = s2m_quest_share::mirror_target(tc, held);
     }
     Q.pend.erase(sid);
@@ -4516,14 +4500,14 @@ void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string 
         std::string e;
         bool ok = E->give(sid, tc - have, e);
         okApply = ok;
-        r = F("act=give ok=%d delta=%d%s", ok ? 1 : 0, tc - have, ok ? "" : (" err=" + lf_q(e)).c_str());
+        r = fmt("act=give ok=%d delta=%d%s", ok ? 1 : 0, tc - have, ok ? "" : (" err=" + lf_q(e)).c_str());
     }
     else if (host() && fl("qmrmhost", 0) != 1)
     {
         Q.sent[sid] = {t, have};
         Q.hold.erase(sid);
-        log(F("quest.qimirror act=skip why=qmrmhost_off sid=%s target=%d have=%d seq=%s", sid.c_str(), tc, have,
-              seq.c_str()));
+        log(fmt("quest.qimirror act=skip why=qmrmhost_off sid=%s target=%d have=%d seq=%s", sid.c_str(), tc, have,
+                seq.c_str()));
         return;
     }
     else
@@ -4533,14 +4517,14 @@ void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string 
         if (fl("qinatrm", 1) == 1 && E->nat_rm(pw, sid, need, done) && done >= need)
         {
             okApply = true;
-            r = F("act=nat_rm ok=1 removed=%d", done);
+            r = fmt("act=nat_rm ok=1 removed=%d", done);
         }
         else if (T.norm.count(sid))
         {
             Q.sent[sid] = {t, have};
             Q.hold.erase(sid);
-            log(F("quest.qimirror act=skip why=no_rm_node sid=%s target=%d have=%d seq=%s", sid.c_str(), tc, have,
-                  seq.c_str()));
+            log(fmt("quest.qimirror act=skip why=no_rm_node sid=%s target=%d have=%d seq=%s", sid.c_str(), tc, have,
+                    seq.c_str()));
             return;
         }
         else
@@ -4550,14 +4534,14 @@ void qmApply(QiTab &T, Qi &Q, const std::string &sid, int tc, const std::string 
             okApply = ok;
             if (ok && tc > 0)
                 Q.re[sid] = {tc, t + fl("qmre", 1)};
-            r = F("act=s2qi_rm ok=%d%s%s", ok ? 1 : 0, ok ? "" : (" err=" + lf_q(e)).c_str(),
-                  (ok && tc > 0) ? F(" regive=%d", tc).c_str() : "");
+            r = fmt("act=s2qi_rm ok=%d%s%s", ok ? 1 : 0, ok ? "" : (" err=" + lf_q(e)).c_str(),
+                    (ok && tc > 0) ? fmt(" regive=%d", tc).c_str() : "");
         }
     }
     Q.sent[sid] = {t, okApply ? tc : have};
     if (!okApply)
         Q.hold.erase(sid);
-    log(F("quest.qimirror %s sid=%s target=%d have=%d seq=%s", r.c_str(), sid.c_str(), tc, have, seq.c_str()));
+    log(fmt("quest.qimirror %s sid=%s target=%d have=%d seq=%s", r.c_str(), sid.c_str(), tc, have, seq.c_str()));
 }
 
 bool qmLoad(Qi &Q, Id pw, double t)
@@ -4591,7 +4575,7 @@ bool qmLoad(Qi &Q, Id pw, double t)
         Q.re.clear();
         Q.ldWait = t + fl("qmloadw", 8);
         Q.ldN += 1;
-        log(F("quest.qmload act=new_pawn load=%d wait_s=%.0f restore=%d", Q.ldN, fl("qmloadw", 8), n));
+        log(fmt("quest.qmload act=new_pawn load=%d wait_s=%.0f restore=%d", Q.ldN, fl("qmloadw", 8), n));
     }
     if (Q.ldWait)
     {
@@ -4614,8 +4598,8 @@ int qmTop(Qi &Q, const std::string &sid, int n, double t)
     std::string e;
     bool ok = E->give(sid, want - n, e);
     Q.hold[sid] = t + 2 * fl("qmset", 3);
-    log(F("quest.qmload act=restore ok=%d sid=%s from=%d to=%d%s", ok ? 1 : 0, sid.c_str(), n, want,
-          ok ? "" : (" err=" + lf_q(e)).c_str()));
+    log(fmt("quest.qmload act=restore ok=%d sid=%s from=%d to=%d%s", ok ? 1 : 0, sid.c_str(), n, want,
+            ok ? "" : (" err=" + lf_q(e)).c_str()));
     return ok ? want : n;
 }
 
@@ -4747,7 +4731,7 @@ void qmTick(QiTab &T, Qi &Q, double t)
             {
                 if (qiNotQuest(sid))
                 {
-                    log(F("quest.qimirror act=skip why=base_kit sid=%s seq=c%s", sid.c_str(), seq.c_str()));
+                    log(fmt("quest.qimirror act=skip why=base_kit sid=%s seq=c%s", sid.c_str(), seq.c_str()));
                     continue;
                 }
                 if (!T.S.count(sid))
@@ -4781,7 +4765,7 @@ void qmTick(QiTab &T, Qi &Q, double t)
             int n = it->second.n;
             it = Q.re.erase(it);
             bool ok = E->give(sid, n, e);
-            log(F("quest.qimirror act=regive ok=%d sid=%s n=%d", ok ? 1 : 0, sid.c_str(), n));
+            log(fmt("quest.qimirror act=regive ok=%d sid=%s n=%d", ok ? 1 : 0, sid.c_str(), n));
         }
         else
             ++it;
@@ -4924,7 +4908,7 @@ void qmTick(QiTab &T, Qi &Q, double t)
                             Q.seq += 1;
                             Q.out.push_back(
                                 {"c," + std::to_string(Q.seq) + "," + sid + "," + std::to_string(claim), std::nullopt});
-                            log(F("quest.qimirror act=claim sid=%s n=%d seq=%lld", sid.c_str(), claim, Q.seq));
+                            log(fmt("quest.qimirror act=claim sid=%s n=%d seq=%lld", sid.c_str(), claim, Q.seq));
                         }
                     }
                 }
@@ -4932,15 +4916,15 @@ void qmTick(QiTab &T, Qi &Q, double t)
                 {
                     Q.seq += 1;
                     Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-                    log(F("quest.qimirror act=tx sid=%s from=%d to=%d settle_s=%.0f seq=%lld", sid.c_str(), base, n,
-                          set, Q.seq));
+                    log(fmt("quest.qimirror act=tx sid=%s from=%d to=%d settle_s=%.0f seq=%lld", sid.c_str(), base, n,
+                            set, Q.seq));
                 }
             }
         }
         else if (Q.pend.count(sid))
         {
             Q.pend.erase(sid);
-            log(F("quest.qimirror act=revert sid=%s n=%d settle_s=%.0f", sid.c_str(), n, set));
+            log(fmt("quest.qimirror act=revert sid=%s n=%d settle_s=%.0f", sid.c_str(), n, set));
         }
     }
     if (authMode && host())
@@ -4996,7 +4980,7 @@ void ldQi(QiTab &T, Qi &Q, double t)
             {
                 if (qnHostOwns(sid))
                 {
-                    log(F("quest.qi_copy act=skip why=host_quest_pickup sid=%s seq=%s", sid.c_str(), seq.c_str()));
+                    log(fmt("quest.qi_copy act=skip why=host_quest_pickup sid=%s seq=%s", sid.c_str(), seq.c_str()));
                     continue;
                 }
                 int n = std::atoi(ns.c_str());
@@ -5004,8 +4988,8 @@ void ldQi(QiTab &T, Qi &Q, double t)
                 std::string r = qiGive(sid, n, "peer_copy", true);
                 int c = qiCount(E->pawn(), sid);
                 Q.sent[sid] = {t, std::max(c, std::min(n, T.S[sid]))};
-                log(F("quest.qi_copy act=rx sid=%s n=%d seq=%s%s %s", sid.c_str(), n, seq.c_str(), vwho(v).c_str(),
-                      r.c_str()));
+                log(fmt("quest.qi_copy act=rx sid=%s n=%d seq=%s%s %s", sid.c_str(), n, seq.c_str(), vwho(v).c_str(),
+                        r.c_str()));
                 if (NV > 1 && n > had)
                     qiFwd(Q, sid, n, v, "lead");
             }
@@ -5049,7 +5033,7 @@ void ldQi(QiTab &T, Qi &Q, double t)
             Q.sent[sid] = {t, n};
             Q.seq += 1;
             Q.out.push_back({std::to_string(Q.seq) + "," + sid + "," + std::to_string(n), std::nullopt});
-            log(F("quest.qi_copy act=tx sid=%s n=%d seq=%lld", sid.c_str(), n, Q.seq));
+            log(fmt("quest.qi_copy act=tx sid=%s n=%d seq=%lld", sid.c_str(), n, Q.seq));
         }
         else if (si != Q.sent.end() && n < si->second.n)
             si->second.n = n;
@@ -5081,8 +5065,8 @@ void qiTickRun()
                 Q.seen[sk] = t;
                 std::string seq, sid, n;
                 if (parse3(ent, seq, sid, n) && T->S.count(sid))
-                    log(F("quest.qitem act=rx sid=%s n=%s seq=%s%s %s", sid.c_str(), n.c_str(), seq.c_str(),
-                          vwho(v).c_str(), qiGive(sid, std::atoi(n.c_str()), "client_relay", false).c_str()));
+                    log(fmt("quest.qitem act=rx sid=%s n=%s seq=%s%s %s", sid.c_str(), n.c_str(), seq.c_str(),
+                            vwho(v).c_str(), qiGive(sid, std::atoi(n.c_str()), "client_relay", false).c_str()));
                 else if (parse3(ent, seq, sid, n))
                     log("quest.qitem act=skip why=not_listed raw=" + lf_q(ent));
             }
@@ -5122,25 +5106,25 @@ void qiTickRun()
                 {
                     int done = 0;
                     if (fl("qinatrm", 1) == 1 && E->nat_rm(pw, sid, n, done) && done >= n)
-                        rm = F("rm=nat_rm removed=%d", done);
+                        rm = fmt("rm=nat_rm removed=%d", done);
                     else if (T->norm.count(sid))
                         rm = "rm=no_node";
                     else
                     {
                         std::string e;
                         bool ok = aaCall("XStartQuestNodeBySID", "S2QI_" + sid, e);
-                        rm = F("rm=s2qi ok=%d%s", ok ? 1 : 0, ok ? "" : (" err=" + lf_q(e)).c_str());
+                        rm = fmt("rm=s2qi ok=%d%s", ok ? 1 : 0, ok ? "" : (" err=" + lf_q(e)).c_str());
                     }
                 }
                 else if (T->norm.count(sid))
                     rm = "rm=no_node";
-                log(F("quest.qitem act=tx sid=%s n=%d seq=%lld repeat=%d %s", sid.c_str(), n, Q.seq, had ? 1 : 0,
-                      rm.c_str()));
+                log(fmt("quest.qitem act=tx sid=%s n=%d seq=%lld repeat=%d %s", sid.c_str(), n, Q.seq, had ? 1 : 0,
+                        rm.c_str()));
             }
         }
         else if (si != Q.sent.end() && si->second.n > 0)
         {
-            log(F("quest.qitem act=gone sid=%s dt_s=%.1f", sid.c_str(), t - si->second.at));
+            log(fmt("quest.qitem act=gone sid=%s dt_s=%.1f", sid.c_str(), t - si->second.at));
             si->second.n = 0;
         }
     }
@@ -5213,7 +5197,7 @@ QdrTab *qdrTab()
     T.list.assign(ids.begin(), ids.end());
     S.qdrt = std::move(T);
     S.qdrLoaded = 1;
-    log(F("quest.qdrop_load ok=1 items=%d", static_cast<int>(S.qdrt.list.size())));
+    log(fmt("quest.qdrop_load ok=1 items=%d", static_cast<int>(S.qdrt.list.size())));
     return &S.qdrt;
 }
 
@@ -5236,7 +5220,7 @@ void qdrEnd(Qdh &Q, const std::string &why)
     if (Q.st && (*Q.st == "drop" || *Q.st == "win"))
     {
         auto [okN, n] = qdrSet(Q, false);
-        log(F("quest.qdrop act=end why=%s restored=%d total=%d", lf_q(why).c_str(), okN, n));
+        log(fmt("quest.qdrop act=end why=%s restored=%d total=%d", lf_q(why).c_str(), okN, n));
     }
     else
         log("quest.qdrop act=cancel why=" + lf_q(why));
@@ -5323,7 +5307,7 @@ void qdrRun(Qdh &Q)
     {
         if (!E->key_d())
         {
-            qdrEnd(Q, F("key_up_early_%dms", static_cast<int>(fl("qdrophold", 1000))));
+            qdrEnd(Q, fmt("key_up_early_%dms", static_cast<int>(fl("qdrophold", 1000))));
             return;
         }
         if (!w || E->hovered() != Q.hv)
@@ -5339,7 +5323,7 @@ void qdrRun(Qdh &Q)
         Q.chkEnd.reset();
         Q.capT = t + fl("qdropwin", 4) + 10;
         Q.via = "?";
-        log(F("quest.qdrop act=unlock n=%d unlocked=%d total=%d", Q.n, okN, n));
+        log(fmt("quest.qdrop act=unlock n=%d unlocked=%d total=%d", Q.n, okN, n));
         return;
     }
     {
@@ -5350,7 +5334,7 @@ void qdrRun(Qdh &Q)
             if (n < n0)
             {
                 Q.drops += 1;
-                std::string why = F("dropped:%s:%d->%d:#%d:%s", sid.c_str(), n0, n, Q.drops, Q.via.c_str());
+                std::string why = fmt("dropped:%s:%d->%d:#%d:%s", sid.c_str(), n0, n, Q.drops, Q.via.c_str());
                 qdrEnd(Q, why);
                 return;
             }
@@ -5390,7 +5374,7 @@ void qdrRun(Qdh &Q)
             Q.via = fn;
             Q.calls += 1;
             if (!ok)
-                log(nola::LogLevel::Warn, F("quest.qdrop act=call ok=0 fn=%s err=%s", fn, lf_q(e).c_str()));
+                log(nola::LogLevel::Warn, fmt("quest.qdrop act=call ok=0 fn=%s err=%s", fn, lf_q(e).c_str()));
         }
         else if (Q.chkEnd && t >= *Q.chkEnd)
         {
@@ -5398,7 +5382,7 @@ void qdrRun(Qdh &Q)
             Q.relAt.reset();
             Q.via = "tap_window";
             Q.fb += 1;
-            log(F("quest.qdrop act=window win_s=%d", static_cast<int>(fl("qdropwin", 4))));
+            log(fmt("quest.qdrop act=window win_s=%d", static_cast<int>(fl("qdropwin", 4))));
         }
         return;
     }
@@ -5595,8 +5579,8 @@ void rwSeenSync(Rw &R)
     }
     if (dropped)
         rwSeenWrite(R);
-    log(F("quest.reward act=seen_sync kh=%d gen=%llu kept=%zu dropped=%zu", kh, static_cast<unsigned long long>(gen),
-          R.seenDisk.size(), dropped));
+    log(fmt("quest.reward act=seen_sync kh=%d gen=%llu kept=%zu dropped=%zu", kh, static_cast<unsigned long long>(gen),
+            R.seenDisk.size(), dropped));
 }
 
 // Campaign id and host quest-log size from the host's #B part ("gen,logN,cid,..."); the log size is -1 when absent.
@@ -5670,18 +5654,18 @@ void rewardTickRun()
                     else
                     {
                         R.seq += 1;
-                        std::string e = F("%lld;%s;%lld;%s", R.seq, p.q.c_str(), dm, items.c_str());
+                        std::string e = fmt("%lld;%s;%lld;%s", R.seq, p.q.c_str(), dm, items.c_str());
                         R.out.push_back({e, t + fl("resend", 6)});
                         if (ledOn)
                         {
                             qlogLoad();
                             RwLed l{R.seq, S.qs.log.size(), p.q, dm, items};
                             R.ledger.push_back(l);
-                            E->append("rw_ledger.txt", F("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(), l.dm,
-                                                         l.items.c_str()));
+                            E->append("rw_ledger.txt", fmt("%lld\t%zu\t%s\t%lld\t%s\n", l.seq, l.logN, l.q.c_str(),
+                                                           l.dm, l.items.c_str()));
                         }
-                        log(F("quest.reward act=tx quest=%s base_s=%.0f money=%lld items=%s", p.q.c_str(),
-                              p.at - base->t, dm, items.empty() ? "-" : lf_q(items).c_str()));
+                        log(fmt("quest.reward act=tx quest=%s base_s=%.0f money=%lld items=%s", p.q.c_str(),
+                                p.at - base->t, dm, items.empty() ? "-" : lf_q(items).c_str()));
                     }
                 }
             }
@@ -5736,7 +5720,7 @@ void rewardTickRun()
             if (moved)
             {
                 rwSeenWrite(R);
-                log(F("quest.reward act=rekey cid=%s marks=%zu", cid.c_str(), moved));
+                log(fmt("quest.reward act=rekey cid=%s marks=%zu", cid.c_str(), moved));
             }
         }
         for (auto &ent : gm(part("W"), '|'))
@@ -5756,7 +5740,7 @@ void rewardTickRun()
             std::string dkey = cid + ":" + p[0] + ":" + q;
             if (ledOn && !host() && R.seenDisk.count(dkey))
             {
-                log(F("quest.reward act=skip why=already_applied quest=%s seq=%s", lf_q(q).c_str(), p[0].c_str()));
+                log(fmt("quest.reward act=skip why=already_applied quest=%s seq=%s", lf_q(q).c_str(), p[0].c_str()));
                 continue;
             }
             if (ledOn && !host() && R.seenLegacy.erase(p[0] + ":" + q) > 0)
@@ -5764,8 +5748,8 @@ void rewardTickRun()
                 // Applied under an older key format: carry it over so the legacy set drains.
                 R.seenDisk[dkey] = -1;
                 rwSeenWrite(R);
-                log(F("quest.reward act=skip why=already_applied quest=%s seq=%s legacy=1", lf_q(q).c_str(),
-                      p[0].c_str()));
+                log(fmt("quest.reward act=skip why=already_applied quest=%s seq=%s legacy=1", lf_q(q).c_str(),
+                        p[0].c_str()));
                 continue;
             }
             if (E->n7_rw(q))
@@ -5872,8 +5856,8 @@ void rewardTickRun()
                 }
                 i = d;
             }
-            log(F("quest.reward act=rx quest=%s money_from=%.0f money_to=%.0f items=%s", q.c_str(), m0, m1,
-                  got.empty() ? "-" : lf_q(join(got, ",")).c_str()));
+            log(fmt("quest.reward act=rx quest=%s money_from=%.0f money_to=%.0f items=%s", q.c_str(), m0, m1,
+                    got.empty() ? "-" : lf_q(join(got, ",")).c_str()));
         }
         for (auto it = R.seen.begin(); it != R.seen.end();)
             it = t - it->second > 30 ? R.seen.erase(it) : std::next(it);
@@ -5902,7 +5886,7 @@ std::string rewardOut()
         for (size_t i = start; i < S.rw->ledger.size(); ++i)
         {
             const auto &l = S.rw->ledger[i];
-            std::string e = F("%lld;%s;%lld;%s", l.seq, l.q.c_str(), l.dm, l.items.c_str());
+            std::string e = fmt("%lld;%s;%lld;%s", l.seq, l.q.c_str(), l.dm, l.items.c_str());
             if (dup.insert(e).second)
                 r.push_back(std::move(e));
         }
@@ -5922,7 +5906,7 @@ template <class Fn> void guarded(const char *name, int *counter, const char *, F
             return;
         *counter += 1;
         if (*counter <= 5)
-            log(nola::LogLevel::Error, F("quest.err fn=%s err=%s", name, lf_q(e.what()).c_str()));
+            log(nola::LogLevel::Error, fmt("quest.err fn=%s err=%s", name, lf_q(e.what()).c_str()));
     }
     catch (...)
     {
@@ -5930,7 +5914,7 @@ template <class Fn> void guarded(const char *name, int *counter, const char *, F
             return;
         *counter += 1;
         if (*counter <= 5)
-            log(nola::LogLevel::Error, F("quest.err fn=%s err=unknown", name));
+            log(nola::LogLevel::Error, fmt("quest.err fn=%s err=unknown", name));
     }
 }
 } // namespace detail
@@ -6130,10 +6114,10 @@ void evCliHotIn()
     SQ().evBase = u(4);
     S.evCli.saveKh = u(5);
     S.evCli.buf.clear();
-    log(F("quest.hot_in name=EVC epoch=%llu next=%llu seeded_kh=%lld gen=%llu base=%llu",
-          static_cast<unsigned long long>(S.evCli.epoch), static_cast<unsigned long long>(S.evCli.nextSeq),
-          static_cast<long long>(S.evCli.seededKh), static_cast<unsigned long long>(S.evCli.seededGen),
-          static_cast<unsigned long long>(SQ().evBase)));
+    log(fmt("quest.hot_in name=EVC epoch=%llu next=%llu seeded_kh=%lld gen=%llu base=%llu",
+            static_cast<unsigned long long>(S.evCli.epoch), static_cast<unsigned long long>(S.evCli.nextSeq),
+            static_cast<long long>(S.evCli.seededKh), static_cast<unsigned long long>(S.evCli.seededGen),
+            static_cast<unsigned long long>(SQ().evBase)));
 }
 
 // Seeds the client #EV cursor from the loaded save's kh. role_changed() runs before the vault records that kh, so this
@@ -6162,13 +6146,13 @@ bool evCliSeed()
                 D.waitWhy = why;
                 D.waitSince = t;
                 D.waitLogAt = t;
-                log(F("quest.ev_wait why=%s held_s=0", why));
+                log(fmt("quest.ev_wait why=%s held_s=0", why));
             }
             else if (t - D.waitLogAt >= 30.0)
             {
                 D.waitLogAt = t;
                 const uint64_t heldS = static_cast<uint64_t>(std::max(0.0, t - D.waitSince));
-                log(F("quest.ev_wait why=%s held_s=%llu", why, static_cast<unsigned long long>(heldS)));
+                log(fmt("quest.ev_wait why=%s held_s=%llu", why, static_cast<unsigned long long>(heldS)));
             }
         }
         return false;
@@ -6289,8 +6273,8 @@ void evStreamTick()
             S.evCli.buf.erase(S.evCli.buf.begin(), S.evCli.buf.upper_bound(skh));
             S.evCli.seededKh = static_cast<int64_t>(skh);
             Q.evBase = skh;
-            log(F("quest.ev_seed act=hot_head kh=%llu epoch=%llu", static_cast<unsigned long long>(skh),
-                  static_cast<unsigned long long>(S.evCli.epoch)));
+            log(fmt("quest.ev_seed act=hot_head kh=%llu epoch=%llu", static_cast<unsigned long long>(skh),
+                    static_cast<unsigned long long>(S.evCli.epoch)));
         }
     }
     if (cliBefore.epoch != 0 && S.evCli.epoch != cliBefore.epoch)
@@ -6593,8 +6577,8 @@ bool qi_corpse(Id o, const std::string &id)
     if (got.empty())
         return false;
     for (auto &g : got)
-        log(F("quest.qitem act=corpse id=%s sid=%s n=%d %s", lf_q(id).c_str(), g.first.c_str(), g.second,
-              qiGive(g.first, g.second, "client_loot", false).c_str()));
+        log(fmt("quest.qitem act=corpse id=%s sid=%s n=%d %s", lf_q(id).c_str(), g.first.c_str(), g.second,
+                qiGive(g.first, g.second, "client_loot", false).c_str()));
     log("quest.qitem act=corpse_keep id=" + lf_q(id));
     return true;
 }
@@ -6749,32 +6733,33 @@ bool qp_skip(const std::string &sid)
 
 std::string status()
 {
-    std::string s = F("quest: seq=%lld got=%d sent=%d log=%d qi.seq=%lld qi.out=%d", S.qs.seq, S.qs.got, S.qs.sent,
-                      static_cast<int>(S.qs.log.size()), S.qi.seq, static_cast<int>(S.qi.out.size()));
+    std::string s = fmt("quest: seq=%lld got=%d sent=%d log=%d qi.seq=%lld qi.out=%d", S.qs.seq, S.qs.got, S.qs.sent,
+                        static_cast<int>(S.qs.log.size()), S.qi.seq, static_cast<int>(S.qi.out.size()));
     if (S.trig)
-        s += F(" trig.qn=%lld out=%d", S.trig->qn, static_cast<int>(S.trig->out.size()));
+        s += fmt(" trig.qn=%lld out=%d", S.trig->qn, static_cast<int>(S.trig->out.size()));
     if (S.qd)
-        s += F(" qdiv rn=%lld rep=%d roll=%d", S.qd->rn, S.qd->nrep, S.qd->nroll);
+        s += fmt(" qdiv rn=%lld rep=%d roll=%d", S.qd->rn, S.qd->nrep, S.qd->nroll);
     if (S.qp)
-        s += F(" qpick skip=%d", S.qp->skip);
+        s += fmt(" qpick skip=%d", S.qp->skip);
     if (S.qc)
-        s += F(" qcatch ok=%d miss=%d defer=%d own=%d%s%s", S.qc->nok, S.qc->nmiss, S.qc->ndefer,
-               static_cast<int>(S.qc->own.size()),
-               S.qc->nadd || S.qc->nitem ? F(" add=%d item=%d", S.qc->nadd, S.qc->nitem).c_str() : "",
-               S.qc->cur ? (" cur=" + S.qc->cur->sid).c_str() : "");
+        s += fmt(" qcatch ok=%d miss=%d defer=%d own=%d%s%s", S.qc->nok, S.qc->nmiss, S.qc->ndefer,
+                 static_cast<int>(S.qc->own.size()),
+                 S.qc->nadd || S.qc->nitem ? fmt(" add=%d item=%d", S.qc->nadd, S.qc->nitem).c_str() : "",
+                 S.qc->cur ? (" cur=" + S.qc->cur->sid).c_str() : "");
     if (S.qb && S.qb->loaded > 0)
-        s += F(" qbranch nos=%d respostas=%d rec=%d ok=%d sub=%d hold=%d force=%d rel=%d ref=%d mir=%d err=%d defer=%d "
-               "dup=%d held=%d",
-               static_cast<int>(S.qb->tab.size()), static_cast<int>(S.qb->ans.size()), S.qb->nrec, S.qb->nok,
-               S.qb->nsub, S.qb->nhold, S.qb->nforce, S.qb->nrel, S.qb->nref, S.qb->nmir, S.qb->nerr, S.qb->ndefer,
-               S.qb->ndup, static_cast<int>(S.qb->held.size()));
+        s += fmt(
+            " qbranch nos=%d respostas=%d rec=%d ok=%d sub=%d hold=%d force=%d rel=%d ref=%d mir=%d err=%d defer=%d "
+            "dup=%d held=%d",
+            static_cast<int>(S.qb->tab.size()), static_cast<int>(S.qb->ans.size()), S.qb->nrec, S.qb->nok, S.qb->nsub,
+            S.qb->nhold, S.qb->nforce, S.qb->nrel, S.qb->nref, S.qb->nmir, S.qb->nerr, S.qb->ndefer, S.qb->ndup,
+            static_cast<int>(S.qb->held.size()));
 #ifndef S2M_QUEST_STANDALONE
     if (S.qs.cuEmit || S.qs.cuSkip)
-        s += F(" s_tx=%d/%d", S.qs.cuEmit, S.qs.cuEmit + S.qs.cuSkip);
+        s += fmt(" s_tx=%d/%d", S.qs.cuEmit, S.qs.cuEmit + S.qs.cuSkip);
     if (S.qb && S.qb->loaded > 0 &&
         (S.qb->txEmit || S.qb->txSkip || S.qb->ffTotal || S.qb->ncoal || S.qb->ntxPulse || S.qb->nrxLatch))
-        s += F(" qb_tx=%d/%d ff=%d coal=%d tx_pulse=%d rx_latch=%d", S.qb->txEmit, S.qb->txEmit + S.qb->txSkip,
-               S.qb->ffTotal, S.qb->ncoal, S.qb->ntxPulse, S.qb->nrxLatch);
+        s += fmt(" qb_tx=%d/%d ff=%d coal=%d tx_pulse=%d rx_latch=%d", S.qb->txEmit, S.qb->txEmit + S.qb->txSkip,
+                 S.qb->ffTotal, S.qb->ncoal, S.qb->ntxPulse, S.qb->nrxLatch);
 #endif
     return s;
 }
@@ -6817,10 +6802,10 @@ void hotFlush()
     }
     if (!host() && S.evCli.seededKh >= 0)
         (void)x0::hot::logic::keep(
-            "EVC", F("%llu,%llu,%lld,%llu,%llu,%llu", static_cast<unsigned long long>(S.evCli.epoch),
-                     static_cast<unsigned long long>(S.evCli.nextSeq), static_cast<long long>(S.evCli.seededKh),
-                     static_cast<unsigned long long>(S.evCli.seededGen), static_cast<unsigned long long>(SQ().evBase),
-                     static_cast<unsigned long long>(S.evCli.saveKh)));
+            "EVC", fmt("%llu,%llu,%lld,%llu,%llu,%llu", static_cast<unsigned long long>(S.evCli.epoch),
+                       static_cast<unsigned long long>(S.evCli.nextSeq), static_cast<long long>(S.evCli.seededKh),
+                       static_cast<unsigned long long>(S.evCli.seededGen), static_cast<unsigned long long>(SQ().evBase),
+                       static_cast<unsigned long long>(S.evCli.saveKh)));
 }
 uint64_t digest_applied()
 {

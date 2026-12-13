@@ -33,8 +33,8 @@ void evCmd(const std::vector<std::string> &w)
     {
         T.sent[sid] = t;
         T.hfire[sid] = t;
-        log(F("quest.qev_fire role=host sid=%s type=%s quest=%s", sid.c_str(), lf_q(r->type).c_str(),
-              lf_q(r->q).c_str()));
+        log(fmt("quest.qev_fire role=host sid=%s type=%s quest=%s", sid.c_str(), lf_q(r->type).c_str(),
+                lf_q(r->q).c_str()));
         return;
     }
     // A vault.restore re-creates the items, money and modded attachments the player already carried before
@@ -42,8 +42,8 @@ void evCmd(const std::vector<std::string> &w)
     // progress for this timeline, so they must not be relayed to the Host (which would advance the quest branch).
     if (vaultRestoreEvKind(r->type) && E->vault_restore_busy())
     {
-        log(F("quest.qev_skip why=vault_restore sid=%s type=%s quest=%s", sid.c_str(), r->type.c_str(),
-              lf_q(r->q).c_str()));
+        log(fmt("quest.qev_skip why=vault_restore sid=%s type=%s quest=%s", sid.c_str(), r->type.c_str(),
+                lf_q(r->q).c_str()));
         return;
     }
     if (fl("qdmir", 1) == 1 && S.qc)
@@ -52,26 +52,26 @@ void evCmd(const std::vector<std::string> &w)
         if (m != S.qc->mir.end() && t - m->second <= fl("qcatchgap", 5))
         {
             S.qc->mir.erase(m);
-            log(F("quest.qev_skip why=catchup_echo sid=%s", sid.c_str()));
+            log(fmt("quest.qev_skip why=catchup_echo sid=%s", sid.c_str()));
             return;
         }
     }
     if (haEchoEnd(sid, t))
     {
-        log(F("quest.qev_skip why=active_set_echo sid=%s", sid.c_str()));
+        log(fmt("quest.qev_skip why=active_set_echo sid=%s", sid.c_str()));
         return;
     }
     auto sv = T.sent.find(sid);
     if (t - (sv == T.sent.end() ? -1000.0 : sv->second) <= evReWindow(sid))
     {
-        log(F("quest.qev_skip why=cooldown sid=%s age_s=%.1f", sid.c_str(), t - sv->second));
+        log(fmt("quest.qev_skip why=cooldown sid=%s age_s=%.1f", sid.c_str(), t - sv->second));
         return;
     }
     T.qn += 1;
     T.sent[sid] = t;
     T.out.push_back({sid, t, T.qn, haRelayN(sid)});
-    log(F("quest.qev_fire role=client sid=%s seq=%lld type=%s quest=%s", sid.c_str(), T.qn, lf_q(r->type).c_str(),
-          lf_q(r->q).c_str()));
+    log(fmt("quest.qev_fire role=client sid=%s seq=%lld type=%s quest=%s", sid.c_str(), T.qn, lf_q(r->type).c_str(),
+            lf_q(r->q).c_str()));
 }
 void qdClient(Qd &D, double t)
 {
@@ -126,8 +126,8 @@ void qdClient(Qd &D, double t)
             }
             if (S.trig && fl("qdroll1", 1) == 1 && !S.trig->sent.empty())
             {
-                log(F("quest.qdiv act=drop_steps why=rollback rn=%lld count=%d", *rn,
-                      static_cast<int>(S.trig->sent.size())));
+                log(fmt("quest.qdiv act=drop_steps why=rollback rn=%lld count=%d", *rn,
+                        static_cast<int>(S.trig->sent.size())));
                 D.ndrop += static_cast<int>(S.trig->sent.size());
                 S.trig->sent.clear();
             }
@@ -165,7 +165,7 @@ void qdClient(Qd &D, double t)
             if (n > 0)
             {
                 D.ndrop += n;
-                log(F("quest.qdiv act=drop_steps why=new_pawn count=%d", n));
+                log(fmt("quest.qdiv act=drop_steps why=new_pawn count=%d", n));
             }
         }
         D.pawnAt = pw;
@@ -334,8 +334,8 @@ void qcBuild(Qc &C, double t)
     std::vector<std::string> v;
     size_t lim = static_cast<size_t>(std::max(0.0, fl("qcatchn", 32)));
     for (size_t i = 0; i < arr.size() && i < lim; ++i)
-        v.push_back(F("%08x:%d", qcHash(*arr[i].sid), static_cast<int>(std::floor(arr[i].age))));
-    C.out = F("#QF:%d;%s", static_cast<int>(v.size()), join(v, "|").c_str());
+        v.push_back(fmt("%08x:%d", qcHash(*arr[i].sid), static_cast<int>(std::floor(arr[i].age))));
+    C.out = fmt("#QF:%d;%s", static_cast<int>(v.size()), join(v, "|").c_str());
     C.outAt = t;
 }
 bool qcHeld(const std::string &sid)
@@ -367,9 +367,10 @@ void qcEnd(Qc &C, bool ok, double t, const std::string &why)
         C.nok += 1;
     else
         C.nmiss += 1;
-    log(F("quest.qcatch ok=%d why=%s role=%s sid=%s quest=%s%s age_s=%.0f rounds=%d nodes=%s item_held=%d item_add=%d",
-          ok ? 1 : 0, ok ? "caught_up" : lf_q(why).c_str(), host() ? "host" : "client", P.sid.c_str(), q.c_str(),
-          vwho(P.v).c_str(), t - P.tp, P.rounds, ns.empty() ? "-" : lf_q(ns).c_str(), P.iheld, P.added ? 1 : 0));
+    log(fmt(
+        "quest.qcatch ok=%d why=%s role=%s sid=%s quest=%s%s age_s=%.0f rounds=%d nodes=%s item_held=%d item_add=%d",
+        ok ? 1 : 0, ok ? "caught_up" : lf_q(why).c_str(), host() ? "host" : "client", P.sid.c_str(), q.c_str(),
+        vwho(P.v).c_str(), t - P.tp, P.rounds, ns.empty() ? "-" : lf_q(ns).c_str(), P.iheld, P.added ? 1 : 0));
 }
 bool qcItemWait(const QcRow &R, const std::string &n, QcEp &P, double t)
 {
@@ -570,7 +571,7 @@ void qcTick()
                 if (r != C.tab.end() && E->quest_muted(r->second.q))
                 {
                     if (C.hostOnly.insert(sid).second)
-                        log(F("quest.qcatch_skip why=host_only sid=%s quest=%s", sid.c_str(), r->second.q.c_str()));
+                        log(fmt("quest.qcatch_skip why=host_only sid=%s quest=%s", sid.c_str(), r->second.q.c_str()));
                     continue;
                 }
             }
@@ -607,7 +608,7 @@ void qcDiv(std::vector<std::string> &div, double t)
     Qc &C = *S.qc;
     std::string b = C.busy.empty() ? std::string() : ":defer=" + C.busy;
     if (C.cur)
-        div.push_back(F("%s:catchup_r%d%s", C.cur->sid.c_str(), C.cur->rounds, b.c_str()));
+        div.push_back(fmt("%s:catchup_r%d%s", C.cur->sid.c_str(), C.cur->rounds, b.c_str()));
     std::set<std::string> seen;
     int more = 0;
     for (auto &pm : C.peer)
@@ -622,7 +623,7 @@ void qcDiv(std::vector<std::string> &div, double t)
                 if (r != C.tab.end() && E->quest_muted(r->second.q))
                 {
                     if (C.divMuted.insert(sid).second)
-                        log(F("quest.qdiv_skip why=host_only sid=%s quest=%s", sid.c_str(), r->second.q.c_str()));
+                        log(fmt("quest.qdiv_skip why=host_only sid=%s quest=%s", sid.c_str(), r->second.q.c_str()));
                     continue;
                 }
             }
@@ -632,10 +633,10 @@ void qcDiv(std::vector<std::string> &div, double t)
                 more += 1;
                 continue;
             }
-            div.push_back(F("%s:behind_%.0fs%s", sid.c_str(), t - tp, b.c_str()));
+            div.push_back(fmt("%s:behind_%.0fs%s", sid.c_str(), t - tp, b.c_str()));
         }
     if (more > 0)
-        div.push_back(F("more_%d", more));
+        div.push_back(fmt("more_%d", more));
 }
 void qbPeer(Qb &B, const std::string &s, double t)
 {
@@ -705,11 +706,11 @@ void qbRelease(Qb &B, const std::string &why)
         std::string e;
         int r = qbForce(B, h.node, h.pin, h.fin, e);
         B.nrel += 1;
-        log(F("qbranch.release ok=%d why=%s node=%s pin=%s%s", r > 0 ? 1 : 0, lf_q(why).c_str(), h.node.c_str(),
-              qbShow(h.pin).c_str(),
-              r > 0    ? ""
-              : r == 0 ? " state=inactive"
-                       : (" err=" + lf_q(e)).c_str()));
+        log(fmt("qbranch.release ok=%d why=%s node=%s pin=%s%s", r > 0 ? 1 : 0, lf_q(why).c_str(), h.node.c_str(),
+                qbShow(h.pin).c_str(),
+                r > 0    ? ""
+                : r == 0 ? " state=inactive"
+                         : (" err=" + lf_q(e)).c_str()));
     }
     B.held.clear();
 }
@@ -725,8 +726,8 @@ void qbMids(Qb &B, const QbRec &fin, const QbNode &N)
         std::string pin = qbPinS(N, r->pin), e;
         B.used.insert(r->key);
         int ok = qbForce(B, r->node, pin, false, e);
-        log(F("qbranch.mid ok=%d kind=%s node=%s quest=%s pin=%s%s", ok > 0 ? 1 : 0, qbKind(N.kind), r->node.c_str(),
-              N.q.c_str(), qbShow(pin).c_str(), ok > 0 ? "" : (" err=" + lf_q(e)).c_str()));
+        log(fmt("qbranch.mid ok=%d kind=%s node=%s quest=%s pin=%s%s", ok > 0 ? 1 : 0, qbKind(N.kind), r->node.c_str(),
+                N.q.c_str(), qbShow(pin).c_str(), ok > 0 ? "" : (" err=" + lf_q(e)).c_str()));
     }
 }
 void qbTick()
@@ -747,7 +748,7 @@ void qbTick()
     if (pw && pw != B.pawnAt)
     {
         if (B.pawnAt)
-            log(F("qbranch.reset why=reload dropped=%d", static_cast<int>(B.held.size())));
+            log(fmt("qbranch.reset why=reload dropped=%d", static_cast<int>(B.held.size())));
         B.pawnAt = pw;
         B.loadAt = t;
         B.held.clear();
@@ -796,7 +797,7 @@ void qbTick()
             B.lastRaw.clear();
             if (nola::diag::enabled())
                 nola::diag::note("P1|quest|qb", "session", t,
-                                 [&] { return F("qbranch.cache act=clear sess=%d", qsess); });
+                                 [&] { return fmt("qbranch.cache act=clear sess=%d", qsess); });
         }
         const std::string sig = qbSig(s);
         if (sig != B.lastRaw || fromRx)
@@ -806,14 +807,14 @@ void qbTick()
             qbPeer(B, s, t);
             if (nola::diag::enabled())
                 nola::diag::note("P1|quest|qb", changed ? "miss" : "pulse", t, [&] {
-                    return F("qbranch.cache act=%s bytes=%zu peer=%zu answers=%zu", changed ? "parse" : "pulse",
-                             s.size(), B.peer.size(), B.peerA.size());
+                    return fmt("qbranch.cache act=%s bytes=%zu peer=%zu answers=%zu", changed ? "parse" : "pulse",
+                               s.size(), B.peer.size(), B.peerA.size());
                 });
         }
         else if (nola::diag::enabled())
             nola::diag::note("P1|quest|qb", "hit", t, [&] {
-                return F("qbranch.cache act=hit bytes=%zu peer=%zu answers=%zu", s.size(), B.peer.size(),
-                         B.peerA.size());
+                return fmt("qbranch.cache act=hit bytes=%zu peer=%zu answers=%zu", s.size(), B.peer.size(),
+                           B.peerA.size());
             });
     }
     if (fl("qbmirror", 1) == 1)
@@ -832,8 +833,8 @@ void qbTick()
                 B.nmir += 1;
             else
                 B.nerr += 1;
-            log(F("qbranch.mirror ok=%d act=poll phrase=%s dlg=%s%s", ok ? 1 : 0, r.node.c_str(), B.ans[r.node].c_str(),
-                  ok ? "" : (" err=" + lf_q(e)).c_str()));
+            log(fmt("qbranch.mirror ok=%d act=poll phrase=%s dlg=%s%s", ok ? 1 : 0, r.node.c_str(),
+                    B.ans[r.node].c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
         }
         const bool inSceneTake = g_sb.scene_take && g_sb.scene_take();
         if (!inSceneTake)
@@ -873,7 +874,8 @@ void qbTick()
                         {
                             ++B.ffCount;
                             ++B.ffTotal;
-                            log(F("qbranch.ff count=%d phrase=%s scene=%s", B.ffCount, r.node.c_str(), scNode.c_str()));
+                            log(fmt("qbranch.ff count=%d phrase=%s scene=%s", B.ffCount, r.node.c_str(),
+                                    scNode.c_str()));
                         }
                         break;
                     }
@@ -887,7 +889,7 @@ void qbTick()
             return;
         B.deferLogAt = t;
         log(nola::LogLevel::Debug,
-            F("qbranch.defer site=%s why=%s", site, lf_q(B.busy.empty() ? "busy" : B.busy).c_str()));
+            fmt("qbranch.defer site=%s why=%s", site, lf_q(B.busy.empty() ? "busy" : B.busy).c_str()));
     };
     for (auto &[k, h] : B.held)
     {
@@ -919,11 +921,11 @@ void qbTick()
             B.used.insert(r->key);
             QbRec rc = *r;
             int ok = qbForce(B, h.node, pin, h.fin, e);
-            log(F("qbranch.force ok=%d act=held kind=%s node=%s quest=%s pin=%s was=%s%s", ok > 0 ? 1 : 0,
-                  qbKind(N.kind), h.node.c_str(), N.q.c_str(), qbShow(pin).c_str(), qbShow(h.pin).c_str(),
-                  ok > 0    ? ""
-                  : ok == 0 ? " state=inactive"
-                            : (" err=" + lf_q(e)).c_str()));
+            log(fmt("qbranch.force ok=%d act=held kind=%s node=%s quest=%s pin=%s was=%s%s", ok > 0 ? 1 : 0,
+                    qbKind(N.kind), h.node.c_str(), N.q.c_str(), qbShow(pin).c_str(), qbShow(h.pin).c_str(),
+                    ok > 0    ? ""
+                    : ok == 0 ? " state=inactive"
+                              : (" err=" + lf_q(e)).c_str()));
             if (ok > 0 && h.fin)
                 qbMids(B, rc, N);
             gone.push_back(k);
@@ -932,11 +934,11 @@ void qbTick()
         std::string e;
         int ok = qbForce(B, h.node, h.pin, h.fin, e);
         B.nrel += 1;
-        log(F("qbranch.release ok=%d why=timeout kind=%s node=%s quest=%s pin=%s wait_s=%.0f%s", ok > 0 ? 1 : 0,
-              qbKind(N.kind), h.node.c_str(), N.q.c_str(), qbShow(h.pin).c_str(), t - h.at,
-              ok > 0    ? ""
-              : ok == 0 ? " state=inactive"
-                        : (" err=" + lf_q(e)).c_str()));
+        log(fmt("qbranch.release ok=%d why=timeout kind=%s node=%s quest=%s pin=%s wait_s=%.0f%s", ok > 0 ? 1 : 0,
+                qbKind(N.kind), h.node.c_str(), N.q.c_str(), qbShow(h.pin).c_str(), t - h.at,
+                ok > 0    ? ""
+                : ok == 0 ? " state=inactive"
+                          : (" err=" + lf_q(e)).c_str()));
         gone.push_back(k);
     }
     for (auto &k : gone)
@@ -978,12 +980,12 @@ void qbTick()
             continue;
         B.used.insert(r.key);
         if (ok > 0)
-            log(F("qbranch.force ok=1 act=proactive kind=%s node=%s quest=%s pin=%s age_s=%.0f", qbKind(N.kind),
-                  r.node.c_str(), N.q.c_str(), qbShow(pin).c_str(), t - r.tp));
+            log(fmt("qbranch.force ok=1 act=proactive kind=%s node=%s quest=%s pin=%s age_s=%.0f", qbKind(N.kind),
+                    r.node.c_str(), N.q.c_str(), qbShow(pin).c_str(), t - r.tp));
         else
             log(nola::LogLevel::Warn,
-                F("qbranch.force ok=0 act=proactive kind=%s node=%s quest=%s pin=%s tries=%d err=%s", qbKind(N.kind),
-                  r.node.c_str(), N.q.c_str(), qbShow(pin).c_str(), tr.second, lf_q(e).c_str()));
+                fmt("qbranch.force ok=0 act=proactive kind=%s node=%s quest=%s pin=%s tries=%d err=%s", qbKind(N.kind),
+                    r.node.c_str(), N.q.c_str(), qbShow(pin).c_str(), tr.second, lf_q(e).c_str()));
         if (ok > 0)
             qbMids(B, r, N);
     }
@@ -1098,7 +1100,7 @@ void haTick()
         if (w != want.end() && fl("qhrestart", 1) == 1)
         {
             H.nre += 1;
-            log(F("quest.qh_restart sid=%s n=%d", it->first.c_str(), w->second));
+            log(fmt("quest.qh_restart sid=%s n=%d", it->first.c_str(), w->second));
         }
         E->aa("XEndQuestNodeBySID", it->first + "_S2C", e);
         H.nend += 1;
@@ -1135,8 +1137,8 @@ void haTick()
         if (!want.count(kv.first))
             more = true;
     if (!more || H.pend)
-        log(F("quest.qh_sync want=%d started=%d ended=%d restarted=%d more=%d", static_cast<int>(want.size()), H.nstart,
-              H.nend, H.nre, more ? 1 : 0));
+        log(fmt("quest.qh_sync want=%d started=%d ended=%d restarted=%d more=%d", static_cast<int>(want.size()),
+                H.nstart, H.nend, H.nre, more ? 1 : 0));
     H.pend = more;
     H.lastRaw = raw;
 }
@@ -1177,7 +1179,7 @@ template <class Pred> void safeZoneEndIf(Pred &&pred, const char *why)
         const char *reason = why ? why : (it->pendingWhy ? it->pendingWhy : "retry");
         std::string e;
         int r = E->aa("XEndQuestNodeBySID", it->sid + "_S2C", e);
-        log(F("quest.safezone_end ok=%d sid=%s why=%s", r == call_ok ? 1 : 0, lf_q(it->sid).c_str(), reason));
+        log(fmt("quest.safezone_end ok=%d sid=%s why=%s", r == call_ok ? 1 : 0, lf_q(it->sid).c_str(), reason));
         if (r == call_ok || ++it->retries >= 5)
             it = S.activeSafeZones.erase(it);
         else
@@ -1277,7 +1279,7 @@ Applied questApplyI(const std::string &kind, const std::optional<std::string> &a
         static int spawnSkips = 0;
         ++spawnSkips;
         if (spawnSkips <= 3 || spawnSkips % 25 == 0)
-            log(F("quest.natnpc_skip why=spawner_signal sid=%s count=%d", sid->c_str(), spawnSkips));
+            log(fmt("quest.natnpc_skip why=spawner_signal sid=%s count=%d", sid->c_str(), spawnSkips));
         return ret(-1, std::string("natnpc_spawner_host_only"));
     }
     // With scene video follow on, `solo.scene_start` is the sole owner of a listed scene
@@ -1321,13 +1323,13 @@ Applied questApplyI(const std::string &kind, const std::optional<std::string> &a
         {
             S.cuVN += 1;
             if (S.cuVN <= 3 || S.cuVN % 25 == 0)
-                log(F("quest.cu_skip why=moment_effect kind=%s sid=%s count=%d", kind.c_str(), sid ? sid->c_str() : "-",
-                      S.cuVN));
+                log(fmt("quest.cu_skip why=moment_effect kind=%s sid=%s count=%d", kind.c_str(),
+                        sid ? sid->c_str() : "-", S.cuVN));
             if (kind == "V" && sid && sid->find("_ItemRemove_") != std::string::npos)
             {
                 S.cuIRN += 1;
                 if (S.cuIRN <= 3 || S.cuIRN % 25 == 0)
-                    log(F("quest.cu_skip why=item_remove sid=%s count=%d", sid->c_str(), S.cuIRN));
+                    log(fmt("quest.cu_skip why=item_remove sid=%s count=%d", sid->c_str(), S.cuIRN));
             }
             return ret(-1, std::string("moment_effect_no_catchup"));
         }

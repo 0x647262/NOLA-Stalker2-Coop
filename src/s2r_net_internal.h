@@ -9,6 +9,7 @@
 #include "s2r_net.h"
 #include "s2r_budget_logic.h"
 #include "nola_diag.h"
+#include "nola_fmt.h"
 #include "nola_strmap.h"
 #include "nola_utf.h"
 #include "nola_x1.h"
@@ -46,8 +47,8 @@ namespace s2r
 {
 // Relay-level helpers defined in s2r_net_relay.cpp and used from every split TU.
 double p1_now();
-std::string lf_quote(std::string_view s);
-std::string fmt(const char *f, ...);
+using nola::fmt;
+using nola::lf_q;
 
 namespace fs
 {
@@ -892,7 +893,7 @@ struct Hub
             c[(size_t)m].peer_n_to[i] = 0;
         }
         roster_dirty = true;
-        say(fmt("net.hub act=drop why=%s pid=%d sid=%s addr=%s players=%d max=%d", lf_quote(why).c_str(), pid,
+        say(fmt("net.hub act=drop why=%s pid=%d sid=%s addr=%s players=%d max=%d", lf_q(why).c_str(), pid,
                 peer_sid.empty() ? "-" : peer_sid.c_str(), ak.c_str(), count(), max));
     }
 
@@ -1053,7 +1054,7 @@ struct Hub
             std::string err;
             proto::unpack(data, t, o, err);
             st.badpeer++;
-            warn("peer", "net.err act=unpack err=" + lf_quote(err));
+            warn("peer", "net.err act=unpack err=" + lf_q(err));
             return;
         }
         if (typ == proto::T_HELLO)
@@ -1154,7 +1155,7 @@ struct Hub
                 if (proto::unpack(data, t2, obj, err) != proto::Unpack::ok || obj.t != V::object)
                 {
                     st.badpeer++;
-                    warn("peer", "net.err act=hdr_corrupt err=" + lf_quote(err));
+                    warn("peer", "net.err act=hdr_corrupt err=" + lf_q(err));
                     return;
                 }
                 const V *sv = obj.get("sid");
@@ -1247,7 +1248,7 @@ struct Hub
             }
             catch (const std::exception &ex)
             {
-                warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
+                warn("sx", "net.err act=sx err=" + lf_q(ex.what()));
             }
             return;
         }
@@ -1366,12 +1367,12 @@ struct Hub
         else if (e == proto::Assembler::Err::proto)
         {
             st.badpeer++;
-            warn("peer", "net.err act=proto err=" + lf_quote(msg));
+            warn("peer", "net.err act=proto err=" + lf_q(msg));
         }
         else
         {
             st.badpeer++;
-            warn("peer", "net.err act=corrupt err=" + lf_quote(msg));
+            warn("peer", "net.err act=corrupt err=" + lf_q(msg));
         }
     }
 
@@ -2156,7 +2157,7 @@ struct Hub
             }
             catch (const std::exception &ex)
             {
-                warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
+                warn("sx", "net.err act=sx err=" + lf_q(ex.what()));
             }
         }
         if (now - ping_at >= 2.0)
@@ -2314,7 +2315,7 @@ struct CRx
     {
         if (cv[v].pid < 0)
             return;
-        say(fmt("net.peer act=drop why=%s pid=%d view=%d sid=%s", lf_quote(why).c_str(), cv[v].pid, v,
+        say(fmt("net.peer act=drop why=%s pid=%d view=%d sid=%s", lf_q(why).c_str(), cv[v].pid, v,
                 cv[v].sid.empty() ? "-" : cv[v].sid.c_str()));
         view_bye(v, cv[v].sid, false);
         if (clear_poses)
@@ -2329,7 +2330,7 @@ struct CRx
         if (proto::unpack(data, t2, obj, err) != proto::Unpack::ok || obj.t != js::V::object)
         {
             st.badpeer++;
-            warn("peer", "net.err act=crx_corrupt err=" + lf_quote(err));
+            warn("peer", "net.err act=crx_corrupt err=" + lf_q(err));
             return;
         }
         if (typ == proto::T_FULL)

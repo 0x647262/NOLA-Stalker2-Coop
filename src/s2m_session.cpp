@@ -3,6 +3,7 @@
 #include "s2m_mod_detail.h"
 #include "s2m_text.h"
 #include "nola_diag.h"
+#include "nola_fmt.h"
 
 #include <algorithm>
 #include <atomic>
@@ -23,32 +24,7 @@ namespace
 using nola_text::T;
 using nola_text::tx;
 
-std::string fmt(const char *f, ...)
-{
-    char buf[1024];
-    va_list ap, ap2;
-    va_start(ap, f);
-    va_copy(ap2, ap);
-    int n = vsnprintf(buf, sizeof buf, f, ap);
-    va_end(ap);
-    if (n < 0)
-    {
-        va_end(ap2);
-        return {};
-    }
-    if (static_cast<size_t>(n) < sizeof buf)
-    {
-        va_end(ap2);
-        return std::string(buf, static_cast<size_t>(n));
-    }
-    std::string out(static_cast<size_t>(n), '\0');
-    int n2 = vsnprintf(out.data(), out.size() + 1, f, ap2);
-    va_end(ap2);
-    if (n2 < 0)
-        return {};
-    out.resize(static_cast<size_t>(std::min(n2, n)));
-    return out;
-}
+using nola::fmt;
 
 std::string ns(double v)
 {
@@ -113,41 +89,7 @@ std::string cleanAlnum(const std::string &s)
     return r;
 }
 
-std::string lfQuote(const std::string &s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 std::string whyText(char c)
 {
@@ -236,7 +178,7 @@ std::string modDiff(const std::string &mine, const std::string &there)
             list += ",+" + std::to_string(v.size() - n);
         o += " ";
         o += label;
-        o += "=" + lfQuote(list);
+        o += "=" + lf_q(list);
     };
     add("here_only", here);
     add("there_only", gone);
@@ -440,7 +382,7 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
         env.log(fmt("session.peer_session pid=%d view=%d n=%d relaunch=%d role=%s mod=%s core=%s diff=%s id=%s "
                     "self_id=%s peer_id=%s",
                     primary ? env.viewPid(0) : pid, v, P.sessions, first ? 0 : 1, nz(role).c_str(), nz(mod).c_str(),
-                    nz(core).c_str(), nz(diff).c_str(), lfQuote(id).c_str(), nzRaw(env.myNonce()).c_str(),
+                    nz(core).c_str(), nz(diff).c_str(), lf_q(id).c_str(), nzRaw(env.myNonce()).c_str(),
                     nz(nonce).c_str()));
         // Pairs this process's log with the peer's: a client has one host (view 0), a host logs each client.
         if (env.host() || primary)
@@ -460,7 +402,7 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
         {
             P.name = std::move(nm);
             env.log(fmt("session.peer_name pid=%d view=%d name=%s", primary ? env.viewPid(0) : pid, v,
-                        lfQuote(P.name).c_str()));
+                        lf_q(P.name).c_str()));
         }
     }
     const std::string who = fmt("pid=%d view=%d", primary ? env.viewPid(0) : pid, v);
@@ -484,7 +426,7 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
                 if (role == myRole)
                 {
                     env.log(nola::LogLevel::Error,
-                            "session.peer_role ok=0 why=same_role " + who + " role=" + lfQuote(role));
+                            "session.peer_role ok=0 why=same_role " + who + " role=" + lf_q(role));
                     env.screen("s2m_session_role", nola_text::fmt(T::sess_role_both, {{"role", role}}), 20);
                 }
             }
@@ -499,10 +441,10 @@ void tickPeerSlot(Env &env, Peer &P, int v, const RemoteInfo &r, bool have, doub
             }
             if (mod != cleanNum(env.modVer()))
                 env.log(nola::LogLevel::Warn, fmt("session.peer_ver ok=0 why=mod_mismatch %s here=%s there=%s",
-                                                  who.c_str(), lfQuote(env.modVer()).c_str(), lfQuote(mod).c_str()));
+                                                  who.c_str(), lf_q(env.modVer()).c_str(), lf_q(mod).c_str()));
             if (core != cleanNum(env.coreVer()))
                 env.log(nola::LogLevel::Warn, fmt("session.peer_ver ok=0 why=core_mismatch %s here=%s there=%s",
-                                                  who.c_str(), lfQuote(env.coreVer()).c_str(), lfQuote(core).c_str()));
+                                                  who.c_str(), lf_q(env.coreVer()).c_str(), lf_q(core).c_str()));
             modCheck(P, who);
         }
     }
@@ -624,7 +566,7 @@ bool Session::setGameTime(int h, int m, int s, const std::string &why, bool weat
     refreshClock();
     log(fmt(
         "session.time_set ok=%d cmd=%s why=%s h=%d m=%d s=%d gt_from_s=%.0f gt_to_s=%.0f wt_from_s=%.0f wt_to_s=%.0f",
-        okT ? 1 : 0, weather ? "XSetWeatherTime" : "XSetGameTime", lfQuote(why).c_str(), h, m, s, bg ? *bg : -1,
+        okT ? 1 : 0, weather ? "XSetWeatherTime" : "XSetGameTime", lf_q(why).c_str(), h, m, s, bg ? *bg : -1,
         gtod_ ? *gtod_ : -1, bw ? *bw : -1, wtod_ ? *wtod_ : -1));
     return okT;
 }
@@ -978,8 +920,8 @@ void Session::modCheck(Peer &p, const std::string &who)
             const bool strict = F("modstrict", 0) == 1;
             env_.log(strict ? nola::LogLevel::Error : nola::LogLevel::Warn,
                      "session.mod ok=0 why=manifest_mismatch " + who + " strict=" + (strict ? "1" : "0") +
-                         " fallback=" + (strict ? "blocked" : "whitelist") + " here=" + lfQuote(mine) +
-                         " there=" + lfQuote(p.manifest));
+                         " fallback=" + (strict ? "blocked" : "whitelist") + " here=" + lf_q(mine) +
+                         " there=" + lf_q(p.manifest));
             if (strict)
                 env_.screen("s2m_session_modstrict", tx(T::sess_modstrict), 20);
         }
@@ -999,7 +941,7 @@ void Session::modCheck(Peer &p, const std::string &who)
     }
     else
     {
-        log("session.mod ok=1 " + who + " manifest=" + lfQuote(mine));
+        log("session.mod ok=1 " + who + " manifest=" + lf_q(mine));
         p.detailChecked = true;
     }
 }
@@ -1014,8 +956,8 @@ void Session::wxLock(double now, const std::string &why)
     bool ha = env_.getReqDur(after);
     wx_.lockAt = now + 10;
     if ((hb ? before : -12345.0) != (ha ? after : -12345.0))
-        log(fmt("session.wx_lock why=%s dur_from_s=%s dur_to_s=%s", lfQuote(why).c_str(),
-                hb ? ns(before).c_str() : "nil", ha ? ns(after).c_str() : "nil"));
+        log(fmt("session.wx_lock why=%s dur_from_s=%s dur_to_s=%s", lf_q(why).c_str(), hb ? ns(before).c_str() : "nil",
+                ha ? ns(after).c_str() : "nil"));
 }
 
 static bool parseEmTag(const std::string &e, bool &on, int &n, bool &hasElapsed, double &elapsedS)
@@ -1193,7 +1135,7 @@ void Session::wxTick()
         if (mine == want)
         {
             W.retried = false;
-            log(fmt("session.wx_confirm ok=1 want=%d how=%s", want, lfQuote(W.checkHow).c_str()));
+            log(fmt("session.wx_confirm ok=1 want=%d how=%s", want, lf_q(W.checkHow).c_str()));
         }
         else if (!W.retried)
         {
@@ -1307,7 +1249,7 @@ void Session::emRelease(const std::string &why)
     {
         em_.releaseRetryAt = now + 2.0;
     }
-    log(fmt("session.em_release ok=%d why=%s paused=%d", ok ? 1 : 0, lfQuote(why).c_str(), em_.paused ? 1 : 0));
+    log(fmt("session.em_release ok=%d why=%s paused=%d", ok ? 1 : 0, lf_q(why).c_str(), em_.paused ? 1 : 0));
 }
 
 bool Session::emSaveBegin(const char *why)
@@ -1322,7 +1264,7 @@ bool Session::emSaveBegin(const char *why)
         em_.saveHoldAt = now;
     }
     log(fmt("session.em_save_begin ok=%d why=%s cmd=XResumeScheduledEmission paused=%d hold=%d", ok ? 1 : 0,
-            lfQuote(why && *why ? why : "save").c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0));
+            lf_q(why && *why ? why : "save").c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0));
     return ok;
 }
 
@@ -1338,8 +1280,7 @@ bool Session::emSaveEnd(const char *why)
     if (!ok)
         em_.pauseRetryAt = now + 5.0;
     log(fmt("session.em_save_end ok=%d why=%s elapsed_ms=%.0f cmd=XPauseScheduledEmission paused=%d hold=%d",
-            ok ? 1 : 0, lfQuote(why && *why ? why : "done").c_str(), elapsedMs, em_.paused ? 1 : 0,
-            em_.saveHold ? 1 : 0));
+            ok ? 1 : 0, lf_q(why && *why ? why : "done").c_str(), elapsedMs, em_.paused ? 1 : 0, em_.saveHold ? 1 : 0));
     return ok;
 }
 
@@ -1395,7 +1336,7 @@ std::string Session::peerName(int view) const
 std::string Session::status() const
 {
     return fmt("session peer=%s name=%s em paused=%d hold=%d ron=%d retries=%d wt_back_blk=%d mh_tx=%d",
-               peer_.state.c_str(), lfQuote(localName()).c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0,
+               peer_.state.c_str(), lf_q(localName()).c_str(), em_.paused ? 1 : 0, em_.saveHold ? 1 : 0,
                em_.ron ? 1 : 0, em_.pauseRetries, wtBackBlk_, mdTxCount_);
 }
 
@@ -1433,7 +1374,7 @@ std::string Session::modStatus() const
         }
         else
             st = "mismatch(no_detail)";
-        out += "\n  peer pid=" + std::to_string(pid) + " " + lfQuote(pnm) + " state=" + p.state + " " + st +
+        out += "\n  peer pid=" + std::to_string(pid) + " " + lf_q(pnm) + " state=" + p.state + " " + st +
                " manifest=" + (p.manifest.empty() ? std::string("none") : p.manifest);
     };
     addPeer(0, peer_);
@@ -1458,7 +1399,7 @@ bool Session::emReset(const std::string &why)
     bool a = env_.cmdEm("XGetEmissionState");
     bool p = env_.cmdEm("XPauseScheduledEmission");
     bool b = env_.cmdEm("XGetEmissionState");
-    log(fmt("session.em_reset ok=%d why=%s state_before_ok=%d state_after_ok=%d", p ? 1 : 0, lfQuote(why).c_str(),
+    log(fmt("session.em_reset ok=%d why=%s state_before_ok=%d state_after_ok=%d", p ? 1 : 0, lf_q(why).c_str(),
             a ? 1 : 0, b ? 1 : 0));
     return p;
 }
@@ -1955,7 +1896,7 @@ bool Session::slSetChk(std::optional<double> gt, std::optional<double> wt, const
         std::string j;
         for (size_t i = 0; i < bad.size(); i++)
             j += (i ? "," : "") + bad[i];
-        s += " clock_err=" + lfQuote(j);
+        s += " clock_err=" + lf_q(j);
     }
     msg = s;
     r0 = c0;
@@ -2000,7 +1941,7 @@ void Session::slUndo(const Pre &pre, double now, const std::string &why)
 {
     if (!pre.valid)
     {
-        log("session.sleep_undo ok=0 why=" + lfQuote(why) + " err=no_pre_clock");
+        log("session.sleep_undo ok=0 why=" + lf_q(why) + " err=no_pre_clock");
         return;
     }
     double back = (now - pre.at) * F("sleeprate", 24);
@@ -2018,7 +1959,7 @@ void Session::slUndo(const Pre &pre, double now, const std::string &why)
     double dgs = (c0 && c1) ? c1->gs - c0->gs : 0;
     log(fmt("session.sleep_undo ok=%d why=%s day_fwd=%d sleepiness_from=%s sleepiness_to=%s sleepiness_pre=%s "
             "sleepiness_ok=%s %s",
-            ok ? 1 : 0, lfQuote(why).c_str(), dgs > 300 ? 1 : 0, h0 ? ns(s0v).c_str() : "nil",
+            ok ? 1 : 0, lf_q(why).c_str(), dgs > 300 ? 1 : 0, h0 ? ns(s0v).c_str() : "nil",
             h1 ? ns(s1v).c_str() : "nil", os(pre.st.sl).c_str(), okS.c_str(), how.c_str()));
 }
 
@@ -3122,10 +3063,9 @@ void Session::hcGiveBack(const std::string &why, const std::string *only)
         std::string j;
         for (size_t i = 0; i < ch.size(); i++)
             j += (i ? "," : "") + ch[i];
-        log("session.hostcfg_restore why=" + lfQuote(why) + " n=" + std::to_string((int)ch.size()) +
-            " keys=" + lfQuote(j));
+        log("session.hostcfg_restore why=" + lf_q(why) + " n=" + std::to_string((int)ch.size()) + " keys=" + lf_q(j));
         nola::diag::note("C3|giveback", why, env_.clock(), [&] {
-            return "session.diag act=hc_giveback why=" + lfQuote(why) + " restored=" + std::to_string((int)ch.size()) +
+            return "session.diag act=hc_giveback why=" + lf_q(why) + " restored=" + std::to_string((int)ch.size()) +
                    " had=" + std::to_string(had) + " ok_n=" + std::to_string(okN) + " fail_n=" + std::to_string(failN);
         });
     }
@@ -3227,7 +3167,7 @@ void Session::hcAdopt(const std::string &rest)
             hc_.ad.erase(k);
             hc_.own.erase(k);
             env_.fset(k.c_str(), hv);
-            log("session.hostcfg_match key=" + k + " val=" + lfQuote(hv.str()) + " prev=" + lfQuote(cur.str()));
+            log("session.hostcfg_match key=" + k + " val=" + lf_q(hv.str()) + " prev=" + lf_q(cur.str()));
         }
         else if (!(cur == hv))
         {
@@ -3238,14 +3178,14 @@ void Session::hcAdopt(const std::string &rest)
             {
                 hc_.ad.erase(k);
                 env_.log(nola::LogLevel::Warn,
-                         "session.hostcfg_adopt ok=0 why=refused key=" + k + " val=" + lfQuote(hv.str()));
+                         "session.hostcfg_adopt ok=0 why=refused key=" + k + " val=" + lf_q(hv.str()));
                 nola::diag::note("C3|adopt|fail|" + k, "refused", env_.clock(),
-                                 [&] { return "session.diag act=hc_refused key=" + k + " val=" + lfQuote(hv.str()); });
+                                 [&] { return "session.diag act=hc_refused key=" + k + " val=" + lf_q(hv.str()); });
                 continue;
             }
             hc_.ad[k] = hv;
-            log("session.hostcfg_adopt ok=1 key=" + k + " from=" + lfQuote(cur.str()) + " to=" + lfQuote(hv.str()) +
-                " own=" + lfQuote(hc_.own.count(k) ? hc_.own[k].str() : "nil"));
+            log("session.hostcfg_adopt ok=1 key=" + k + " from=" + lf_q(cur.str()) + " to=" + lf_q(hv.str()) +
+                " own=" + lf_q(hc_.own.count(k) ? hc_.own[k].str() : "nil"));
         }
     }
     std::vector<std::string> gone;
@@ -3264,10 +3204,10 @@ void Session::hcAdopt(const std::string &rest)
     if (hc_.sumKey != peer_.id)
     {
         hc_.sumKey = peer_.id;
-        log(fmt("session.hostcfg_summary seen=%d adopted=%d id=%s", n, (int)hc_.ad.size(), lfQuote(peer_.id).c_str()));
+        log(fmt("session.hostcfg_summary seen=%d adopted=%d id=%s", n, (int)hc_.ad.size(), lf_q(peer_.id).c_str()));
     }
     nola::diag::note("C3|adopt|" + peer_.id, "ad=" + std::to_string((int)hc_.ad.size()), env_.clock(), [&] {
-        return "session.diag act=hc_adopt id=" + lfQuote(peer_.id) + " adopted=" + std::to_string((int)hc_.ad.size()) +
+        return "session.diag act=hc_adopt id=" + lf_q(peer_.id) + " adopted=" + std::to_string((int)hc_.ad.size()) +
                " seen=" + std::to_string(n);
     });
 }
@@ -3347,7 +3287,7 @@ void Session::hcTick()
     if (nola::diag::enabled())
         nola::diag::note(
             "C3|peer|" + peer_.id, "state=" + peer_.state + "/ad=" + std::to_string((int)H.ad.size()), now, [&] {
-                return "session.diag act=hc_peer id=" + lfQuote(peer_.id) + " state=" + peer_.state +
+                return "session.diag act=hc_peer id=" + lf_q(peer_.id) + " state=" + peer_.state +
                        " live=" + std::to_string(peer_.live) + " loopback=" + std::to_string(peer_.loopback) +
                        " adopted=" + std::to_string((int)H.ad.size());
             });
@@ -3384,11 +3324,11 @@ void Session::hcTick()
                     const std::string stS =
                         sentinelLocal(env_.wallMs(), st) ? (" st=" + std::to_string(st)) : std::string();
                     env_.log(nola::LogLevel::Warn,
-                             "session.hostcfg_missing ok=0 why=no_hc_10s id=" + lfQuote(peer_.id) + stS);
+                             "session.hostcfg_missing ok=0 why=no_hc_10s id=" + lf_q(peer_.id) + stS);
                     nola::diag::note("C3|hc|" + peer_.id,
                                      "no-hc/state=" + peer_.state + "/ad=" + std::to_string((int)H.ad.size()), now,
                                      [&] {
-                                         return "session.diag act=no_hc id=" + lfQuote(peer_.id) +
+                                         return "session.diag act=no_hc id=" + lf_q(peer_.id) +
                                                 " wait_s=" + std::to_string(now - *H.noAt) + " state=" + peer_.state +
                                                 " adopted=" + std::to_string((int)H.ad.size()) + stS;
                                      });
@@ -3423,13 +3363,13 @@ void Session::hcTick()
             if (rmd != md5)
             {
                 env_.screen("s2m_session_ver", tx(T::sess_version), 20);
-                env_.log(nola::LogLevel::Warn, "session.hostcfg_build ok=0 why=build_mismatch here=" + lfQuote(md5) +
-                                                   " here_ver=" + lfQuote(env_.coreVer()) +
-                                                   " peer_role=" + lfQuote(peer_.role) + " there=" + lfQuote(rmd) +
-                                                   " there_ver=" + lfQuote(peer_.core));
+                env_.log(nola::LogLevel::Warn, "session.hostcfg_build ok=0 why=build_mismatch here=" + lf_q(md5) +
+                                                   " here_ver=" + lf_q(env_.coreVer()) +
+                                                   " peer_role=" + lf_q(peer_.role) + " there=" + lf_q(rmd) +
+                                                   " there_ver=" + lf_q(peer_.core));
             }
             else
-                log("session.hostcfg_build ok=1 build=" + lfQuote(rmd));
+                log("session.hostcfg_build ok=1 build=" + lf_q(rmd));
         }
     }
     if (env_.host())
@@ -3452,7 +3392,7 @@ void Session::tick100()
         {
             errs_++;
             if (++cnt <= 5)
-                env_.log(nola::LogLevel::Warn, fmt("session.err act=%s err=%s", name, lfQuote(e.what()).c_str()));
+                env_.log(nola::LogLevel::Warn, fmt("session.err act=%s err=%s", name, lf_q(e.what()).c_str()));
         }
         catch (...)
         {

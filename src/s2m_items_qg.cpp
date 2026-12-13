@@ -29,7 +29,7 @@ void qgLoad()
         Q.freshCid = false;
         E().writeText(qgMineFile(), "");
     }
-    LOG(sf("qshare.load marks=%d fresh=%d file=%s", (int)Q.mine.size(), Q.fresh ? 1 : 0, qgMineFile()));
+    LOG(fmt("qshare.load marks=%d fresh=%d file=%s", (int)Q.mine.size(), Q.fresh ? 1 : 0, qgMineFile()));
 }
 void qgMark(const std::string &tag, const std::string &k, std::string *batch = nullptr)
 {
@@ -194,7 +194,7 @@ void qgClaim(const std::string &k, int pid)
     // A guest's copy of an item only the host collects is never shared; the host's own claim still is.
     if (pid != 0 && questNativeInv(sid))
     {
-        LOG(sf("qshare.claim ok=0 why=host_quest_pickup pid=%d sid=%s src=%s", pid, sid.c_str(), lf_q(src).c_str()));
+        LOG(fmt("qshare.claim ok=0 why=host_quest_pickup pid=%d sid=%s src=%s", pid, sid.c_str(), lf_q(src).c_str()));
         return;
     }
     qgScan();
@@ -213,15 +213,15 @@ void qgClaim(const std::string &k, int pid)
         if (had == 0)
         {
             Q.dups += 1;
-            LOGW(sf("qshare.dup ok=0 why=already_claimed pid=%d sid=%s n=%lld src=%s who=%s winner=%s", pid,
-                    sid.c_str(), n, lf_q(src).c_str(), who.c_str(), lf_q(f->second.front()).c_str()));
+            LOGW(fmt("qshare.dup ok=0 why=already_claimed pid=%d sid=%s n=%lld src=%s who=%s winner=%s", pid,
+                     sid.c_str(), n, lf_q(src).c_str(), who.c_str(), lf_q(f->second.front()).c_str()));
             return;
         }
     }
     std::string g = qgKey("qg", src, sid, n, tot, who + "." + std::to_string(had + 1));
     takenAdd(g);
-    LOG(sf("qshare.ledger act=add pid=%d sid=%s n=%lld src=%s who=%s", pid, sid.c_str(), n, lf_q(src).c_str(),
-           who.c_str()));
+    LOG(fmt("qshare.ledger act=add pid=%d sid=%s n=%lld src=%s who=%s", pid, sid.c_str(), n, lf_q(src).c_str(),
+            who.c_str()));
     qgScan();
 }
 void qgClaimMine(const std::string &src, const std::string &sid, long long n, long long tot)
@@ -231,8 +231,8 @@ void qgClaimMine(const std::string &src, const std::string &sid, long long n, lo
     qgMark("c", src + ";" + sid);
     Q.claims += 1;
     std::string k = qgKey("qc", src, sid, n, tot, qgWho());
-    LOG(sf("qshare.claim act=%s sid=%s n=%lld src=%s total=%lld", HOST() ? "host_ledger" : "ask_host", sid.c_str(), n,
-           lf_q(src).c_str(), tot));
+    LOG(fmt("qshare.claim act=%s sid=%s n=%lld src=%s total=%lld", HOST() ? "host_ledger" : "ask_host", sid.c_str(), n,
+            lf_q(src).c_str(), tot));
     if (HOST())
         qgClaim(k, 0);
     else
@@ -253,8 +253,8 @@ bool qgRelease(const std::string &src, const std::string &sid, long long n, cons
     if (r > 0 && E().natPut(w, sid, -r, done))
         E().natRefresh(w);
     S().qg.rms += done < 0 ? -done : done;
-    LOG(sf("qshare.release where=%s sid=%s n=%lld src=%s", inv_where_name(InvWhere::Container), sid.c_str(), r,
-           lf_q(src).c_str()));
+    LOG(fmt("qshare.release where=%s sid=%s n=%lld src=%s", inv_where_name(InvWhere::Container), sid.c_str(), r,
+            lf_q(src).c_str()));
     return true;
 }
 void qgApply(Counts &inv, const std::optional<std::string> &win)
@@ -324,12 +324,12 @@ void qgApply(Counts &inv, const std::optional<std::string> &win)
                     Q.grants += 1;
                     Q.pins.grant(sid, g);
                 }
-                LOG(sf("qshare.grant ok=1 act=%s sid=%s n=%lld src=%s who=%s have=%lld add=%lld",
-                       g > 0 ? "create" : "already_have", sid.c_str(), n, lf_q(src).c_str(), qgWhoBase(who).c_str(),
-                       have, g > 0 ? g : 0LL));
+                LOG(fmt("qshare.grant ok=1 act=%s sid=%s n=%lld src=%s who=%s have=%lld add=%lld",
+                        g > 0 ? "create" : "already_have", sid.c_str(), n, lf_q(src).c_str(), qgWhoBase(who).c_str(),
+                        have, g > 0 ? g : 0LL));
             }
             else
-                LOGW(sf("qshare.grant ok=0 err=create_failed sid=%s n=%lld", sid.c_str(), g));
+                LOGW(fmt("qshare.grant ok=0 err=create_failed sid=%s n=%lld", sid.c_str(), g));
         }
         bool rd = Q.mine.count("r|" + k) != 0;
         if (!rd && qgRelease(src, sid, n, win))
@@ -398,7 +398,7 @@ void qgTick()
         Q.put.clear();
         Q.hold.clear();
         Q.win.reset();
-        LOG(sf("qshare.base items=%d mode=%s", (int)inv.size(), Q.nat ? "native" : "count"));
+        LOG(fmt("qshare.base items=%d mode=%s", (int)inv.size(), Q.nat ? "native" : "count"));
         qgApply(inv, win);
         return;
     }
@@ -440,7 +440,7 @@ void qgTick()
         {
             Q.put[sid] -= use;
             d -= use;
-            LOG(sf("qshare.return_own sid=%s n=%lld act=skip", sid.c_str(), use));
+            LOG(fmt("qshare.return_own sid=%s n=%lld act=skip", sid.c_str(), use));
         }
         std::optional<std::string> src;
         long long n = d;
@@ -492,7 +492,7 @@ void qgTick()
         if (!src)
         {
             Q.nosrc += 1;
-            LOG(sf("qshare.nosrc sid=%s n=%lld act=skip", sid.c_str(), d));
+            LOG(fmt("qshare.nosrc sid=%s n=%lld act=skip", sid.c_str(), d));
             continue;
         }
         qgClaimMine(*src, sid, n, cur);

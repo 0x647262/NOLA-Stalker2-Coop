@@ -124,7 +124,7 @@ void Net::Impl::run()
             return;
         }
         say(fmt("net.listen proto=%d listen=%d peer=%s:%d dir=%s", proto::PROTO, cfg.listen, cfg.peer_host.c_str(),
-                cfg.peer_port, lf_quote(narrow(cfg.dir)).c_str()));
+                cfg.peer_port, lf_q(narrow(cfg.dir)).c_str()));
         const bool hub_on = hubm.load();
         const bool client_on = cfg.role != "host";
         sock::UdpSock s;
@@ -598,7 +598,7 @@ void Net::Impl::run()
                     link_metrics.lan_addr = direct_lan_addr(peer);
                 }
                 if (!peer_ok)
-                    warn("resolve", fmt("net.err act=resolve peer=%s", lf_quote(cfg.peer_host).c_str()));
+                    warn("resolve", fmt("net.err act=resolve peer=%s", lf_q(cfg.peer_host).c_str()));
             }
             std::string txt;
             bool got = false;
@@ -850,7 +850,7 @@ void Net::Impl::run()
                     else
                     {
                         st.badlocal++;
-                        warn("local", "net.err act=local err=" + lf_quote(msg));
+                        warn("local", "net.err act=local err=" + lf_q(msg));
                     }
                     if (!has_last_need || snd.local_need() != last_need)
                     {
@@ -1094,7 +1094,7 @@ void Net::Impl::run()
                             peer_bundle = false;
                             peer_lanes = false;
                             if (!dup)
-                                say("net.bye act=recv sid=" + lf_quote(bsid));
+                                say("net.bye act=recv sid=" + lf_q(bsid));
                             return;
                         }
                         if (!wg1v1.allow_data(cfg))
@@ -1138,7 +1138,7 @@ void Net::Impl::run()
                             }
                             catch (const std::exception &ex)
                             {
-                                warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
+                                warn("sx", "net.err act=sx err=" + lf_q(ex.what()));
                             }
                             return;
                         }
@@ -1260,12 +1260,12 @@ void Net::Impl::run()
                         else if (e == proto::Assembler::Err::proto)
                         {
                             st.badpeer++;
-                            warn("peer", "net.err act=proto err=" + lf_quote(msg));
+                            warn("peer", "net.err act=proto err=" + lf_q(msg));
                         }
                         else
                         {
                             st.badpeer++;
-                            warn("peer", "net.err act=corrupt err=" + lf_quote(msg));
+                            warn("peer", "net.err act=corrupt err=" + lf_q(msg));
                         }
                     };
                     if (proto::is_bundle(data))
@@ -1486,7 +1486,7 @@ void Net::Impl::run()
                 }
                 catch (const std::exception &ex)
                 {
-                    warn("sx", "net.err act=sx err=" + lf_quote(ex.what()));
+                    warn("sx", "net.err act=sx err=" + lf_q(ex.what()));
                 }
             }
             if (!hub && (dirty_now || (npc_render_at >= 0.0 && now >= npc_render_at)))
@@ -1717,7 +1717,7 @@ void Net::Impl::run()
                 {
                     say(fmt("net.hub10 clients=%d max=%d roster=%s peer_tx=%llu roster_tx=%llu full_tx=%llu "
                             "app_fwd=%llu bye_rx=%llu",
-                            hub->count(), hub->max, lf_quote(hub->line()).c_str(), (unsigned long long)hub->peer_tx,
+                            hub->count(), hub->max, lf_q(hub->line()).c_str(), (unsigned long long)hub->peer_tx,
                             (unsigned long long)hub->roster_tx, (unsigned long long)hub->full_tx,
                             (unsigned long long)hub->app_fwd, (unsigned long long)hub->byes_rx));
                     if (hub->sxs.any())
@@ -1968,7 +1968,7 @@ void Net::Impl::run()
     }
     catch (const std::exception &ex)
     {
-        err_log("net.err act=thread_stop err=" + lf_quote(ex.what()));
+        err_log("net.err act=thread_stop err=" + lf_q(ex.what()));
     }
     catch (...)
     {

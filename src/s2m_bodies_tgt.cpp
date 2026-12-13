@@ -13,7 +13,7 @@ void tg_note(const char *why, double hp)
         T.cyc.pop_front();
     T.cycN++;
     if (T.cycN <= 20 || T.cycN % 50 == 0)
-        LOG(fmt("body.tgtcyc why=%s hp=%.1f count=%d", lf_quote(why).c_str(), hp, T.cycN));
+        LOG(fmt("body.tgtcyc why=%s hp=%.1f count=%d", lf_q(why).c_str(), hp, T.cycN));
 }
 void tg_park(const char *why)
 {
@@ -186,7 +186,7 @@ void tgt_still(Body &T)
         bool ok = x0::prop_set<uint8_t>(ai, "RootMotionMode", (uint8_t)1);
         T.rmN++;
         if (T.rmN <= 3 || T.rmN % 50 == 0)
-            LOG("body.tgt_still ok=" + std::string(tf(ok)) + " act=ignore obj=" + lf_quote(x0::obj_name(T.pawn)) +
+            LOG("body.tgt_still ok=" + std::string(tf(ok)) + " act=ignore obj=" + lf_q(x0::obj_name(T.pawn)) +
                 " from=" + (got ? lg::inum(rm) : std::string("nil")) + " to=1 n=" + lg::inum(T.rmN));
     }
     Ref cm = pref(T.pawn, "CharacterMovement");
@@ -196,7 +196,7 @@ void tgt_still(Body &T)
     x0::call0(cm, L"StopMovementImmediately");
     T.stopN++;
     if (T.stopN <= 3 || T.stopN % 50 == 0)
-        LOG(fmt("body.tgt_stop obj=%s speed_cms=%.0f n=%d", lf_quote(x0::obj_name(T.pawn)).c_str(),
+        LOG(fmt("body.tgt_stop obj=%s speed_cms=%.0f n=%d", lf_q(x0::obj_name(T.pawn)).c_str(),
                 std::sqrt(v.x * v.x + v.y * v.y), T.stopN));
 }
 
@@ -217,8 +217,8 @@ void tgt_walk(Body &T)
         T.walkFor.reset();
     T.walkN++;
     if (T.walkN <= 3 || T.walkN % 50 == 0)
-        LOG(fmt("body.tgt_walk ok=%s obj=%s from=%d to=%d n=%d", tf(ok), lf_quote(x0::obj_name(T.pawn)).c_str(),
-                (int)mm, *nm, T.walkN));
+        LOG(fmt("body.tgt_walk ok=%s obj=%s from=%d to=%d n=%d", tf(ok), lf_q(x0::obj_name(T.pawn)).c_str(), (int)mm,
+                *nm, T.walkN));
 }
 
 void tgt_cmc(Body &T)
@@ -239,7 +239,7 @@ void tgt_cmc(Body &T)
     T.cmcN++;
     if (T.cmcN <= 3 || T.cmcN % 50 == 0)
         LOG(fmt("body.tgt_cmc ok=%s act=%s obj=%s n=%d", tf(ok), *on ? "activate" : "deactivate",
-                lf_quote(x0::obj_name(T.pawn)).c_str(), T.cmcN));
+                lf_q(x0::obj_name(T.pawn)).c_str(), T.cmcN));
 }
 
 // Every modular SkeletalMeshComponent on the invisible target (head, torso armour, arms, legs) is
@@ -575,7 +575,7 @@ void tgt_pose_leader(Body &T, const Ref &tm, const Ref &pm, double now)
     {
         T.tgtPoseN++;
         LOG(fmt("body.target_pose on=1 ok=%s mode=leader leader=%s same_asset=%d", tf(ok),
-                lf_quote(x0::obj_name(pm)).c_str(), aa.same(ab) ? 1 : 0));
+                lf_q(x0::obj_name(pm)).c_str(), aa.same(ab) ? 1 : 0));
     }
 }
 
@@ -669,10 +669,10 @@ void tgt_pose_sync(Body &T, Body &P, double now, bool moving)
             Call(tai, L"Montage_JumpToSection").n(L"SectionName", sec.c_str()).o(L"Montage", mon).run();
         }
         if (T.tgtPoseN <= 5 || T.tgtPoseN % 100 == 0)
-            LOG(fmt("body.target_pose on=1 ok=%s mode=mirror clip=%s rate=%.2f ai=%s n=%d", tf(ok),
-                    lf_quote(src.sleep ? std::string("sleep") : lg::leaf_of(P.pm.clip.value_or(std::string()), '/'))
-                        .c_str(),
-                    rate, lf_quote(x0::obj_name(tai)).c_str(), T.tgtPoseN));
+            LOG(fmt(
+                "body.target_pose on=1 ok=%s mode=mirror clip=%s rate=%.2f ai=%s n=%d", tf(ok),
+                lf_q(src.sleep ? std::string("sleep") : lg::leaf_of(P.pm.clip.value_or(std::string()), '/')).c_str(),
+                rate, lf_q(x0::obj_name(tai)).c_str(), T.tgtPoseN));
         if (!ok)
             return;
     }
@@ -731,7 +731,7 @@ void tgt_pose_sync(Body &T, Body &P, double now, bool moving)
         {
             const std::string rel = pit->second.key.substr(0, pit->second.key.find('|'));
             LOG(fmt("body.target_pose_ov ok=%d act=play slot=%s clip=%s", ovOk ? 1 : 0, st.slot.c_str(),
-                    lf_quote(lg::leaf_of(rel, '/')).c_str()));
+                    lf_q(lg::leaf_of(rel, '/')).c_str()));
         }
     }
     // A long clip drifts when one instance drops frames; resync from the puppet's own position so the
@@ -893,8 +893,8 @@ void tgt_bones(Body &T, Body &P, double now)
         ov = "-";
     const lg::BoneDiffSummary sum = lg::summarize_bone_deltas(std::move(deltas), 3);
     LOG(fmt("body.target_bones n=%d d_root_cm=%.1f p95_cm=%.1f max_cm=%.1f top=%s pose=%d clip=%s ov=%s", sum.n, dRoot,
-            sum.p95Cm, sum.maxCm, lf_quote(sum.top).c_str(), T.tgtPoseOk ? 1 : 0,
-            lf_quote(lg::leaf_of(P.pm.clip.value_or(std::string()), '/')).c_str(), lf_quote(ov).c_str()));
+            sum.p95Cm, sum.maxCm, lf_q(sum.top).c_str(), T.tgtPoseOk ? 1 : 0,
+            lf_q(lg::leaf_of(P.pm.clip.value_or(std::string()), '/')).c_str(), lf_q(ov).c_str()));
 }
 
 void tgt_tick()
@@ -1255,8 +1255,7 @@ void tgt_fast()
         {
             D.dropped++;
             if (D.dropped <= 20 || D.dropped % 50 == 0)
-                LOG(fmt("body.target_dmg_drop why=%s dmg=%.1f dropped=%d", lf_quote(*why).c_str(), amount,
-                        (int)D.dropped));
+                LOG(fmt("body.target_dmg_drop why=%s dmg=%.1f dropped=%d", lf_q(*why).c_str(), amount, (int)D.dropped));
         }
         else
         {

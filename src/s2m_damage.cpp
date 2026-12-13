@@ -24,6 +24,7 @@
 #include "s2x_ui.h"
 #include "s2n_rel_core.h"
 #include "nola_diag.h"
+#include "nola_fmt.h"
 #include "nola_time.h"
 #include "s2r_net.h"
 #include "s2r_x0.h"
@@ -91,24 +92,7 @@ double md_maxr()
     return r > 0.0 ? r : 60000.0;
 }
 
-std::string fmt(const char *f, ...)
-{
-    char b[1024];
-    va_list a;
-    va_start(a, f);
-    int n = vsnprintf(b, sizeof b, f, a);
-    va_end(a);
-    if (n < 0)
-        return {};
-    if (n < (int)sizeof b)
-        return std::string(b, (size_t)n);
-    std::string s((size_t)n + 1, '\0');
-    va_start(a, f);
-    vsnprintf(&s[0], s.size(), f, a);
-    va_end(a);
-    s.resize((size_t)n);
-    return s;
-}
+using nola::fmt;
 
 std::string lnum(double v)
 {
@@ -129,35 +113,7 @@ const char *tf(bool b)
     return b ? "true" : "false";
 }
 
-std::string lf_quote(const std::string &s)
-{
-    bool need = s.empty();
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string out;
-    out.reserve(s.size() + 2);
-    out += '"';
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            out += '\\';
-            out += (char)c;
-        }
-        else if (c < 0x20)
-            out += ' ';
-        else
-            out += (char)c;
-    }
-    out += '"';
-    return out;
-}
+using nola::lf_q;
 
 bool multi()
 {
@@ -913,7 +869,7 @@ void load_tables()
         }
     }
     else
-        x0::log("damage.tab_load ok=0 file=weapons_main.tsv err=" + lf_quote(err) + " fallback=flat");
+        x0::log("damage.tab_load ok=0 file=weapons_main.tsv err=" + lf_q(err) + " fallback=flat");
     rows.clear();
     if (x0::data_tsv("diff_weapon_mult_main.tsv", rows, &err))
     {
@@ -922,7 +878,7 @@ void load_tables()
                 g_diff[r.key[0]] = std::atof(r.v.c_str());
     }
     else
-        x0::log("damage.tab_load ok=0 file=diff_weapon_mult_main.tsv err=" + lf_quote(err));
+        x0::log("damage.tab_load ok=0 file=diff_weapon_mult_main.tsv err=" + lf_q(err));
     x0::logf("damage.tab_load ok=1 weapons=%d difficulties=%d", (int)g_weapons.size(), (int)g_diff.size());
 }
 
@@ -2182,8 +2138,7 @@ void shots_out_tick()
         }
         if (!ws && nola::diag::enabled())
             nola::diag::note("M7|mesh|" + wname, "shotdmg-fallback", x0::now(), [&] {
-                return "damage.wpn_mesh why=not_in_table mesh=" + lf_quote(wname) +
-                       " fallback_dmg=" + lnum(F_shotdmg.d());
+                return "damage.wpn_mesh why=not_in_table mesh=" + lf_q(wname) + " fallback_dmg=" + lnum(F_shotdmg.d());
             });
     }
     else if (nola::diag::enabled())
@@ -2685,7 +2640,7 @@ const std::vector<std::string> &rv_items()
             RV.items.push_back(std::move(s));
     }
     x0::logf("damage.revive_items ok=%d count=%d%s", RV.items.empty() ? 0 : 1, (int)RV.items.size(),
-             RV.items.empty() ? (" err=" + lf_quote(err)).c_str() : "");
+             RV.items.empty() ? (" err=" + lf_q(err)).c_str() : "");
     return RV.items;
 }
 
@@ -2707,7 +2662,7 @@ void heal_load()
     std::string err;
     if (!x0::data_tsv("revive_heal.tsv", rows, &err))
     {
-        x0::logf("damage.revive_heal_tab ok=0 err=%s fallback=revivehp", lf_quote(err).c_str());
+        x0::logf("damage.revive_heal_tab ok=0 err=%s fallback=revivehp", lf_q(err).c_str());
         return;
     }
     for (auto &r : rows)
@@ -2760,7 +2715,7 @@ bool revive_heal(const Ref &pw, int idx)
     if (ok != (int)it->second.size())
     {
         x0::logf("damage.revive_heal ok=0 why=partial item=%s applied=%d total=%d fx=%s fallback=revivehp", sid.c_str(),
-                 ok, (int)it->second.size(), lf_quote(list).c_str());
+                 ok, (int)it->second.size(), lf_q(list).c_str());
         return false;
     }
     auto hh = RV.healHp.find(sid);
@@ -2771,7 +2726,7 @@ bool revive_heal(const Ref &pw, int idx)
     RV.tr.expect = hh == RV.healHp.end() ? std::nan("") : hh->second;
     RV.tr.next = 0;
     x0::logf("damage.revive_heal ok=1 item=%s fx=%s hp_before=%s base_hp=%s expect_delta=%s", sid.c_str(),
-             lf_quote(list).c_str(), std::isnan(hp0) ? "nil" : lnum(hp0).c_str(),
+             lf_q(list).c_str(), std::isnan(hp0) ? "nil" : lnum(hp0).c_str(),
              std::isnan(RV.tr.base) ? "nil" : lnum(RV.tr.base).c_str(),
              std::isnan(RV.tr.expect) ? "unknown" : lnum(RV.tr.expect).c_str());
     return true;
@@ -3429,7 +3384,7 @@ void rv_partner_ui(bool active, int view, const std::string &who, double dist, b
                              {{"name", who}, {"dist", std::to_string(distM)}});
     x0::ui_msg("revpartner", msg, 20);
     if (stateChanged)
-        x0::logf("damage.partner_down_ui on=1 who=%s dist_m=%d near=%d", lf_quote(who).c_str(), distM, inRange ? 1 : 0);
+        x0::logf("damage.partner_down_ui on=1 who=%s dist_m=%d near=%d", lf_q(who).c_str(), distM, inRange ? 1 : 0);
     RV.partnerUiOn = true;
     RV.partnerUiFb = false;
     RV.partnerUiNear = inRange;
@@ -3556,7 +3511,7 @@ void rv_request_send(const Ref &pw, int view, const std::string &who, double dis
     RV.sentUntil = now + 5;
     x0::io_urgent("life_edge");
     x0::logf("damage.revive_req ok=1 native=%d seq=%lld pid=%lld who=%s item=%s have=%d dist_cm=%lld src=%s %s%s",
-             native ? 1 : 0, (long long)RV.rev, (long long)RV.tpid, lf_quote(who).c_str(), got.c_str(), have,
+             native ? 1 : 0, (long long)RV.rev, (long long)RV.tpid, lf_q(who).c_str(), got.c_str(), have,
              (long long)std::llround(dist), pr.best.src.c_str(), pr.str().c_str(),
              nola::time::st(x0::wall_ms()).c_str());
     if (native)
@@ -3583,7 +3538,7 @@ void rv_request(const Ref &pw, int view, const std::string &who, double dist, co
     if (got.empty())
     {
         RV.noUntil = now + 1;
-        x0::logf("damage.revive_req ok=0 why=no_medkit who=%s dist_cm=%.0f checked=%d%s", lf_quote(who).c_str(), dist,
+        x0::logf("damage.revive_req ok=0 why=no_medkit who=%s dist_cm=%.0f checked=%d%s", lf_q(who).c_str(), dist,
                  (int)rv_items().size(), nola::time::st(x0::wall_ms()).c_str());
         rv_partner_say_fb(nola_text::T::rev_nomedkit, who, 3, now);
         return;
@@ -3702,7 +3657,7 @@ void rv_take_tick(double now)
     if (n >= 0 && n < RV.takeHad)
     {
         x0::logf("damage.revive_take ok=1 item=%s before=%d after=%d delta=%d ui=%s%s", RV.takeSid.c_str(), RV.takeHad,
-                 n, n - RV.takeHad, lf_quote(ui).c_str(), nola::time::st(x0::wall_ms()).c_str());
+                 n, n - RV.takeHad, lf_q(ui).c_str(), nola::time::st(x0::wall_ms()).c_str());
         RV.takeSid.clear();
         RV.takeVerifyAt = -1;
         return;
@@ -3710,7 +3665,7 @@ void rv_take_tick(double now)
     // Do not retry item_take here: a lagging inventory count after a
     // successful take must not consume a second medkit.
     x0::logf("damage.revive_take ok=0 why=count_unchanged item=%s before=%d after=%d retry=0 ui=%s%s",
-             RV.takeSid.c_str(), RV.takeHad, n, lf_quote(ui).c_str(), nola::time::st(x0::wall_ms()).c_str());
+             RV.takeSid.c_str(), RV.takeHad, n, lf_q(ui).c_str(), nola::time::st(x0::wall_ms()).c_str());
     RV.takeSid.clear();
     RV.takeVerifyAt = -1;
 }
@@ -3743,8 +3698,8 @@ void rv_ack_tick(double now)
             x0::logf("damage.revive_ack ok=1 seq=%lld native=%d take_ok=%d item=%s had=%d host_cm=%.0f cli_cm=%.0f "
                      "src=%s host_pos=%.0f,%.0f,%.0f cli_pos=%.0f,%.0f,%.0f ui=%s%s",
                      (long long)req, native ? 1 : 0, ok ? 1 : 0, sid.c_str(), had, RV.ackHDist, RV.ackCDist,
-                     RV.ackSrc.c_str(), RV.ackHx, RV.ackHy, RV.ackHz, RV.ackCx, RV.ackCy, RV.ackCz,
-                     lf_quote(ui).c_str(), nola::time::st(x0::wall_ms()).c_str());
+                     RV.ackSrc.c_str(), RV.ackHx, RV.ackHy, RV.ackHz, RV.ackCx, RV.ackCy, RV.ackCz, lf_q(ui).c_str(),
+                     nola::time::st(x0::wall_ms()).c_str());
         }
         else
         {
@@ -3817,7 +3772,7 @@ void rv_peer_notices(const Ref &pw, int shown, double now)
                                                          : nola_text::T::rev_partner_down_prox;
         x0::ui_msg("revpeerdown" + std::to_string(v),
                    nola_text::fmt(row, {{"name", who}, {"dist", std::to_string(distM)}}), 6);
-        x0::logf("damage.peer_down_ui view=%d who=%s dist_m=%d", v, lf_quote(who).c_str(), distM);
+        x0::logf("damage.peer_down_ui view=%d who=%s dist_m=%d", v, lf_q(who).c_str(), distM);
     });
 }
 
@@ -3872,7 +3827,7 @@ RescueMove rescue_move(const Ref &pw, double now, std::string &who)
     const bool longDist = dist > 20000.0;
     if (longDist && !(x0::port(x0::Mod::travel) && x0::fi("tpfloor", 0) == 1 && s2m_travel_ready()))
     {
-        x0::logf("damage.rescue act=none why=too_far who=%s dist_cm=%.0f", lf_quote(who).c_str(), dist);
+        x0::logf("damage.rescue act=none why=too_far who=%s dist_cm=%.0f", lf_q(who).c_str(), dist);
         return RescueMove::distant;
     }
     s2m_travel_suppress_ft(10.0);
@@ -3892,14 +3847,14 @@ RescueMove rescue_move(const Ref &pw, double now, std::string &who)
         }
         if (ok)
         {
-            x0::logf("damage.rescue act=moved who=%s dist_cm=%.0f method=%s try=%d", lf_quote(who).c_str(), dist,
+            x0::logf("damage.rescue act=moved who=%s dist_cm=%.0f method=%s try=%d", lf_q(who).c_str(), dist,
                      longDist ? "pull_now" : "teleport", i + 1);
             return RescueMove::moved;
         }
         if (longDist)
             break;
     }
-    x0::logf("damage.rescue act=blocked who=%s dist_cm=%.0f", lf_quote(who).c_str(), dist);
+    x0::logf("damage.rescue act=blocked who=%s dist_cm=%.0f", lf_q(who).c_str(), dist);
     return RescueMove::blocked;
 }
 
@@ -4482,7 +4437,7 @@ void life_guard()
                     rv_ack_set(rv, RV.req, x0::view_pid(rv), 1, hdist, cdist, h, c, src);
                     x0::logf("damage.revive_eval ok=1 seq=%lld view=%d pid=%lld who=%s host_cm=%.0f cli_cm=%.0f src=%s "
                              "state=%c %s%s",
-                             (long long)RV.req, rv, (long long)x0::view_pid(rv), lf_quote(who).c_str(), hdist, cdist,
+                             (long long)RV.req, rv, (long long)x0::view_pid(rv), lf_q(who).c_str(), hdist, cdist,
                              src.c_str(), st2, pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
                 }
                 else
@@ -4490,7 +4445,7 @@ void life_guard()
                     rv_ack_set(rv, RV.req, x0::view_pid(rv), 0, hdist, cdist, h, c, src);
                     x0::logf("damage.revive_eval ok=0 seq=%lld view=%d pid=%lld who=%s host_cm=%.0f max_host_cm=%.0f "
                              "cli_cm=%.0f max_cli_cm=%.0f state=%c %s%s",
-                             (long long)RV.req, rv, (long long)x0::view_pid(rv), lf_quote(who).c_str(), hdist, rr * 1.5,
+                             (long long)RV.req, rv, (long long)x0::view_pid(rv), lf_q(who).c_str(), hdist, rr * 1.5,
                              cdist, rr, rl2 ? st2 : '?', pr.str().c_str(), nola::time::st(x0::wall_ms()).c_str());
                 }
                 RV.req = 0;
@@ -6261,7 +6216,7 @@ void ff_log(double now)
                  "drop=%d%s bad=%d%s",
                  (long long)F_friendlyfire.i(), lnum(F_ffscale.d()).c_str(), FF.sent, FF.sentDrop, FF.dupPup, FF.rx,
                  FF.ok, FF.sum, FF.hpLost, FF.drop, w.c_str(), FF.bad,
-                 nat.empty() ? "" : (" native=" + lf_quote(nat)).c_str());
+                 nat.empty() ? "" : (" native=" + lf_q(nat)).c_str());
     }
     FF.sent = FF.sentDrop = FF.dupPup = FF.rx = FF.ok = FF.drop = FF.bad = 0;
     FF.sum = FF.hpLost = 0;
@@ -6300,7 +6255,7 @@ void nd_flinch_tick()
         const int n = ++s_n;
         if (n <= 30 || n % 50 == 0)
             x0::logf("damage.nd_flinch view=%d atk=0x%x dmg=%.1f bone=%s ok=%d why=%s n=%d", v, (unsigned)h.atk, h.dmg,
-                     lf_quote(h.bone).c_str(), why ? 0 : 1, why ? why : "-", n);
+                     lf_q(h.bone).c_str(), why ? 0 : 1, why ? why : "-", n);
     }
 }
 
@@ -6607,10 +6562,10 @@ void scene_tick()
         who = "-";
     if (st.ended != scene::Mode::off)
         x0::logf("damage.md_scene act=%s edge=end partner=%s dropped=%d applied=%d", scene::name(st.ended),
-                 lf_quote(who).c_str(), st.endedDropped, st.endedApplied);
+                 lf_q(who).c_str(), st.endedDropped, st.endedApplied);
     if (st.started != scene::Mode::off)
         x0::logf("damage.md_scene act=%s edge=start partner=%s dropped=0 applied=0", scene::name(st.started),
-                 lf_quote(who).c_str());
+                 lf_q(who).c_str());
     if (m == scene::Mode::off)
     {
         MS.cast.clear();
@@ -7046,7 +7001,7 @@ void md_log(double now)
                  "rx=%d ok=%d kills=%d dmg=%.1f hp_lost=%.1f drop=%d%s bad=%d%s",
                  (long long)F_meleesync.i(), (long long)F_mdprimary.i(), MD.sent, MD.coalesced, MD.fbSuppressed,
                  MD.sentDrop, MD.rx, MD.ok, MD.kill, MD.sum, MD.hpLost, MD.drop, w.c_str(), MD.bad,
-                 nat.empty() ? "" : (" native=" + lf_quote(nat)).c_str());
+                 nat.empty() ? "" : (" native=" + lf_q(nat)).c_str());
     }
     MD.sent = MD.sentDrop = MD.rx = MD.ok = MD.drop = MD.bad = MD.kill = MD.coalesced = MD.fbSuppressed = 0;
     MD.sum = MD.hpLost = 0;

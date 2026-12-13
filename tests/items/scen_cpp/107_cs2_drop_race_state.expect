@@ -10,7 +10,7 @@ c1 LOG drop.state where=pawn sid=GunAK74_ST state="{GunAK74_ST dur=0.3500 upg=Up
 c1 LOG drop.seen sid=GunAK74_ST n=1 mesh=SM_AK74 pos=5100,100,0
 c1 LOG drop.send seq=1 sid=GunAK74_ST n=1 mesh=SM_AK74 pos=5100,100,0
 h LOG drop.reg_add id=1.0.1 pid=1 sid=GunAK74_ST n=1 mesh=SM_AK74 pos=5100,100,0 total=1
-h LOG drop.reg_state id=1.0.1 state=GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~r5.Ammo_545x39
+h LOG drop.reg_state id=1.0.1 state="GunAK74_ST=d3eb33333~uUpg_AK74_Barrel1~r5.Ammo_545x39"
 h STUB ispawn GunAK74_ST dur=0.3500 upg=Upg_AK74_Barrel1 ammo=5xAmmo_545x39 5100 100 30
 h LOG drop.spawn_state id=1.0.1 state="GunAK74_ST dur=0.3500 upg=Upg_AK74_Barrel1 ammo=5xAmmo_545x39"
 h LOG drop.bind id=1.0.1 actor=BP_StaticItemContainer_C_s1 mesh=SM_AK74 mesh_match=1 dist_cm=0

@@ -980,7 +980,7 @@ static void t_fake_pair()
     bool resent = false, rel10 = false;
     for (auto &l : H.logs)
     {
-        if (l.find("net.rel_resend item=J=ev2") != std::string::npos)
+        if (l.find("net.rel_resend item=\"J=ev2\"") != std::string::npos)
             resent = true;
         if (l.find("net.rel10 pend=") != std::string::npos && l.find(" resend=") != std::string::npos &&
             l.find(" ack_rx=") != std::string::npos && l.find(" ack_tx=") != std::string::npos)
@@ -1304,7 +1304,7 @@ static void t_views_ur()
     check(seen[1].size() == 1, "views: #UR delivered once to the client behind the gap");
     bool resent = false;
     for (auto &l : H.logs)
-        if (l.find("net.rel_resend item=UR=2.0,1,P,A012A,2") != std::string::npos)
+        if (l.find("net.rel_resend item=\"UR=2.0,1,P,A012A,2\"") != std::string::npos)
             resent = true;
     check(resent, "views: host resend of #UR to the client behind the gap logged");
 }

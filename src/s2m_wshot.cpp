@@ -16,6 +16,7 @@
 #include "s2x_archetype.h"
 #include "s2x_extern.h"
 #include "nola_diag.h"
+#include "nola_fmt.h"
 #include "nola_math.h"
 #include "nola_time.h"
 #include "nola_utf.h"
@@ -353,67 +354,8 @@ using x0::Vec3;
 using namespace pure;
 constexpr x0::Mod MOD = x0::Mod::npc;
 
-std::string sf(const char *f, ...)
-{
-    char b[2048];
-    va_list a, a2;
-    va_start(a, f);
-    va_copy(a2, a);
-    int n = std::vsnprintf(b, sizeof b, f, a);
-    va_end(a);
-    if (n < 0)
-    {
-        va_end(a2);
-        return {};
-    }
-    if (static_cast<size_t>(n) < sizeof b)
-    {
-        va_end(a2);
-        return std::string(b, static_cast<size_t>(n));
-    }
-    std::string out(static_cast<size_t>(n), '\0');
-    int n2 = std::vsnprintf(out.data(), out.size() + 1, f, a2);
-    va_end(a2);
-    if (n2 < 0)
-        return {};
-    out.resize(static_cast<size_t>(std::min(n2, n)));
-    return out;
-}
-std::string lf_quote(const std::string &s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::fmt;
+using nola::lf_q;
 void LOG(const std::string &s)
 {
     x0::log(s);
@@ -709,9 +651,8 @@ const WsTab &tab()
         if (x0::data_tsv("s2u_wshot.tsv", rows, &err))
             t = ws_tab(rows);
         if (!t.ok)
-            x0::log(x0::LogLevel::Warn,
-                    "wshot.tab ok=0 why=" + lf_quote(err.empty() ? std::string("incomplete") : err) +
-                        " file=s2u_wshot.tsv");
+            x0::log(x0::LogLevel::Warn, "wshot.tab ok=0 why=" + lf_q(err.empty() ? std::string("incomplete") : err) +
+                                            " file=s2u_wshot.tsv");
     }
     return t;
 }
@@ -744,8 +685,7 @@ void ws_err(Ws &W, const char *where, const std::string &e)
     W.s.err++;
     W.errT++;
     if (W.errT <= 5 || W.errT % 100 == 0)
-        x0::log(x0::LogLevel::Warn,
-                sf("wshot.err act=%s n=%d err=%s", where, W.errT, lf_quote(e.substr(0, 200)).c_str()));
+        x0::log(x0::LogLevel::Warn, fmt("wshot.err act=%s n=%d err=%s", where, W.errT, lf_q(e.substr(0, 200)).c_str()));
 }
 std::string what(const std::exception &e)
 {
@@ -1057,7 +997,7 @@ void sub_probe(Ws &W)
             size_t e = d.find('\n', b);
             if (e == std::string::npos)
                 e = d.size();
-            LOG(sf("wshot.sub_probe cls=%s row=%s", cls, lf_quote(d.substr(b, e - b)).c_str()));
+            LOG(fmt("wshot.sub_probe cls=%s row=%s", cls, lf_q(d.substr(b, e - b)).c_str()));
             b = e + 1;
         }
     }
@@ -1090,9 +1030,9 @@ bool sub_try(Ws &W, const std::string &nm, const Ws::SubWait &w, double now, std
     if (age >= 0.05)
         W.s.sublate++;
     const std::string lf = wvoice::leaf(w.p);
-    LOG(sf("wshot.sub_host line=%s id=0x%08x ok=1 src=view npc=%s age_ms=%d chars=%d", lf.c_str(),
-           s2m_audio_logic::ak_fnv1(lf.c_str()), nm.c_str(), static_cast<int>(age * 1000),
-           static_cast<int>(wsub::cp_count(r.text))));
+    LOG(fmt("wshot.sub_host line=%s id=0x%08x ok=1 src=view npc=%s age_ms=%d chars=%d", lf.c_str(),
+            s2m_audio_logic::ak_fnv1(lf.c_str()), nm.c_str(), static_cast<int>(age * 1000),
+            static_cast<int>(wsub::cp_count(r.text))));
     return true;
 }
 
@@ -1118,8 +1058,8 @@ void sub_poll(Ws &W, double now)
         const int n = ++W.subMissN;
         const std::string lf = wvoice::leaf(w.p);
         if (n <= 20 || n % 25 == 0)
-            LOG(sf("wshot.sub_host line=%s id=0x%08x ok=0 src=%s npc=%s", lf.c_str(),
-                   s2m_audio_logic::ak_fnv1(lf.c_str()), why.c_str(), nm.c_str()));
+            LOG(fmt("wshot.sub_host line=%s id=0x%08x ok=0 src=%s npc=%s", lf.c_str(),
+                    s2m_audio_logic::ak_fnv1(lf.c_str()), why.c_str(), nm.c_str()));
         if (why == "no_view" || why == "no_text_prop")
             sub_probe(W);
         return true;
@@ -1398,8 +1338,8 @@ void wv_line(Ws &W, const std::string &key, const std::string &nm, const std::op
         {
             W.pend[v.nm + ",x," + v.p] = 0.0;
             W.s.vcut++;
-            LOG(sf("wshot.voice_cut line=%s npc=%s pos=%.1f len=%.1f", wvoice::leaf(v.p).c_str(), v.nm.c_str(), v.pos,
-                   v.len));
+            LOG(fmt("wshot.voice_cut line=%s npc=%s pos=%.1f len=%.1f", wvoice::leaf(v.p).c_str(), v.nm.c_str(), v.pos,
+                    v.len));
         }
         W.vline.erase(key);
         L = nullptr;
@@ -1534,7 +1474,7 @@ void ws_flush(Ws &W, double now)
         std::string ln = std::to_string(W.seq) + "," + key + "," + std::to_string((long long)std::floor(n));
         auto d = W.pdir.find(key);
         if (d != W.pdir.end())
-            ln += sf(",d%.1f:%.1f", d->second.first, d->second.second);
+            ln += fmt(",d%.1f:%.1f", d->second.first, d->second.second);
         if (W.psil.count(key))
             ln += ",s1";
         auto sb = W.psub.find(key);
@@ -1795,8 +1735,8 @@ void preload_step(Ws &W, double now)
     if (stepSk.empty())
         stepSk = W.preSk;
     x0::log(x0::LogLevel::Debug,
-            sf("wshot.preload ok=%d sk=%s n=%d q=%d", stepOk > 0 ? 1 : 0,
-               lf_quote(stepSk.empty() ? std::string("-") : stepSk).c_str(), n, (int)W.preloadQ.size()));
+            fmt("wshot.preload ok=%d sk=%s n=%d q=%d", stepOk > 0 ? 1 : 0,
+                lf_q(stepSk.empty() ? std::string("-") : stepSk).c_str(), n, (int)W.preloadQ.size()));
 }
 
 bool target_i(const std::string &nm, Ref &a, Ref &w, Ref &b)
@@ -2011,7 +1951,7 @@ void ws_retry_tick(Ws &W, double now)
                     if (nola::diag::enabled())
                         nola::diag::note("C7|fx|" + p.nm, "far-body-fx", now, [&] {
                             return "wshot.diag ok=1 act=far_body_retry seq=" + std::to_string(p.key) +
-                                   " nm=" + lf_quote(p.nm) + " sk=" + lf_quote(p.sk) + far_diag(p.nm) +
+                                   " nm=" + lf_q(p.nm) + " sk=" + lf_q(p.sk) + far_diag(p.nm) +
                                    nola::time::st(x0::wall_ms());
                         });
                     continue;
@@ -2029,8 +1969,8 @@ void ws_retry_tick(Ws &W, double now)
                 (is_ply(p.nm) ? W.s.pnotgt : W.s.notgt)++;
                 if (nola::diag::enabled())
                     nola::diag::note("C7|fx|" + p.nm, "far-body-terminal", now, [&] {
-                        return "wshot.diag ok=0 act=far_body_terminal why=" + lf_quote(why) +
-                               " seq=" + std::to_string(p.key) + " nm=" + lf_quote(p.nm) + " sk=" + lf_quote(p.sk) +
+                        return "wshot.diag ok=0 act=far_body_terminal why=" + lf_q(why) +
+                               " seq=" + std::to_string(p.key) + " nm=" + lf_q(p.nm) + " sk=" + lf_q(p.sk) +
                                " tries=" + std::to_string(p.tries) + far_diag(p.nm) + nola::time::st(x0::wall_ms());
                     });
                 continue;
@@ -2045,9 +1985,8 @@ void ws_retry_tick(Ws &W, double now)
             (is_ply(p.nm) ? W.s.pnotgt : W.s.notgt)++;
             if (nola::diag::enabled())
                 nola::diag::note("C7|fx|" + p.nm, "no-target", now, [&] {
-                    return "wshot.diag ok=0 act=drop why=no_target seq=" + std::to_string(p.key) +
-                           " nm=" + lf_quote(p.nm) + " sk=" + lf_quote(p.sk) + " tries=" + std::to_string(p.tries) +
-                           nola::time::st(x0::wall_ms());
+                    return "wshot.diag ok=0 act=drop why=no_target seq=" + std::to_string(p.key) + " nm=" + lf_q(p.nm) +
+                           " sk=" + lf_q(p.sk) + " tries=" + std::to_string(p.tries) + nola::time::st(x0::wall_ms());
                 });
             continue;
         }
@@ -2314,8 +2253,8 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
                 W.s.pfar++;
                 if (nola::diag::enabled())
                     nola::diag::note("C7|fx|" + nm, "far-body-fx", now, [&] {
-                        return "wshot.diag ok=1 act=far_body_fx seq=" + std::to_string(fxq) + " nm=" + lf_quote(nm) +
-                               " sk=" + lf_quote(sk) + " sil=" + (sil ? "1" : "0") + far_diag(nm) +
+                        return "wshot.diag ok=1 act=far_body_fx seq=" + std::to_string(fxq) + " nm=" + lf_q(nm) +
+                               " sk=" + lf_q(sk) + " sil=" + (sil ? "1" : "0") + far_diag(nm) +
                                nola::time::st(x0::wall_ms());
                     });
                 return;
@@ -2343,9 +2282,9 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
                 W.s.pretry++;
                 if (nola::diag::enabled())
                     nola::diag::note("C7|fx|" + nm, "far-anchor-retry", now, [&] {
-                        return "wshot.diag ok=0 act=far_anchor_retry why=" + lf_quote(why) +
-                               " seq=" + std::to_string(fxq) + " view=" + std::to_string(pv) + " nm=" + lf_quote(nm) +
-                               far_diag(nm) + nola::time::st(x0::wall_ms());
+                        return "wshot.diag ok=0 act=far_anchor_retry why=" + lf_q(why) + " seq=" + std::to_string(fxq) +
+                               " view=" + std::to_string(pv) + " nm=" + lf_q(nm) + far_diag(nm) +
+                               nola::time::st(x0::wall_ms());
                     });
                 return;
             }
@@ -2356,10 +2295,9 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
                 W.s.cap++;
             if (nola::diag::enabled())
                 nola::diag::note("C7|fx|" + nm, "far-body-terminal", now, [&] {
-                    return "wshot.diag ok=0 act=far_body_terminal why=" + lf_quote(why) +
-                           " seq=" + std::to_string(fxq) + " view=" + std::to_string(pv) +
-                           " stop=" + (W.fxq.size() >= 24 ? "queue_full" : "no_retry") + far_diag(nm) +
-                           nola::time::st(x0::wall_ms());
+                    return "wshot.diag ok=0 act=far_body_terminal why=" + lf_q(why) + " seq=" + std::to_string(fxq) +
+                           " view=" + std::to_string(pv) + " stop=" + (W.fxq.size() >= 24 ? "queue_full" : "no_retry") +
+                           far_diag(nm) + nola::time::st(x0::wall_ms());
                 });
             return;
         }
@@ -2386,7 +2324,7 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
             if (nola::diag::enabled())
                 nola::diag::note("C7|fx|" + nm, "retry-queued", now, [&] {
                     return "wshot.diag ok=0 act=retry_queued why=no_target seq=" + std::to_string(fxq) +
-                           " nm=" + lf_quote(nm) + " sk=" + lf_quote(sk) + nola::time::st(x0::wall_ms());
+                           " nm=" + lf_q(nm) + " sk=" + lf_q(sk) + nola::time::st(x0::wall_ms());
                 });
             return;
         }
@@ -2395,8 +2333,8 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
         W.fxPending.erase(fxq);
         if (nola::diag::enabled())
             nola::diag::note("C7|fx|" + nm, "no-target", now, [&] {
-                return "wshot.diag ok=0 act=drop why=no_target seq=" + std::to_string(fxq) + " nm=" + lf_quote(nm) +
-                       " sk=" + lf_quote(sk) + nola::time::st(x0::wall_ms());
+                return "wshot.diag ok=0 act=drop why=no_target seq=" + std::to_string(fxq) + " nm=" + lf_q(nm) +
+                       " sk=" + lf_q(sk) + nola::time::st(x0::wall_ms());
             });
         return;
     }
@@ -2404,8 +2342,8 @@ void ws_fx(Ws &W, const std::string &nm, const std::string &sk, bool tr,
     W.fxPending.erase(fxq);
     if (nola::diag::enabled())
         nola::diag::note("C7|fx|" + nm, "target-ok", now, [&] {
-            return "wshot.diag ok=1 act=target_ok seq=" + std::to_string(fxq) + " nm=" + lf_quote(nm) +
-                   " sk=" + lf_quote(sk) + " sil=" + (sil ? "1" : "0") + nola::time::st(x0::wall_ms());
+            return "wshot.diag ok=1 act=target_ok seq=" + std::to_string(fxq) + " nm=" + lf_q(nm) + " sk=" + lf_q(sk) +
+                   " sil=" + (sil ? "1" : "0") + nola::time::st(x0::wall_ms());
         });
     Vec3 L;
     Rot R;
@@ -2521,7 +2459,7 @@ bool sub_enabled(Ws &W, double now)
     if (!W.subEnLogged || en != W.subEn)
     {
         W.subEnLogged = true;
-        LOG(sf("wshot.sub_cfg enabled=%d src=%s", en ? 1 : 0, src));
+        LOG(fmt("wshot.sub_cfg enabled=%d src=%s", en ? 1 : 0, src));
     }
     W.subEn = en;
     return en;
@@ -2541,8 +2479,8 @@ void sub_show(Ws &W, const WsEnt &e, const std::string &lf, double now)
     x0::ui_corner(kSubToast, wsub::toast(s), ttl);
     W.subCur = Ws::SubCur{e.nm, lf};
     W.s.subshow++;
-    LOG(sf("wshot.sub_show line=%s npc=%s chars=%d ttl_s=%.1f", lf.c_str(), e.nm.c_str(),
-           static_cast<int>(wsub::cp_count(s.text)), ttl));
+    LOG(fmt("wshot.sub_show line=%s npc=%s chars=%d ttl_s=%.1f", lf.c_str(), e.nm.c_str(),
+            static_cast<int>(wsub::cp_count(s.text)), ttl));
 }
 
 // Removes the toast when it belongs to `nm`'s line `lf` (an empty `lf` matches any line of that NPC).
@@ -2611,7 +2549,7 @@ std::string vo_owner(uint64_t obj)
         const Ref ow = ocall(c, L"GetOwner");
         return x0::obj_name(valid(ow) ? ow : c);
     }
-    return sf("0x%llx", static_cast<unsigned long long>(obj));
+    return fmt("0x%llx", static_cast<unsigned long long>(obj));
 }
 
 // Moves the game's own Wwise posts from the audio ring into the short history, and logs the ones that
@@ -2641,8 +2579,8 @@ void vo_pump(Ws &W, double now)
         if (lg && now - *lg < 3.0)
             continue;
         W.voLogged.put(id, now);
-        LOG(sf("wshot.voice_local ev=%s id=0x%08x obj=%s t=%.2f", it->second.c_str(), id, vo_owner(obj).c_str(),
-               now - static_cast<double>(nowMs > at ? nowMs - at : 0) / 1000.0));
+        LOG(fmt("wshot.voice_local ev=%s id=0x%08x obj=%s t=%.2f", it->second.c_str(), id, vo_owner(obj).c_str(),
+                now - static_cast<double>(nowMs > at ? nowMs - at : 0) / 1000.0));
     }
     W.voPosts.prune(nowMs);
 }
@@ -2675,7 +2613,7 @@ void wv_stop_rx(Ws &W, const WsEnt &e)
                 W.s.vxstop++;
         });
     if (W.s.vxstop > before)
-        LOG(sf("wshot.voice_stop line=%s npc=%s", lf.c_str(), e.nm.c_str()));
+        LOG(fmt("wshot.voice_stop line=%s npc=%s", lf.c_str(), e.nm.c_str()));
 }
 
 // True when the receiver took the line: played it, or left it to its own game, which already said it.
@@ -2719,7 +2657,7 @@ bool wv_play_line(Ws &W, const WsEnt &e, double now)
         if (now - W.vownLog >= 10)
         {
             W.vownLog = now;
-            LOG(sf("wshot.voice_own_mute line=%s npc=%s", lf.c_str(), e.nm.c_str()));
+            LOG(fmt("wshot.voice_own_mute line=%s npc=%s", lf.c_str(), e.nm.c_str()));
         }
         return false;
     }
@@ -2752,8 +2690,8 @@ bool wv_play_line(Ws &W, const WsEnt &e, double now)
     if (wvoice::local_dup(lp != nullptr, lage))
     {
         W.s.vldup++;
-        LOG(sf("wshot.voice_dup_local line=%s npc=%s id=0x%08x local_ms=%d obj=%s", lf.c_str(), e.nm.c_str(), evId,
-               localMs, vo_owner(lp->obj).c_str()));
+        LOG(fmt("wshot.voice_dup_local line=%s npc=%s id=0x%08x local_ms=%d obj=%s", lf.c_str(), e.nm.c_str(), evId,
+                localMs, vo_owner(lp->obj).c_str()));
         return true;
     }
     if (stopOn)
@@ -2763,8 +2701,8 @@ bool wv_play_line(Ws &W, const WsEnt &e, double now)
     auto played = [&](const char *via, bool sw, const Ref &c) {
         if (stopOn && valid(c))
             W.vcur.put(e.nm, wvoice::Playing<Ref>{c, lf, now, evId, GetTickCount64(), c.address(), actorAddr});
-        LOG(sf("wshot.voice_play line=%s npc=%s via=%s sw=%d id=0x%08x local_ms=%d tied=%d", lf.c_str(), e.nm.c_str(),
-               via, sw ? 1 : 0, evId, localMs, tiedOwn));
+        LOG(fmt("wshot.voice_play line=%s npc=%s via=%s sw=%d id=0x%08x local_ms=%d tied=%d", lf.c_str(), e.nm.c_str(),
+                via, sw ? 1 : 0, evId, localMs, tiedOwn));
     };
     Vec3 q;
     loc(a, q);
@@ -2889,8 +2827,8 @@ void wv_client_tick(Ws &W, double now)
         {
             x0::call0(p.h, L"Stop");
             W.s.vlstop++;
-            LOG(sf("wshot.voice_local_stop line=%s npc=%s id=0x%08x obj=%s", p.lf.c_str(), nm.c_str(), p.id,
-                   vo_owner(lp->obj).c_str()));
+            LOG(fmt("wshot.voice_local_stop line=%s npc=%s id=0x%08x obj=%s", p.lf.c_str(), nm.c_str(), p.id,
+                    vo_owner(lp->obj).c_str()));
             return true;
         }
         if (!ownOn)
@@ -2900,7 +2838,7 @@ void wv_client_tick(Ws &W, double now)
             return false;
         if (x0::call0(p.h, L"Stop"))
             W.s.vownstop++;
-        LOG(sf("wshot.voice_own_stop line=%s npc=%s", p.lf.c_str(), nm.c_str()));
+        LOG(fmt("wshot.voice_own_stop line=%s npc=%s", p.lf.c_str(), nm.c_str()));
         return true;
     });
 }
@@ -3097,38 +3035,38 @@ void ws_tick_i()
     {
         if (s.ply + s.pplay + s.pnotgt + s.pfar > 0)
         {
-            LOG(sf("wshot.stat10_ply shots=%d wpn=%s played=%d sfx=%d sil=%d muzzle=%d trace=%d aim=%d wpn_av=%d "
-                   "wpn_rx=%s no_tgt=%d retry=%d far=%d dup=%d",
-                   s.ply, W.plySk.empty() ? "-" : W.plySk.c_str(), s.pplay, s.psnd, s.psil, s.pmz, s.ptr, s.pdir, s.pw,
-                   W.plyRx.empty() ? "-" : W.plyRx.c_str(), s.pnotgt, s.pretry, s.pfar, s.fxdup));
+            LOG(fmt("wshot.stat10_ply shots=%d wpn=%s played=%d sfx=%d sil=%d muzzle=%d trace=%d aim=%d wpn_av=%d "
+                    "wpn_rx=%s no_tgt=%d retry=%d far=%d dup=%d",
+                    s.ply, W.plySk.empty() ? "-" : W.plySk.c_str(), s.pplay, s.psnd, s.psil, s.pmz, s.ptr, s.pdir, s.pw,
+                    W.plyRx.empty() ? "-" : W.plyRx.c_str(), s.pnotgt, s.pretry, s.pfar, s.fxdup));
             if (s.pfar > 0)
-                LOG(sf("wshot.stat10_far fx=%d no_anchor=%d", s.pfarfx, s.pfar - s.pfarfx));
+                LOG(fmt("wshot.stat10_far fx=%d no_anchor=%d", s.pfarfx, s.pfar - s.pfarfx));
         }
         if (x0::is_host())
         {
             if (s.hook + s.voice + s.sent + s.err + s.vnpc > 0)
-                LOG(sf("wshot.stat10_host hook=%d npc=%d mine=%d no_self=%d far=%d v_npc=%d v_lines=%d v_face=%d "
-                       "v_spk=%d v_comps=%d v_ok=%d v_find=%d v_miss=%d v_norule=%d v_dup=%d v_long=%d v_cut=%d "
-                       "v_nolen=%d sent=%d err=%d",
-                       s.hook, s.npc, s.mine, s.noself, s.far, s.vnpc, s.voice, s.vface, s.vspk, W.vsc, s.vok, s.vfind,
-                       s.vmiss, s.vnorule, s.vdup, s.vlong, s.vcut, s.vnolen, s.sent, s.err));
+                LOG(fmt("wshot.stat10_host hook=%d npc=%d mine=%d no_self=%d far=%d v_npc=%d v_lines=%d v_face=%d "
+                        "v_spk=%d v_comps=%d v_ok=%d v_find=%d v_miss=%d v_norule=%d v_dup=%d v_long=%d v_cut=%d "
+                        "v_nolen=%d sent=%d err=%d",
+                        s.hook, s.npc, s.mine, s.noself, s.far, s.vnpc, s.voice, s.vface, s.vspk, W.vsc, s.vok, s.vfind,
+                        s.vmiss, s.vnorule, s.vdup, s.vlong, s.vcut, s.vnolen, s.sent, s.err));
             if (s.subok + s.submiss > 0)
-                LOG(sf("wshot.stat10_sub ok=%d late=%d miss=%d", s.subok, s.sublate, s.submiss));
+                LOG(fmt("wshot.stat10_sub ok=%d late=%d miss=%d", s.subok, s.sublate, s.submiss));
         }
         else if (s.rx + s.err > 0)
         {
-            LOG(sf("wshot.stat10_client rx=%d shots=%d voices=%d v_sw=%d v_swf=%d no_tgt=%d no_ev=%d cap=%d err=%d",
-                   s.rx, s.play, s.vplay, s.vsw, s.vswf, s.notgt, s.noev, s.cap, s.err));
+            LOG(fmt("wshot.stat10_client rx=%d shots=%d voices=%d v_sw=%d v_swf=%d no_tgt=%d no_ev=%d cap=%d err=%d",
+                    s.rx, s.play, s.vplay, s.vsw, s.vswf, s.notgt, s.noev, s.cap, s.err));
             if (s.vxrx + s.vxstop + s.vnew + s.vcomp + s.vown + s.vownstop > 0)
-                LOG(sf("wshot.stat10_voice_stop stop_rx=%d stopped=%d replaced=%d comp=%d own_muted=%d own_stopped=%d",
-                       s.vxrx, s.vxstop, s.vnew, s.vcomp, s.vown, s.vownstop));
+                LOG(fmt("wshot.stat10_voice_stop stop_rx=%d stopped=%d replaced=%d comp=%d own_muted=%d own_stopped=%d",
+                        s.vxrx, s.vxstop, s.vnew, s.vcomp, s.vown, s.vownstop));
             if (s.vldup + s.vlstop + s.subshow + s.suboff > 0)
-                LOG(sf("wshot.stat10_voice_local posts=%d dup_skip=%d local_stop=%d sub_shown=%d sub_off=%d", s.vlocal,
-                       s.vldup, s.vlstop, s.subshow, s.suboff));
+                LOG(fmt("wshot.stat10_voice_local posts=%d dup_skip=%d local_stop=%d sub_shown=%d sub_off=%d", s.vlocal,
+                        s.vldup, s.vlstop, s.subshow, s.suboff));
         }
         if (s.preok + s.premiss > 0)
-            LOG(sf("wshot.stat10_preload ok=%d miss=%d q=%d rooted=%d", s.preok, s.premiss, (int)W.preloadQ.size(),
-                   (int)g_rooted.size()));
+            LOG(fmt("wshot.stat10_preload ok=%d miss=%d q=%d rooted=%d", s.preok, s.premiss, (int)W.preloadQ.size(),
+                    (int)g_rooted.size()));
         W.s = WsS{};
         W.s.at = now;
     }

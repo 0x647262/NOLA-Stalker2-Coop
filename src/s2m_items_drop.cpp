@@ -83,7 +83,7 @@ bool dropTbl()
             D.s2bp[f[0]] = f[4];
         }
     }
-    LOG(sf("drop.tbl ok=1 meshes=%d items=%d", (int)D.m2s.size(), (int)D.s2m.size()));
+    LOG(fmt("drop.tbl ok=1 meshes=%d items=%d", (int)D.m2s.size(), (int)D.s2m.size()));
     return !D.m2s.empty() || !D.bp2s.empty();
 }
 std::vector<Obj> dropActors()
@@ -144,7 +144,7 @@ struct DRetire
 };
 static std::string dRetirePos(const DRetire &r)
 {
-    return r.hasPos ? sf("%.0f,%.0f,%.0f", r.pos.x, r.pos.y, r.pos.z) : std::string("-");
+    return r.hasPos ? fmt("%.0f,%.0f,%.0f", r.pos.x, r.pos.y, r.pos.z) : std::string("-");
 }
 // `destroy` false: hide, switch collision and interaction off and park, without `K2_DestroyActor`. The game
 // recreates some containers when they are destroyed, so a copy that keeps coming back is only parked.
@@ -199,7 +199,7 @@ static DRetire dropRetireHidden(Obj o, double now, bool destroy = true)
 }
 std::string dKey(Obj o)
 {
-    return sf("%llu|%s", (unsigned long long)E().addr(o), E().name(o).c_str());
+    return fmt("%llu|%s", (unsigned long long)E().addr(o), E().name(o).c_str());
 }
 std::string dStOk(const std::string &s)
 {
@@ -241,7 +241,7 @@ std::string dropState(Obj pw, Obj ground, const std::string &sid, long long n)
         r.resize((size_t)n);
     std::string e = s2x_is::encList(r);
     if (!e.empty())
-        LOG(sf("drop.state where=%s sid=%s state=%s", inv_where_name(src), sid.c_str(), lf_q(isShow(r)).c_str()));
+        LOG(fmt("drop.state where=%s sid=%s state=%s", inv_where_name(src), sid.c_str(), lf_q(isShow(r)).c_str()));
     return e;
 }
 void dropIset(DLoc &L)
@@ -270,8 +270,8 @@ void dropIset(DLoc &L)
         lg.push_back("={" + s2x_is::show(hv[(size_t)a.first].st) + "}->{" + s2x_is::show(a.second) + "}" +
                      (r ? "" : "(err)"));
     }
-    LOG(sf("drop.mirror_state where=%s id=%s exact=%d ops=%s", inv_where_name(InvWhere::Ground), L.id.c_str(),
-           p.keep.size() == want.size() ? 1 : 0, lf_q(join(lg, " ")).c_str()));
+    LOG(fmt("drop.mirror_state where=%s id=%s exact=%d ops=%s", inv_where_name(InvWhere::Ground), L.id.c_str(),
+            p.keep.size() == want.size() ? 1 : 0, lf_q(join(lg, " ")).c_str()));
     dropWakeArtifact(L.o);
 }
 std::vector<s2x_is::Inst> dNew(Obj pw, const DClaim &C, bool &ok)
@@ -394,15 +394,15 @@ std::string dropHostAdd(int owner, long long seq, const std::string &tok, const 
     D.ents.push_back(e);
     D.ever = true;
     D.nReg += 1;
-    LOG(sf("drop.reg_add id=%s pid=%d sid=%s n=%lld mesh=%s pos=%.0f,%.0f,%.0f total=%d", id.c_str(), owner,
-           sid.c_str(), n, mesh.c_str(), x, y, z, (int)D.ents.size()));
+    LOG(fmt("drop.reg_add id=%s pid=%d sid=%s n=%lld mesh=%s pos=%.0f,%.0f,%.0f total=%d", id.c_str(), owner,
+            sid.c_str(), n, mesh.c_str(), x, y, z, (int)D.ents.size()));
     if (!st.empty())
         LOG("drop.reg_state id=" + id + " state=" + lf_q(st));
     const long long mx = dropCap();
     if ((long long)D.ents.size() >= mx - mx / 6 && NOW() - D.nearCapAt >= 10.0)
     {
         D.nearCapAt = NOW();
-        LOGW(sf("drop.registry_near_cap count=%d cap=%lld", (int)D.ents.size(), mx));
+        LOGW(fmt("drop.registry_near_cap count=%d cap=%lld", (int)D.ents.size(), mx));
     }
     while ((long long)D.ents.size() > mx)
     {
@@ -439,8 +439,8 @@ void dropClear(const char *why)
         D.mot.clear();
         return;
     }
-    LOG(sf("drop.clear why=%s local=%d reg=%d claims=%d", lf_q(why).c_str(), (int)D.loc.size(), (int)D.ents.size(),
-           (int)D.cl.size()));
+    LOG(fmt("drop.clear why=%s local=%d reg=%d claims=%d", lf_q(why).c_str(), (int)D.loc.size(), (int)D.ents.size(),
+            (int)D.cl.size()));
     D.loc.clear();
     D.ents.clear();
     D.reloadBf.clear();
@@ -491,8 +491,8 @@ void dropRegister(DPre &p, double now)
     if (HOST())
         L.id = dropHostAdd(0, L.seq, "0.0", L.sid, L.mesh, L.n, L.p.x, L.p.y, L.p.z, L.st);
     else
-        LOG(sf("drop.send seq=%lld sid=%s n=%lld mesh=%s pos=%.0f,%.0f,%.0f", L.seq, L.sid.c_str(), L.n, L.mesh.c_str(),
-               L.p.x, L.p.y, L.p.z));
+        LOG(fmt("drop.send seq=%lld sid=%s n=%lld mesh=%s pos=%.0f,%.0f,%.0f", L.seq, L.sid.c_str(), L.n,
+                L.mesh.c_str(), L.p.x, L.p.y, L.p.z));
     D.loc.push_back(L);
 }
 // The drop is never larger than what its container holds of the item: the count the pawn lost can include something
@@ -509,7 +509,7 @@ static void dropCapToContainer(DPre &p)
             held += std::max<long long>(gi.n, 1);
     if (!ok || held <= 0 || p.n <= held)
         return;
-    LOG(sf("drop.cap sid=%s n=%lld held=%lld", p.sid.c_str(), p.n, held));
+    LOG(fmt("drop.cap sid=%s n=%lld held=%lld", p.sid.c_str(), p.n, held));
     p.n = held;
     std::vector<s2x_is::IState> st;
     if (!p.st.empty() && s2x_is::decList(p.st, st) && (long long)st.size() > held)
@@ -535,7 +535,7 @@ void dropPre(double now)
         V3 q;
         if (!VAL(p.o) || !E().loc(p.o, q) || std::fabs(q.x) + std::fabs(q.y) < 1000)
         {
-            LOG(sf("drop.pre_cancel why=taken_before_settle sid=%s n=%lld", p.sid.c_str(), p.n));
+            LOG(fmt("drop.pre_cancel why=taken_before_settle sid=%s n=%lld", p.sid.c_str(), p.n));
             D.done[p.o] = now;
             D.pre.erase(D.pre.begin() + (long)i);
             continue;
@@ -567,7 +567,7 @@ void dropScan(Obj pw, double now, bool force = false)
         if (state != D.wState)
         {
             D.wState = state;
-            LOG(sf("drop.ui_state state=%s", inv_ui_state_name(state)));
+            LOG(fmt("drop.ui_state state=%s", inv_ui_state_name(state)));
         }
     }
     if (open)
@@ -806,8 +806,8 @@ void dropScan(Obj pw, double now, bool force = false)
             p.born = now;
             p.st = dropState(pw, c.o, pk.sid, n);
             D.pre.push_back(p);
-            LOG(sf("drop.seen sid=%s n=%lld mesh=%s pos=%.0f,%.0f,%.0f", p.sid.c_str(), n, p.mesh.c_str(), c.q.x, c.q.y,
-                   c.q.z));
+            LOG(fmt("drop.seen sid=%s n=%lld mesh=%s pos=%.0f,%.0f,%.0f", p.sid.c_str(), n, p.mesh.c_str(), c.q.x,
+                    c.q.y, c.q.z));
         }
         D.base[kv.first] = picks[kv.second[0]].cur;
     }
@@ -863,7 +863,8 @@ void dropApplyMoveEnt(Drop &D, const std::string &tok, int pid, const std::vecto
             if (now - e.posLogAt >= 0.5)
             {
                 e.posLogAt = now;
-                LOG(sf("drop.pos_recv id=%s pid=%d seq=%lld pos=%.0f,%.0f,%.0f", e.id.c_str(), pid, e.posSeq, x, y, z));
+                LOG(fmt("drop.pos_recv id=%s pid=%d seq=%lld pos=%.0f,%.0f,%.0f", e.id.c_str(), pid, e.posSeq, x, y,
+                        z));
             }
             break;
         }
@@ -952,7 +953,7 @@ void dropClaimsIn(double now)
                     if (D.takes[q].id == id)
                         D.takes.erase(D.takes.begin() + (long)q);
                 D.takes.push_back(DTake{id, pid, now});
-                LOG(sf("drop.take ok=1 pid=%d id=%s%s", pid, id.c_str(), ST().c_str()));
+                LOG(fmt("drop.take ok=1 pid=%d id=%s%s", pid, id.c_str(), ST().c_str()));
                 break;
             }
             if (!found)
@@ -962,10 +963,10 @@ void dropClaimsIn(double now)
                 // suppress it for everyone.
                 const DTake *t = dTake(id);
                 if (t && t->pid != pid)
-                    LOGW(sf("drop.take ok=0 why=late pid=%d id=%s winner_pid=%d%s", pid, id.c_str(), t->pid,
-                            ST().c_str()));
+                    LOGW(fmt("drop.take ok=0 why=late pid=%d id=%s winner_pid=%d%s", pid, id.c_str(), t->pid,
+                             ST().c_str()));
                 else if (!t)
-                    LOGW(sf("drop.take ok=0 why=unknown_id pid=%d id=%s%s", pid, id.c_str(), ST().c_str()));
+                    LOGW(fmt("drop.take ok=0 why=unknown_id pid=%d id=%s%s", pid, id.c_str(), ST().c_str()));
             }
         }
     }
@@ -1186,10 +1187,10 @@ void dropRollback(double now)
             if (D.cl[j].id == did)
                 D.cl.erase(D.cl.begin() + (long)j);
         ++pruned;
-        LOG(sf("drop.rb_prune id=%s pid=%d gt_s=%.0f drop_gt_s=%.0f", did.c_str(), downer, *gt, dgs));
+        LOG(fmt("drop.rb_prune id=%s pid=%d gt_s=%.0f drop_gt_s=%.0f", did.c_str(), downer, *gt, dgs));
     }
     if (pruned)
-        LOG(sf("drop.rb_prune_sum n=%d", pruned));
+        LOG(fmt("drop.rb_prune_sum n=%d", pruned));
     int back = 0;
     for (auto &k : D.kept)
     {
@@ -1208,7 +1209,7 @@ void dropRollback(double now)
             if (removed)
             {
                 D.takes.push_back(DTake{k.e.id, 0, now});
-                LOG(sf("drop.rb_reapply id=%s gt_s=%.0f take_gt_s=%.0f", k.e.id.c_str(), *gt, k.gs));
+                LOG(fmt("drop.rb_reapply id=%s gt_s=%.0f take_gt_s=%.0f", k.e.id.c_str(), *gt, k.gs));
             }
             continue;
         }
@@ -1231,10 +1232,10 @@ void dropRollback(double now)
         D.ents.push_back(e);
         k.restored = true;
         ++back;
-        LOG(sf("drop.rb_restore id=%s gt_s=%.0f take_gt_s=%.0f", e.id.c_str(), *gt, k.gs));
+        LOG(fmt("drop.rb_restore id=%s gt_s=%.0f take_gt_s=%.0f", e.id.c_str(), *gt, k.gs));
     }
     if (back)
-        LOG(sf("drop.rb_restore_sum n=%d", back));
+        LOG(fmt("drop.rb_restore_sum n=%d", back));
 }
 static bool hostCommitClaim(Drop &D, DClaim &C, double now)
 {
@@ -1260,11 +1261,11 @@ static bool hostCommitClaim(Drop &D, DClaim &C, double now)
     {
         D.takes.push_back(DTake{C.id, 0, now});
         C.verdict = 1;
-        LOG(sf("drop.claim_host ok=1 id=%s%s", C.id.c_str(), ST().c_str()));
+        LOG(fmt("drop.claim_host ok=1 id=%s%s", C.id.c_str(), ST().c_str()));
         return true;
     }
     C.verdict = -1;
-    LOGW(sf("drop.claim_host ok=0 why=already_gone act=undo id=%s", C.id.c_str()));
+    LOGW(fmt("drop.claim_host ok=0 why=already_gone act=undo id=%s", C.id.c_str()));
     return false;
 }
 static void hostClaimWaitTick(Obj pw, double now)
@@ -1294,7 +1295,7 @@ static void hostClaimWaitTick(Obj pw, double now)
         {
             C.hostPend = false;
             C.verdict = (tk->pid == E().myPid()) ? 1 : -1;
-            LOG(sf("drop.claim_host ok=%d why=remote_won id=%s", C.verdict > 0 ? 1 : 0, C.id.c_str()));
+            LOG(fmt("drop.claim_host ok=%d why=remote_won id=%s", C.verdict > 0 ? 1 : 0, C.id.c_str()));
             continue;
         }
         if (C.peak > C.base)
@@ -1305,7 +1306,7 @@ static void hostClaimWaitTick(Obj pw, double now)
         }
         if (now - C.t >= waitS)
         {
-            LOGW(sf("drop.claim_host ok=0 why=false_vanish act=respawn id=%s wait_s=%.1f", C.id.c_str(), waitS));
+            LOGW(fmt("drop.claim_host ok=0 why=false_vanish act=respawn id=%s wait_s=%.1f", C.id.c_str(), waitS));
             D.cl.erase(D.cl.begin() + (long)i);
         }
     }
@@ -1354,7 +1355,7 @@ void dropClaim(DLoc &L, double now)
         {
             C.hostPend = true;
             C.verdict = 0;
-            LOG(sf("drop.claim_host act=wait id=%s base=%lld peak=%lld", C.id.c_str(), C.base, C.peak));
+            LOG(fmt("drop.claim_host act=wait id=%s base=%lld peak=%lld", C.id.c_str(), C.base, C.peak));
         }
         else
         {
@@ -1364,7 +1365,7 @@ void dropClaim(DLoc &L, double now)
     else
     {
         C.cseq = ++D.cseq;
-        LOG(sf("drop.claim_req id=%s seq=%lld", C.id.c_str(), C.cseq));
+        LOG(fmt("drop.claim_req id=%s seq=%lld", C.id.c_str(), C.cseq));
     }
     D.cl.push_back(C);
 }
@@ -1408,7 +1409,7 @@ bool dropClaimPending(double x, double y, double z, const std::string &mesh, Obj
     D.loc.erase(D.loc.begin() + (long)bestIdx);
     if (actor)
         D.done[actor] = now;
-    LOG(sf("drop.claim_pending id=%s mesh=%s dist_cm=%.0f", L.id.c_str(), mesh.c_str(), bestD));
+    LOG(fmt("drop.claim_pending id=%s mesh=%s dist_cm=%.0f", L.id.c_str(), mesh.c_str(), bestD));
     return true;
 }
 bool dClaimHas(const std::string &id)
@@ -1438,7 +1439,7 @@ void dropGone(Obj pw, double now)
             }
             else if (now - L.born > 20)
             {
-                LOGW(sf("drop.gone_giveup why=no_host_id seq=%lld", L.seq));
+                LOGW(fmt("drop.gone_giveup why=no_host_id seq=%lld", L.seq));
                 D.loc.erase(D.loc.begin() + (long)i);
             }
             continue;
@@ -1469,7 +1470,7 @@ void dropGone(Obj pw, double now)
             L.nextT = now + 2;
             L.left = true;
             L.leftAt = now;
-            LOG(sf("drop.stream_out id=%s act=respawn", L.id.c_str()));
+            LOG(fmt("drop.stream_out id=%s act=respawn", L.id.c_str()));
             if (L.mine && L.id.empty())
                 D.loc.erase(D.loc.begin() + (long)i);
             continue;
@@ -1492,8 +1493,8 @@ static void dropVisLog(const DLoc &L, const char *act)
     if (!VAL(L.o) || !E().dropVis(L.o, E().pawn(), v))
         return;
     const std::string line =
-        sf("drop.vis act=%s id=%s actor=%s hidden=%d collision=%d phys=%d z=%.0f floor_z=%.0f", act, L.id.c_str(),
-           E().name(L.o).c_str(), v.hidden, v.collision, v.phys, v.hasZ ? v.z : 0.0, v.floorZ);
+        fmt("drop.vis act=%s id=%s actor=%s hidden=%d collision=%d phys=%d z=%.0f floor_z=%.0f", act, L.id.c_str(),
+            E().name(L.o).c_str(), v.hidden, v.collision, v.phys, v.hasZ ? v.z : 0.0, v.floorZ);
     // Only a container that is hidden, has no collision or sits well below the ground is worth an Info line.
     if (v.hidden == 1 || v.collision == 0 || (v.hasZ && v.z < v.floorZ - 300.0))
         LOG(line);
@@ -1590,8 +1591,8 @@ bool dropBind(DLoc &L, DropBindDiag *diag = nullptr)
     if (E().loc(found, q))
         L.last = q;
     std::string m = meshOf(found);
-    LOG(sf("drop.bind id=%s actor=%s mesh=%s mesh_match=%d dist_cm=%.0f", L.id.c_str(), E().name(found).c_str(),
-           m.c_str(), sameMesh(m, L.mesh) ? 1 : 0, bd));
+    LOG(fmt("drop.bind id=%s actor=%s mesh=%s mesh_match=%d dist_cm=%.0f", L.id.c_str(), E().name(found).c_str(),
+            m.c_str(), sameMesh(m, L.mesh) ? 1 : 0, bd));
     dropWakeArtifact(found);
     dropIset(L);
     dropVisLog(L, "bind");
@@ -1665,8 +1666,8 @@ bool dropAdopt(DLoc &L)
     L.sentPosSeq = 0;
     L.tries = 0;
     D.known[found] = true;
-    LOG(sf("drop.adopt id=%s actor=%s mesh=%s dist_cm=%.0f", L.id.c_str(), E().name(found).c_str(),
-           meshOf(found).c_str(), bd));
+    LOG(fmt("drop.adopt id=%s actor=%s mesh=%s dist_cm=%.0f", L.id.c_str(), E().name(found).c_str(),
+            meshOf(found).c_str(), bd));
     dropWakeArtifact(found);
     dropIset(L);
     return true;
@@ -1709,8 +1710,8 @@ static void dropPosCommit(Drop &D, DLoc &L, const V3 &q, bool hasQr, const Rot3 
                 L.sentPosSeq = L.posSeq;
                 E().ioUrgent("idrop");
                 if (doLog)
-                    LOG(sf("drop.pos_update id=%s seq=%lld pid=%d pos=%.0f,%.0f,%.0f", L.id.c_str(), e.posSeq, me, q.x,
-                           q.y, q.z));
+                    LOG(fmt("drop.pos_update id=%s seq=%lld pid=%d pos=%.0f,%.0f,%.0f", L.id.c_str(), e.posSeq, me, q.x,
+                            q.y, q.z));
                 break;
             }
         }
@@ -1727,7 +1728,7 @@ static void dropPosCommit(Drop &D, DLoc &L, const V3 &q, bool hasQr, const Rot3 
         L.moveSendT = now;
         E().ioUrgent("idrop");
         if (doLog)
-            LOG(sf("drop.pos_send id=%s seq=%lld pos=%.0f,%.0f,%.0f", L.id.c_str(), L.posSeq, q.x, q.y, q.z));
+            LOG(fmt("drop.pos_send id=%s seq=%lld pos=%.0f,%.0f,%.0f", L.id.c_str(), L.posSeq, q.x, q.y, q.z));
     }
 }
 // A drop that dropped through the map goes back to its last rest point with physics off. The guard repeats a few
@@ -1741,13 +1742,13 @@ static void dropFallRestore(Drop &D, DLoc &L, dropmot::Motion &M, const V3 &q, b
         if (M.restores == kMaxRestores)
         {
             M.restores += 1;
-            LOGW(sf("drop.fall_giveup id=%s z=%.0f rest_z=%.0f", L.id.c_str(), q.z, M.restZ));
+            LOGW(fmt("drop.fall_giveup id=%s z=%.0f rest_z=%.0f", L.id.c_str(), q.z, M.restZ));
         }
         return;
     }
     M.restores += 1;
     const V3 to{M.restX, M.restY, M.restZ};
-    LOG(sf("drop.fall_restore id=%s from_z=%.0f to_z=%.0f n=%d", L.id.c_str(), q.z, to.z, M.restores));
+    LOG(fmt("drop.fall_restore id=%s from_z=%.0f to_z=%.0f n=%d", L.id.c_str(), q.z, to.z, M.restores));
     E().setLoc(L.o, to);
     E().setPhysSim(L.o, false);
     L.rolling = false;
@@ -1955,8 +1956,8 @@ void dropApplyPosTargets(double now)
                 if (e->movePid != me && (!frameActive || now - L.posLogAt >= 0.5 || dist > 100.0))
                 {
                     L.posLogAt = now;
-                    LOG(sf("drop.pos_apply id=%s seq=%lld pid=%d pos=%.0f,%.0f,%.0f", L.id.c_str(), e->posSeq,
-                           e->movePid, tgt.x, tgt.y, tgt.z));
+                    LOG(fmt("drop.pos_apply id=%s seq=%lld pid=%d pos=%.0f,%.0f,%.0f", L.id.c_str(), e->posSeq,
+                            e->movePid, tgt.x, tgt.y, tgt.z));
                 }
             }
         }
@@ -2194,18 +2195,18 @@ static bool dropTombRetire(Obj o, double now)
     if (!destroy && !t->loopLogged)
     {
         t->loopLogged = true;
-        LOGW(sf("drop.tombstone_loop act=park sid=%s actor=%s dist_cm=%.0f replaced=%d age_s=%.0f", t->sid.c_str(),
-                E().name(o).c_str(), d, t->replaced, now - t->at));
+        LOGW(fmt("drop.tombstone_loop act=park sid=%s actor=%s dist_cm=%.0f replaced=%d age_s=%.0f", t->sid.c_str(),
+                 E().name(o).c_str(), d, t->replaced, now - t->at));
     }
     const std::string actor = E().name(o);
     const DRetire r = dropRetireHidden(o, now, destroy);
     if (!same && destroy)
         ++t->replaced;
     if (droptomb::firstReport(T, actor))
-        LOG(sf("drop.local_hide act=rehide why=tombstone actor=%s dist_cm=%.0f same=%d valid_after_destroy=%d "
-               "retired=%d pos=%s age_s=%.1f items=%d destroyed=%d",
-               actor.c_str(), d, same ? 1 : 0, r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0, dRetirePos(r).c_str(),
-               now - t->at, items, destroy ? 1 : 0));
+        LOG(fmt("drop.local_hide act=rehide why=tombstone actor=%s dist_cm=%.0f same=%d valid_after_destroy=%d "
+                "retired=%d pos=%s age_s=%.1f items=%d destroyed=%d",
+                actor.c_str(), d, same ? 1 : 0, r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0, dRetirePos(r).c_str(),
+                now - t->at, items, destroy ? 1 : 0));
     return true;
 }
 // Looks for a retired drop's ghost: the container the player is looking at every call, and once per kScanSec every
@@ -2266,7 +2267,7 @@ void dropSync(Obj pw, double now)
                 if (e.owner == me && e.seq == L.seq && e.sid == L.sid && dDist(V3{e.x, e.y, e.z}, L.p) < 150)
                 {
                     L.id = e.id;
-                    LOG(sf("drop.local_id seq=%lld id=%s", L.seq, e.id.c_str()));
+                    LOG(fmt("drop.local_id seq=%lld id=%s", L.seq, e.id.c_str()));
                     break;
                 }
         }
@@ -2290,8 +2291,9 @@ void dropSync(Obj pw, double now)
             }
             else if (L.wait && takenByOther)
                 dropTombAdd(L, now);
-            LOG(sf("drop.local_hide why=gone_from_registry id=%s actor=%s valid_after_destroy=%d retired=%d pos=%s",
-                   L.id.c_str(), actor.c_str(), r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0, dRetirePos(r).c_str()));
+            LOG(fmt("drop.local_hide why=gone_from_registry id=%s actor=%s valid_after_destroy=%d retired=%d pos=%s",
+                    L.id.c_str(), actor.c_str(), r.validAfterDestroy ? 1 : 0, r.retired ? 1 : 0,
+                    dRetirePos(r).c_str()));
             D.loc.erase(D.loc.begin() + (long)i);
         }
         dropApplyPosTargets(now);
@@ -2397,14 +2399,14 @@ void dropSync(Obj pw, double now)
             if (si && sp)
             {
                 L.iset = true;
-                LOG(sf("drop.spawn_state id=%s state=%s", L.id.c_str(), lf_q(s2x_is::show(sw[0])).c_str()));
+                LOG(fmt("drop.spawn_state id=%s state=%s", L.id.c_str(), lf_q(s2x_is::show(sw[0])).c_str()));
             }
             if (!sp)
 
             {
                 L.tries += 1;
                 L.nextT = now + 3;
-                LOGW(sf("drop.spawn_fail ok=0 sid=%s id=%s try=%d", L.sid.c_str(), L.id.c_str(), L.tries));
+                LOGW(fmt("drop.spawn_fail ok=0 sid=%s id=%s try=%d", L.sid.c_str(), L.id.c_str(), L.tries));
                 if (L.tries >= 3)
                 {
                     D.fail[L.id] = now + 30;
@@ -2426,7 +2428,8 @@ void dropSync(Obj pw, double now)
             L.wait = false;
             L.tries += 1;
             L.nextT = now + 2;
-            LOGW(sf("drop.spawn_timeout ok=0 id=%s wait_s=5 try=%d sid=%s want_mesh=%s n_cand=%d before=%d dist_rej=%d "
+            LOGW(
+                fmt("drop.spawn_timeout ok=0 id=%s wait_s=5 try=%d sid=%s want_mesh=%s n_cand=%d before=%d dist_rej=%d "
                     "mesh_rej=%d best_d=%.0f best_mesh=%s",
                     L.id.c_str(), L.tries, lf_q(L.sid).c_str(), lf_q(L.mesh.empty() ? "-" : L.mesh).c_str(), diag.nCand,
                     diag.nBefore, diag.nDistRej, diag.nMeshRej, diag.bestDist,
@@ -2484,21 +2487,21 @@ void dResolve(DClaim &C, int me, double now)
     {
         const DTake *t = dTake(C.id);
         C.verdict = t->pid == me ? 1 : -1;
-        LOG(sf("drop.verdict ok=%d id=%s res=%s", C.verdict > 0 ? 1 : 0, C.id.c_str(),
-               C.verdict > 0 ? "mine" : "lost"));
+        LOG(fmt("drop.verdict ok=%d id=%s res=%s", C.verdict > 0 ? 1 : 0, C.id.c_str(),
+                C.verdict > 0 ? "mine" : "lost"));
     }
     else if (now - C.t > F("idropverdict", 12))
     {
         if (!C.baseKnown || C.peak <= C.base)
         {
             C.verdict = -1;
-            LOGW(sf("drop.verdict ok=0 why=%s act=drop_claim id=%s", !C.baseKnown ? "no_pre_sample" : "no_count_gain",
-                    C.id.c_str()));
+            LOGW(fmt("drop.verdict ok=0 why=%s act=drop_claim id=%s", !C.baseKnown ? "no_pre_sample" : "no_count_gain",
+                     C.id.c_str()));
         }
         else
         {
             C.verdict = 1;
-            LOGW(sf("drop.verdict ok=1 why=timeout act=keep id=%s", C.id.c_str()));
+            LOGW(fmt("drop.verdict ok=1 why=timeout act=keep id=%s", C.id.c_str()));
         }
     }
 }
@@ -2535,7 +2538,7 @@ void dropSettle(Obj pw, double now)
         long long cur = 0;
         if (!dCount(pw, C.sid, cur))
         {
-            LOGW(sf("drop.settle ok=0 why=count_unreadable id=%s", C.id.c_str()));
+            LOGW(fmt("drop.settle ok=0 why=count_unreadable id=%s", C.id.c_str()));
             continue;
         }
         {
@@ -2551,8 +2554,8 @@ void dropSettle(Obj pw, double now)
         long long got = (pkOn ? peak : cur) - base;
         long long gone = pkOn && cur < peak ? peak - cur : 0;
         if (G.size() > 1)
-            LOG(sf("drop.settle_group ids=%s claims=%d sid=%s n=%lld base=%lld cur=%lld", join(gids, ",").c_str(),
-                   (int)G.size(), C.sid.c_str(), n, base, cur));
+            LOG(fmt("drop.settle_group ids=%s claims=%d sid=%s n=%lld base=%lld cur=%lld", join(gids, ",").c_str(),
+                    (int)G.size(), C.sid.c_str(), n, base, cur));
         std::vector<s2x_is::IState> want;
         std::vector<s2x_is::Inst> nw;
         bool iso = isOn() && C.hasBefore;
@@ -2575,8 +2578,8 @@ void dropSettle(Obj pw, double now)
         {
             D.nTake += (long long)G.size();
             if (got <= 0)
-                LOG(sf("drop.settle ok=1 act=keep why=no_delta id=%s sid=%s base=%lld cur=%lld", C.id.c_str(),
-                       C.sid.c_str(), base, cur));
+                LOG(fmt("drop.settle ok=1 act=keep why=no_delta id=%s sid=%s base=%lld cur=%lld", C.id.c_str(),
+                        C.sid.c_str(), base, cur));
             else if (got < n)
             {
                 std::vector<s2x_is::IState> mk =
@@ -2588,8 +2591,8 @@ void dropSettle(Obj pw, double now)
                 if (n - got - k > 0)
                     E().createItem(C.sid, 0, n - got - k);
                 D.nFix += 1;
-                LOG(sf("drop.settle ok=1 act=add id=%s sid=%s got=%lld want=%lld add=%lld", C.id.c_str(), C.sid.c_str(),
-                       got, n, n - got));
+                LOG(fmt("drop.settle ok=1 act=add id=%s sid=%s got=%lld want=%lld add=%lld", C.id.c_str(),
+                        C.sid.c_str(), got, n, n - got));
             }
             else if (got > n)
             {
@@ -2603,11 +2606,11 @@ void dropSettle(Obj pw, double now)
                 if (rmn - k > 0)
                     rmP(C.sid, rmn - k);
                 D.nFix += 1;
-                LOG(sf("drop.settle ok=1 act=remove id=%s sid=%s got=%lld want=%lld rm=%lld", C.id.c_str(),
-                       C.sid.c_str(), got, n, rmn));
+                LOG(fmt("drop.settle ok=1 act=remove id=%s sid=%s got=%lld want=%lld rm=%lld", C.id.c_str(),
+                        C.sid.c_str(), got, n, rmn));
             }
             else
-                LOG(sf("drop.settle ok=1 act=exact id=%s sid=%s got=%lld", C.id.c_str(), C.sid.c_str(), got));
+                LOG(fmt("drop.settle ok=1 act=exact id=%s sid=%s got=%lld", C.id.c_str(), C.sid.c_str(), got));
             if (iso && got > 0)
             {
                 bool ok = false;
@@ -2640,13 +2643,13 @@ void dropSettle(Obj pw, double now)
                 }
                 if (tk - k > 0)
                     rmP(C.sid, tk - k);
-                LOG(sf("drop.settle_lose act=take_back id=%s sid=%s rm=%lld", C.id.c_str(), C.sid.c_str(), tk));
+                LOG(fmt("drop.settle_lose act=take_back id=%s sid=%s rm=%lld", C.id.c_str(), C.sid.c_str(), tk));
             }
             else
-                LOG(sf("drop.settle_lose act=noop id=%s sid=%s", C.id.c_str(), C.sid.c_str()));
+                LOG(fmt("drop.settle_lose act=noop id=%s sid=%s", C.id.c_str(), C.sid.c_str()));
         }
         if (!ilg.empty())
-            LOG(sf("drop.settle_state id=%s ops=%s", C.id.c_str(), lf_q(join(ilg, " ")).c_str()));
+            LOG(fmt("drop.settle_state id=%s ops=%s", C.id.c_str(), lf_q(join(ilg, " ")).c_str()));
     }
     for (size_t i = D.cl.size(); i-- > 0;)
         if (D.cl[i].done && now - D.cl[i].t > 20)
@@ -2855,7 +2858,7 @@ std::string dropOutR()
     {
         if (L.mine && L.id.empty() && now - L.born <= 20)
             r.push_back(
-                sf("%lld;%s;%lld;%.0f;%.0f;%.0f;%s", L.seq, L.sid.c_str(), L.n, L.p.x, L.p.y, L.p.z, L.mesh.c_str()) +
+                fmt("%lld;%s;%lld;%.0f;%.0f;%.0f;%s", L.seq, L.sid.c_str(), L.n, L.p.x, L.p.y, L.p.z, L.mesh.c_str()) +
                 (L.st.empty() ? std::string() : ";" + L.st));
     }
     return r.empty() ? std::string() : "#IDR:" + join(r, "|");
@@ -2898,10 +2901,10 @@ static std::string dropOutMHost(Drop &D, double now)
         er.seq = e.posSeq;
         er.at = now;
         if (e.hasRot)
-            r.push_back(sf("M;%s;%lld;%.0f;%.0f;%.0f;%lld;%lld;%lld;%d", e.id.c_str(), e.posSeq, e.x, e.y, e.z,
-                           quantDeg10(e.rot.pitch), quantDeg10(e.rot.yaw), quantDeg10(e.rot.roll), e.movePid));
+            r.push_back(fmt("M;%s;%lld;%.0f;%.0f;%.0f;%lld;%lld;%lld;%d", e.id.c_str(), e.posSeq, e.x, e.y, e.z,
+                            quantDeg10(e.rot.pitch), quantDeg10(e.rot.yaw), quantDeg10(e.rot.roll), e.movePid));
         else
-            r.push_back(sf("M;%s;%lld;%.0f;%.0f;%.0f;%d", e.id.c_str(), e.posSeq, e.x, e.y, e.z, e.movePid));
+            r.push_back(fmt("M;%s;%lld;%.0f;%.0f;%.0f;%d", e.id.c_str(), e.posSeq, e.x, e.y, e.z, e.movePid));
     }
     return r.empty() ? std::string() : "#IDM:" + join(r, "|");
 }
@@ -2925,11 +2928,11 @@ std::string dropOutM()
         }
         L.sentPosSeq = L.posSeq;
         if (L.hasRot)
-            r.push_back(sf("M;%s;%lld;%.0f;%.0f;%.0f;%lld;%lld;%lld", L.id.c_str(), L.posSeq, L.movePos.x, L.movePos.y,
-                           L.movePos.z, quantDeg10(L.moveRot.pitch), quantDeg10(L.moveRot.yaw),
-                           quantDeg10(L.moveRot.roll)));
+            r.push_back(fmt("M;%s;%lld;%.0f;%.0f;%.0f;%lld;%lld;%lld", L.id.c_str(), L.posSeq, L.movePos.x, L.movePos.y,
+                            L.movePos.z, quantDeg10(L.moveRot.pitch), quantDeg10(L.moveRot.yaw),
+                            quantDeg10(L.moveRot.roll)));
         else
-            r.push_back(sf("M;%s;%lld;%.0f;%.0f;%.0f", L.id.c_str(), L.posSeq, L.movePos.x, L.movePos.y, L.movePos.z));
+            r.push_back(fmt("M;%s;%lld;%.0f;%.0f;%.0f", L.id.c_str(), L.posSeq, L.movePos.x, L.movePos.y, L.movePos.z));
     }
     return r.empty() ? std::string() : "#IDM:" + join(r, "|");
 }
@@ -2948,7 +2951,7 @@ std::string dropOutU()
         if (!C.baseKnown || C.peak <= C.base)
             continue;
         if (C.verdict == 0 && now - C.t < F("idropverdict", 12))
-            r.push_back(sf("%lld;%s", C.cseq, C.id.c_str()));
+            r.push_back(fmt("%lld;%s", C.cseq, C.id.c_str()));
     }
     return r.empty() ? std::string() : "#IDU:" + join(r, "|");
 }
@@ -3007,16 +3010,16 @@ std::string dropOutS()
             pposSeq = p.posSeq;
             pmovePid = p.movePid;
         }
-        r.push_back(sf("E;%s;%d;%lld;%s;%lld;%.0f;%.0f;%.0f;%s", e.id.c_str(), e.owner, e.seq, e.sid.c_str(), e.n, px,
-                       py, pz, e.mesh.c_str()) +
+        r.push_back(fmt("E;%s;%d;%lld;%s;%lld;%.0f;%.0f;%.0f;%s", e.id.c_str(), e.owner, e.seq, e.sid.c_str(), e.n, px,
+                        py, pz, e.mesh.c_str()) +
                     (e.st.empty() ? std::string() : ";" + e.st));
         if (F("idroppos", 1) == 1 && pposSeq > 0)
         {
             if (phasRot)
-                r.push_back(sf("P;%s;%lld;%d;%lld;%lld;%lld", e.id.c_str(), pposSeq, pmovePid, quantDeg10(pr.pitch),
-                               quantDeg10(pr.yaw), quantDeg10(pr.roll)));
+                r.push_back(fmt("P;%s;%lld;%d;%lld;%lld;%lld", e.id.c_str(), pposSeq, pmovePid, quantDeg10(pr.pitch),
+                                quantDeg10(pr.yaw), quantDeg10(pr.roll)));
             else
-                r.push_back(sf("P;%s;%lld;%d", e.id.c_str(), pposSeq, pmovePid));
+                r.push_back(fmt("P;%s;%lld;%d", e.id.c_str(), pposSeq, pmovePid));
         }
     }
     if (keyTick)
@@ -3025,7 +3028,7 @@ std::string dropOutS()
         M.scanAt = now;
     for (auto &t : D.takes)
         if (now - t.t < 60)
-            r.push_back(sf("T;%s;%d", t.id.c_str(), t.pid));
+            r.push_back(fmt("T;%s;%d", t.id.c_str(), t.pid));
     if (r.empty() && !D.ever)
         return std::string();
     if (D.snapEpoch.empty())

@@ -7,6 +7,7 @@
 #include "s2m_worn.h"
 #include "s2m_equip_parse.h"
 #include "nola_diag.h"
+#include "nola_fmt.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -271,24 +272,7 @@ double csSpawnAt = -1e9;
 int errs = 0;
 const char *CSFMT = "#S2CA 1";
 
-std::string F(const char *fmt, ...)
-{
-    char buf[2048];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = std::vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    if (n < 0)
-        return {};
-    if (n < (int)sizeof buf)
-        return std::string(buf, (size_t)n);
-    std::string big((size_t)n + 1, '\0');
-    va_start(ap, fmt);
-    std::vsnprintf(big.data(), big.size(), fmt, ap);
-    va_end(ap);
-    big.resize((size_t)n);
-    return big;
-}
+using nola::fmt;
 void L(const std::string &s)
 {
     E->log(s);
@@ -603,7 +587,7 @@ std::string n7Tag(const std::optional<std::string> &p)
     long long h = 5381;
     for (unsigned char c : s)
         h = (h * 33 + c) % 2147483647LL;
-    return F("%llx", (unsigned long long)h);
+    return fmt("%llx", (unsigned long long)h);
 }
 std::optional<std::string> n7Sig()
 {
@@ -657,7 +641,7 @@ void cpTables()
             EQ.tab[std::move(row.sid)] = std::move(e);
         });
     }
-    L(F("save.equip_table items=%d", (int)EQ.list.size()));
+    L(fmt("save.equip_table items=%d", (int)EQ.list.size()));
 }
 const std::map<std::string, EqEntry> *n7EqTab()
 {
@@ -681,7 +665,7 @@ void n7EqLog(const std::vector<EqDiff> &eq, const char *why)
     std::vector<std::string> r;
     for (auto &x : eq)
         r.push_back(x.sid + (x.d > 0 ? "+" : "") + std::to_string(x.d) + (x.mag ? "(mag)" : ""));
-    L(F("save.eq_diff why=%s items=%s", why, lf_q(join(r, ",")).c_str()));
+    L(fmt("save.eq_diff why=%s items=%s", why, lf_q(join(r, ",")).c_str()));
 }
 
 using QT = std::function<bool(const std::string &)>;
@@ -884,8 +868,8 @@ void svSave(Sv &v)
     std::string o = "#N7SV 1";
     for (auto &r : v.rows)
     {
-        o += "\n" + F("R\t%d\t%s\t%d\t%s\t%s\t%s", r.seq, r.guid.c_str(), r.tot, r.sig.c_str(),
-                      r.cid.empty() ? "-" : r.cid.c_str(), r.wc ? r.wc->c_str() : "-");
+        o += "\n" + fmt("R\t%d\t%s\t%d\t%s\t%s\t%s", r.seq, r.guid.c_str(), r.tot, r.sig.c_str(),
+                        r.cid.empty() ? "-" : r.cid.c_str(), r.wc ? r.wc->c_str() : "-");
         bool hasWp = !r.wp.empty() && r.wp != "-";
         bool hasHg = !r.hguid.empty() && r.hguid != "-";
         if (hasWp || hasHg)
@@ -956,7 +940,7 @@ std::string lastPos()
     Id pw = pawn();
     V3 l;
     if (valid(pw) && E->location(pw, l))
-        return F(" pos=%.0f,%.0f,%.0f", l.x, l.y, l.z);
+        return fmt(" pos=%.0f,%.0f,%.0f", l.x, l.y, l.z);
     return "";
 }
 std::string firstGuid32(const std::string &l)
@@ -1047,13 +1031,13 @@ void svFinishRec(Sv &v, const Sv::PendingRec &rp, const std::vector<std::string>
         v.dirty = false;
         N.wspWake = true;
         N.wspCheckedFile.clear();
-        L(F("save.pair_rec ok=1 save=%s kh=%d seq=%d rows=%d%s", sub8(g).c_str(), rp.n, v.seq, (int)v.rows.size(),
-            rp.pos.c_str()));
+        L(fmt("save.pair_rec ok=1 save=%s kh=%d seq=%d rows=%d%s", sub8(g).c_str(), rp.n, v.seq, (int)v.rows.size(),
+              rp.pos.c_str()));
     }
     else
     {
         v.dirty = true;
-        Lw(F("save.pair_rec ok=0 why=ambiguous changed=%d", (int)ch.size()));
+        Lw(fmt("save.pair_rec ok=0 why=ambiguous changed=%d", (int)ch.size()));
     }
     v.base = std::move(cur);
     svSave(v);
@@ -1075,7 +1059,7 @@ void svApplyDrift(Sv &v, const std::vector<std::string> &names, const std::map<s
     if (!ch.empty())
     {
         v.dirty = true;
-        Lw(F("save.pair_drift changed=%d save=%s", (int)ch.size(), sub8(ch[0]).c_str()));
+        Lw(fmt("save.pair_drift changed=%d save=%s", (int)ch.size(), sub8(ch[0]).c_str()));
     }
     bool first = !v.base.has_value();
     v.base = cur;
@@ -1259,26 +1243,26 @@ std::optional<Row> svPair(const std::optional<int> &K, const std::optional<std::
         if (!diskNw.empty() && svSig(*dir + diskNw + ".sav").has_value())
         {
             targetGuid = diskNw;
-            L(F("save.pair act=disk_fallback save=%s pick=%s", sub8(diskNw).c_str(), sub8(pick->guid).c_str()));
+            L(fmt("save.pair act=disk_fallback save=%s pick=%s", sub8(diskNw).c_str(), sub8(pick->guid).c_str()));
         }
     }
     if (targetGuid.empty())
     {
-        Lw(F("save.pair ok=0 why=%s kh=%d", v.dirty ? "dirty" : "no_record", k));
+        Lw(fmt("save.pair ok=0 why=%s kh=%d", v.dirty ? "dirty" : "no_record", k));
         svSave(v);
         return std::nullopt;
     }
     if (!pick)
     {
-        Lw(F("save.pair ok=0 why=no_older_save kh=%d newest_kh=%d", k, newest ? newest->tot : -1));
+        Lw(fmt("save.pair ok=0 why=no_older_save kh=%d newest_kh=%d", k, newest ? newest->tot : -1));
         svSave(v);
         return std::nullopt;
     }
     if (pick->guid == targetGuid)
     {
         v.dirty = false;
-        L(F("save.pair ok=1 act=already_newest kh=%d save=%s pick_kh=%d hguid_match=%d", k, sub8(pick->guid).c_str(),
-            pick->tot, pickHg ? 1 : 0));
+        L(fmt("save.pair ok=1 act=already_newest kh=%d save=%s pick_kh=%d hguid_match=%d", k, sub8(pick->guid).c_str(),
+              pick->tot, pickHg ? 1 : 0));
         svSave(v);
         return pick;
     }
@@ -1294,8 +1278,8 @@ std::optional<Row> svPair(const std::optional<int> &K, const std::optional<std::
     }
     E->writeBin("n7sv_backup.sav", old);
     E->writeBin("n7sv_backup.txt",
-                F("%s.sav, %d host steps, overwritten on %s by save %s (%d steps)\n", targetGuid.c_str(), targetWas,
-                  E->dateText().c_str(), pick->guid.c_str(), pick->tot));
+                fmt("%s.sav, %d host steps, overwritten on %s by save %s (%d steps)\n", targetGuid.c_str(), targetWas,
+                    E->dateText().c_str(), pick->guid.c_str(), pick->tot));
     const std::string targetPath = *dir + targetGuid + ".sav";
     bool wroteTarget = E->writeAbs(targetPath, data);
     E->statTailInvalidate(targetPath);
@@ -1338,8 +1322,8 @@ std::optional<Row> svPair(const std::optional<int> &K, const std::optional<std::
     v.dirty = false;
     N.wspCheckedFile.clear();
     svSave(v);
-    L(F("save.pair ok=1 act=copied kh=%d save=%s pick=%s pick_kh=%d seq=%d prev_kh=%d dropped=%d hguid_match=%d", k,
-        sub8(targetGuid).c_str(), sub8(pick->guid).c_str(), pick->tot, pick->seq, targetWas, gone, pickHg ? 1 : 0));
+    L(fmt("save.pair ok=1 act=copied kh=%d save=%s pick=%s pick_kh=%d seq=%d prev_kh=%d dropped=%d hguid_match=%d", k,
+          sub8(targetGuid).c_str(), sub8(pick->guid).c_str(), pick->tot, pick->seq, targetWas, gone, pickHg ? 1 : 0));
     return pick;
 }
 
@@ -1464,8 +1448,8 @@ void n7FollowImpl()
     beginRb(S.addr);
     std::string e;
     bool ok = E->loadLastSave(e);
-    L(F("save.follow ok=%d items=%d money=%d q_skip=%d%s", ok ? 1 : 0, ni, (int)N.snap->money, nq,
-        ok ? "" : (" err=" + lf_q(e)).c_str()));
+    L(fmt("save.follow ok=%d items=%d money=%d q_skip=%d%s", ok ? 1 : 0, ni, (int)N.snap->money, nq,
+          ok ? "" : (" err=" + lf_q(e)).c_str()));
     if (!ok)
     {
         E->rbDone("n7: XLoadLastSave failed");
@@ -1564,7 +1548,7 @@ bool sxFresh(const std::string &id)
     N.bootGo = true;
     std::string e;
     bool ok = E->loadLastSave(e);
-    L(F("join.sx act=load_fresh ok=%d id=%s%s", ok ? 1 : 0, id.c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
+    L(fmt("join.sx act=load_fresh ok=%d id=%s%s", ok ? 1 : 0, id.c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
     if (!ok)
     {
         E->rbDone("sxjoin: XLoadLastSave failed");
@@ -1616,7 +1600,7 @@ bool sxRestore(const std::string &id, bool load)
     N.bootGo = true;
     std::string e;
     bool ok = E->loadLastSave(e);
-    L(F("join.sx act=load_restore ok=%d id=%s%s", ok ? 1 : 0, id.c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
+    L(fmt("join.sx act=load_restore ok=%d id=%s%s", ok ? 1 : 0, id.c_str(), ok ? "" : (" err=" + lf_q(e)).c_str()));
     if (!ok)
     {
         E->rbDone("sxjoin: XLoadLastSave failed");
@@ -1669,8 +1653,8 @@ bool sxBoot(const std::string &cid, int kh, const BootRec &R)
     x.fresh = other && fl("sxscope", 1) == 1;
     N.sx = x;
     N.stage = "sx";
-    L(F("join.sx act=start fresh=%d cli_cid=%s cli_n=%d cid=%s kh=%d wc=%s", x.fresh ? 1 : 0, ts(R.cid).c_str(), R.n,
-        cid.c_str(), kh, ts(R.wc).c_str()));
+    L(fmt("join.sx act=start fresh=%d cli_cid=%s cli_n=%d cid=%s kh=%d wc=%s", x.fresh ? 1 : 0, ts(R.cid).c_str(), R.n,
+          cid.c_str(), kh, ts(R.wc).c_str()));
     return true;
 }
 
@@ -1720,8 +1704,8 @@ void sxTick()
         noteLiveEquipSid(hand);
         X.id = id;
         X.inst = reused;
-        L(F("join.sx act=snap_ok id=%s reused=%d items=%d money=%d hand=%s", id.c_str(), reused ? 1 : 0, n, (int)money,
-            hand.empty() ? "-" : hand.c_str()));
+        L(fmt("join.sx act=snap_ok id=%s reused=%d items=%d money=%d hand=%s", id.c_str(), reused ? 1 : 0, n,
+              (int)money, hand.empty() ? "-" : hand.c_str()));
         E->sxWant(id);
         X.s = "want";
         X.t = t;
@@ -1747,12 +1731,12 @@ void sxTick()
         if (t >= X.logAt)
         {
             X.logAt = t + 10;
-            L(F("join.sx act=wait state=%s elapsed_s=%.0f detail=%s", st.c_str(), t - xt, lf_q(d).c_str()));
+            L(fmt("join.sx act=wait state=%s elapsed_s=%.0f detail=%s", st.c_str(), t - xt, lf_q(d).c_str()));
         }
         double w = fl("sxwait", 180);
         if (t - xt > w)
         {
-            sxAbort(F("host save timeout %ss", E->flagText("sxwait", "180").c_str()));
+            sxAbort(fmt("host save timeout %ss", E->flagText("sxwait", "180").c_str()));
             return;
         }
         return;
@@ -1770,14 +1754,14 @@ void sxTick()
             X.tries += 1;
             if (X.tries > (int)fl("sxtries", 3))
             {
-                sxAbort(F("autosave refused %s times", E->flagText("sxtries", "3").c_str()));
+                sxAbort(fmt("autosave refused %s times", E->flagText("sxtries", "3").c_str()));
                 return;
             }
             X.s0 = stamp;
             X.t = t;
             std::string e;
             bool ok = E->forcedAutoSave(e);
-            L(F("join.sx act=autosave ok=%d try=%d%s", ok ? 1 : 0, X.tries, ok ? "" : (" err=" + lf_q(e)).c_str()));
+            L(fmt("join.sx act=autosave ok=%d try=%d%s", ok ? 1 : 0, X.tries, ok ? "" : (" err=" + lf_q(e)).c_str()));
             return;
         }
         if (stamp && stamp != X.s0)
@@ -1835,7 +1819,7 @@ void sxTick()
         if (!fresh)
             E->sxMark(*X.id, "installed");
         E->sxWant("");
-        L(F("join.sx act=installed save=%s kh=%d cid=%s", sub8(g).c_str(), kh, cid.empty() ? "-" : cid.c_str()));
+        L(fmt("join.sx act=installed save=%s kh=%d cid=%s", sub8(g).c_str(), kh, cid.empty() ? "-" : cid.c_str()));
         std::string id = *X.id;
         N.sx.reset();
         if (!(fresh ? sxFresh(id) : sxRestore(id, true)))
@@ -1919,13 +1903,13 @@ void n7Stage()
             if (!N.heldAt)
             {
                 N.heldAt = t;
-                L(F("save.restore act=wait_quests held=%d", held));
+                L(fmt("save.restore act=wait_quests held=%d", held));
             }
             return;
         }
         if (N.heldAt)
         {
-            L(F("save.restore act=quests_ready waited_s=%.1f held=%d", t - *N.heldAt, held));
+            L(fmt("save.restore act=quests_ready waited_s=%.1f held=%d", t - *N.heldAt, held));
             N.heldAt.reset();
         }
     }
@@ -1960,8 +1944,8 @@ void n7Stage()
                     S.items.erase(it);
             }
             S.reEq = P.on;
-            L(F("join.worn act=unequip kept=%d reeq=%d off=%s cur=%s want=%s", (int)P.kept.size(), (int)P.on.size(),
-                lf_q(join(off, ",")).c_str(), lf_q(cs).c_str(), lf_q(s2m_worn::str(*S.worn)).c_str()));
+            L(fmt("join.worn act=unequip kept=%d reeq=%d off=%s cur=%s want=%s", (int)P.kept.size(), (int)P.on.size(),
+                  lf_q(join(off, ",")).c_str(), lf_q(cs).c_str(), lf_q(s2m_worn::str(*S.worn)).c_str()));
             N.t = t + 1.5;
             return;
         }
@@ -1998,8 +1982,8 @@ void n7Stage()
             N.res.take += x.n;
         }
         bool settle = N.stage == "settle";
-        L(F("save.restore act=%s give=%s take=%s%s", settle ? "settle" : "trim", lf_q(join(g, ",")).c_str(),
-            lf_q(join(tk, ",")).c_str(), settle ? F(" dm=%+lld", dm).c_str() : ""));
+        L(fmt("save.restore act=%s give=%s take=%s%s", settle ? "settle" : "trim", lf_q(join(g, ",")).c_str(),
+              lf_q(join(tk, ",")).c_str(), settle ? fmt(" dm=%+lld", dm).c_str() : ""));
         N.give = give;
         N.next = settle ? "trim" : "verify";
         N.stage = "give";
@@ -2062,9 +2046,9 @@ void n7Stage()
             bad.push_back(x.sid + ":-" + std::to_string(x.n));
         for (auto &x : take)
             bad.push_back(x.sid + ":+" + std::to_string(x.n));
-        L(F("save.restore ok=1 give=%d take=%d money=%d want_money=%d diff=%d%s", N.res.give, N.res.take,
-            (int)inv.second, (int)S.money, (int)bad.size(),
-            bad.empty() ? "" : (" items=" + lf_q(join(bad, ",", 0, 6))).c_str()));
+        L(fmt("save.restore ok=1 give=%d take=%d money=%d want_money=%d diff=%d%s", N.res.give, N.res.take,
+              (int)inv.second, (int)S.money, (int)bad.size(),
+              bad.empty() ? "" : (" items=" + lf_q(join(bad, ",", 0, 6))).c_str()));
         if (!stuck.empty())
             L("save.restore act=mag_extra items=" + lf_q(n7StuckTxt(stuck)));
         if (!eq.empty())
@@ -2105,14 +2089,14 @@ bool hostinvExecLoad(const char *why, int hl, bool checkCooldown = true)
     Id cpw = pawn();
     if (E->lsholdBusy() || !valid(cpw))
     {
-        L(F("save.host_load act=skip why=load_in_flight src=%s lshold=%d pawn=%d", why ? why : "host_load",
-            E->lsholdBusy() ? 1 : 0, valid(cpw) ? 1 : 0));
+        L(fmt("save.host_load act=skip why=load_in_flight src=%s lshold=%d pawn=%d", why ? why : "host_load",
+              E->lsholdBusy() ? 1 : 0, valid(cpw) ? 1 : 0));
         return false;
     }
     if (checkCooldown && now() - N.hostinvLoadAt < 25.0 && cpw == N.hostinvLoadPawn)
     {
-        L(F("save.host_load act=skip why=load_cooldown src=%s age_s=%.1f", why ? why : "host_load",
-            now() - N.hostinvLoadAt));
+        L(fmt("save.host_load act=skip why=load_cooldown src=%s age_s=%.1f", why ? why : "host_load",
+              now() - N.hostinvLoadAt));
         return false;
     }
     const bool isEarly = why && std::strcmp(why, "host_load_early") == 0;
@@ -2135,8 +2119,8 @@ bool hostinvExecLoad(const char *why, int hl, bool checkCooldown = true)
         N.hostinvLoadPawn = cpw;
         N.hostinvSawUnload = false;
     }
-    L(F("save.host_load act=lshold_rearm ok=%d why=%s hl=%d%s", ldo ? 1 : 0, why ? why : "-", hl,
-        err.empty() ? "" : (" err=" + lf_q(err)).c_str()));
+    L(fmt("save.host_load act=lshold_rearm ok=%d why=%s hl=%d%s", ldo ? 1 : 0, why ? why : "-", hl,
+          err.empty() ? "" : (" err=" + lf_q(err)).c_str()));
     return ldo;
 }
 
@@ -2146,14 +2130,14 @@ bool hostinvFollow(const char *why, bool checkCooldown = true, int wantHl = -1)
     Id cpw = pawn();
     if (E->lsholdBusy() || !valid(cpw))
     {
-        L(F("save.host_load act=skip why=load_in_flight src=%s lshold=%d pawn=%d", why ? why : "host_load",
-            E->lsholdBusy() ? 1 : 0, valid(cpw) ? 1 : 0));
+        L(fmt("save.host_load act=skip why=load_in_flight src=%s lshold=%d pawn=%d", why ? why : "host_load",
+              E->lsholdBusy() ? 1 : 0, valid(cpw) ? 1 : 0));
         return false;
     }
     if (checkCooldown && now() - N.hostinvLoadAt < 25.0 && cpw == N.hostinvLoadPawn)
     {
-        L(F("save.host_load act=skip why=load_cooldown src=%s age_s=%.1f", why ? why : "host_load",
-            now() - N.hostinvLoadAt));
+        L(fmt("save.host_load act=skip why=load_cooldown src=%s age_s=%.1f", why ? why : "host_load",
+              now() - N.hostinvLoadAt));
         return false;
     }
     if (!hostinvHasLocalSave())
@@ -2174,8 +2158,8 @@ bool hostinvFollow(const char *why, bool checkCooldown = true, int wantHl = -1)
             bool ok = true;
             if (!Q.csWait)
                 ok = E->forcedAutoSave(err);
-            L(F("save.host_load act=pre_autosave ok=%d why=%s%s", ok ? 1 : 0, N.hostinvPendWhy.c_str(),
-                err.empty() ? "" : (" err=" + lf_q(err)).c_str()));
+            L(fmt("save.host_load act=pre_autosave ok=%d why=%s%s", ok ? 1 : 0, N.hostinvPendWhy.c_str(),
+                  err.empty() ? "" : (" err=" + lf_q(err)).c_str()));
         }
         else
         {
@@ -2211,7 +2195,7 @@ void hostinvPendPoll(double t)
     {
         std::string why = N.hostinvPendWhy;
         int phl = N.hostinvPendHl;
-        Lw(F("save.host_load act=pre_autosave_timeout why=%s elapsed_s=%.1f", why.c_str(), elapsed));
+        Lw(fmt("save.host_load act=pre_autosave_timeout why=%s elapsed_s=%.1f", why.c_str(), elapsed));
         hostinvExecLoad(why.c_str(), phl, false);
         N.hostinvPendAt.reset();
         N.hostinvPendWhy.clear();
@@ -2232,7 +2216,7 @@ void n7Boot(const std::string &cid, int kh)
     if (N.bootGo)
     {
         N.bootGo = false;
-        L(F("save.boot act=paired_loaded cli_n=%d kh=%d", R.n, kh));
+        L(fmt("save.boot act=paired_loaded cli_n=%d kh=%d", R.n, kh));
         return;
     }
     if (fl("hostinvsave", 1) == 1)
@@ -2240,11 +2224,11 @@ void n7Boot(const std::string &cid, int kh)
         if (R.n == 0 && !R.wc.has_value() && kh > 0 && client() && !E->lsholdBusy() &&
             (!N.shared || fl("n7shared") == 1))
         {
-            L(F("save.boot act=hostinvsave_bootstrap cli_n=0 kh=%d", kh));
+            L(fmt("save.boot act=hostinvsave_bootstrap cli_n=0 kh=%d", kh));
             hostinvFollow("boot_no_lshold");
             return;
         }
-        L(F("save.boot act=hostinvsave cli_n=%d kh=%d", R.n, kh));
+        L(fmt("save.boot act=hostinvsave cli_n=%d kh=%d", R.n, kh));
         return;
     }
     BootRec Rc = R;
@@ -2253,7 +2237,7 @@ void n7Boot(const std::string &cid, int kh)
     bool other = isOther(Rc, cid);
     if (!other && Rc.n <= kh)
     {
-        L(F("save.boot act=matched cid=%s cli_n=%d kh=%d catchup=%d", cid.c_str(), Rc.n, kh, Rc.n < kh ? 1 : 0));
+        L(fmt("save.boot act=matched cid=%s cli_n=%d kh=%d catchup=%d", cid.c_str(), Rc.n, kh, Rc.n < kh ? 1 : 0));
         if (fl("n7sv") == 1 && !N.shared && Q.n7Pair.kind == Pair::none)
         {
             Sv &v = svSt();
@@ -2281,8 +2265,8 @@ void n7Boot(const std::string &cid, int kh)
                 const double soon = std::max(now() + 2.0, csSpawnAt + fl("cscalm", 15));
                 if (Q.csNext > soon)
                     Q.csNext = soon;
-                L(F("save.csave1 act=arm_initial save=%s kh=%d delay_s=%.0f",
-                    diskNw.empty() ? "-" : sub8(diskNw).c_str(), kh, std::max(0.0, Q.csNext - now())));
+                L(fmt("save.csave1 act=arm_initial save=%s kh=%d delay_s=%.0f",
+                      diskNw.empty() ? "-" : sub8(diskNw).c_str(), kh, std::max(0.0, Q.csNext - now())));
             }
         }
         return;
@@ -2290,8 +2274,8 @@ void n7Boot(const std::string &cid, int kh)
     const char *kind = other ? "other_campaign" : "ahead";
     if (N.shared && fl("n7shared") != 1)
     {
-        L(F("save.boot act=skip why=shared_dir kind=%s cid=%s cli_cid=%s cli_n=%d kh=%d", kind, cid.c_str(),
-            ts(Rc.cid).c_str(), Rc.n, kh));
+        L(fmt("save.boot act=skip why=shared_dir kind=%s cid=%s cli_cid=%s cli_n=%d kh=%d", kind, cid.c_str(),
+              ts(Rc.cid).c_str(), Rc.n, kh));
         return;
     }
     std::optional<Row> pick;
@@ -2299,12 +2283,12 @@ void n7Boot(const std::string &cid, int kh)
         pick = svFind(kh, cid);
     if (!pick)
     {
-        L(F("save.boot act=skip why=no_paired_save kind=%s cid=%s cli_cid=%s cli_n=%d kh=%d n7sv=%d", kind, cid.c_str(),
-            ts(Rc.cid).c_str(), Rc.n, kh, fl("n7sv") == 1 ? 1 : 0));
+        L(fmt("save.boot act=skip why=no_paired_save kind=%s cid=%s cli_cid=%s cli_n=%d kh=%d n7sv=%d", kind,
+              cid.c_str(), ts(Rc.cid).c_str(), Rc.n, kh, fl("n7sv") == 1 ? 1 : 0));
         return;
     }
-    L(F("save.boot act=follow_paired kind=%s pick=%s pick_kh=%d cid=%s", kind, sub8(pick->guid).c_str(), pick->tot,
-        cid.c_str()));
+    L(fmt("save.boot act=follow_paired kind=%s pick=%s pick_kh=%d cid=%s", kind, sub8(pick->guid).c_str(), pick->tot,
+          cid.c_str()));
     N.bootGo = true;
     n7FollowImpl();
     if (N.snap && other)
@@ -2347,7 +2331,7 @@ void n7Early(double t, bool ok)
     {
         if (N.early && t - N.early->at > fl("qrbmax", 240) + 30)
         {
-            L(F("save.early act=timeout elapsed_s=%.0f", t - N.early->at));
+            L(fmt("save.early act=timeout elapsed_s=%.0f", t - N.early->at));
             N.early.reset();
         }
         return;
@@ -2359,12 +2343,12 @@ void n7Early(double t, bool ok)
         if (fl("n7early") != 1)
         {
             N.hldPendingAt = t;
-            L(F("save.early act=defer why=hostinvsave_n7early_off save=%s seq=%d kh=%d", g8.c_str(), n, kh));
+            L(fmt("save.early act=defer why=hostinvsave_n7early_off save=%s seq=%d kh=%d", g8.c_str(), n, kh));
             return;
         }
         if (!ok || fl("csave") != 1 || fl("qrollback") != 1)
         {
-            L(F("save.early act=skip why=blocked seq=%d", n));
+            L(fmt("save.early act=skip why=blocked seq=%d", n));
             return;
         }
         const bool loadRecent = N.hostinvLoadAt > -1e8 && (t - N.hostinvLoadAt) < 25.0;
@@ -2379,14 +2363,14 @@ void n7Early(double t, bool ok)
             e.his = true;
             e.rearmed = true;
             N.early = e;
-            L(F("save.early act=rearm why=hostinvsave_in_flight save=%s seq=%d kh=%d lshold=%d", g8.c_str(), n, kh,
-                E->lsholdBusy() ? 1 : 0));
+            L(fmt("save.early act=rearm why=hostinvsave_in_flight save=%s seq=%d kh=%d lshold=%d", g8.c_str(), n, kh,
+                  E->lsholdBusy() ? 1 : 0));
             return;
         }
         if ((Q.bootRec && !Q.bootRec->done) || !valid(pawn()) || joinBusy())
         {
             N.hldPendingAt = t;
-            L(F("save.early act=defer why=hostinvsave_boot save=%s seq=%d kh=%d", g8.c_str(), n, kh));
+            L(fmt("save.early act=defer why=hostinvsave_boot save=%s seq=%d kh=%d", g8.c_str(), n, kh));
             return;
         }
         const bool started = hostinvFollow("host_load_early", false, N.hl);
@@ -2401,12 +2385,12 @@ void n7Early(double t, bool ok)
             e.his = true;
             e.rearmed = !started;
             N.early = e;
-            L(F("save.early act=follow why=hostinvsave save=%s seq=%d kh=%d pend=%d", g8.c_str(), n, kh,
-                N.hostinvPendAt.has_value() ? 1 : 0));
+            L(fmt("save.early act=follow why=hostinvsave save=%s seq=%d kh=%d pend=%d", g8.c_str(), n, kh,
+                  N.hostinvPendAt.has_value() ? 1 : 0));
         }
         else
         {
-            L(F("save.early act=defer why=hostinvsave_load_fail save=%s seq=%d kh=%d", g8.c_str(), n, kh));
+            L(fmt("save.early act=defer why=hostinvsave_load_fail save=%s seq=%d kh=%d", g8.c_str(), n, kh));
         }
         return;
     }
@@ -2415,24 +2399,24 @@ void n7Early(double t, bool ok)
     bool always = fl("n7always") == 1;
     if (!N.dieGo && !always)
     {
-        L(F("save.early act=skip why=wait_world seq=%d save=%s kh=%d", n, g8.c_str(), kh));
+        L(fmt("save.early act=skip why=wait_world seq=%d save=%s kh=%d", n, g8.c_str(), kh));
         return;
     }
     if (N.stage != "idle")
     {
-        L(F("save.early act=skip why=busy seq=%d", n));
+        L(fmt("save.early act=skip why=busy seq=%d", n));
         return;
     }
     if (!ok || fl("csave") != 1 || fl("qrollback") != 1)
     {
-        L(F("save.early act=skip why=blocked seq=%d", n));
+        L(fmt("save.early act=skip why=blocked seq=%d", n));
         return;
     }
     bool die = N.dieGo;
     N.dieGo = false;
     if (kh >= 0)
         N.kh = kh;
-    L(F("save.early act=follow why=%s save=%s seq=%d kh=%d", die ? "both_died" : "n7always", g8.c_str(), n, kh));
+    L(fmt("save.early act=follow why=%s save=%s seq=%d kh=%d", die ? "both_died" : "n7always", g8.c_str(), n, kh));
     Early e;
     e.n = n;
     e.kh = kh;
@@ -2481,13 +2465,14 @@ void publishSettleLogs()
     if (N.readyLogPend)
     {
         N.readyLogPend = false;
-        L(F("save.host_ready kh=%d", N.kh ? *N.kh : -1));
+        L(fmt("save.host_ready kh=%d", N.kh ? *N.kh : -1));
     }
     if (N.loadLogPend)
     {
         N.loadLogPend = false;
         auto gen = E->hostGen();
-        L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, gen ? std::to_string(*gen).c_str() : "nil", N.kh ? *N.kh : -1));
+        L(fmt("save.host_load hl=%d gen=%s kh=%d", N.hl, gen ? std::to_string(*gen).c_str() : "nil",
+              N.kh ? *N.kh : -1));
     }
 }
 
@@ -2517,7 +2502,8 @@ void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, bool bumpHl, uin
                 E->vaultHostSave(g);
             }
         }
-        L(F("wpkg.freeze ok=1 hs=%d kh=%d save=%s loaded=%d", hs, forLoad ? khShown : kh, g.c_str(), hadWant ? 1 : 0));
+        L(fmt("wpkg.freeze ok=1 hs=%d kh=%d save=%s loaded=%d", hs, forLoad ? khShown : kh, g.c_str(),
+              hadWant ? 1 : 0));
         if (forLoad)
             publishSettleLogs();
     }
@@ -2526,13 +2512,13 @@ void wpFreezeFinish(int hs, int kh, bool forLoad, bool hadWant, bool bumpHl, uin
         // No load ran, so the readiness log keeps the settle kh; emit it before the freeze failure it preceded.
         if (forLoad)
             publishSettleLogs();
-        Lw(F("wpkg.freeze ok=0 hs=%d kh=%d err=%s", hs, kh, lf_q(e).c_str()));
+        Lw(fmt("wpkg.freeze ok=0 hs=%d kh=%d err=%s", hs, kh, lf_q(e).c_str()));
     }
     if (bumpHl && gen == N.wpGen)
     {
         N.hl += 1;
         auto hgen = E->hostGen();
-        L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, hgen ? std::to_string(*hgen).c_str() : "nil", khShown));
+        L(fmt("save.host_load hl=%d gen=%s kh=%d", N.hl, hgen ? std::to_string(*hgen).c_str() : "nil", khShown));
     }
 }
 
@@ -2598,11 +2584,11 @@ std::string wpAsk(int hs, int kh, const std::string &cid, bool ok, double t)
         return "";
     if (!ok)
     {
-        L(F("wpkg.ask ok=0 why=shared_dir hs=%d", hs));
+        L(fmt("wpkg.ask ok=0 why=shared_dir hs=%d", hs));
         return "";
     }
     if (N.wp)
-        L(F("wpkg.ask act=supersede hs=%d prev_hs=%d", hs, N.wp->hs));
+        L(fmt("wpkg.ask act=supersede hs=%d prev_hs=%d", hs, N.wp->hs));
     Wp w;
     w.id = "9" + wallId();
     w.hs = hs;
@@ -2622,13 +2608,14 @@ void wpTick(double t)
     {
         if (!E->sxWant(W.id))
         {
-            Lw(F("wpkg.ask ok=0 why=want_write_fail hs=%d", W.hs));
+            Lw(fmt("wpkg.ask ok=0 why=want_write_fail hs=%d", W.hs));
             N.wp.reset();
             return;
         }
         W.asked = true;
         W.at = t;
-        L(F("wpkg.ask ok=1 hs=%d kh=%d cid=%s req=%s", W.hs, W.kh, W.cid.empty() ? "-" : W.cid.c_str(), W.id.c_str()));
+        L(fmt("wpkg.ask ok=1 hs=%d kh=%d cid=%s req=%s", W.hs, W.kh, W.cid.empty() ? "-" : W.cid.c_str(),
+              W.id.c_str()));
         return;
     }
     std::string d;
@@ -2643,19 +2630,19 @@ void wpTick(double t)
         {
             N.wspWake = true;
             N.wspCheckedFile.clear();
-            L(F("wpkg.recv ok=1 hs=%d kh=%d cid=%s req=%s elapsed_s=%.1f bytes=%lld asked_hs=%d", hs, kh,
-                cid.empty() ? "-" : cid.c_str(), W.id.c_str(), t - W.at, sz, W.hs));
+            L(fmt("wpkg.recv ok=1 hs=%d kh=%d cid=%s req=%s elapsed_s=%.1f bytes=%lld asked_hs=%d", hs, kh,
+                  cid.empty() ? "-" : cid.c_str(), W.id.c_str(), t - W.at, sz, W.hs));
         }
         else
-            Lw(F("wpkg.recv ok=0 hs=%d err=%s", W.hs, lf_q(e).c_str()));
+            Lw(fmt("wpkg.recv ok=0 hs=%d err=%s", W.hs, lf_q(e).c_str()));
         E->sxWant("");
         N.wp.reset();
         return;
     }
     if (t - W.at > fl("wpkgwait", 180))
     {
-        Lw(F("wpkg.recv ok=0 why=timeout hs=%d elapsed_s=%.0f state=%s detail=%s", W.hs, t - W.at, st.c_str(),
-             lf_q(d).c_str()));
+        Lw(fmt("wpkg.recv ok=0 why=timeout hs=%d elapsed_s=%.0f state=%s detail=%s", W.hs, t - W.at, st.c_str(),
+               lf_q(d).c_str()));
         E->sxWant("");
         N.wp.reset();
     }
@@ -2709,7 +2696,7 @@ void wspTick(double t)
             if (t - W.at > fl("wsplicewait", 120))
             {
                 E->wspCancel();
-                Lw(F("wsplice.run ok=0 why=timeout save=%s elapsed_s=%.0f", sub8(W.guid).c_str(), t - W.at));
+                Lw(fmt("wsplice.run ok=0 why=timeout save=%s elapsed_s=%.0f", sub8(W.guid).c_str(), t - W.at));
                 N.wspLast = W.key;
                 N.wsp.reset();
                 N.wspCheckedFile.clear();
@@ -2720,12 +2707,12 @@ void wspTick(double t)
         if (st == "done")
         {
             wspRow(W);
-            L(F("wsplice.run ok=1 save=%s seq=%d hs=%d kh=%d elapsed_s=%.1f detail=%s", sub8(W.guid).c_str(), W.seq,
-                W.hs, W.kh, t - W.at, lf_q(d).c_str()));
+            L(fmt("wsplice.run ok=1 save=%s seq=%d hs=%d kh=%d elapsed_s=%.1f detail=%s", sub8(W.guid).c_str(), W.seq,
+                  W.hs, W.kh, t - W.at, lf_q(d).c_str()));
         }
         else
-            Lw(F("wsplice.run ok=0 state=%s save=%s hs=%d detail=%s", st.c_str(), sub8(W.guid).c_str(), W.hs,
-                 lf_q(d).c_str()));
+            Lw(fmt("wsplice.run ok=0 state=%s save=%s hs=%d detail=%s", st.c_str(), sub8(W.guid).c_str(), W.hs,
+                   lf_q(d).c_str()));
         N.wsp.reset();
         N.wspCheckedFile.clear();
         return;
@@ -2764,8 +2751,8 @@ void wspTick(double t)
         if (!N.wspWarned && t - N.wspSeenAt > fl("wpkgwait", 180))
         {
             N.wspWarned = true;
-            Lw(F("wsplice.wait ok=0 why=no_client_save hs=%d kh=%d bound=%d req=%s elapsed_s=%.0f", hs, kh,
-                 bound ? 1 : 0, req.c_str(), t - N.wspSeenAt));
+            Lw(fmt("wsplice.wait ok=0 why=no_client_save hs=%d kh=%d bound=%d req=%s elapsed_s=%.0f", hs, kh,
+                   bound ? 1 : 0, req.c_str(), t - N.wspSeenAt));
         }
         if (N.wspWarned)
             N.wspCheckedFile = file;
@@ -2787,7 +2774,7 @@ void wspTick(double t)
     {
         N.wspLast = key;
         N.wspCheckedFile = file;
-        Lw(F("wsplice.start ok=0 save=%s hs=%d err=%s", sub8(pick->guid).c_str(), hs, lf_q(e).c_str()));
+        Lw(fmt("wsplice.start ok=0 save=%s hs=%d err=%s", sub8(pick->guid).c_str(), hs, lf_q(e).c_str()));
         return;
     }
     Wsp w;
@@ -2801,8 +2788,8 @@ void wspTick(double t)
     w.at = t;
     w.run = true;
     N.wsp = w;
-    L(F("wsplice.start ok=1 save=%s seq=%d hs=%d kh=%d file=%s", sub8(pick->guid).c_str(), pick->seq, hs, kh,
-        lf_q(file).c_str()));
+    L(fmt("wsplice.start ok=1 save=%s seq=%d hs=%d kh=%d file=%s", sub8(pick->guid).c_str(), pick->seq, hs, kh,
+          lf_q(file).c_str()));
 }
 
 void n7Client()
@@ -2875,8 +2862,8 @@ void n7Client()
             N.kh.reset();
         N.cid = cid;
         N.shared = tag == n7Tag(n7Path());
-        L(F("save.session sess=%d hl=%d hs=%d kh=%s gen=%lld shared=%d", sess, hl, hs, ti(N.kh).c_str(), g,
-            N.shared ? 1 : 0));
+        L(fmt("save.session sess=%d hl=%d hs=%d kh=%s gen=%lld shared=%d", sess, hl, hs, ti(N.kh).c_str(), g,
+              N.shared ? 1 : 0));
         if (fl("n7reboot", 1) == 1 && Q.bootRec && Q.bootRec->done)
         {
             Id pw = pawn();
@@ -2884,7 +2871,7 @@ void n7Client()
             {
                 Q.bootRec->done = false;
                 Q.bootRec->n = csCount();
-                L(F("save.boot act=rearm sess=%d cli_n=%d", sess, Q.bootRec->n));
+                L(fmt("save.boot act=rearm sess=%d cli_n=%d", sess, Q.bootRec->n));
             }
         }
         n7Boot(cid, kh);
@@ -2893,7 +2880,7 @@ void n7Client()
     if (N.cid != std::optional<std::string>(cid) && fl("qnohold") != 1)
     {
         if (N.cid)
-            L(F("save.campaign act=changed from=%s to=%s gen=%lld", N.cid->c_str(), cid.c_str(), g));
+            L(fmt("save.campaign act=changed from=%s to=%s gen=%lld", N.cid->c_str(), cid.c_str(), g));
         N.cid = cid;
         N.g = g;
     }
@@ -2914,8 +2901,8 @@ void n7Client()
             p.cid = cid;
             p.at = t;
             Q.n7Pair = p;
-            L(F("save.csave1 act=%s hs=%d kh=%d cid=%s", ok ? "arm" : "skip_shared", hs, kh,
-                cid.empty() ? "-" : cid.c_str()));
+            L(fmt("save.csave1 act=%s hs=%d kh=%d cid=%s", ok ? "arm" : "skip_shared", hs, kh,
+                  cid.empty() ? "-" : cid.c_str()));
             Q.n7Pair.wp = wpAsk(hs, kh, cid, ok, t);
         }
     }
@@ -2943,32 +2930,33 @@ void n7Client()
             const bool inFlight = E->lsholdBusy() || N.hostinvPendAt.has_value() || loadRecent;
             const bool forceRearmed = e.rearmed && !inFlight;
             if (!forceRearmed && (kh == e.kh || e.completed))
-                L(F("save.early act=matched hl=%d kh=%d elapsed_s=%.1f his=1 in_flight=%d", hl, kh, t - e.at,
-                    inFlight ? 1 : 0));
+                L(fmt("save.early act=matched hl=%d kh=%d elapsed_s=%.1f his=1 in_flight=%d", hl, kh, t - e.at,
+                      inFlight ? 1 : 0));
             else if (!forceRearmed && e.kh >= 0 && kh > e.kh && fl("n7samepair", 1) == 1)
-                L(F("save.early act=same_pair hl=%d kh=%d early_kh=%d delta=%d his=1 in_flight=%d", hl, kh, e.kh,
-                    kh - e.kh, inFlight ? 1 : 0));
+                L(fmt("save.early act=same_pair hl=%d kh=%d early_kh=%d delta=%d his=1 in_flight=%d", hl, kh, e.kh,
+                      kh - e.kh, inFlight ? 1 : 0));
             else if (inFlight)
-                L(F("save.early act=matched_in_flight hl=%d kh=%d early_kh=%d elapsed_s=%.1f", hl, kh, e.kh, t - e.at));
+                L(fmt("save.early act=matched_in_flight hl=%d kh=%d early_kh=%d elapsed_s=%.1f", hl, kh, e.kh,
+                      t - e.at));
             else if (ok && fl("csave") == 1 && fl("qrollback") == 1)
             {
-                L(F("save.early act=retry_hostinv hl=%d kh=%d early_kh=%d%s", hl, kh, e.kh,
-                    forceRearmed ? " why=rearmed" : ""));
+                L(fmt("save.early act=retry_hostinv hl=%d kh=%d early_kh=%d%s", hl, kh, e.kh,
+                      forceRearmed ? " why=rearmed" : ""));
                 hostinvFollow("host_load_early_retry", false, hl);
             }
         }
         else if (kh == e.kh)
-            L(F("save.early act=matched hl=%d kh=%d elapsed_s=%.1f", hl, kh, t - e.at));
+            L(fmt("save.early act=matched hl=%d kh=%d elapsed_s=%.1f", hl, kh, t - e.at));
         else if (e.kh >= 0 && kh > e.kh && fl("n7samepair", 1) == 1)
-            L(F("save.early act=same_pair hl=%d kh=%d early_kh=%d delta=%d", hl, kh, e.kh, kh - e.kh));
+            L(fmt("save.early act=same_pair hl=%d kh=%d early_kh=%d delta=%d", hl, kh, e.kh, kh - e.kh));
         else if (N.stage != "idle")
         {
             N.again = true;
-            L(F("save.early act=queue_retry hl=%d kh=%d early_kh=%d", hl, kh, e.kh));
+            L(fmt("save.early act=queue_retry hl=%d kh=%d early_kh=%d", hl, kh, e.kh));
         }
         else
         {
-            L(F("save.early act=retry_now hl=%d kh=%d early_kh=%d", hl, kh, e.kh));
+            L(fmt("save.early act=retry_now hl=%d kh=%d early_kh=%d", hl, kh, e.kh));
             n7FollowImpl();
         }
     }
@@ -2981,9 +2969,9 @@ void n7Client()
         bool always = fl("n7always") == 1;
         bool cut = his || N.g != std::optional<long long>(g) || die;
         if (die)
-            L(F("save.host_load act=follow why=both_died hl=%d", hl));
+            L(fmt("save.host_load act=follow why=both_died hl=%d", hl));
         else if (!cut && always)
-            L(F("save.host_load act=follow why=n7always hl=%d gen=%lld", hl, g));
+            L(fmt("save.host_load act=follow why=n7always hl=%d gen=%lld", hl, g));
         if (his && cut && ok && fl("csave") == 1 && fl("qrollback") == 1)
         {
             if (E->lsholdBusy() || !valid(cpw))
@@ -3001,13 +2989,13 @@ void n7Client()
             N.hl = hl;
             N.g = g;
             if (!cut && !always)
-                L(F("save.host_load act=skip why=no_step_loss hl=%d gen=%lld", hl, g));
+                L(fmt("save.host_load act=skip why=no_step_loss hl=%d gen=%lld", hl, g));
             else if (!his && N.stage != "idle")
-                L(F("save.host_load act=skip why=busy hl=%d", hl));
+                L(fmt("save.host_load act=skip why=busy hl=%d", hl));
             else if (!ok)
-                L(F("save.host_load act=skip why=shared_dir hl=%d gen=%lld", hl, g));
+                L(fmt("save.host_load act=skip why=shared_dir hl=%d gen=%lld", hl, g));
             else if (fl("csave") != 1 || fl("qrollback") != 1)
-                L(F("save.host_load act=skip why=flags_off hl=%d", hl));
+                L(fmt("save.host_load act=skip why=flags_off hl=%d", hl));
             else
                 n7FollowImpl();
         }
@@ -3151,7 +3139,7 @@ void n7Host()
         if (loadedGuid.size() == 32 && loadedGuid != "none" && E->vaultHostMetaReady(loadedGuid))
         {
             N.pendEarly = true;
-            L(F("save.host_load act=early save=%s elapsed_s=%.1f", loadedGuid.substr(0, 8).c_str(), t - *N.pend));
+            L(fmt("save.host_load act=early save=%s elapsed_s=%.1f", loadedGuid.substr(0, 8).c_str(), t - *N.pend));
             wpFreezeBegin(loadedGuid, true, false);
         }
     }
@@ -3185,12 +3173,12 @@ void n7Host()
         }
         else if (wasFirst)
         {
-            L(F("save.host_ready kh=%d", *N.kh));
+            L(fmt("save.host_ready kh=%d", *N.kh));
         }
         else if (!deferHl)
         {
             auto gen = E->hostGen();
-            L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, gen ? std::to_string(*gen).c_str() : "nil", *N.kh));
+            L(fmt("save.host_load hl=%d gen=%s kh=%d", N.hl, gen ? std::to_string(*gen).c_str() : "nil", *N.kh));
         }
         if (loadWillRun && earlyLoaded)
         {
@@ -3199,8 +3187,8 @@ void n7Host()
             {
                 N.hl += 1;
                 auto hgen = E->hostGen();
-                L(F("save.host_load hl=%d gen=%s kh=%d", N.hl, hgen ? std::to_string(*hgen).c_str() : "nil",
-                    N.kh ? *N.kh : -1));
+                L(fmt("save.host_load hl=%d gen=%s kh=%d", N.hl, hgen ? std::to_string(*hgen).c_str() : "nil",
+                      N.kh ? *N.kh : -1));
             }
             publishSettleLogs();
         }
@@ -3234,7 +3222,7 @@ void n7Host()
         {
             N.hsvKhT = -1;
             N.hsvSigT.reset();
-            L(F("join.host_autosave ok=0 why=blocked try=%d retry_s=%.0f", N.hsvN, fl("sxhsavegap", 20)));
+            L(fmt("join.host_autosave ok=0 why=blocked try=%d retry_s=%.0f", N.hsvN, fl("sxhsavegap", 20)));
         }
         else
         {
@@ -3244,10 +3232,10 @@ void n7Host()
             bool ok = E->joinAutoSave(e);
             N.hsvKhA = E->hostLogSize();
             N.hsvSigA = n7Sig();
-            L(F("join.host_autosave ok=%d try=%d%s", ok ? 1 : 0, N.hsvN,
-                e.empty() ? "" : (" detail=" + lf_q(e)).c_str()));
-            L(F("join.host_autosave act=probe try=%d t=%.1f kh_trig=%d kh_after=%d sig_before=%s sig_after=%s", N.hsvN,
-                t, N.hsvKhT, N.hsvKhA, ts(N.hsvSigT).c_str(), ts(N.hsvSigA).c_str()));
+            L(fmt("join.host_autosave ok=%d try=%d%s", ok ? 1 : 0, N.hsvN,
+                  e.empty() ? "" : (" detail=" + lf_q(e)).c_str()));
+            L(fmt("join.host_autosave act=probe try=%d t=%.1f kh_trig=%d kh_after=%d sig_before=%s sig_after=%s",
+                  N.hsvN, t, N.hsvKhT, N.hsvKhA, ts(N.hsvSigT).c_str(), ts(N.hsvSigA).c_str()));
         }
     }
     if (t >= N.pollAt)
@@ -3273,14 +3261,14 @@ void n7Host()
             if (std::string hc = hostReadCid(); !hc.empty())
                 N.cid = hc;
             N.sxLd = false;
-            L(F("save.host_save hs=%d kh=%d", N.hs, *N.kh));
+            L(fmt("save.host_save hs=%d kh=%d", N.hs, *N.kh));
             if (N.hsvKhT >= 0)
             {
                 auto sigD = n7Sig();
-                L(F("join.host_autosave act=detected try=%d hs=%d elapsed_s=%.1f kh_trig=%d kh_after=%d kh_det=%d "
-                    "sig_before=%s sig_after=%s sig_det=%s",
-                    N.hsvN, N.hs, t - N.hsvAt, N.hsvKhT, N.hsvKhA, *N.kh, ts(N.hsvSigT).c_str(), ts(N.hsvSigA).c_str(),
-                    ts(sigD).c_str()));
+                L(fmt("join.host_autosave act=detected try=%d hs=%d elapsed_s=%.1f kh_trig=%d kh_after=%d kh_det=%d "
+                      "sig_before=%s sig_after=%s sig_det=%s",
+                      N.hsvN, N.hs, t - N.hsvAt, N.hsvKhT, N.hsvKhA, *N.kh, ts(N.hsvSigT).c_str(),
+                      ts(N.hsvSigA).c_str(), ts(sigD).c_str()));
                 N.hsvKhT = -1;
             }
             wpFreezeBegin("", false);
@@ -3296,8 +3284,8 @@ bool cs1Due(bool frozen, double t)
     if (fl("cswc", 1) == 1 && !T.cid.empty() && Q.apW != std::optional<std::string>(T.cid))
     {
         Q.n7Pair = Pair{};
-        L(F("save.csave1 ok=0 why=other_campaign hs=%d wc=%s cid=%s", T.hs, Q.apW ? Q.apW->c_str() : "unknown",
-            T.cid.c_str()));
+        L(fmt("save.csave1 ok=0 why=other_campaign hs=%d wc=%s cid=%s", T.hs, Q.apW ? Q.apW->c_str() : "unknown",
+              T.cid.c_str()));
         return false;
     }
     if (N.made && N.stage != "idle")
@@ -3317,7 +3305,7 @@ bool cs1Due(bool frozen, double t)
         if (uiDeferSerial != T.serial)
         {
             uiDeferSerial = T.serial;
-            L(F("save.csave1 act=defer why=ui_busy hs=%d serial=%llu", T.hs, (unsigned long long)T.serial));
+            L(fmt("save.csave1 act=defer why=ui_busy hs=%d serial=%llu", T.hs, (unsigned long long)T.serial));
         }
         return false;
     }
@@ -3332,8 +3320,8 @@ int cs1Rec(int n, std::string &wp)
     wp = T.wp.empty() ? "-" : T.wp;
     if (Q.n7Pair.kind == Pair::table && Q.n7Pair.serial == T.serial)
         Q.n7Pair = Pair{};
-    L(F("save.csave1 ok=1 hs=%d kh=%d cid=%s cli_n=%d next_hs=%d", T.hs, T.kh, T.cid.empty() ? "-" : T.cid.c_str(), n,
-        Q.n7Pair.kind == Pair::table ? Q.n7Pair.hs : 0));
+    L(fmt("save.csave1 ok=1 hs=%d kh=%d cid=%s cli_n=%d next_hs=%d", T.hs, T.kh, T.cid.empty() ? "-" : T.cid.c_str(), n,
+          Q.n7Pair.kind == Pair::table ? Q.n7Pair.hs : 0));
     return T.kh;
 }
 
@@ -3356,7 +3344,7 @@ void record(const std::string &why)
         }
     if (E->writeText("client_applied.txt", o))
     {
-        L(F("save.csave ok=1 why=%s events=%d", lf_q(why).c_str(), n));
+        L(fmt("save.csave ok=1 why=%s events=%d", lf_q(why).c_str(), n));
         Q.csBase = n;
         Q.n7SavedAt = now();
         std::string wp = "-";
@@ -3548,7 +3536,7 @@ Counts &applied()
             r.wc = Q.apW;
             Q.bootRec = r;
             Q.apFresh = n > 0;
-            L(F("save.applied act=loaded events=%d", n));
+            L(fmt("save.applied act=loaded events=%d", n));
         }
     }
     return Q.ap;
@@ -3567,7 +3555,7 @@ bool qlSettled()
     if (now() - *Q.qlT0 >= fl("qlsettle", 60))
     {
         Q.qlOk = true;
-        Lw(F("save.ql_settled act=timeout wait_s=%d", (int)fl("qlsettle", 60)));
+        Lw(fmt("save.ql_settled act=timeout wait_s=%d", (int)fl("qlsettle", 60)));
     }
     return Q.qlOk;
 }
@@ -3623,7 +3611,7 @@ void joinTick()
     {
         if (d <= joinm + 5)
         {
-            L(F("join.tp ok=1 dist_m=%.0f", d));
+            L(fmt("join.tp ok=1 dist_m=%.0f", d));
             J.want.reset();
             J.waitT.reset();
             J.tries.reset();
@@ -3647,7 +3635,7 @@ void joinTick()
         return;
     if (d <= joinm)
     {
-        L(F("join.tp act=skip why=%s dist_m=%.0f", lf_q(*J.want).c_str(), d));
+        L(fmt("join.tp act=skip why=%s dist_m=%.0f", lf_q(*J.want).c_str(), d));
         J.want.reset();
         J.tries.reset();
         return;
@@ -3668,8 +3656,8 @@ void joinTick()
     }
     J.untilT = t + 1;
     J.waitT = t + 60;
-    L(F("join.tp act=pull why=%s dist_m=%.0f leash_m=%s", lf_q(*J.want).c_str(), d,
-        E->flagText("joinm", "10").c_str()));
+    L(fmt("join.tp act=pull why=%s dist_m=%.0f leash_m=%s", lf_q(*J.want).c_str(), d,
+          E->flagText("joinm", "10").c_str()));
 }
 
 void kitTick()
@@ -3770,8 +3758,8 @@ void kitTick()
         }
     }
     E->writeText("kit_done.txt", cid + "\n");
-    L(F("save.kit ok=1 cid=%s given=%d had=%d items=%s", cid.c_str(), (int)given.size(), had,
-        lf_q(join(given, ",")).c_str()));
+    L(fmt("save.kit ok=1 cid=%s given=%d had=%d items=%s", cid.c_str(), (int)given.size(), had,
+          lf_q(join(given, ",")).c_str()));
 }
 
 // Parses "<seq>[@<ep>:<idx>],<event>"; untagged entries (older hosts, boot-time Q.pend) yield ep = idx = 0.
@@ -3860,8 +3848,8 @@ void questIn()
             Q.rbQueue->push_back({rest, ep, idx});
             size_t n = Q.rbQueue->size();
             if (n == 1 || n % 25 == 0)
-                Ld(F("save.quest act=hold why=rb_wait seq=%lld q=%d held_s=%.0f ev=%s", seq, (int)n, t - Q.rbWait->at,
-                     lf_q(rest).c_str()));
+                Ld(fmt("save.quest act=hold why=rb_wait seq=%lld q=%d held_s=%.0f ev=%s", seq, (int)n, t - Q.rbWait->at,
+                       lf_q(rest).c_str()));
         }
         else if (Q.csWait)
         {
@@ -3870,12 +3858,12 @@ void questIn()
             Q.csQueue->push_back({rest, ep, idx});
             size_t n = Q.csQueue->size();
             if (n == 1 || n % 25 == 0)
-                Ld(F("save.quest act=hold why=cs_wait seq=%lld q=%d ev=%s", seq, (int)n, lf_q(rest).c_str()));
+                Ld(fmt("save.quest act=hold why=cs_wait seq=%lld q=%d ev=%s", seq, (int)n, lf_q(rest).c_str()));
         }
         else if (covered_now(rest, ep, idx))
         {
             Q.csDirty = true;
-            Ld(F("save.quest act=skip why=covered seq=%lld ev=%s", seq, lf_q(rest).c_str()));
+            Ld(fmt("save.quest act=skip why=covered seq=%lld ev=%s", seq, lf_q(rest).c_str()));
         }
         else
         {
@@ -3891,9 +3879,9 @@ void questIn()
             else
                 Q.skipped += 1;
             std::string tail = r.ok ? (r.hasWhy ? " why=" + lf_q(r.why) : std::string()) : (" err=" + lf_q(r.why));
-            Ld(F("save.quest ok=%d seq=%lld kind=%s res=%s a=%s b=%s c=%s sid=%s%s", r.ok ? 1 : 0, seq, v.kind.c_str(),
-                 r.ok ? trv(r).c_str() : "err", ts(v.a).c_str(), ts(v.b).c_str(), ts(v.c).c_str(), ts(v.sid).c_str(),
-                 tail.c_str()));
+            Ld(fmt("save.quest ok=%d seq=%lld kind=%s res=%s a=%s b=%s c=%s sid=%s%s", r.ok ? 1 : 0, seq,
+                   v.kind.c_str(), r.ok ? trv(r).c_str() : "err", ts(v.a).c_str(), ts(v.b).c_str(), ts(v.c).c_str(),
+                   ts(v.sid).c_str(), tail.c_str()));
         }
     }
 }
@@ -3939,7 +3927,7 @@ void csTick()
                 Q.gapN = 0;
                 Q.csLoads += 1;
                 Q.cuDone = false;
-                Ld(F("save.quest act=gap_catchup host_n=%d have=%d loads=%d", (int)*hn, have, Q.csLoads));
+                Ld(fmt("save.quest act=gap_catchup host_n=%d have=%d loads=%d", (int)*hn, have, Q.csLoads));
             }
         }
         else
@@ -3972,11 +3960,11 @@ void csTick()
                 else
                     Q.skipped += 1;
                 std::string tail = r.ok ? (r.hasWhy ? " why=" + lf_q(r.why) : std::string()) : (" err=" + lf_q(r.why));
-                Ld(F("save.quest act=drain ok=%d res=%s ev=%s%s", r.ok ? 1 : 0, r.ok ? trv(r).c_str() : "err",
-                     lf_q(qe.ev).c_str(), tail.c_str()));
+                Ld(fmt("save.quest act=drain ok=%d res=%s ev=%s%s", r.ok ? 1 : 0, r.ok ? trv(r).c_str() : "err",
+                       lf_q(qe.ev).c_str(), tail.c_str()));
             }
         }
-        L(F("save.csave act=drain queued=%zu applied=%d", Q.csQueue->size(), okN));
+        L(fmt("save.csave act=drain queued=%zu applied=%d", Q.csQueue->size(), okN));
         Q.csQueue.reset();
         Q.csDirty = true;
         Q.csAt = t;
@@ -4025,8 +4013,8 @@ void csTick()
                 Q.csRefused = (Q.csRefused ? *Q.csRefused : 0) + 1;
                 int rf = *Q.csRefused;
                 if (rf <= 3 || rf % 10 == 0)
-                    Lw(F("save.csave ok=0 why=refused try=%d retry_s=%d calm_s=%d", rf, (int)fl("csretry", 20),
-                         (int)fl("cscalm", 15)));
+                    Lw(fmt("save.csave ok=0 why=refused try=%d retry_s=%d calm_s=%d", rf, (int)fl("csretry", 20),
+                           (int)fl("cscalm", 15)));
                 Q.csWait.reset();
                 Q.csSnap.reset();
                 Q.csDirty = true;
@@ -4051,8 +4039,8 @@ void csTick()
         if (!ok)
             E->emSaveEnd("csave forcedAutoSave failed");
         if (!Q.csRefused)
-            L(F("save.csave act=autosave ok=%d leave=%d%s", ok ? 1 : 0, Q.csLeave ? 1 : 0,
-                ok ? "" : (" err=" + lf_q(e)).c_str()));
+            L(fmt("save.csave act=autosave ok=%d leave=%d%s", ok ? 1 : 0, Q.csLeave ? 1 : 0,
+                  ok ? "" : (" err=" + lf_q(e)).c_str()));
         Q.csNext = t;
         if (ok)
         {
@@ -4106,8 +4094,8 @@ int leaveAsk(std::string &why)
     applied();
     if (fl("cswc", 1) == 1 && Q.apW != N.cid)
     {
-        why = F("the loaded world is campaign %s and the host is on %s: no save (it would be a false pair)",
-                Q.apW ? Q.apW->c_str() : "unknown", N.cid->c_str());
+        why = fmt("the loaded world is campaign %s and the host is on %s: no save (it would be a false pair)",
+                  Q.apW ? Q.apW->c_str() : "unknown", N.cid->c_str());
         return 0;
     }
     if (N.shared && fl("n7shared") != 1)
@@ -4151,7 +4139,7 @@ int leaveAsk(std::string &why)
     Q.csNext = t;
     Q.lvOn = true;
     Q.lvAt = t;
-    why = F("client save started (campaign %s, %d host steps applied)", N.cid->c_str(), sum(*Q.csSnap));
+    why = fmt("client save started (campaign %s, %d host steps applied)", N.cid->c_str(), sum(*Q.csSnap));
     return 1;
 }
 
@@ -4164,7 +4152,7 @@ bool leaveWait()
     if (!Q.csWait && !V.recPend)
     {
         Q.lvOn = false;
-        L(F("save.leave act=done ok=%d elapsed_s=%.1f", Q.csRefused ? 0 : 1, t - Q.lvAt));
+        L(fmt("save.leave act=done ok=%d elapsed_s=%.1f", Q.csRefused ? 0 : 1, t - Q.lvAt));
         return false;
     }
     if (t >= Q.lvAt + fl("clqwait", 12))
@@ -4175,7 +4163,7 @@ bool leaveWait()
             E->emSaveEnd("leaveWait timeout");
         }
         Q.lvOn = false;
-        Lw(F("save.leave ok=0 why=timeout elapsed_s=%.0f", t - Q.lvAt));
+        Lw(fmt("save.leave ok=0 why=timeout elapsed_s=%.0f", t - Q.lvAt));
         return false;
     }
     return true;
@@ -4217,9 +4205,9 @@ std::string n7HL()
         N.sxLd = true;
         if (fl("sxjoin") == 1)
             E->sxHost(-1);
-        L(F("save.hld act=notify seq=%d save=%s kh=%d", n, N.hldGuid.substr(0, 8).c_str(), N.hldKh));
+        L(fmt("save.hld act=notify seq=%d save=%s kh=%d", n, N.hldGuid.substr(0, 8).c_str(), N.hldKh));
     }
-    return F("%d,%d,%s", N.hldN, N.hldKh, N.hldGuid.c_str());
+    return fmt("%d,%d,%s", N.hldN, N.hldKh, N.hldGuid.c_str());
 }
 
 std::string n7B()
@@ -4229,7 +4217,7 @@ std::string n7B()
     n7St();
     if (!N.tag)
         N.tag = n7Tag(n7Path());
-    return F(",%d,%d,%d,%s", N.hl, N.hs, N.kh ? *N.kh : -1, N.tag->c_str());
+    return fmt(",%d,%d,%d,%s", N.hl, N.hs, N.kh ? *N.kh : -1, N.tag->c_str());
 }
 
 bool n7Rw(const std::string &q)
@@ -4368,8 +4356,8 @@ void tick100_kit()
 
 std::string status()
 {
-    return F("save: n7 %s hl=%d hs=%d kh=%s pairs=%d csLoads=%d csWait=%s rbWait=%s pair=%d", N.stage.c_str(), N.hl,
-             N.hs, ti(N.kh).c_str(), (int)V.rows.size(), Q.csLoads, tb(Q.csWait.has_value()).c_str(),
-             tb(Q.rbWait.has_value()).c_str(), (int)Q.n7Pair.kind);
+    return fmt("save: n7 %s hl=%d hs=%d kh=%s pairs=%d csLoads=%d csWait=%s rbWait=%s pair=%d", N.stage.c_str(), N.hl,
+               N.hs, ti(N.kh).c_str(), (int)V.rows.size(), Q.csLoads, tb(Q.csWait.has_value()).c_str(),
+               tb(Q.rbWait.has_value()).c_str(), (int)Q.n7Pair.kind);
 }
 } // namespace s2m_save

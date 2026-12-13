@@ -38,43 +38,7 @@ std::string g_pendJoinPuid;
 std::string g_pendProbeCode;
 std::vector<std::pair<std::string, std::string>> g_pendScan;
 
-std::string lf_quote(std::string_view s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-    {
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    }
-    if (!need)
-        return std::string(s);
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back(static_cast<char>(c));
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back(static_cast<char>(c));
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 std::wstring u2w_local(std::string_view s)
 {
@@ -713,7 +677,7 @@ bool eos_copy_code_toast()
         return false;
     }
     bool copied = copy_clipboard_u8(code);
-    x0::logf("eos.code_copy ok=%d code=%s", copied ? 1 : 0, lf_quote(code).c_str());
+    x0::logf("eos.code_copy ok=%d code=%s", copied ? 1 : 0, lf_q(code).c_str());
     std::string msg = replace_token(nola_text::tx(nola_text::T::eos_code_copied), "{code}", code);
     x0::ui_msg("nola_clip", msg, 6);
     return copied;

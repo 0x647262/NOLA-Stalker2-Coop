@@ -178,7 +178,7 @@ Ref seq_asset(std::string_view full)
     else
     {
         g_paMiss.emplace(full);
-        LOG("body.anim_clip ok=0 path=" + lf_quote(full));
+        LOG("body.anim_clip ok=0 path=" + lf_q(full));
     }
     return q;
 }
@@ -245,7 +245,7 @@ Ref pa_asset(const std::string &rel)
     else
     {
         g_paMiss.insert(full);
-        LOG("body.anim_clip ok=0 path=" + lf_quote(full));
+        LOG("body.anim_clip ok=0 path=" + lf_q(full));
     }
     return q;
 }
@@ -689,7 +689,7 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
     }
     P.hitTok.reset();
     if (const char *hw = lg::cust_hold_step(C, P.ch, mv.act, now - r.recv, now))
-        LOG(fmt("body.anim_hold_cust why=%s id=%s tok=%s upper=%d dt_s=%.1f", lf_quote(hw).c_str(), P.ch.id.c_str(),
+        LOG(fmt("body.anim_hold_cust why=%s id=%s tok=%s upper=%d dt_s=%.1f", lf_q(hw).c_str(), P.ch.id.c_str(),
                 P.ch.tok.c_str(), P.ch.upper ? 1 : 0, now - P.ch.t0));
     if (P.ch.on)
     {
@@ -870,7 +870,7 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         }
         if (why)
             LOG(fmt("body.anim_loot_phase tok=%s from=%d to=%d why=%s dt_s=%.1f", P.lh.tok.c_str(), ph0, P.lh.ph,
-                    lf_quote(why).c_str(), now - P.lh.t0));
+                    lf_q(why).c_str(), now - P.lh.t0));
         if (hs)
         {
             P.acSt = std::string(hs);
@@ -903,7 +903,7 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
         }
         if (why)
             LOG(fmt("body.anim_pda_phase tok=%s from=%d to=%d why=%s dt_s=%.1f", P.pda.tok.c_str(), ph0, P.pda.ph,
-                    lf_quote(why).c_str(), now - P.pda.t0));
+                    lf_q(why).c_str(), now - P.pda.t0));
         if (ps)
         {
             P.acSt = std::string(ps);
@@ -1044,7 +1044,7 @@ void pa_clips(Body &P, Pm &Q, const Ref &ai, double speed, double vx, double vy,
             isAc = false;
         }
         else
-            LOG(fmt("body.anim_samp ok=0 clip=%s", lf_quote(sc).c_str()));
+            LOG(fmt("body.anim_samp ok=0 clip=%s", lf_q(sc).c_str()));
     }
     static lg::PaEnt rEnt{"acrl", "pt", "", 0.0, false};
     if (!pick && isAc && P.acRel)
@@ -1707,8 +1707,8 @@ void act_unmapped_note(const std::string &name, const Ref &comp)
 {
     if (FL("nlogdebug", 0) == 0 || g_unmappedSeen.size() >= 256 || !g_unmappedSeen.insert(name).second)
         return;
-    LOG(x0::LogLevel::Debug, fmt("body.local_act_unmapped montage=%s comp=%s", lf_quote(name).c_str(),
-                                 lf_quote(x0::obj_name(comp)).c_str()));
+    LOG(x0::LogLevel::Debug,
+        fmt("body.local_act_unmapped montage=%s comp=%s", lf_q(name).c_str(), lf_q(x0::obj_name(comp)).c_str()));
 }
 void ensure_anim_ov()
 {
@@ -1822,8 +1822,8 @@ void abp_guard()
             }
             LOG(fmt(
                 "body.abp_missing role=%s obj=%s ctl=%s/%s inst=%s human=%s mode=%s hidden=%s dist_cm=%.0f emission=%s",
-                tag.c_str(), lf_quote(name).c_str(), hm ? lg::inum(h).c_str() : "nil", hm ? lg::inum(m).c_str() : "nil",
-                lf_quote(nm(ai)).c_str(), tf(hum), mode.c_str(), hid.c_str(), d >= 0 ? d * 100.0 : -1.0, em.c_str()));
+                tag.c_str(), lf_q(name).c_str(), hm ? lg::inum(h).c_str() : "nil", hm ? lg::inum(m).c_str() : "nil",
+                lf_q(nm(ai)).c_str(), tf(hum), mode.c_str(), hid.c_str(), d >= 0 ? d * 100.0 : -1.0, em.c_str()));
         }
         if ((tag != "other" && md >= 2 && gate && (tag == "target" || owns_avatar())) ||
             (tag == "other" && md >= 3 && host && gate))
@@ -1836,7 +1836,7 @@ void abp_guard()
         for (size_t i = 0; i < names.size() && i < 12; i++)
             j += (i ? "," : "") + names[i];
         LOG(fmt("body.abp_census alive=%d bad=%d emission=%s list=%s", n, bad, em.c_str(),
-                j.empty() ? "none" : lf_quote(j).c_str()));
+                j.empty() ? "none" : lf_q(j).c_str()));
     }
     for (const Act &a : acts)
     {
@@ -1921,7 +1921,7 @@ void abp_guard()
                     body_lost();
             }
             LOG(fmt("body.abp_recycle ok=%s role=%s obj=%s n=%d cap=%d win_s=600", tf(okD), role.c_str(),
-                    lf_quote(a.name).c_str(), (int)G.kill[role].size(), (int)cap));
+                    lf_q(a.name).c_str(), (int)G.kill[role].size(), (int)cap));
         }
     }
 }
@@ -1973,8 +1973,8 @@ std::string ac_poll(const Ref &pawn)
         {
             g_acN++;
             if (g_acN <= 50 || g_acN % 50 == 0)
-                LOG(fmt("body.local_ix act=%s%d obj=%s n=%d stat=%s", g_acTx.id->c_str(), g_acTx.seq,
-                        lf_quote(act).c_str(), g_acN, lf_quote(s2m_ixtap::stat()).c_str()));
+                LOG(fmt("body.local_ix act=%s%d obj=%s n=%d stat=%s", g_acTx.id->c_str(), g_acTx.seq, lf_q(act).c_str(),
+                        g_acN, lf_q(s2m_ixtap::stat()).c_str()));
         }
     }
     if (g_acTx.lhOn)
@@ -2094,7 +2094,7 @@ std::string ac_poll(const Ref &pawn)
                 g_acTx.id.reset();
                 g_holdMo.reset();
                 g_holdAi.reset();
-                LOG(fmt("body.local_act_hold_end why=suppress montage=%s", lf_quote(name).c_str()));
+                LOG(fmt("body.local_act_hold_end why=suppress montage=%s", lf_q(name).c_str()));
             }
             key.clear();
             name.clear();
@@ -2119,8 +2119,8 @@ std::string ac_poll(const Ref &pawn)
                 g_acTx.at = now;
                 g_acN++;
                 if (g_acN <= 50 || g_acN % 50 == 0)
-                    LOG(fmt("body.local_act_hold act=%s%d src=%s n=%d", hitId.c_str(), g_acTx.seq,
-                            lf_quote(name).c_str(), g_acN));
+                    LOG(fmt("body.local_act_hold act=%s%d src=%s n=%d", hitId.c_str(), g_acTx.seq, lf_q(name).c_str(),
+                            g_acN));
                 key.clear();
             }
             else
@@ -2136,7 +2136,7 @@ std::string ac_poll(const Ref &pawn)
             g_holdAi.reset();
             g_acN++;
             if (g_acN <= 50 || g_acN % 50 == 0)
-                LOG(fmt("body.local_act act=%s%d src=%s n=%d", g_acTx.id->c_str(), g_acTx.seq, lf_quote(name).c_str(),
+                LOG(fmt("body.local_act act=%s%d src=%s n=%d", g_acTx.id->c_str(), g_acTx.seq, lf_q(name).c_str(),
                         g_acN));
         }
     }

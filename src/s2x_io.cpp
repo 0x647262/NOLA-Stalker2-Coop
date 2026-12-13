@@ -1570,41 +1570,8 @@ bool set_session_role(std::string_view r, std::string_view why)
         return false;
     }
     s.cur = want;
-    auto lf_q = [](std::string_view sv) {
-        if (sv.empty())
-            return std::string("\"\"");
-        bool need = false;
-        for (unsigned char c : sv)
-            if (c <= ' ' || c == '"' || c == '\\')
-            {
-                need = true;
-                break;
-            }
-        if (!need)
-            return std::string(sv);
-        std::string o;
-        o.reserve(sv.size() + 2);
-        o.push_back('"');
-        for (unsigned char c : sv)
-        {
-            if (c == '"' || c == '\\')
-            {
-                o.push_back('\\');
-                o.push_back((char)c);
-            }
-            else if (c == '\n')
-                o += "\\n";
-            else if (c == '\r')
-                o += "\\r";
-            else if (c == '\t')
-                o += "\\t";
-            else
-                o.push_back((char)c);
-        }
-        o.push_back('"');
-        return o;
-    };
-    logf("role.switch from=%s to=%s why=%s boot=%s", was->c_str(), want->c_str(), lf_q(why).c_str(), s.role.c_str());
+    logf("role.switch from=%s to=%s why=%s boot=%s", was->c_str(), want->c_str(), nola::lf_q(why).c_str(),
+         s.role.c_str());
     std::string a = *was, b = *want;
     for (auto &[m, cb] : in::role_cbs())
     {

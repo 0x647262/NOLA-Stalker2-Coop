@@ -4,6 +4,7 @@
 #pragma once
 
 #include "s2m_items.h"
+#include "nola_fmt.h"
 #include "s2m_worn.h"
 #include "s2m_equip_parse.h"
 #include "s2x_extern.h"
@@ -218,7 +219,7 @@ namespace detail
 using namespace pure;
 
 extern Env *g_env;
-std::string sf(const char *fmt, ...);
+using nola::fmt;
 bool isW(char c);
 bool isD(char c);
 bool allOf(const std::string &s, bool (*f)(char));

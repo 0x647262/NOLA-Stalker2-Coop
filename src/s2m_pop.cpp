@@ -208,41 +208,7 @@ std::string num(double v)
     return b;
 }
 
-std::string lfQuote(const std::string &s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 const char *tf(bool b)
 {
@@ -694,8 +660,8 @@ void inertSet(Id o, bool on)
     A.inN++;
     char b[512];
     std::snprintf(b, sizeof b, "pop.inert cat=%s uid=%lld actor=%s cls=%s%s%s n=%d", HN_ROWS[c].tag, uid,
-                  lfQuote(g_env->shortName(o)).c_str(), lfQuote(g_env->className(o)).c_str(),
-                  note.empty() ? "" : " choice=", note.empty() ? "" : lfQuote(note).c_str(), A.inN);
+                  lf_q(g_env->shortName(o)).c_str(), lf_q(g_env->className(o)).c_str(),
+                  note.empty() ? "" : " choice=", note.empty() ? "" : lf_q(note).c_str(), A.inN);
     g_env->log(b);
 }
 
@@ -742,8 +708,7 @@ void hnSafe(Id o, const V3 &lpAt)
             H.sk.insert(o);
             char b[512];
             std::snprintf(b, sizeof b, "pop.hidnpc act=skip cat=%s why=%s uid=%lld actor=%s keep=%s%s%s", R.tag, R.why,
-                          uid, lfQuote(name).c_str(), keep,
-                          g.empty() ? "" : " choice=", g.empty() ? "" : lfQuote(g).c_str());
+                          uid, lf_q(name).c_str(), keep, g.empty() ? "" : " choice=", g.empty() ? "" : lf_q(g).c_str());
             g_env->log(b);
         }
         return;
@@ -762,7 +727,7 @@ void hnSafe(Id o, const V3 &lpAt)
             it->second.lg = true;
             char b[320];
             std::snprintf(b, sizeof b, "pop.hidnpc act=giveup uid=%lld tries=2 actor=%s keep=%s", uid,
-                          lfQuote(name).c_str(), keep);
+                          lf_q(name).c_str(), keep);
             g_env->log(b);
         }
         return;
@@ -779,7 +744,7 @@ void hnSafe(Id o, const V3 &lpAt)
     char b[512];
     std::snprintf(b, sizeof b, "pop.hidnpc ok=%d act=kill cmd=%s uid=%lld why=%s dist_cm=%.0f maxhp=%.0f actor=%s n=%d",
                   ok ? 1 : 0, via == 2 ? "XDestroyModel" : "XKillNpcByUID", uid,
-                  thr ? "threat" : (foc ? "focus" : "near"), d, mh, lfQuote(name).c_str(), H.n);
+                  thr ? "threat" : (foc ? "focus" : "near"), d, mh, lf_q(name).c_str(), H.n);
     g_env->log(b);
 }
 
@@ -844,7 +809,7 @@ void visCheck(Id o)
         return;
     char b[512];
     std::snprintf(b, sizeof b, "pop.npcvis why=%s uid=%lld prev_uid=%lld actor=%s cls=%s n=%d", why, hu ? uid : 0, was,
-                  lfQuote(g_env->shortName(o)).c_str(), lfQuote(g_env->className(o)).c_str(), A.vn);
+                  lf_q(g_env->shortName(o)).c_str(), lf_q(g_env->className(o)).c_str(), A.vn);
     g_env->log(b);
 }
 
@@ -1048,7 +1013,7 @@ void alifeTick()
                 g_env->setCollision(o, false);
                 A.dh++;
                 if (A.dh <= 10)
-                    g_env->log("pop.alife act=rehide_dead actor=" + lfQuote(g_env->shortName(o)) +
+                    g_env->log("pop.alife act=rehide_dead actor=" + lf_q(g_env->shortName(o)) +
                                " n=" + std::to_string(A.dh));
             }
         }
@@ -1238,7 +1203,7 @@ void alifeTick()
             nm += (i ? "," : "") + names[i];
         char b[512];
         std::snprintf(b, sizeof b, "pop.alife act=hide hidden=%lld alive_local=%lld total_hidden=%lld classes=%s", nw,
-                      total, A.hidden, lfQuote(nm).c_str());
+                      total, A.hidden, lf_q(nm).c_str());
         g_env->log(b);
     }
 }
@@ -1262,7 +1227,7 @@ std::string orphGone(long long g, bool hasG, Id ho, const std::string &hname, do
         O.back.insert(g);
         char b[400];
         std::snprintf(b, sizeof b, "pop.orphan act=returned uid=%lld age_s=%.0f actor=%s", g, now - it->second.t,
-                      lfQuote(hname).c_str());
+                      lf_q(hname).c_str());
         g_env->log(b);
         return " alife_act=hide_only alife_why=returned uid=" + std::to_string(g);
     }
@@ -1310,7 +1275,7 @@ std::string orphGone(long long g, bool hasG, Id ho, const std::string &hname, do
     if (!ok)
         O.back.insert(g);
     return " alife_act=remove alife_ok=" + std::string(ok ? "1" : "0") + " alife_via=" + via +
-           " uid=" + std::to_string(g) + (ok || err.empty() ? "" : " alife_err=" + lfQuote(err));
+           " uid=" + std::to_string(g) + (ok || err.empty() ? "" : " alife_err=" + lf_q(err));
 }
 
 void orphSweep()
@@ -1382,9 +1347,9 @@ void orphSweep()
         bool hasId = g_env->protoId(b.pawn, id) && id > 0;
         if (hasId)
             O.pid[kb.kind] = id;
-        g_env->log(
-            std::string("pop.orphan act=register kind=") + kb.kind + " actor=" + lfQuote(g_env->shortName(b.pawn)) +
-            " uid=" + (b.hasUid ? std::to_string(b.uid) : "nil") + " proto=" + (hasId ? std::to_string(id) : "nil"));
+        g_env->log(std::string("pop.orphan act=register kind=") + kb.kind + " actor=" + lf_q(g_env->shortName(b.pawn)) +
+                   " uid=" + (b.hasUid ? std::to_string(b.uid) : "nil") +
+                   " proto=" + (hasId ? std::to_string(id) : "nil"));
     }
     bool tOk = T.ok && g_env->valid(T.pawn);
     bool tkLost = O.tk && !tOk;
@@ -1474,7 +1439,7 @@ void orphSweep()
                     if (ours)
                     {
                         O.pidBad = true;
-                        g_env->log("pop.orphan act=proto_off proto=" + std::to_string(id) + " actor=" + lfQuote(name) +
+                        g_env->log("pop.orphan act=proto_off proto=" + std::to_string(id) + " actor=" + lf_q(name) +
                                    " maxhp=" + num(mh));
                     }
                     else
@@ -1585,8 +1550,8 @@ void orphSweep()
             char b[700];
             std::snprintf(b, sizeof b,
                           "pop.orphan act=sweep kind=%s why=%s alive=%d maxhp=%.0f dist_cm=%.0f actor=%s %s total=%d",
-                          h.kind.c_str(), lfQuote(h.why).c_str(), h.alive ? 1 : 0, h.mh, h.d >= 0 ? h.d * 100 : -1.0,
-                          lfQuote(h.name).c_str(), act.c_str(), O.n);
+                          h.kind.c_str(), lf_q(h.why).c_str(), h.alive ? 1 : 0, h.mh, h.d >= 0 ? h.d * 100 : -1.0,
+                          lf_q(h.name).c_str(), act.c_str(), O.n);
             g_env->log(b);
         }
     }
@@ -1632,7 +1597,7 @@ void qfFix(const Cont &c)
         m = "?";
     char b[600];
     std::snprintf(b, sizeof b, "pop.qfall ok=%d phys_off=%d why=%s how=%s drop_cm=%.0f z_cm=%.0f mesh=%s n=%d",
-                  ok ? 1 : 0, frz ? 1 : 0, lfQuote(F.why).c_str(), how.c_str(), F.pz - c.z, tz, lfQuote(m).c_str(), k);
+                  ok ? 1 : 0, frz ? 1 : 0, lf_q(F.why).c_str(), how.c_str(), F.pz - c.z, tz, lf_q(m).c_str(), k);
     g_env->log(b);
 }
 
@@ -1799,8 +1764,8 @@ bool vendSkip(Id p)
     {
         skip = true;
         char b[256];
-        std::snprintf(b, sizeof b, "why=vendor kind=%s obj=%s dist_cm=%.0f", lfQuote(g_rows[row].kind).c_str(),
-                      lfQuote(g_rows[row].obj).c_str(), d);
+        std::snprintf(b, sizeof b, "why=vendor kind=%s obj=%s dist_cm=%.0f", lf_q(g_rows[row].kind).c_str(),
+                      lf_q(g_rows[row].obj).c_str(), d);
         kv = b;
     }
     else if (g_env->isDynamicVendor(p))

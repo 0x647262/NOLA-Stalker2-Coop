@@ -198,46 +198,12 @@ struct St
 };
 St g;
 
-std::string lf_quote(const std::string &s)
-{
-    if (s.empty())
-        return "\"\"";
-    bool need = false;
-    for (unsigned char c : s)
-        if (c <= 0x20 || c >= 0x7F || c == '"' || c == '\\' || c == '=')
-        {
-            need = true;
-            break;
-        }
-    if (!need)
-        return s;
-    std::string o;
-    o.reserve(s.size() + 2);
-    o.push_back('"');
-    for (unsigned char c : s)
-    {
-        if (c == '"' || c == '\\')
-        {
-            o.push_back('\\');
-            o.push_back((char)c);
-        }
-        else if (c == '\n')
-            o += "\\n";
-        else if (c == '\r')
-            o += "\\r";
-        else if (c == '\t')
-            o += "\\t";
-        else
-            o.push_back((char)c);
-    }
-    o.push_back('"');
-    return o;
-}
+using nola::lf_q;
 
 void err(const char *where, const char *what)
 {
     if (++g.err <= 10)
-        x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.err act=%s err=%s", where, lf_quote(what ? what : "").c_str()));
+        x0::log(x0::LogLevel::Warn, nola::fmt("throw.err act=%s err=%s", where, lf_q(what ? what : "").c_str()));
 }
 
 std::string mesh_of(const Ref &a, char k)
@@ -382,8 +348,8 @@ bool absorb(const std::vector<std::pair<Ref, char>> &found, const Ref &pawn, dou
                 continue;
             }
             if (nearLocal && ++g.foreign <= 20)
-                x0::log(lg::fmt_line("throw.skip why=foreign kind=%s owner=%d x=%.0f y=%.0f z=%.0f",
-                                     k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z));
+                x0::log(nola::fmt("throw.skip why=foreign kind=%s owner=%d x=%.0f y=%.0f z=%.0f",
+                                  k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z));
             continue;
         }
         const bool npc = src == lg::Src::npc;
@@ -411,17 +377,17 @@ bool absorb(const std::vector<std::pair<Ref, char>> &found, const Ref &pawn, dou
         {
             g.npcTx++;
             if (++g.npcLogged <= 40)
-                x0::log(lg::fmt_line("throw.npc_tx seq=%d kind=%s owner=%s dist_cm=%.0f", o.e.seq, lg::kind_name('n'),
-                                     om == 0 ? "npc" : "none", dist));
+                x0::log(nola::fmt("throw.npc_tx seq=%d kind=%s owner=%s dist_cm=%.0f", o.e.seq, lg::kind_name('n'),
+                                  om == 0 ? "npc" : "none", dist));
             continue;
         }
         g.sent++;
         m01::note_throw();
         if (g.sent <= 40)
-            x0::log(lg::fmt_line(
+            x0::log(nola::fmt(
                 "throw.local_start seq=%d kind=%s owner=%d x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s",
                 o.e.seq, k == 'b' ? "bolt" : "grenade", om, v.x, v.y, v.z, o.e.vx, o.e.vy, o.e.vz,
-                lf_quote(o.e.path).c_str()));
+                lf_q(o.e.path).c_str()));
     }
     return spawned;
 }
@@ -481,8 +447,8 @@ void track(double now)
             o.e.st = lg::is_grenade(o.e.k) ? 'x' : 'r';
             o.e.vx = o.e.vy = o.e.vz = 0;
             o.endAt = now;
-            x0::log(lg::fmt_line("throw.local_end seq=%d state=%s age_s=%.1f x=%.0f y=%.0f z=%.0f", o.e.seq,
-                                 o.e.st == 'x' ? "exploded" : "gone", now - o.t0, o.e.x, o.e.y, o.e.z));
+            x0::log(nola::fmt("throw.local_end seq=%d state=%s age_s=%.1f x=%.0f y=%.0f z=%.0f", o.e.seq,
+                              o.e.st == 'x' ? "exploded" : "gone", now - o.t0, o.e.x, o.e.y, o.e.z));
             continue;
         }
         double dt = now - o.prevAt;
@@ -528,8 +494,8 @@ void track(double now)
         {
             o.ready = true;
             x0::io_urgent("th");
-            x0::log(lg::fmt_line("throw.local_ready seq=%d age_s=%.2f x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f",
-                                 o.e.seq, now - o.t0, v.x, v.y, v.z, vel.x, vel.y, vel.z));
+            x0::log(nola::fmt("throw.local_ready seq=%d age_s=%.2f x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f",
+                              o.e.seq, now - o.t0, v.x, v.y, v.z, vel.x, vel.y, vel.z));
         }
         if (lg::is_grenade(o.e.k) && o.ns.empty())
             o.ns = ns_of(o.a);
@@ -541,8 +507,8 @@ void track(double now)
             o.e.st = 'r';
             o.e.vx = o.e.vy = o.e.vz = 0;
             o.endAt = now;
-            x0::log(lg::fmt_line("throw.local_rest seq=%d age_s=%.1f x=%.0f y=%.0f z=%.0f", o.e.seq, now - o.t0, o.e.x,
-                                 o.e.y, o.e.z));
+            x0::log(nola::fmt("throw.local_rest seq=%d age_s=%.1f x=%.0f y=%.0f z=%.0f", o.e.seq, now - o.t0, o.e.x,
+                              o.e.y, o.e.z));
         }
     }
     std::vector<Own> keep;
@@ -745,8 +711,8 @@ void boom(const Ref &a, const lg::Ent &e)
             .o(L"WorldContextObject", ctx)
             .run();
     g.fx++;
-    x0::log(lg::fmt_line("throw.remote_boom seq=%d fx=%d sfx=%d x=%.0f y=%.0f z=%.0f", e.seq, fxReady ? 1 : 0,
-                         valid(ev) ? 1 : 0, e.x, e.y, e.z));
+    x0::log(nola::fmt("throw.remote_boom seq=%d fx=%d sfx=%d x=%.0f y=%.0f z=%.0f", e.seq, fxReady ? 1 : 0,
+                      valid(ev) ? 1 : 0, e.x, e.y, e.z));
 }
 
 void bolt_sfx(const char *path, const Vec3 &L, const Ref &a)
@@ -787,9 +753,8 @@ Ref spawn_copy(const lg::Ent &e, const Ref &mesh)
     }
     Call(a, L"SetActorHiddenInGame").b(L"bNewHidden", false).run();
     if (!setOk)
-        x0::log(x0::LogLevel::Warn,
-                lg::fmt_line("throw.spawn_copy ok=0 why=set_static_mesh_failed seq=%d comp=%d path=%s", e.seq,
-                             valid(c) ? 1 : 0, lf_quote(e.path).c_str()));
+        x0::log(x0::LogLevel::Warn, nola::fmt("throw.spawn_copy ok=0 why=set_static_mesh_failed seq=%d comp=%d path=%s",
+                                              e.seq, valid(c) ? 1 : 0, lf_q(e.path).c_str()));
     g.spawned++;
     return a;
 }
@@ -829,24 +794,24 @@ void npc_rx(NpcRx a, int view, const lg::Ent &e, const char *why = "")
     if (++logged > 40)
         return;
     if (a == NpcRx::skip)
-        x0::log(lg::fmt_line("throw.npc_rx act=skip why=%s seq=%d view=%d x=%.0f y=%.0f z=%.0f", why, e.seq, view, e.x,
-                             e.y, e.z));
+        x0::log(nola::fmt("throw.npc_rx act=skip why=%s seq=%d view=%d x=%.0f y=%.0f z=%.0f", why, e.seq, view, e.x,
+                          e.y, e.z));
     else
-        x0::log(lg::fmt_line("throw.npc_rx act=%s seq=%d view=%d x=%.0f y=%.0f z=%.0f",
-                             a == NpcRx::spawn ? "spawn" : "fx", e.seq, view, e.x, e.y, e.z));
+        x0::log(nola::fmt("throw.npc_rx act=%s seq=%d view=%d x=%.0f y=%.0f z=%.0f", a == NpcRx::spawn ? "spawn" : "fx",
+                          e.seq, view, e.x, e.y, e.z));
 }
 
 void fly_log(int view, const lg::Ent &e, double retryMs)
 {
     if (retryMs > 0)
-        x0::log(lg::fmt_line(
-            "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f "
-            "mesh=%s retry_ms=%.0f",
-            e.seq, view, lg::kind_name(e.k), e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_quote(e.path).c_str(), retryMs));
+        x0::log(nola::fmt("throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f "
+                          "mesh=%s retry_ms=%.0f",
+                          e.seq, view, lg::kind_name(e.k), e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_q(e.path).c_str(),
+                          retryMs));
     else
-        x0::log(lg::fmt_line(
+        x0::log(nola::fmt(
             "throw.remote_fly ok=1 seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f vx=%.0f vy=%.0f vz=%.0f mesh=%s", e.seq,
-            view, lg::kind_name(e.k), e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_quote(e.path).c_str()));
+            view, lg::kind_name(e.k), e.x, e.y, e.z, e.vx, e.vy, e.vz, lf_q(e.path).c_str()));
 }
 
 // The mesh asset can be absent on the first resolve after an idle gap (unloaded/GC'd) and only
@@ -876,8 +841,8 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
             g.noMesh++;
             if (++g.missed <= 20)
                 x0::log(x0::LogLevel::Warn,
-                        lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=ended_before_mesh age_ms=%.0f",
-                                     e.seq, view, lg::kind_name(e.k), it->second.age_ms(now)));
+                        nola::fmt("throw.remote_missed seq=%d view=%d kind=%s why=ended_before_mesh age_ms=%.0f", e.seq,
+                                  view, lg::kind_name(e.k), it->second.age_ms(now)));
             npc_rx(NpcRx::skip, view, e, "ended_before_mesh");
             it = P.erase(it);
             continue;
@@ -904,8 +869,8 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
         {
             // The mesh is resident, so retrying cannot help: the actor spawn itself failed.
             if (++g.missed <= 20)
-                x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=spawn_failed",
-                                                         e.seq, view, lg::kind_name(e.k)));
+                x0::log(x0::LogLevel::Warn, nola::fmt("throw.remote_missed seq=%d view=%d kind=%s why=spawn_failed",
+                                                      e.seq, view, lg::kind_name(e.k)));
             npc_rx(NpcRx::skip, view, e, "spawn_failed");
             it = P.erase(it);
             continue;
@@ -915,8 +880,8 @@ void retry_spawns(int view, lg::RxView &V, std::map<int, Ref> &act, double now)
             g.noMesh++;
             if (++g.missed <= 20)
                 x0::log(x0::LogLevel::Warn,
-                        lg::fmt_line("throw.remote_missed seq=%d view=%d kind=%s why=mesh_timeout tries=%d mesh=%s",
-                                     e.seq, view, lg::kind_name(e.k), it->second.tries, lf_quote(e.path).c_str()));
+                        nola::fmt("throw.remote_missed seq=%d view=%d kind=%s why=mesh_timeout tries=%d mesh=%s", e.seq,
+                                  view, lg::kind_name(e.k), it->second.tries, lf_q(e.path).c_str()));
             npc_rx(NpcRx::skip, view, e, "mesh_timeout");
             it = P.erase(it);
             continue;
@@ -960,23 +925,22 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
         if (valid(mesh))
         {
             if (++g.missed <= 20)
-                x0::log(x0::LogLevel::Warn,
-                        lg::fmt_line("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=spawn_failed", e.seq, view,
-                                     lg::kind_name(e.k)));
+                x0::log(x0::LogLevel::Warn, nola::fmt("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=spawn_failed",
+                                                      e.seq, view, lg::kind_name(e.k)));
             npc_rx(NpcRx::skip, view, e, "spawn_failed");
             continue;
         }
         if (!lg::path_ok(e.path) || e.path.empty())
         {
             g.noMesh++;
-            x0::log(x0::LogLevel::Warn, lg::fmt_line("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=path_unset",
-                                                     e.seq, view, lg::kind_name(e.k)));
+            x0::log(x0::LogLevel::Warn, nola::fmt("throw.remote_fly ok=0 seq=%d view=%d kind=%s why=path_unset", e.seq,
+                                                  view, lg::kind_name(e.k)));
             npc_rx(NpcRx::skip, view, e, "path_unset");
             continue;
         }
         if (g.pend[view][s].arm(now) && ++g.waited <= 20)
-            x0::log(lg::fmt_line("throw.remote_wait seq=%d view=%d kind=%s why=mesh_not_ready mesh=%s", e.seq, view,
-                                 lg::kind_name(e.k), lf_quote(e.path).c_str()));
+            x0::log(nola::fmt("throw.remote_wait seq=%d view=%d kind=%s why=mesh_not_ready mesh=%s", e.seq, view,
+                              lg::kind_name(e.k), lf_q(e.path).c_str()));
     }
     for (int s : o.boom)
     {
@@ -992,8 +956,8 @@ void rx_view(int view, const std::vector<lg::Ent> &parsed, double now)
         place(act[s], c, now);
         if (c.e.k == 'b')
             bolt_sfx(kBoltHit, Vec3{c.e.x, c.e.y, c.e.z}, act[s]);
-        x0::log(lg::fmt_line("throw.remote_land seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f", s, view,
-                             lg::kind_name(c.e.k), c.e.x, c.e.y, c.e.z));
+        x0::log(nola::fmt("throw.remote_land seq=%d view=%d kind=%s x=%.0f y=%.0f z=%.0f", s, view,
+                          lg::kind_name(c.e.k), c.e.x, c.e.y, c.e.z));
     }
     for (int s : o.despawn)
     {
@@ -1145,22 +1109,20 @@ void tick_rx()
     if (nola::diag::enabled() && now - g.diagAt >= 60.0 && (g.rxParses || g.rxSess || g.rxHits))
     {
         g.diagAt = now;
-        x0::log(
-            x0::LogLevel::Debug,
-            lg::fmt_line("throw.diag act=rx_stat views=%d hits=%llu parses=%llu sess=%llu max_entries=%zu max_b=%zu",
-                         nv, g.rxHits, g.rxParses, g.rxSess, g.rxMaxEnts, g.rxMaxB));
+        x0::log(x0::LogLevel::Debug,
+                nola::fmt("throw.diag act=rx_stat views=%d hits=%llu parses=%llu sess=%llu max_entries=%zu max_b=%zu",
+                          nv, g.rxHits, g.rxParses, g.rxSess, g.rxMaxEnts, g.rxMaxB));
         g.rxHits = g.rxParses = g.rxSess = 0;
         g.rxMaxEnts = g.rxMaxB = 0;
     }
     if (now - g.logAt >= 10)
     {
         if (g.sent + g.flown + g.err + g.npcTx + g.npcSpawn + g.npcFx + g.npcSkip > 0)
-            x0::log(lg::fmt_line("throw.stat10 sent=%d flown=%d spawned=%d fx=%d no_mesh=%d err=%d scans=%d "
-                                 "waited=%d missed=%d npc_tx=%d npc_spawn=%d npc_fx=%d npc_skip=%d scan_avg_ms=%.2f "
-                                 "scan_max_ms=%.2f",
-                                 g.sent, g.flown, g.spawned, g.fx, g.noMesh, g.err, g.scans, g.waited, g.missed,
-                                 g.npcTx, g.npcSpawn, g.npcFx, g.npcSkip, g.scans ? g.scanMs / g.scans : 0.0,
-                                 g.scanMax));
+            x0::log(nola::fmt("throw.stat10 sent=%d flown=%d spawned=%d fx=%d no_mesh=%d err=%d scans=%d "
+                              "waited=%d missed=%d npc_tx=%d npc_spawn=%d npc_fx=%d npc_skip=%d scan_avg_ms=%.2f "
+                              "scan_max_ms=%.2f",
+                              g.sent, g.flown, g.spawned, g.fx, g.noMesh, g.err, g.scans, g.waited, g.missed, g.npcTx,
+                              g.npcSpawn, g.npcFx, g.npcSkip, g.scans ? g.scanMs / g.scans : 0.0, g.scanMax));
         g.sent = g.flown = g.spawned = g.fx = g.noMesh = g.err = g.scans = 0;
         g.waited = g.missed = 0;
         g.npcTx = g.npcSpawn = g.npcFx = g.npcSkip = 0;
